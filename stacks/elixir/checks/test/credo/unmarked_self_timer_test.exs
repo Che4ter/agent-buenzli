@@ -1,0 +1,70 @@
+defmodule PhoenixGuardrails.Credo.UnmarkedSelfTimerTest do
+  use Credo.Test.Case
+
+  alias PhoenixGuardrails.Credo.UnmarkedSelfTimer
+
+  defp check(code), do: code |> to_source_file() |> run_check(UnmarkedSelfTimer)
+
+  test "flags a self send_after in a helper even when the module has a tick-ok elsewhere" do
+    """
+    defmodule Sample do
+      # tick-ok: countdown display
+      def tick(socket), do: Process.send_after(self(), :tick, 1000) && socket
+
+      def schedule_retry(socket) do
+        Process.send_after(self(), :retry_after_outage, 2000)
+        socket
+      end
+    end
+    """
+    |> check()
+    |> assert_issue(fn issue -> assert issue.line_no == 6 end)
+  end
+
+  test "flags :timer.send_interval and a piped self()" do
+    """
+    defmodule Sample do
+      def a, do: :timer.send_interval(1000, :poll)
+      def b, do: self() |> Process.send_after(:poll, 10)
+    end
+    """
+    |> check()
+    |> assert_issues(fn issues -> assert length(issues) == 2 end)
+  end
+
+  test "accepts debounce-ok and expiry-ok markers and sends to other pids" do
+    """
+    defmodule Sample do
+      def a do
+        # debounce-ok: coalesces a burst of roster changes
+        Process.send_after(self(), :flush, 200)
+      end
+
+      def b, do: Process.send_after(self(), :expired, 5000) # expiry-ok: link lifetime
+      def c(pid), do: Process.send_after(pid, :ping, 10)
+    end
+    """
+    |> check()
+    |> refute_issues()
+  end
+
+  test "a reason above the function head covers the re-armed tick" do
+    """
+    defmodule SampleLive do
+      @impl true
+      # tick-ok: local clock display; re-derives from the socket's state
+      def handle_info(:refresh_now, socket) do
+        Process.send_after(self(), :refresh_now, 1_000)
+        {:noreply, socket}
+      end
+
+      def handle_info(:other, socket) do
+        Process.send_after(self(), :other, 1_000)
+        {:noreply, socket}
+      end
+    end
+    """
+    |> check()
+    |> assert_issue(fn issue -> assert issue.line_no == 10 end)
+  end
+end

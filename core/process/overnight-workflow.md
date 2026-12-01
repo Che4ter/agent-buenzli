@@ -1,0 +1,354 @@
+> **Status (2026-11-30):** current — draft v0.2, distilled from one project's unattended plan chains (sequential, later with parallel task lanes).
+
+# Overnight workflow: an unattended plan chain
+
+How to run several reviewed plans one after another without a human watching, so
+the owner steers by answering files instead of sitting next to the run. It puts the
+**plan** (writing and review), **execution** and **merge** stages of
+[working-with-agents](working-with-agents.md) into one script.
+**working-with-agents is canonical**: task size, model routing, fix-round caps,
+the definition of done, gates and flakes are defined there, and the template
+follows them. Where this file seems to differ, working-with-agents wins.
+
+Template: [`core/templates/workflow/plan-chain.js`](../templates/workflow/plan-chain.js)
+and its ledger tool [`wf-status.mjs`](../templates/workflow/wf-status.mjs); test:
+`scripts/test/workflow-template-test.sh`. Copy both files, fill every `<...>`
+placeholder (the script refuses to start while one is left), keep the args file of
+every launch.
+
+## Requirements and harness
+
+- The template runs only in the **Claude Code Workflow** harness. The file is the
+  body of an async function: the harness reads `export const meta`, provides the
+  globals `agent(prompt, {label, phase, model, effort, schema})` (a
+  schema-checked result, or `null` when the call failed or was refused), `args`,
+  `log`, `phase` and an optional `budget`, and a top-level `return` ends the run.
+  Plain `node` rejects the file as a module; the test parses it the way the
+  harness does.
+- The model aliases `haiku` / `sonnet` / `opus` stand for the cheap, mid and
+  strongest tier (working-with-agents section 8).
+- The prompts assume git, node, bash and GNU `cp --reflink`.
+- Sections 3, 4 and 8 describe this harness: agent calls that return `null` when
+  refused, no file writes from the script, a replay cache keyed on the args.
+  With another orchestrator, for example a shell chain of headless sessions
+  (working-with-agents section 5), the rules hold but the mechanics differ: the
+  controller writes the ledger itself, and a limit shows up as an exit status,
+  not a `null`.
+- The controller here is a script, not a model, so controller rotation
+  (working-with-agents section 5) does not apply: its context does not grow.
+
+## 1. Shape of one run
+
+```
+checkpoint (answers, HOLD)
+for each plan, in order:
+  setup ─ plan ─ plan review (≤3) ─ tasks ─ gate ─ final review (≤3) ─ drift audit ─ finish ─ [pre-merge gate] ─ merge ─ checkpoint
+                                     │                  └ fix wave per round
+                                     └ per task: implement ─ review ─ fix rounds (≤3, delta re-reviews) ─ minor fixes [─ lane merge]
+on a stop: a checkpoint that publishes the reason
+```
+
+- **Plans run sequentially** on one integration branch; each plan has its own
+  branch and worktree (outside `.claude/`, so nested instruction files load). A
+  plan may start with whole-codebase review passes that only write findings into
+  the bug ledger; its plan then fixes them.
+- **Setup** is one cheap agent per plan: it merges the default branch into the
+  integration branch when that moved (a conflict blocks), creates the worktree,
+  builds, and reads the status ledger (section 3), so resume costs no extra
+  agent.
+- **Plan writer** follows working-with-agents section 3 and returns the task list
+  with lane metadata: `kind` (`feature`/`fix`/`mechanical`), `files` (every path
+  or glob the task touches) and `after` (real dependencies only). It always runs,
+  also on resume, because the task list exists only in its return value; on
+  resume it re-reads the committed plan.
+- **Plan review** on the strongest model checks the plan and the lane metadata: a
+  missed file or dependency, or `mechanical` on a task that needs judgement, is
+  an important finding. Up to 3 review rounds with a revision between them; every
+  revision is reviewed (from round 2 as a delta re-review). **If round 3 still
+  has a critical or important finding, or the reviewer dies twice, the run stops
+  before task 1** (BLOCKED: plan review); the stop checkpoint publishes the
+  findings as owner questions and no later plan starts. The owner resolves it by
+  editing the plan and recording a `plan_review` record with verdict `owner` and
+  a reason, or by answering the questions. A fresh launch skips the plan review
+  only when the recorded verdict for the same plan blob is `pass` or `owner`.
+  Round 1 failed in every measured plan; it is the cheapest place to catch wrong
+  names.
+- **Tasks** follow working-with-agents section 4: a fresh implementer with the
+  definition of done in its brief, a task review (a report without both result
+  lines or the revert check is an important finding), ≤3 fix rounds with delta
+  re-reviews, then BLOCKED; minors are fixed right after the review.
+- **Full gates per plan:** one after the tasks (the plan gate), and the
+  pre-merge gate (working-with-agents section 6) whenever the plan branch moved
+  after the last full gate (fix waves, the drift report, ledger lines). A
+  final-review or drift fix wave itself reruns only the tests of the files it
+  touched plus the static checks. Task agents never run the full gate. The head
+  the last full gate passed on is recorded in the status ledger; the merge
+  refuses any other head.
+  The gate agent runs each command once and reports. On red it may fix only a
+  failure in this plan's own code: it reruns only the failing part, then the full
+  command once, at most 2 fix rounds, then BLOCKED; a failing test the plan did
+  not touch follows the flake rule. Its fix commits are listed in the result and
+  get one review before the run goes on.
+- **Final review** of the whole branch on the strongest model, ≤3 rounds; from
+  round 2 it checks the previous findings in depth and scans only for critical or
+  important bugs. It also lists the open bug-ledger entries this plan owns, so
+  the fix waves fix them under review. A critical or important finding left after
+  round 3 stops the plan before the merge (BLOCKED: final review).
+- **Drift audit** (required, working-with-agents section 4) over the whole
+  codebase: duplicates, new functions without callers, ratchet and baseline
+  counts, patterns one task introduced that others copied. Its important
+  findings get a fix wave and a delta review; still open, BLOCKED.
+- An optional acceptance step (for example mockup parity with a verdict file the
+  script checks) sits after the plan gate.
+- **Finish** (before the pre-merge gate decision): fixes the minors left after
+  the final review (section 7; one it cannot fix makes the plan BLOCKED) and checks that the bug-ledger entries
+  this plan owns are ticked. A code change here gets one review, and the moved
+  head triggers the pre-merge gate. Minors that the reviews after it find
+  (finish-fix, gate-fix) get one more finish pass; still open after the second
+  pass, the plan is BLOCKED.
+- **Merge** changes no code: the script first writes a `merge_started` record,
+  then the merge step checks, before any merge, that the plan branch head
+  (`git rev-parse`) is the recorded gate head, merges into the integration branch with `--no-ff`, reports whether
+  the merged tree equals the gated tree (if not, after a resolved ledger
+  conflict, the full gate runs on the integration branch with evidence), and
+  writes the plan's HANDOVER as a docs-only commit on the integration branch.
+  The script checks the merged branch head against the gate head itself, and
+  writes the `merge` record only after the integration branch passed its gate
+  (or needed none). If a merged head ever differs from the gate head, the run
+  stops and names the recovery for that merge commit. A revert does not
+  un-merge (`git branch --merged` still lists the branch), and the run never
+  pushes the integration branch, so the recovery is a reset that keeps the
+  owner-answer commits the checkpoint made after the merge (they are already
+  listed in `APPLIED-ANSWERS.txt` and would not be applied again):
+  `old=$(git rev-parse HEAD); git reset --hard <merge commit>^1;
+  c=$(git log --reverse --format=%H --grep '^checkpoint: apply' <merge commit>..$old);
+  [ -z "$c" ] || git cherry-pick $c`, then relaunch. If the cherry-pick stops with
+  a conflict (an answer touches a question the un-merged plan itself added),
+  resolve every conflicted file the same way: keep the lines from before the
+  merge plus the answer's own changes (its ticks and its new decision-log and
+  bug-ledger entries), drop the lines the plan itself added (they come back with
+  the re-merge), `git add`, `git cherry-pick --continue`. After the re-merge, tick
+  the plan's questions by hand with the answers already logged. Do not answer
+  them again in a new answer file, and never remove the old file from
+  `APPLIED-ANSWERS.txt`: either would log the same decisions and bug entries
+  twice. (Re-ticking by hand is simpler than dropping the answer's entries and
+  re-answering: every entry stays logged exactly once, and nothing is applied a
+  second time.) If the owner pushed the integration branch, the plan leaves
+  this run: the owner reverts or keeps the merge, gates and re-merges by hand,
+  and appends a `merge` record (`node wf-status.mjs append <status.json> <repo>
+  '{"plan":"<id>","step":"merge","int_gate":"owner"}'`), so the relaunch skips
+  the plan. A minor found after the merge
+  (integration gate-fix review) stops the plan with it listed.
+- **A plan counts as merged only with that `merge` record.** If git shows the
+  plan merged but the record is missing, a relaunch recovers only when the ledger
+  has this run's `merge_started` record (the merge agent died after `git merge`,
+  or the integration gate went red; the record is written before the merge, and
+  the merge is refused if that write fails). A merge the run did not start stops
+  for the owner with both options named: append a `merge_started` record (the
+  relaunch then accepts the merge only if the merged head is the gated head), or
+  undo it with the reset above. A merge that
+  was reverted stops with the same recovery. Recovery
+  checks the merged tree, reviews every commit on the integration branch after
+  the merge commit except the HANDOVER and the checkpoint's `checkpoint: apply`
+  answer commits (an earlier launch's gate fixes, so a rejected fix is never
+  accepted by a later green gate), gates the integration branch if the tree
+  changed or such a commit exists, writes a missing HANDOVER, and only then records the merge. Open
+  minors from the ledger are loaded first: a recovery records the merge only when
+  a reviewed integration commit fixes them.
+- **Merge authority.** The chain merges plans only into its integration branch;
+  that needs no merge authority. Merging the integration branch into the default
+  branch needs the owner's merge authority (working-with-agents section 4): the
+  chain never does it, and its last checkpoint reports AWAITING-MERGE.
+
+## 2. Task lanes (parallel worktrees)
+
+- **Default one lane** (`max_lanes: 1`, working-with-agents section 5): tasks run
+  one after another in the plan worktree. Two lanes are an option only when
+  nothing else shares the usage limit and the lanes share no files (the scheduler
+  below enforces the second condition); watch load and database timeouts.
+- With more lanes, a task starts in its own lane when its `after` tasks are
+  merged, its files are disjoint from every running lane and every earlier
+  unmerged task, and no earlier serialised task is pending. Overlap is judged by
+  static glob prefix (conservative).
+- **Shared files serialise.** A task touching the router or entry file, the
+  dependency manifest or lock, linter config, config, migrations, check baseline
+  and ratchet files, translation catalogues, the ledgers or instruction files, or
+  with an empty `files` list, runs alone in the plan worktree once everything
+  before it has merged.
+- Each lane: its own worktree and branch from the plan branch head, build caches
+  copied in, **its own small test database** (per-worktree name suffix and a
+  small connection pool; check the database's connection limit against lanes ×
+  pool size). Lanes run only targeted tests.
+- **Lane merge strictly in task order**, by one mid-tier agent: rebase the lane
+  onto the plan branch, then fast-forward. Append-only ledgers: keep both sides,
+  except in the owner-questions ledger, where an item is identified by its number
+  and its question text (an answered copy only appends the answer). The same item
+  on both sides keeps one copy, the ticked one if one is ticked (both sides would
+  leave a second, unticked copy that the next checkpoint publishes as open again);
+  the same item ticked on both sides with different answers is an owner conflict
+  and stops the plan. Items with different text are different questions, even
+  with the same number or both `pending`: keep both and give the incoming side's
+  duplicate the next free number, so numbers already on the receiving branch stay
+  stable.
+  The plan merge uses the same rule.
+  Generated files (translations, baselines, ratchets): take the plan side and
+  regenerate; a ratchet count may only fall. Any code conflict: abort, keep the
+  lane branch, block. Then build, run the static checks and the task's tests on
+  the merged code. Branches are deleted with `-d`, never `-D`.
+- If one lane blocks, the run waits for the running lanes to finish (their work
+  stays resumable) and then stops.
+
+## 3. Status ledger and resume
+
+- The **status ledger** is this script's form of the controller ledger in
+  working-with-agents section 5. It lives in the shared run folder, not in the
+  worktree, and records steps, task states, review verdicts and rounds, heads,
+  minors left, gates (with the head each gate passed on; an integration-branch
+  gate is a separate `int_gate` record and never replaces the plan gate head)
+  and pauses. Open minors of the post-implement steps (final review, drift,
+  gate-fix reviews) are saved as a `minors` snapshot record and reloaded on a
+  relaunch, together with the minors left by tasks and by lanes awaiting their
+  merge and the plan review's minors (saved right after the review),
+  so skipping the step that found them never drops them.
+  Out-of-scope findings stay in the bug ledger. (The
+  *bug ledger* and the *owner-questions ledger* are repo files; section 6.)
+- After each step the script queues a record; one cheap writer agent at a time
+  runs the ledger tool verbatim (the script cannot write files). Records go to
+  `<plan>-status.jsonl`, **append-only and the source of truth**; the tool
+  rewrites the folded `<plan>-status.json` next to it. A record carries the head
+  an agent returned; `@<branch>` (resolved when the writer runs, so possibly
+  later) is only a fallback. Records dropped after three failed writes are
+  reported as a ledger gap in the run's result.
+- A **fresh launch** reads the ledger in setup and verifies it against git: a
+  task counts as done only if a commit whose subject starts `<plan> Task N:` is
+  on the branch (an anchored match: plan `P1` never counts commits of plan `XP1`)
+  and its recorded head is still an ancestor. Done tasks get **no agent call**;
+  an implemented but unreviewed task (on the plan branch, or on its lane branch)
+  goes straight to review; a finished but unmerged lane goes straight to the lane
+  merge. Gate, final review and later steps are skipped only when no task ran in
+  this launch and the ledger's last post-implement head equals the branch head.
+  A record with `fixed: true` after the last gate record marks a gate as owed: the
+  relaunch runs the pre-merge gate even if everything else is skipped, so a
+  pre-merge gate that stopped never turns into a merge without one.
+- **After a blocked lane, prefer a fresh launch from the ledger** (unchanged
+  args) over replaying the harness journal. A journal replay re-dispatched a lane
+  task into a lane worktree that the coordinator had already removed; the fresh
+  launch rebuilt state from the ledger and git. The replay cache
+  (working-with-agents section 5) stays an optimisation, never the resume
+  mechanism.
+- **Coordinator plan edits.** Editing tasks that have not started is fine between
+  launches; append a `plan_review` record with verdict `owner`, the new plan blob
+  and the reason, so the next launch does not rerun the plan review for it.
+- **Metrics.** Each checkpoint writes `<plan>-metrics.json` from the ledger
+  (tasks, fix rounds, gates, review rounds, pauses); token and cost fields are
+  added from the transcripts afterwards (working-with-agents section 9).
+
+## 4. Usage limits and refused calls
+
+- Every agent call goes through one wrapper. It waits and retries with bounded
+  backoff (15, 30, 60, 60 … minutes; about 8 retries, longer than the usage
+  window) on an error that names a limit, a `blocked` result whose summary uses
+  the harness's limit wording (a usage limit with a reset time), or a `null`
+  result. A `null` with no tokens spent is a refusal and gets the full retries;
+  any other `null` gets one. An exhausted token budget is never retried.
+- **A limit in the task's own domain is never retried** ("upload size limit
+  exceeded" in a summary is a real block): the patterns match harness wording
+  only, and the test pins that.
+- Each pause is logged and recorded in the ledger. Without a timer in the
+  sandbox, the wrapper falls back to an agent that runs `sleep` in Bash: the only
+  sanctioned sleep, a deliberate exception to "never sleep-poll"
+  (working-with-agents section 4). Check on the first launch that a timer exists:
+  a wait line followed by an immediate retry means it does not, and only the
+  retry count protects the run.
+
+## 5. Gates are judged by exit codes
+
+- The gate result schema requires, per gate command, the **exit code** and the
+  verbatim summary and timing lines copied from the log. The script rejects
+  `done` without them (or with a nonzero exit or a failure count), retries once
+  with the reason, and blocks on the second rejection. A gate that silently did
+  not run looks exactly like a green one. Every prompt says: judge a command by
+  its exit code, not by how its output reads.
+- Each gate command carries its own patterns for the two lines. Tested examples
+  (`scripts/test/workflow-template-test.sh`):
+
+  | Runner | Summary line | Timing line |
+  |---|---|---|
+  | ExUnit | `^\d+ tests?, 0 failures` | `^Finished in ` |
+  | pytest | `^=+ \d+ passed` | ` in \d+(\.\d+)?s` |
+  | go test | `^ok\s` | `\s\d+(\.\d+)?s$` |
+  | Gradle | `^BUILD SUCCESSFUL` | `^BUILD SUCCESSFUL in ` |
+  | cargo test | `^test result: ok\.` | `finished in \d` |
+
+## 6. Owner questions, checkpoints, HOLD
+
+- **Cheap, reversible choices are decided, not asked.** The agent picks the
+  option closest to the spec and decisions, appends it to the owner-questions
+  ledger with the reason, commits and continues.
+- **Owner-only questions are never decided by an agent** (UI copy, policy,
+  product behaviour, and any choice that is not cheap to reverse;
+  working-with-agents section 5). The agent appends the question with its options
+  and a recommendation, marked `OWNER-ONLY`, and builds nothing that presumes an
+  answer. If the task cannot finish without the answer, it returns blocked; the
+  run stops at that task (running lanes finish) and the stop checkpoint publishes
+  the question.
+- An out-of-scope bug goes to the bug ledger with an owner plan.
+- **Checkpoints** (one mid-tier agent each) run before the first plan, after
+  every merge, and once when the run stops. Each one works in a shared folder
+  that is its own git repo: it commits the status ledger, pulls (never with
+  autostash), applies every new answer file (tick each answered item: leave the
+  question line unchanged, tick it and append ` -> <answer>`; record new decisions,
+  turn rejections into bug entries with an owner), publishes the still open
+  questions with the integration head (OWNER-ONLY first, and the stop reason when
+  the run stopped), commits and pushes the shared repo, and stops cleanly if a
+  `HOLD` file exists. The owner answers from anywhere, in a new answer file.
+- Keep the question list short and with recommendations (working-with-agents
+  section 5): bulk answers are weak decisions.
+
+## 7. Findings are never dropped
+
+- Severities: a bug, a missing or non-testing test or a rubric breach is
+  important, never minor; minor is wording, naming, comments, docs, formatting.
+- **Every finding is fixed; none is parked** (working-with-agents section 4).
+  Minors are fixed by a fix pass right after the task review, in the final fix
+  wave, or in the finish step (whose code changes are reviewed and gated). A
+  finding the finish step cannot fix makes the plan BLOCKED with the finding
+  listed; nothing is deferred to a later plan. Only out-of-scope findings (bugs
+  outside the plan, and what a delta re-review notices in unchanged code) go to
+  the bug ledger with an owner plan.
+- Each plan's first tasks are the open ledger entries it owns; the final review
+  lists the rest, so they are fixed under review before the merge.
+- For each important finding whose class no check catches, the final fix wave
+  adds a "check spec" ledger item or records "review-only: why".
+
+## 8. Product-owner overrides
+
+- An owner ruling that changes how a plan treats findings, scope or models is a
+  **named prompt constant** (date, plan id, what it overrides), applied by plan
+  id to exactly the prompts it changes. It never edits shared prompt text, so
+  other plans and the replay cache keep their meaning. It reaches a run only at a
+  fresh launch.
+
+## 9. Lessons from the runs
+
+Only the lessons that are new here; the rest are in working-with-agents.
+
+- **Never `git stash` in lanes, also not `--autostash`.** The stash stack is
+  shared by every worktree of a repository. An agent's `stash` plus `pop` in one
+  lane broke that lane (an untracked file was not stashed, the pop applied other
+  changes), and the automatic permission check blocked the repair, so the plan
+  stopped for the human. Every implementer and fix prompt forbids stash; to set
+  work aside, a WIP commit in the agent's own worktree.
+- **A new check added by one task can flag code of an earlier task at lane
+  merge.** The merged code then fails the new check although each lane was green
+  alone. The merge agent blocks with the details; the coordinator fixes the
+  earlier code by hand (a coordinator-sized fix), then relaunches. The plan
+  writer now puts a check task before the code it guards, or makes it fix the
+  existing hits.
+- **Do not change a running run mid-task.** No edits to the script, the args or
+  the instruction files the agents already loaded; wait for a boundary (a merge, a
+  checkpoint, a block) or ask the owner. Plan edits for tasks that have not
+  started are fine between launches, with a ledger record (section 3).
+- **A review cap that does not stop is a silent pass.** An earlier version went
+  on after a failing third plan review; the template now blocks (sections 1
+  and 7).

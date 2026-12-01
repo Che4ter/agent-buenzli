@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Print the next free rule id of a prefix, e.g. `scripts/next-rule-id LV` -> `LV-42`.
+
+Scans the rule lines (`- **PREFIX-NN**`, unindented) of core/rules/*.md,
+stacks/*/rules/*.md and stacks/*/modules/*.md; README.md files are skipped. The id is
+the highest number in use plus one (retired ids stay in the files and count), written
+with at least two digits. `AND` and `ANDUI` are different prefixes. The prefix must be
+registered in core/id-prefixes.txt.
+
+Usage: scripts/next-rule-id PREFIX [--root DIR]   (DIR defaults to the repo root)
+Exit 0 ok, 2 usage error or unregistered prefix. Prints only the id on stdout.
+"""
+import re
+import sys
+from pathlib import Path
+
+RULE_LINE = re.compile(r"^- \*\*([A-Z][A-Z0-9]*)-(\d+)\*\*")
+
+
+def rule_files(root):
+    for pattern in ("core/rules/*.md", "stacks/*/rules/*.md", "stacks/*/modules/*.md"):
+        for path in sorted(root.glob(pattern)):
+            if path.name != "README.md":
+                yield path
+
+
+def registered(root):
+    names = set()
+    for line in (root / "core" / "id-prefixes.txt").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            names.add(line.split()[0])
+    return names
+
+
+def main(argv):
+    args = argv[1:]
+    root = Path(__file__).resolve().parent.parent
+    if "--root" in args:
+        i = args.index("--root")
+        if i + 1 >= len(args):
+            print("usage: next-rule-id PREFIX [--root DIR]", file=sys.stderr)
+            return 2
+        root = Path(args[i + 1])
+        del args[i:i + 2]
+    if len(args) != 1 or not re.fullmatch(r"[A-Z][A-Z0-9]*", args[0]):
+        print("usage: next-rule-id PREFIX [--root DIR]   (PREFIX in capitals, e.g. LV)", file=sys.stderr)
+        return 2
+    prefix = args[0]
+    try:
+        known = registered(root)
+    except OSError as e:
+        print(f"cannot read core/id-prefixes.txt: {e.strerror}", file=sys.stderr)
+        return 2
+    if prefix not in known:
+        print(f"prefix {prefix} is not registered in core/id-prefixes.txt", file=sys.stderr)
+        return 2
+    highest = 0
+    for path in rule_files(root):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            m = RULE_LINE.match(line)
+            if m and m.group(1) == prefix:
+                highest = max(highest, int(m.group(2)))
+    print(f"{prefix}-{highest + 1:02d}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

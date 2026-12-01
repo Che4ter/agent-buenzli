@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Stage the public export of the agent-buenzli playbook (core/process/public-release.md).
+
+Maintainer tooling, published for transparency: it needs the maintainers'
+private lists and does not run in a public clone.
+
+Copies every file that export/allow-list.txt selects, as committed in HEAD,
+into DEST, applies the export rewrites, then runs `scripts/denylist-scan
+--export` on the copy. The copy carries no history; the owner commits it in
+the public repo with the public identity (core/process/public-release.md).
+
+Usage:
+  scripts/export-stage DEST
+      DEST must not exist, or hold nothing but `.git` (a clone of the public
+      repo after `git rm -rq .`). The copy is built in a temporary folder and
+      moved into DEST only when the scan exits 0; DEST is unchanged on any
+      failure; a failure while copying or logging removes what was copied
+      again. Prints the source commit (stdout; never exported) and appends it
+      with the tree hash of the copy to the export log, a file outside every
+      repo (~/.config/agent-buenzli/exports.log; BUENZLI_EXPORT_LOG overrides
+      the path, for tests).
+  scripts/export-stage --record-current DEST
+      One-time bootstrap: log the HEAD tree of DEST (a clone of the public
+      repo with a commit) as a known public state. Run it once, after you have
+      checked that the public repo holds only what an export of this repo
+      produced; the next export then passes.
+  scripts/export-stage --update-manifest
+      Regenerate export/manifest.txt (after reviewing every new file the
+      allow-list now selects), print what was added and removed.
+
+Allow-list: one glob per line (fnmatch, `*` also crosses `/`), `#` comments;
+`!glob` drops files an earlier line selected. Refused (exit 2): a selected
+path with a component starting with `evidence` (any case), a symlink, a line
+that selects nothing, a selected file that differs from HEAD (uncommitted,
+staged or deleted), a selected path missing from export/manifest.txt, a
+manifest line that selects nothing, a DEST with a commit whose HEAD tree is
+in no row of the export log (the public clone has commits that were not
+ported here; rows of runs that were never pushed are harmless), a DEST with a
+commit and no export log (bootstrap: --record-current), a text file in which
+a private marker, an HTML comment naming "private" or a (private) heading
+survives the strip, a malformed marker (stray end, nested begin, a code
+fence still open at the end of a file), a setext "(private)" heading (use a
+`#` heading), and any private marker in a file that is not Markdown. A DEST
+without a commit passes (the first export).
+
+Rewrites, in text files:
+  - git remotes of a private repo (names: the `# private-repo: NAME` lines of
+    the repo list) become the public HTTPS URL; any other mention of a private
+    repo name becomes the public name
+  - in Markdown files, a section whose heading ends in "(private)" (any case,
+    optional trailing `#`s or colon) is dropped up to the next heading of the
+    same or a higher level; so is every block between a private begin and a
+    private end marker (an HTML comment `private:begin` / `private:end`, spaces
+    and case free). Lines inside a code fence (``` or ~~~) are neither
+    headings nor markers. A private name also matches with `_` or no
+    separator.
+Exit codes: 0 clean, 1 hits (the scan's), 2 setup error.
+"""
+import datetime
+import fnmatch
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ALLOW_LIST = "export/allow-list.txt"
+MANIFEST = "export/manifest.txt"
+REPO_LIST = "evidence/denylist/repo-list.txt"
+EXPORT_LOG_DEFAULT = "~/.config/agent-buenzli/exports.log"
+PUBLIC = "agent-buenzli"
+# files that may talk about the markers themselves (the contract text may not)
+TOOLING_EXEMPT = ["scripts/export-stage", "scripts/denylist-scan", "scripts/test/denylist-scan-test.sh",
+                  "scripts/test/export-stage-test.sh"]
+PRIVATE_REPO_LINE = re.compile(r"^#\s*private-repo:\s*(\S+)\s*$")
+MARKER = re.compile(r"^\s*<!--\s*private\s*:\s*(begin|end)\s*-->\s*$", re.IGNORECASE)
+MARKER_ANY = re.compile(r"private\s*:\s*(begin|end)", re.IGNORECASE)
+HEADING = re.compile(r"^ {0,3}(#{1,6})(\s.*)?$")
+PRIVATE_HEADING = re.compile(r"\(private\)\s*[:.]?\s*#*\s*$", re.IGNORECASE)
+PRIVATE_HEADING_ANY = re.compile(r"^\s{0,3}(#{1,6}\s|<h[1-6][\s>]).*\(private\)", re.IGNORECASE)
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)\s*$")
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+LOG_ROW = re.compile(r"^\S+\s+\S+\s+([0-9a-f]{40}|[0-9a-f]{64})\s*$")
+
+
+class Refused(Exception):
+    pass
+
+
+def fail(msg):
+    raise Refused(msg)
+
+
+def git(root, *args, check=True, **kw):
+    out = subprocess.run(["git", "-C", root, *args], capture_output=True, **kw)
+    if check and out.returncode != 0:
+        fail(f"git {args[0]} failed")
+    return out
+
+
+def strip_private(text):
+    """Drops "(private)" sections and private begin/end blocks. Inside a code
+    fence a `#` line is not a heading and a marker is not a marker. Raises
+    ValueError on a stray end, a nested begin or an open block or fence at EOF."""
+    out, drop_level, block, fence = [], None, False, None
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        s = line.strip()
+        f = FENCE.match(line)
+        if fence is not None:
+            if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) and not s.strip(fence[0]):
+                fence = None
+            if not block and drop_level is None:
+                out.append(line)
+            continue
+        if f:
+            fence = f.group(1)
+            if not block and drop_level is None:
+                out.append(line)
+            continue
+        mk = MARKER.match(line)
+        if mk:
+            if mk.group(1).lower() == "begin":
+                if block:
+                    raise ValueError("nested private begin marker")
+                block = True
+            else:
+                if not block:
+                    raise ValueError("private end marker without a begin")
+                block = False
+            continue
+        m = HEADING.match(line.rstrip("\r\n"))
+        nxt = SETEXT_UNDERLINE.match(lines[i + 1].rstrip("\r\n")) if i + 1 < len(lines) else None
+        if nxt and not m and s and not SETEXT_UNDERLINE.match(s):
+            if PRIVATE_HEADING.search(s):
+                raise ValueError("a (private) heading underlined (setext); use a # heading")
+            if drop_level is not None and (1 if nxt.group(1)[0] == "=" else 2) <= drop_level:
+                drop_level = None
+        if m and drop_level is not None and len(m.group(1)) <= drop_level:
+            drop_level = None
+        if m and PRIVATE_HEADING.search(s):
+            drop_level = len(m.group(1))
+        if not block and drop_level is None:
+            out.append(line)
+    if block:
+        raise ValueError("private begin marker never closed")
+    if fence is not None:
+        raise ValueError("code fence still open at the end of the file")
+    return "".join(out)
+
+
+def private_names(root):
+    try:
+        with open(os.path.join(root, REPO_LIST), encoding="utf-8") as f:
+            names = [m.group(1) for m in map(PRIVATE_REPO_LINE.match, f.read().splitlines()) if m]
+    except (OSError, UnicodeDecodeError):
+        fail(f"{REPO_LIST} cannot be read")
+    if not names:
+        fail(f"{REPO_LIST} has no `# private-repo: NAME` line")
+    return names
+
+
+def name_rx(name):
+    """The private repo name, also with `_` or nothing for its `-`/`_` separators."""
+    return r"[-_]?".join(re.escape(t) for t in re.split(r"[-_]", name))
+
+
+def rewrites(names):
+    rx = []
+    end = r"(?![\w-])"  # the whole name: a longer name is not a remote of this repo
+    for n in names:
+        n = name_rx(n)
+        rx.append((re.compile(r"git@[^\s:\"']+:([\w.-]+)/" + n + r"(\.git)?" + end, re.IGNORECASE),
+                   r"https://github.com/\1/" + PUBLIC + ".git"))
+        rx.append((re.compile(r"ssh://[^\s/\"']+/([\w.-]+)/" + n + r"(\.git)?" + end, re.IGNORECASE),
+                   r"https://github.com/\1/" + PUBLIC + ".git"))
+        rx.append((re.compile(r"https?://[^\s/\"']+/([\w.-]+)/" + n + r"(\.git)?" + end, re.IGNORECASE),
+                   r"https://github.com/\1/" + PUBLIC + r"\2"))
+    rx.append((re.compile("|".join(name_rx(n) for n in names), re.IGNORECASE), PUBLIC))
+    return rx
+
+
+def rewrite(path, text, rx):
+    for pat, new in rx:
+        text = pat.sub(new, text)
+    return strip_private(text) if path.endswith(".md") else text
+
+
+def tree_entries(root):
+    """(mode, oid, path) of every file of HEAD."""
+    raw = git(root, "ls-tree", "-r", "-z", "--full-tree", "HEAD").stdout
+    out = []
+    for ent in (e for e in raw.split(b"\0") if e):
+        meta, path = ent.split(b"\t", 1)
+        mode, _kind, oid = meta.decode().split()
+        out.append((mode, oid, path.decode("utf-8", "surrogateescape")))
+    return out
+
+
+def head_text(root, path):
+    out = git(root, "show", f"HEAD:{path}", check=False)
+    return out.stdout.decode("utf-8") if out.returncode == 0 else None
+
+
+def select(root, entries):
+    files = [e[2] for e in entries]
+    text = head_text(root, ALLOW_LIST)
+    if text is None:
+        fail(f"{ALLOW_LIST} missing in HEAD")
+    chosen = []
+    for n, ln in enumerate((ln.strip() for ln in text.splitlines()), 1):
+        if not ln or ln.startswith("#"):
+            continue
+        drop, glob = ln.startswith("!"), ln.lstrip("!")
+        hit = [f for f in files if fnmatch.fnmatchcase(f, glob)]
+        if not hit and not drop:
+            fail(f"{ALLOW_LIST}:{n}: selects no tracked file")
+        chosen = [f for f in chosen if f not in hit] if drop else chosen + [f for f in hit if f not in chosen]
+    return sorted(chosen)
+
+
+def dirty(root, paths):
+    """{path: status} of the `paths` that differ from HEAD in index or work tree."""
+    raw = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=no").stdout.decode("utf-8", "surrogateescape")
+    parts, out, i = raw.split("\0"), {}, 0
+    while i < len(parts) and parts[i]:
+        xy, path = parts[i][:2], parts[i][3:]
+        i += 1
+        if "R" in xy or "C" in xy:
+            i += 1  # the original path follows
+        if path in paths:
+            out[path] = xy
+    return out
+
+
+def manifest_check(root, chosen):
+    text = head_text(root, MANIFEST)
+    if text is None:
+        fail(f"{MANIFEST} missing in HEAD; review the selection, run scripts/export-stage --update-manifest and commit it")
+    listed = {ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")}
+    new, stale = sorted(set(chosen) - listed), sorted(listed - set(chosen))
+    if new or stale:
+        msg = [f"{MANIFEST} does not match the selection (review, then scripts/export-stage --update-manifest and commit):"]
+        msg += [f"  selected, not in the manifest: {p}" for p in new]
+        msg += [f"  in the manifest, selects nothing: {p}" for p in stale]
+        fail("\n".join(msg))
+
+
+def log_path():
+    return os.path.expanduser(os.environ.get("BUENZLI_EXPORT_LOG") or EXPORT_LOG_DEFAULT)
+
+
+def shown(path):
+    home = os.path.expanduser("~").rstrip("/")
+    return "~" + path[len(home):] if home and path.startswith(home + "/") else path
+
+
+def logged_trees():
+    """The set of public trees ever logged, or None when there is no log."""
+    try:
+        with open(log_path(), encoding="utf-8") as f:
+            return {m.group(1) for m in map(LOG_ROW.match, f.read().splitlines()) if m}
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError):
+        fail(f"the export log ({shown(log_path())}) cannot be read")
+
+
+def dest_tree(dest):
+    """HEAD^{tree} of the clone at DEST, or None when DEST has no commit."""
+    if not os.path.exists(os.path.join(dest, ".git")):
+        return None
+    out = subprocess.run(["git", "-C", dest, "rev-parse", "--verify", "-q", "HEAD^{tree}"],
+                         capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def check_dest_unchanged(dest):
+    """A DEST with a commit must hold a tree this repo exported (any row of the
+    log; a row of a run that was never pushed is harmless: a foreign public
+    commit yields a tree in no row)."""
+    tree = dest_tree(dest)
+    if tree is None:
+        return
+    trees = logged_trees()
+    if trees is None:
+        fail(f"DEST has a commit but there is no export log ({shown(log_path())}). If the public repo holds "
+             "only what an export of this repo produced, run scripts/export-stage --record-current DEST once")
+    if tree not in trees:
+        fail("DEST's HEAD tree is in no row of the export log: the public repo has commits since the last "
+             "export. Port every public commit into this repo first, then clone again")
+
+
+def tree_hash(dest, work):
+    """The tree `git add -A` makes of DEST's files. In a clone it is computed there (its
+    ignore files and autocrlf apply, as for the owner's own `git add -A`), with a temporary
+    index and object folder so the clone is left alone; without one, with neutral settings."""
+    os.makedirs(os.path.join(work, "obj"))
+    env = {**os.environ, "GIT_INDEX_FILE": os.path.join(work, "index"),
+           "GIT_OBJECT_DIRECTORY": os.path.join(work, "obj")}
+    if os.path.exists(os.path.join(dest, ".git")):
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = os.path.join(dest, ".git", "objects")
+        base = ["git", "-C", dest]
+        cwd = None
+    else:
+        env.update(GIT_DIR=os.path.join(work, "hash.git"), GIT_WORK_TREE=dest)
+        subprocess.run(["git", "init", "-q", "--bare", env["GIT_DIR"]], check=True, capture_output=True)
+        base = ["git", "-c", "core.autocrlf=false", "-c", "core.excludesFile=/dev/null"]
+        cwd = dest
+    subprocess.run([*base, "add", "-A"], cwd=cwd, env=env, check=True, capture_output=True)
+    return subprocess.run([*base, "write-tree"], cwd=cwd, env=env, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def record(sha, tree):
+    path = log_path()
+    day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{day} {sha} {tree}\n")
+    except OSError:
+        fail(f"the export log ({shown(path)}) cannot be written")
+
+
+def record_current(dest):
+    tree = dest_tree(dest)
+    if tree is None:
+        fail("--record-current needs a DEST that is a clone of the public repo with a commit")
+    record("bootstrap", tree)
+    print(f"export-stage: logged the HEAD tree of DEST as a known public state ({shown(log_path())})")
+    return 0
+
+
+def restore_dest(dest, created):
+    """DEST back to what it was: gone when this run created it, else only its .git."""
+    if created:
+        shutil.rmtree(dest, ignore_errors=True)
+        return
+    for name in os.listdir(dest):
+        if name != ".git":
+            full = os.path.join(dest, name)
+            if os.path.isdir(full) and not os.path.islink(full):
+                shutil.rmtree(full, ignore_errors=True)
+            else:
+                os.unlink(full)
+
+
+def leftover(path, text):
+    if path in TOOLING_EXEMPT:
+        return None
+    for n, line in enumerate(text.splitlines(), 1):
+        if MARKER_ANY.search(line) or PRIVATE_HEADING_ANY.search(line):
+            return n
+    # after the strip every exact marker is gone: an HTML comment that still
+    # names "private" is a marker in a form the strip did not know
+    prose = code_blanked(text)
+    for m in COMMENT.finditer(prose):
+        if "private" in m.group(0).lower():
+            return prose.count("\n", 0, m.start()) + 1
+    return None
+
+
+FENCE_LINE = re.compile(r"^\s*(```|~~~)")
+CODE_SPAN = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
+
+
+def code_blanked(text):
+    """The text with fenced blocks and inline code spans blanked (newlines
+    kept): an HTML comment opener there is literal text, not a comment."""
+    out, fence = [], False
+    for line in text.split("\n"):
+        if FENCE_LINE.match(line):
+            fence = not fence
+            out.append("")
+        elif fence:
+            out.append("")
+        else:
+            out.append(CODE_SPAN.sub(lambda m: " " * len(m.group(0)), line))
+    return "\n".join(out)
+
+
+def prepare(root):
+    entries = tree_entries(root)
+    chosen = select(root, entries)
+    by_path = {e[2]: e for e in entries}
+    for f in chosen:
+        if any(c.lower().startswith("evidence") for c in f.split("/")):
+            fail(f"{ALLOW_LIST} selects a path with a component starting with evidence; export refused")
+        if by_path[f][0] in ("120000", "160000"):
+            fail(f"{ALLOW_LIST} selects a symlink or submodule ({f}); export refused")
+    bad = dirty(root, set(chosen) | {ALLOW_LIST})
+    if bad:
+        lines = [f"  {'deleted' if 'D' in xy else 'differs from HEAD'}: {p}" for p, xy in sorted(bad.items())]
+        fail("selected files must equal HEAD (commit, or revert, first):\n" + "\n".join(lines))
+    return chosen, by_path
+
+
+def update_manifest(root):
+    chosen, _ = prepare(root)
+    old = head_text(root, MANIFEST) or ""
+    listed = {ln.strip() for ln in old.splitlines() if ln.strip() and not ln.startswith("#")}
+    with open(os.path.join(root, MANIFEST), "w", encoding="utf-8") as f:
+        f.write("# Reviewed export selection (generated: scripts/export-stage --update-manifest).\n"
+                "# Review every new line before committing; scripts/export-stage refuses a mismatch.\n")
+        f.write("".join(p + "\n" for p in chosen))
+    for p in sorted(set(chosen) - listed):
+        print(f"added: {p}")
+    for p in sorted(listed - set(chosen)):
+        print(f"removed: {p}")
+    print(f"export-stage: {MANIFEST} written, {len(chosen)} paths")
+    return 0
+
+
+def stage_export(root, here, dest):
+    names = private_names(root)
+    chosen, by_path = prepare(root)
+    manifest_check(root, chosen)
+    check_dest_unchanged(dest)
+    sha = git(root, "rev-parse", "HEAD").stdout.decode().strip()
+    rx = rewrites(names)
+    work = tempfile.mkdtemp(prefix="export-stage-")
+    try:
+        stage = os.path.join(work, os.path.basename(dest) or "export")
+        for f in chosen:
+            mode, oid, _ = by_path[f]
+            data = git(root, "cat-file", "blob", oid).stdout
+            dst = os.path.join(stage, f)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            try:
+                text = rewrite(f, data.decode("utf-8"), rx)
+            except UnicodeDecodeError:
+                pass  # the scan reports non-text files
+            except ValueError as e:
+                fail(f"{f}: {e}")
+            else:
+                at = leftover(f, text)
+                if at is not None:
+                    fail(f"{f}:{at}: a private marker or (private) heading survives; export refused")
+                data = text.encode("utf-8")
+            with open(dst, "wb") as fh:
+                fh.write(data)
+            os.chmod(dst, 0o755 if mode == "100755" else 0o644)
+        print(f"export-stage: {len(chosen)} files staged from {sha}")
+        rc = subprocess.run([os.path.join(here, "denylist-scan"), "--export", stage]).returncode
+        if rc != 0:
+            print(f"export-stage: scan exit {rc}; DEST left unchanged", file=sys.stderr)
+            return rc
+        created = not os.path.exists(dest)
+        try:
+            os.makedirs(dest, exist_ok=True)
+            shutil.copytree(stage, dest, dirs_exist_ok=True)
+            record(sha, tree_hash(dest, work))
+        except BaseException:
+            restore_dest(dest, created)
+            raise
+        return 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main(argv):
+    if len(argv) not in (1, 2) or (len(argv) == 2 and argv[0] != "--record-current"):
+        sys.exit(__doc__)
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = subprocess.run(["git", "-C", here, "rev-parse", "--show-toplevel"],
+                          capture_output=True, text=True).stdout.strip() or fail("not in a git checkout")
+    if argv[0] == "--update-manifest":
+        return update_manifest(root)
+    if argv[0] == "--record-current":
+        return record_current(os.path.abspath(argv[1])) if len(argv) == 2 else sys.exit(__doc__)
+    if argv[0].startswith("--") or len(argv) != 1:
+        sys.exit(__doc__)
+    dest = os.path.abspath(argv[0])
+    if os.path.exists(dest) and set(os.listdir(dest)) - {".git"}:
+        fail("DEST must not exist or hold nothing but .git")
+    if os.path.commonpath([dest, root]) == root:
+        fail("DEST must be outside this checkout")
+    return stage_export(root, here, dest)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Refused as e:
+        print(f"export-stage: {e}", file=sys.stderr)
+        sys.exit(2)
+    except Exception as e:  # never a traceback: it could quote file content
+        print(f"export-stage: unexpected {type(e).__name__}; export refused", file=sys.stderr)
+        sys.exit(2)

@@ -1,0 +1,614 @@
+#!/usr/bin/env python3
+"""Denylist scan for the agent-buenzli playbook (core/process/public-release.md).
+
+Prints only `file:line (list)` for each hit, never the matched text. Line 0
+means the file name or path matched; a path component (or a whole path) that
+matches a pattern is printed as `<masked>`, so the term never reaches the
+output. Lists:
+  - repo list   the maintainers' private repo list (not exported)
+  - local list  ~/.config/agent-buenzli/denylist.local.txt (never in a repo;
+                BUENZLI_DENYLIST_LOCAL overrides the path, for tests)
+  - git config  user.name and user.email of this checkout; a value exactly equal
+                to the public name (line 1) or public e-mail (line 2) of
+                ~/.config/agent-buenzli/public-identity is public and skipped
+                (BUENZLI_PUBLIC_IDENTITY overrides the path, for tests; no
+                file, no exemption; the comparison is case-sensitive: terms
+                match case-insensitively, so a case variant of the public
+                identity is still scanned and hits; a file that is not UTF-8
+                is a setup error)
+One regex per line, case-insensitive unless it starts with (?-i); `#` lines
+and blank lines are skipped. A pattern matching the canary text
+`buenzli-denylist-canary` is used only for the --export self-test. A list that
+cannot be read, or a pattern that does not compile, is a setup error (exit 2).
+
+Usage:
+  scripts/denylist-scan --tree           every tracked or untracked, non-ignored
+                                         file outside evidence/ (before every
+                                         commit); a missing
+                                         local or repo list is a setup error
+  scripts/denylist-scan --tree --allow-missing-local
+                                         same, but a missing list only warns
+                                         loudly (a machine without the lists)
+  scripts/denylist-scan --export [PATH]  export build: fails closed (exit 2) when
+                                         a list is missing, the local list has
+                                         fewer than MIN_EXPORT_PATTERNS patterns,
+                                         or fails the canary self-test, for any
+                                         path component starting with `evidence`
+                                         (any case),
+                                         for a PATH that does not exist and for
+                                         a folder that cannot be read; reports
+                                         as hits symlinks (files and folders),
+                                         unreadable files, every _build/, deps/,
+                                         node_modules/ folder and any .git
+                                         folder below the top of PATH; adds the
+                                         export rules (private repo names from the
+                                         `# private-repo: NAME` lines of the repo
+                                         list, paths and links into evidence, e-mail
+                                         addresses other than the public one,
+                                         IPv4 outside the documentation ranges
+                                         (not after a version word), IPv6
+                                         outside 2001:db8::/32, ::1 and ::,
+                                         home paths (macOS, Linux, Windows),
+                                         token and key shapes (also Google
+                                         API keys), `user@host` shapes with a
+                                         host without a dot before `:` or `/`,
+                                         private repo names also with `_` or no
+                                         separator, any
+                                         `<name>-private` name, non-GitHub ssh
+                                         remotes and `Host` lines and, in a PATH
+                                         folder, relative Markdown links to files
+                                         it does not hold). Components named
+                                         `evidence*` in any case are refused.
+                                         PATH is the staged copy
+                                         (scripts/export-stage); without it, the
+                                         tree outside evidence/
+  scripts/denylist-scan --public-repo PATH
+                                         export check of the public repo: every
+                                         commit must be new to this repo (fresh
+                                         history), its author and committer must
+                                         equal the public identity, and message,
+                                         tags (tagger, name, message), ref names
+                                         and the file contents of every commit
+                                         must not hit any list or export rule
+  scripts/denylist-scan PATH ...         ad-hoc scan of files or folders (tree
+                                         rules for the lists)
+All modes scan file names and paths as well as contents (text and patterns
+NFC-normalised; each paragraph also joined into one line, so a term wrapped
+over a line break is found), and report non-text files outside BINARY_ALLOW.
+Exit 0 clean, 1 hits, 2 setup error or any unexpected exception.
+"""
+import fnmatch
+import ipaddress
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unicodedata
+
+MIN_EXPORT_PATTERNS = 2  # real patterns in the local list, canary not counted
+CANARY = "buenzli-denylist-canary"  # the local list must hold a pattern matching it
+BINARY_ALLOW = []  # globs of reviewed binary files, e.g. "stacks/*/assets/*.png"
+EVIDENCE = "evidence"
+REPO_LIST = EVIDENCE + "/denylist/repo-list.txt"
+LOCAL_DEFAULT = "~/.config/agent-buenzli/denylist.local.txt"
+IDENTITY_DEFAULT = "~/.config/agent-buenzli/public-identity"
+BUILD_DIRS = {"_build", "deps", "node_modules"}  # skipped in ad-hoc scans, hits in --export
+SKIP_DIRS = {".git"} | BUILD_DIRS
+# Export rules: what must never survive into the public tree even when no list
+# names it. The private repo names are read from the repo list, one line
+# `# private-repo: NAME` each (never spelled in a script). Rule patterns that
+# are themselves sensitive-looking shapes are assembled from parts so this file
+# can be exported and scanned.
+PRIVATE_REPO_LINE = re.compile(r"^#\s*private-repo:\s*(\S+)\s*$")
+# files that legitimately talk about evidence/ paths and ssh remotes (the export
+# tooling, its tests and the contract)
+TOOLING_EXEMPT = ["scripts/denylist-scan", "scripts/export-stage",
+                   "scripts/test/denylist-scan-test.sh", "scripts/test/export-stage-test.sh",
+                   "core/process/public-release.md"]
+EXAMPLE_DOMAINS = ("example.invalid", "example.org", "example.com", "example.net")
+DOC_NETS = [(192, 0, 2), (198, 51, 100), (203, 0, 113)]  # RFC 5737, /24 each
+EMAIL = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,})(?![\w-])")
+IPV4 = re.compile(r"(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w]|\.\d)")
+# a four-part number after a version word or a version operator is a version
+VERSION_CTX = re.compile(r"(?:\b(?:version|ver|release|rev)\s*[:=]?\s*|[=~!<>]=\s*|~>\s*)$", re.IGNORECASE)
+IPV6 = re.compile(r"(?<![\w:.])[0-9A-Fa-f:]{2,}(?![\w:]|\.\d)")
+DOC_NET6 = ipaddress.ip_network("2001:db8::/32")  # RFC 3849
+# user@host with a host without a dot, followed by `:` or `/` (scp and ssh
+# shapes); `git@` is judged by the ssh remote rule, `my-alias` is the
+# documented placeholder host
+SSH_USER_HOST = re.compile(r"(?<![\w.+-])(?!git@)[\w.+-]+@(?!my-alias(?![\w-]))[A-Za-z][\w-]*(?=[:/])")
+# prefixes joined from parts: the literal prefix would match its own rule
+TOKEN_RX = [
+    r"\bgh" + "p_\\w{8,}", r"\bgithub" + "_pat_\\w{8,}", r"\bs" + "k-[\\w-]{16,}",
+    r"\bAK" + "IA[0-9A-Z]{12,}", r"\bxo" + "x[bp]-[\\w-]{8,}", "-" * 5 + "BEG" + "IN",
+    r"\bAI" + "za[\\w-]{30,}",
+]
+
+
+class Rule:
+    """A pattern-like object (has .search) for rules a regex cannot express."""
+
+    def __init__(self, fn, exempt=()):
+        self.fn, self.exempt = fn, tuple(exempt)
+
+    def search(self, text):
+        return self.fn(text)
+
+
+def email_rule(public_email):
+    def hit(text):
+        for m in EMAIL.finditer(text):
+            dom = m.group(1).lower()
+            if m.group(0).startswith("git@") and text[m.end():m.end() + 1] == ":":
+                continue  # an ssh remote; the ssh rule judges it
+            if m.group(0) == public_email or any(dom == d or dom.endswith("." + d) for d in EXAMPLE_DOMAINS) \
+                    or dom.endswith(".example"):
+                continue
+            return True
+        return False
+    return Rule(hit)
+
+
+def ipv4_hit(text):
+    for m in IPV4.finditer(text):
+        o = tuple(int(x) for x in m.groups())
+        if max(o) > 255 or o[0] == 127 or o == (0, 0, 0, 0) or o[:3] in DOC_NETS:
+            continue
+        if VERSION_CTX.search(text[:m.start()]):
+            continue
+        return True
+    return False
+
+
+def ipv6_hit(text):
+    for m in IPV6.finditer(text):
+        try:
+            ip = ipaddress.IPv6Address(m.group(0))
+        except ValueError:
+            continue
+        if ip.is_loopback or ip.is_unspecified or ip in DOC_NET6:
+            continue
+        return True
+    return False
+
+
+def name_rx(name):
+    """The private repo name, also with `_` or nothing for its `-`/`_` separators."""
+    return r"[-_]?".join(re.escape(t) for t in re.split(r"[-_]", name))
+
+
+def export_rules(names, public_email):
+    rules = [
+        (re.compile("|".join(name_rx(n) for n in names), re.IGNORECASE), "export rule, private repo name"),
+        (re.compile(r"\]\((\.\.?/)*" + EVIDENCE + "/"), "export rule, link into " + EVIDENCE),
+        (Rule(lambda t: bool(re.search(r"(?<![\w-])" + EVIDENCE + r"/[\w.<>{}*-]", t, re.IGNORECASE)),
+              TOOLING_EXEMPT), "export rule, path into " + EVIDENCE),
+        (email_rule(public_email), "export rule, e-mail address"),
+        (Rule(ipv4_hit), "export rule, IPv4 address"),
+        (Rule(ipv6_hit), "export rule, IPv6 address"),
+        (re.compile("/" + "Users/|/" + r"home/[\w.-]+/|C:[\\/]" + "Users[\\\\/]", re.IGNORECASE), "export rule, home path"),
+        (re.compile("|".join(TOKEN_RX)), "export rule, token or key"),
+        (re.compile(r"(?<![\w-])[\w-]+-" + "private" + r"\b", re.IGNORECASE), "export rule, private-suffixed name"),
+        (Rule(re.compile(r"git@(?!github\.com:|my-alias:|[\w.-]*example\.(?:org|com|net|invalid):)[^:\s]+:|\bssh://").search, TOOLING_EXEMPT),
+         "export rule, non-GitHub ssh remote"),
+        (Rule(SSH_USER_HOST.search, TOOLING_EXEMPT), "export rule, ssh user@host"),
+        (Rule(re.compile(r"^\s*Host\s+(?!my-alias\s*$)\S+\s*$").search, TOOLING_EXEMPT), "export rule, ssh Host line"),
+    ]
+    return rules
+
+
+def private_names(root):
+    try:
+        with open(os.path.join(root, REPO_LIST), encoding="utf-8") as f:
+            names = [m.group(1) for m in map(PRIVATE_REPO_LINE.match, f.read().splitlines()) if m]
+    except (OSError, UnicodeDecodeError):
+        raise SetupError("repo list cannot be read; export refused") from None
+    if not names:
+        raise SetupError("repo list names no private repo (`# private-repo: NAME`); export refused")
+    return names
+
+
+# A relative Markdown link in a staged copy must point at a staged file.
+# Templates link to files of the project that copies them, so they are exempt.
+LINK = re.compile(r"\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+LINK_EXEMPT = ["core/templates/*"]
+
+
+class SetupError(Exception):
+    pass
+
+
+def git(root, *args, stdin=None):
+    return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, input=stdin)
+
+
+def find_root():
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = git(here, "rev-parse", "--show-toplevel")
+    if out.returncode != 0:
+        raise SetupError("not inside a git checkout")
+    return out.stdout.strip()
+
+
+def nfc(text):
+    return unicodedata.normalize("NFC", text)
+
+
+def tilde(path):
+    """The path as shown in messages: `~/...` instead of the expanded home."""
+    home = os.path.expanduser("~").rstrip("/")
+    if home and (path == home or path.startswith(home + "/")):
+        return "~" + path[len(home):]
+    return path
+
+
+def load(path, label):
+    pats = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        raise SetupError(f"{label}: cannot be read as UTF-8 text") from None
+    for n, line in enumerate(lines, 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        line = nfc(line)
+        flags = re.IGNORECASE
+        if line.startswith("(?-i)"):
+            line, flags = line[5:], 0
+        try:
+            pats.append((re.compile(line, flags), label))
+        except (re.error, ValueError, OverflowError, RecursionError):
+            raise SetupError(f"{label}:{n}: invalid pattern") from None
+    return pats
+
+
+def mask(shown, pats):
+    """Replace every path component that matches a pattern with <masked>; if
+    the rest still matches (a pattern spanning components), mask it all."""
+    parts = ["<masked>" if any(rx.search(p) for rx, _ in pats) else p for p in shown.split("/")]
+    if any(rx.search("/".join(p for p in parts if p != "<masked>")) for rx, _ in pats):
+        return "<masked path>"
+    return "/".join(parts)
+
+
+def tree_files(root):
+    out = git(root, "ls-files", "-co", "--exclude-standard", "-z")
+    files = sorted({f for f in out.stdout.split("\0") if f})
+    return [f for f in files if not f.startswith(EVIDENCE + "/") and os.path.lexists(os.path.join(root, f))]
+
+
+def walk(target, export):
+    """Yields (path, kind): kind "file", "build" for a build or dependency
+    folder in an export, or "git" for a `.git` folder below the top of an
+    export (both reported as hits, never skipped silently). A symlinked folder
+    is yielded as a "file", so scan_file reports it like a symlinked file. A
+    missing PATH or a folder that cannot be listed is a setup error."""
+    if not os.path.lexists(target):
+        raise SetupError("a PATH argument does not exist; scan refused")
+    if os.path.isfile(target) or os.path.islink(target):
+        yield target, "file"
+        return
+
+    def unreadable(_err):
+        raise SetupError("a folder below a PATH argument cannot be read; scan refused")
+
+    for d, dirs, files in os.walk(target, onerror=unreadable):
+        links = sorted(x for x in dirs if os.path.islink(os.path.join(d, x)))
+        for x in links:
+            yield os.path.join(d, x), "file"
+        if export:
+            for x in sorted(dirs):
+                if x in BUILD_DIRS and x not in links:
+                    yield os.path.join(d, x), "build"
+                elif x == ".git" and d != target and x not in links:
+                    yield os.path.join(d, x), "git"
+        dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and x not in links)
+        for f in sorted(files):
+            yield os.path.join(d, f), "file"
+
+
+def dead_link(path, target, stage):
+    """True when a relative link in the staged file `path` does not resolve to a
+    file or folder inside the staging root `stage`."""
+    if re.match(r"[a-zA-Z][\w+.-]*:", target) or target.startswith(("#", "<")):
+        return False
+    target = target.split("#", 1)[0]
+    if not target:
+        return False
+    dest = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(path)), target))
+    return os.path.commonpath([dest, stage]) != stage or not os.path.exists(dest)
+
+
+def is_exempt(rx, rel):
+    return any(fnmatch.fnmatch(rel, g) for g in getattr(rx, "exempt", ()))
+
+
+def scan_data(data, shown, pats, rel=None, links=None):
+    """Hits as (line, what) for the bytes of one file; line 0 is the name, None
+    a whole-file finding. `rel` is the path inside the export (exemptions).
+    `links` is (path, stage) to also check relative Markdown links."""
+    rel = rel or shown
+    active = [(rx, label) for rx, label in pats if not is_exempt(rx, rel)]
+    name = nfc(shown)
+    hits = []
+    for rx, label in active:
+        if rx.search(name):
+            hits.append((0, f"{label}, file name"))
+            break
+    try:
+        if b"\0" in data[:8192]:
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, "nul byte")
+        text = nfc(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        if not any(fnmatch.fnmatch(shown, g) for g in BINARY_ALLOW):
+            hits.append((None, "non-text file outside the binary allow-list"))
+        return hits
+    lines = text.splitlines()
+    for n, line in enumerate(lines, 1):
+        label = next((label for rx, label in active if rx.search(line)), None)
+        if label is None and links and any(dead_link(links[0], t, links[1]) for t in LINK.findall(line)):
+            label = "export rule, link to a file not in the export"
+        if label:
+            hits.append((n, label))
+    # a term wrapped across a line break: scan each paragraph joined by spaces
+    hit_lines = {n for n, _ in hits if n}
+    start, para = 0, []
+    for n, line in enumerate(lines + [""], 1):
+        if line.strip():
+            if not para:
+                start = n
+            para.append(line.strip())
+            continue
+        if len(para) > 1 and not hit_lines.intersection(range(start, start + len(para))):
+            joined = " ".join(para)
+            label = next((label for rx, label in active if rx.search(joined)), None)
+            if label:
+                hits.append((start, label))
+        para = []
+    return hits
+
+
+def scan_file(path, shown, pats, export, stage=None):
+    """Hits as (line, what) for a file on disk; with `stage` (a staged export
+    folder), relative links in Markdown files that point at no staged file are
+    hits too, and exemptions are matched on the path below `stage`."""
+    rel = os.path.relpath(path, stage) if stage else shown
+    if os.path.islink(path):
+        hits = scan_data(b"", shown, pats, rel)
+        if export:
+            hits.append((None, "symlink (refused in export)"))
+        return hits
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return scan_data(b"", shown, pats, rel)[:1] + [(None, "file cannot be read")]
+    links = None
+    if stage is not None and path.endswith(".md") and not any(fnmatch.fnmatch(rel, g) for g in LINK_EXEMPT):
+        links = (path, stage)
+    return scan_data(data, shown, pats, rel, links)
+
+
+def fmt(shown, hit):
+    n, what = hit
+    return f"{shown}: {what}" if n is None else f"{shown}:{n} ({what})"
+
+
+def load_lists(root, mode, allow_missing):
+    """Repo list, local list (canary patterns dropped after the self-test) and
+    the checkout's git identity."""
+    pats = []
+    strict = mode in ("export", "public-repo")
+    hint = "" if strict else "; pass --allow-missing-local to scan without it"
+    if os.path.exists(os.path.join(root, REPO_LIST)):
+        pats += load(os.path.join(root, REPO_LIST), "repo list")
+    elif strict or not allow_missing:
+        raise SetupError(f"repo list missing, tried {REPO_LIST}{hint}")
+    else:
+        print(f"WARNING: denylist-scan: repo list missing ({REPO_LIST}); "
+              "project names are NOT checked", file=sys.stderr)
+
+    local = os.path.expanduser(os.environ.get("BUENZLI_DENYLIST_LOCAL") or LOCAL_DEFAULT)
+    if os.path.exists(local):
+        local_pats = load(local, "local list")
+    elif strict or not allow_missing:
+        raise SetupError(f"local list missing, tried {tilde(local)}"
+                         + ("; export refused" if strict else hint))
+    else:
+        print(f"WARNING: denylist-scan: local list missing ({tilde(local)}); "
+              "customer names are NOT checked", file=sys.stderr)
+        local_pats = []
+    if strict:
+        real = [p for p in local_pats if not p[0].search(CANARY)]
+        if len(real) < MIN_EXPORT_PATTERNS:
+            raise SetupError(f"local list has {len(real)} patterns, export needs at least "
+                             f"{MIN_EXPORT_PATTERNS}; export refused")
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = os.path.join(tmp, "canary.txt")
+            with open(probe, "w", encoding="utf-8") as f:
+                f.write(f"self-test {CANARY}\n")
+            if not scan_file(probe, "canary.txt", local_pats, True):
+                raise SetupError("canary self-test failed: no pattern in the local list "
+                                 "matches the canary line; export refused")
+    # canary patterns prove the list loads; they are not scanned for (the canary
+    # text appears in this script and its docs)
+    pats += [p for p in local_pats if not p[0].search(CANARY)]
+
+    # the public identity (repo links, LICENSE, export commits) is not a term:
+    # only a git config value exactly equal to its name or its e-mail is skipped
+    public = public_identity()
+    for key, idx in (("user.name", 0), ("user.email", 1)):
+        val = git(root, "config", key).stdout.strip()
+        if val and not (len(public) > idx and public[idx] and val == public[idx]):
+            pats.append((re.compile(re.escape(nfc(val)), re.IGNORECASE), "git config"))
+    return pats
+
+
+def public_identity():
+    """[name, e-mail] from the public-identity file (two lines), or [] when it is missing."""
+    path = os.path.expanduser(os.environ.get("BUENZLI_PUBLIC_IDENTITY") or IDENTITY_DEFAULT)
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = [line.strip() for line in f.read().splitlines()]
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise SetupError(f"public identity unreadable ({tilde(path)}): {e.strerror}")
+    except UnicodeDecodeError:
+        raise SetupError(f"public identity unreadable ({tilde(path)}): not UTF-8")
+    return lines[:2]
+
+
+def public_repo(root, path, pats):
+    """Fresh history, identity and content check of the public repo's commits
+    and tags. Every author and committer must equal the public identity."""
+    ident = public_identity()
+    if len(ident) < 2 or not ident[0] or not ident[1]:
+        raise SetupError("--public-repo needs the public identity file (name, e-mail); check refused")
+    log = git(path, "log", "--all", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x1e")
+    if log.returncode != 0:
+        raise SetupError("--public-repo: not a git repo with commits")
+    commits = [c.strip("\n").split("\0") for c in log.stdout.split("\x1e") if c.strip()]
+    shas = [c[0] for c in commits]
+    known = git(root, "cat-file", "--batch-check", stdin="".join(s + "\n" for s in shas))
+    if known.returncode != 0:
+        raise SetupError("--public-repo: git cat-file failed; check refused")
+    hits = [f"commit {sha[:12]}: also in this repo (history carried over)"
+            for sha, line in zip(shas, known.stdout.splitlines()) if not line.endswith(" missing")]
+
+    def check(who, what, val, expect):
+        val = nfc(val)
+        label = next((label for rx, label in pats if rx.search(val)), None)
+        if label:
+            return f"{who} ({label}, {what})"
+        if expect is not None and val != expect:
+            return f"{who} (not the public identity, {what})"
+        return None
+
+    names = [("author name", ident[0]), ("author email", ident[1]), ("committer name", ident[0]),
+             ("committer email", ident[1]), ("message", None)]
+    for sha, *fields in commits:
+        for (what, expect), val in zip(names, fields):
+            h = check(f"commit {sha[:12]}", what, val, expect)
+            if h:
+                hits.append(h)
+
+    tags = git(path, "for-each-ref", "refs/tags", "--format=%(refname)%00%(taggername)%00%(taggeremail)%00%(contents)%1e")
+    if tags.returncode != 0:
+        raise SetupError("--public-repo: git for-each-ref failed; check refused")
+    for rec in (t.strip("\n") for t in tags.stdout.split("\x1e") if t.strip()):
+        ref, tname, temail, body = (rec.split("\0") + ["", "", "", ""])[:4]
+        temail = temail.strip("<>")
+        for what, val, expect in (("tag name", ref, None), ("tagger name", tname, ident[0] if tname else None),
+                                  ("tagger email", temail, ident[1] if temail else None), ("tag message", body, None)):
+            h = check(f"tag {mask(ref, pats)}", what, val, expect)
+            if h:
+                hits.append(h)
+    ref_out = git(path, "for-each-ref", "--format=%(refname)")
+    if ref_out.returncode != 0:
+        raise SetupError("--public-repo: git for-each-ref failed; check refused")
+    refs = ref_out.stdout.splitlines()
+    for ref in refs:
+        h = check("ref", "ref name", ref, None)
+        if h:
+            hits.append(h.replace("ref (", "a ref ("))
+
+    seen = set()
+    revs = git(path, "rev-list", "--all")
+    if revs.returncode != 0:
+        raise SetupError("--public-repo: git rev-list failed; check refused")
+    for sha in revs.stdout.split():
+        listing = git(path, "ls-tree", "-r", "-z", "--full-tree", sha)
+        if listing.returncode != 0:
+            raise SetupError("--public-repo: git ls-tree failed; check refused")
+        for ent in (e for e in listing.stdout.split("\0") if e):
+            meta, name = ent.split("\t", 1)
+            mode, _kind, oid = meta.split()
+            if oid in seen:
+                continue
+            seen.add(oid)
+            shown = mask(nfc(name), pats)
+            if mode == "120000":
+                hits.append(f"commit {sha[:12]} {shown}: symlink (refused in export)")
+                continue
+            if mode == "160000":
+                continue
+            blob = subprocess.run(["git", "-C", path, "cat-file", "blob", oid], capture_output=True)
+            if blob.returncode != 0:
+                raise SetupError("--public-repo: a file of a public commit cannot be read")
+            for hit in scan_data(blob.stdout, name, pats):
+                hits.append(f"commit {sha[:12]} {fmt(shown, hit)}")
+    return hits
+
+
+def main(argv):
+    root = find_root()
+    mode = "paths"
+    if argv and argv[0] in ("--tree", "--export", "--public-repo"):
+        mode, argv = argv[0][2:], argv[1:]
+    allow_missing = "--allow-missing-local" in argv
+    argv = [a for a in argv if a != "--allow-missing-local"]
+    if allow_missing and mode in ("export", "public-repo"):
+        raise SetupError(f"--allow-missing-local is not valid with --{mode}")
+    if mode == "tree" and argv:
+        raise SetupError("--tree takes no paths")
+    if mode == "public-repo" and len(argv) != 1:
+        raise SetupError("--public-repo takes one path")
+    if mode == "paths" and not argv:
+        sys.exit(__doc__)
+    if any(a.startswith("--") for a in argv):
+        raise SetupError("unknown option, or an option after a path; run each mode on its own")
+
+    pats = load_lists(root, mode, allow_missing)
+    export = mode == "export"
+    if mode in ("export", "public-repo"):
+        ident = public_identity()
+        pats += export_rules(private_names(root), ident[1] if len(ident) > 1 and ident[1] else None)
+    if mode == "public-repo":
+        hits = public_repo(root, argv[0], pats)
+        for h in hits:
+            print(f"hit in {h}")
+        return 1 if hits else 0
+    if mode == "tree" or (export and not argv):
+        targets = [(os.path.join(root, f), f, "file", None) for f in tree_files(root)]
+    else:
+        targets = []
+        for t in argv:
+            for p, kind in walk(t, export):
+                rel = os.path.relpath(os.path.abspath(p), root)
+                # outside the checkout: show (and name-check) only the part below the argument's folder
+                base = os.path.dirname(os.path.abspath(t.rstrip("/")))
+                shown = rel if not rel.startswith("..") else os.path.relpath(os.path.abspath(p), base)
+                stage = os.path.abspath(t) if export and os.path.isdir(t) and not os.path.islink(t) else None
+                targets.append((p, shown, kind, stage))
+
+    if export:
+        for _, shown, _, _ in targets:
+            if any(c.lower().startswith(EVIDENCE) for c in shown.split("/")):
+                raise SetupError(f"{mask(shown, pats)} has a path component starting with {EVIDENCE}; export refused")
+
+    hits = 0
+    for path, shown, kind, stage in targets:
+        if kind == "build":
+            found = [(None, "build or dependency folder (refused in export)")]
+        elif kind == "git":
+            found = [(None, "nested .git folder (refused in export)")]
+        else:
+            found = scan_file(path, shown, pats, export, stage)
+        for hit in found:
+            print(f"hit in {fmt(mask(shown, pats), hit)}")
+            hits += 1
+    return 1 if hits else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except SetupError as e:
+        print(f"denylist-scan: {e}", file=sys.stderr)
+        sys.exit(2)
+    except Exception as e:  # the message may hold a scanned term: print only the kind
+        print(f"denylist-scan: unexpected {type(e).__name__}; scan refused", file=sys.stderr)
+        sys.exit(2)

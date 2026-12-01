@@ -1,0 +1,167 @@
+# The `rules:` config for `mix guardrails.rules_sync`, with every rule file and module of the
+# playbook. It is the value of the `rules:` key, which goes in the keyword list `project/0`
+# returns, next to `deps:`:
+#
+#     def project do
+#       [
+#         app: :my_app,
+#         deps: deps(),
+#         rules: [files: [...]]      # the `files:` list below
+#       ]
+#     end
+#
+# Replace `my_app` in the globs with the app's directory name (`lib/my_app/**`, `lib/my_app_web/**`).
+# The playbook is the `:phoenix_guardrails` git dependency; no `playbook:` key is needed for the
+# documented `sparse: "stacks/elixir", subdir: "checks"` dependency. The package test
+# `test/mix/rules_config_example_test.exs` keeps this file in step with the files under
+# `stacks/elixir/rules/` and `stacks/elixir/modules/` and their frontmatter globs.
+#
+# Rule files come first and are the default set. The modules after them are opt-in: delete the
+# entries of the modules the project does not use. To add the upstream text of another package
+# (for example Phoenix' own `usage-rules/liveview.md`), put `"phoenix:liveview"` before the
+# playbook source in that file's `sources:`. The `oban.md` module also applies to worker files
+# elsewhere: add `:oban_workers` to its `paths:` (every `lib/**/*.ex` with `use Oban.Worker`).
+[
+  files: [
+    # --- rules ---
+    {"assets-js.md",
+     sources: ["stacks/elixir/rules/assets-js.md"],
+     paths: [
+       "assets/js/**"
+     ]},
+    {"choosing-the-tool.md",
+     sources: ["stacks/elixir/rules/choosing-the-tool.md"],
+     paths: [
+       "docs/**/specs/**",
+       "docs/**/plans/**",
+       "lib/my_app/application.ex",
+       "lib/**/*supervisor*.ex"
+     ]},
+    {"digest.md", sources: ["stacks/elixir/rules/digest.md"], paths: []},
+    {"ecto.md",
+     sources: ["stacks/elixir/rules/ecto.md"],
+     paths: [
+       "lib/my_app/**",
+       "priv/repo/seeds.exs",
+       "priv/repo/seeds/**",
+       "test/support/fixtures/**"
+     ]},
+    {"elixir.md",
+     sources: ["stacks/elixir/rules/elixir.md"],
+     paths: [
+       "lib/**",
+       "test/**",
+       "config/**",
+       "priv/repo/**",
+       "mix.exs"
+     ]},
+    {"failure-paths.md",
+     sources: ["stacks/elixir/rules/failure-paths.md"],
+     paths: [
+       "lib/**"
+     ]},
+    {"liveview.md",
+     sources: ["stacks/elixir/rules/liveview.md"],
+     paths: [
+       "lib/my_app_web/**"
+     ]},
+    {"migrations.md",
+     sources: ["stacks/elixir/rules/migrations.md"],
+     paths: [
+       "priv/repo/migrations/**"
+     ]},
+    {"otp.md",
+     sources: ["stacks/elixir/rules/otp.md"],
+     paths: [
+       "lib/my_app/**",
+       "lib/mix/tasks/**",
+       "lib/my_app_web/channels/**",
+       "lib/my_app_web/{presence,telemetry,endpoint}.ex"
+     ]},
+    {"pubsub.md",
+     sources: ["stacks/elixir/rules/pubsub.md"],
+     paths: [
+       "lib/**"
+     ]},
+    {"security-config.md",
+     sources: ["stacks/elixir/rules/security-config.md"],
+     paths: [
+       "config/**",
+       "rel/**",
+       "mix.exs",
+       "lib/my_app_web/endpoint.ex",
+       "lib/my_app_web/router.ex"
+     ]},
+    {"security-web.md",
+     sources: ["stacks/elixir/rules/security-web.md"],
+     paths: [
+       "lib/my_app_web/**"
+     ]},
+    {"security.md",
+     sources: ["stacks/elixir/rules/security.md"],
+     paths: [
+       "lib/my_app/**"
+     ]},
+    {"testing.md",
+     sources: ["stacks/elixir/rules/testing.md"],
+     paths: [
+       "test/**",
+       "config/test.exs"
+     ]},
+    {"unsafe-apis.md",
+     sources: ["stacks/elixir/rules/unsafe-apis.md"],
+     paths: [
+       "lib/**",
+       "priv/repo/**",
+       "test/support/**"
+     ]},
+    {"writing-better-phoenix-code.md",
+     sources: ["stacks/elixir/rules/writing-better-phoenix-code.md"],
+     paths: [
+       "lib/my_app_web/live/**"
+     ]},
+
+    # --- modules (opt-in) ---
+    {"accessibility.md",
+     sources: ["stacks/elixir/modules/accessibility.md"],
+     paths: [
+       "lib/my_app_web/**",
+       "assets/css/**"
+     ]},
+    {"gen-auth-exceptions.md",
+     sources: ["stacks/elixir/modules/gen-auth-exceptions.md"],
+     paths: [
+       "lib/my_app_web/user_auth.ex",
+       "lib/my_app_web/live/user_live/**",
+       "lib/my_app_web/controllers/user_*",
+       "lib/my_app_web/controllers/user_*/**",
+       "lib/my_app/accounts/**",
+       "lib/my_app/accounts.ex"
+     ]},
+    {"i18n.md",
+     sources: ["stacks/elixir/modules/i18n.md"],
+     paths: [
+       "lib/my_app_web/**",
+       "lib/my_app/**",
+       "priv/gettext/**"
+     ]},
+    {"oban.md",
+     sources: ["stacks/elixir/modules/oban.md"],
+     paths: [
+       "lib/**/workers/**",
+       "config/config.exs",
+       "test/**/workers/**",
+       "config/test.exs"
+     ]},
+    {"pubsub-payload.md",
+     sources: ["stacks/elixir/modules/pubsub-payload.md"],
+     paths: [
+       "lib/**"
+     ]},
+    {"pubsub-ping-reread.md",
+     sources: ["stacks/elixir/modules/pubsub-ping-reread.md"],
+     paths: [
+       "lib/**"
+     ]}
+  ]
+]

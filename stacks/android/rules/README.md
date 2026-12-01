@@ -1,0 +1,24 @@
+# stacks/android/rules
+
+Project-neutral rule texts, one file per layer, each with `paths:` frontmatter (only `digest.md` has none and is always loaded). The file table with every file's globs is in [../README.md](../README.md), "Layer globs". House rules live in the project (overlays that append to the copied file, with their own ids); never edit the copy.
+
+**Getting them into a project.** Use `core/scripts/fetch-rules` (config and how-to: `core/process/rule-delivery.md`, section 5; it also adjusts the globs per file with `[overrides]`). Without it, copy by hand from the pinned SHA:
+
+1. Copy every `stacks/android/rules/*.md` **except `README.md`** (this guide: it has no `paths:`, so a copy would load in every session) and the chosen `stacks/android/modules/*.md` (see `../modules/README.md`; never its `README.md`) into the project's `.claude/rules/`, each renamed to `android-<file>.md` (root `CLAUDE.md`, "Rule output names").
+2. Adjust the `paths:` globs to the project's layout where its folders differ from the conventions (`ui/`, `data/`, `feature/`, …); never edit rule text.
+
+Step 1, touching only the files copied (house overlays in `.claude/rules/` stay as they are):
+
+```sh
+src=<scratch>/agent-buenzli/stacks/android   # the playbook clone at the pinned SHA
+mkdir -p .claude/rules
+for f in "$src"/rules/*.md "$src"/modules/<module>.md; do   # one modules/ path per chosen module
+  name=${f##*/}
+  [ "$name" = README.md ] && continue                       # the guides, not rules
+  cp "$f" ".claude/rules/android-$name"
+done
+```
+
+3. Record the SHA in the project's docs; on a pin bump, copy again and diff.
+
+Rule ids (`KT-01`, `ANDUI-03`, …) are stable; a project overlay cites them and never reuses one. `(policy)` marks a rule that rests on a project decision rather than a doc. Rule-line grammar (`**ID**`, `*prevents*`, the check annotation, the header comment, frontmatter): `core/templates/rule-file-template.md`. `*(check: <tool> X)*` names a check of an existing tool (see ../README.md, "Tools"); `*(planned check: X)*` names one that does not exist yet (../README.md, "Planned checks"); `*(test: …)*` names the test the project keeps.

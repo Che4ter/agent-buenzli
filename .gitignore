@@ -1,0 +1,7 @@
+_build/
+deps/
+node_modules/
+__pycache__/
+.elixir_ls/
+.claude/settings.local.json
+.worktrees/

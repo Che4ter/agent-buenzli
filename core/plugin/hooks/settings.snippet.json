@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "InstructionsLoaded": [
+      { "hooks": [ { "type": "command", "command": "\"<playbook>/core/plugin/hooks/instructions-log.sh\"" } ] }
+    ],
+    "SubagentStart": [
+      { "hooks": [ { "type": "command", "command": "\"<playbook>/core/plugin/hooks/digest-inject.sh\"" } ] }
+    ]
+  }
+}

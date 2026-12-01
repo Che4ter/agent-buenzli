@@ -1,0 +1,73 @@
+> **Status (2026-11-29):** current — draft v0.1, from tightening ~30 custom checks measured on two codebases.
+
+# Checks
+
+**Prefer a failing check to a sentence.** A rule in prose costs context in
+every prompt and is followed sometimes; a check costs nothing until it fires
+and is followed always. Each important finding class from a review gets a
+check, or a written `review-only: <why>`.
+
+## 1. Precision before enforcement
+
+- Before a check is enforced (fails the build), run it on the **whole
+  codebase** and classify every hit, or a sample of at least 20, as TRUE
+  (a real violation), MARKER (a legitimate exception that must carry a
+  marker) or FP (false positive).
+- **≥80% correct (TRUE + MARKER) per check**, or fix the trigger first. Never
+  hand the noise to a baseline.
+- **Measured on every consuming codebase.** A check shared by several projects
+  is measured on each; one measured 36% TRUE overall on its first version, and
+  three checks that were precise on one codebase were under 15% TRUE on the next.
+- Each removed FP class gets a regression fixture named after the real case it
+  came from, next to a true case that must still fire.
+
+Common causes of noise and their fix:
+
+| Cause | Fix |
+|---|---|
+| matching by name instead of meaning | trigger on shape (argument, binding, body), not on a name |
+| ignoring the project's own guard shapes | recognise the guarded and recovery paths |
+| one issue per callee | one issue per site, naming every callee |
+| two checks for one rule | one rule, one reporter; split the territory |
+| rules the compiler or framework already settles | drop them |
+| counting text in comments and docstrings | parse, do not grep |
+| convention-dependent rules hard-coded | make the pattern configurable |
+
+## 2. Baselines and ratchets
+
+- A new check on an old codebase starts with a **baseline** (the current
+  violations, committed) or a **ratchet** (a committed count).
+- **Ratchets only fall.** The gate fails when a count rises; when it falls,
+  the merge step lowers the committed number. Never raise one to merge.
+- A baseline entry is a debt item with an owner, not an exemption.
+
+## 3. Markers need a reason
+
+- One marker grammar for the whole project, e.g. `<rule>-ok: <reason>` on the
+  line, the line above, or the comment block above. The check rejects a marker
+  without a reason.
+- Grep for existing exemption comments before naming a marker; accept old
+  spellings as aliases instead of mass-editing code.
+
+## 4. Pair every visual acceptance with a code-quality acceptance
+
+"Matches the mockup" measures the look, not the code behind it. Every
+acceptance signal that rewards appearance (parity, screenshots, demos) has a
+counterpart checked as mechanically: the stack's checks green on the changed
+files, the layer's self-review checklist, and no new ratchet count.
+
+## 5. Per plan
+
+- **Drift audit** after the final review: duplicated code over the touched
+  files, new public functions with no caller, ratchet counts against the last
+  audit, a pattern spreading across files.
+- Patterns spread unnoticed between tasks (one invented timer was copied into
+  five screens); once found, ban it mechanically.
+
+## 6. Examples per stack
+
+| Stack | Built-in | Custom checks |
+|---|---|---|
+| Elixir / Phoenix | `mix compile --warnings-as-errors`, Credo (`--strict`), Sobelow, `mix deps.audit`, `mix format --check-formatted`, unused-code check | custom Credo checks, compile-time boundaries, ratchet tests (see the Elixir stack playbook) |
+| Android / Kotlin | Android Lint (`lint { warningsAsErrors = true; baseline = file("lint-baseline.xml") }`, https://developer.android.com/studio/write/lint), detekt with a baseline file, ktlint | custom Lint detectors or detekt rules, architecture tests (layer boundaries per https://developer.android.com/topic/architecture), Compose screenshot tests |
+| Any | formatters, dependency audits, secret scanners | doc guard tests ([docs-approach](../docs-approach/README.md#8-guard-tests)) |

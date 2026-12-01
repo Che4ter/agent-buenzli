@@ -1,0 +1,77 @@
+defmodule SampleWeb.CoreComponents do
+  # A reduced component module written for this test, in the shape of the components that
+  # `mix phx.new` generates: an input with a list of error messages, a table with an action
+  # slot and a stream container, and a list of slot entries. It is not generated or copied
+  # text. Checks must accept it without a marker (test/package/phx_new_fixture_test.exs).
+  use Phoenix.Component
+
+  attr :id, :any, default: nil
+  attr :name, :any
+  attr :label, :string, default: nil
+  attr :value, :any
+  attr :errors, :list, default: []
+
+  def input(assigns) do
+    ~H"""
+    <div class="field">
+      <label for={@id}>{@label}</label>
+      <input id={@id} name={@name} value={@value} />
+      <.error :for={msg <- @errors}>{msg}</.error>
+    </div>
+    """
+  end
+
+  defp error(assigns) do
+    ~H"""
+    <p class="error">{render_slot(@inner_block)}</p>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :rows, :list, required: true
+  attr :row_id, :any, default: nil
+
+  slot :col, required: true do
+    attr :label, :string
+  end
+
+  slot :action
+
+  def table(assigns) do
+    ~H"""
+    <table>
+      <thead>
+        <tr>
+          <th :for={col <- @col}>{col[:label]}</th>
+          <th :if={@action != []}>Actions</th>
+        </tr>
+      </thead>
+      <tbody id={@id} phx-update={is_struct(@rows, Phoenix.LiveView.LiveStream) && "stream"}>
+        <tr :for={row <- @rows} id={@row_id && @row_id.(row)}>
+          <td :for={col <- @col}>{render_slot(col, row)}</td>
+          <td :if={@action != []}>
+            <%= for action <- @action do %>
+              {render_slot(action, row)}
+            <% end %>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    """
+  end
+
+  slot :entry, required: true do
+    attr :title, :string, required: true
+  end
+
+  def list(assigns) do
+    ~H"""
+    <ul>
+      <li :for={entry <- @entry}>
+        <strong>{entry.title}</strong>
+        {render_slot(entry)}
+      </li>
+    </ul>
+    """
+  end
+end

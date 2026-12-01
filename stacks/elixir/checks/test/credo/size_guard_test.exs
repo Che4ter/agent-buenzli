@@ -1,0 +1,268 @@
+defmodule PhoenixGuardrails.Credo.SizeGuardTest do
+  use Credo.Test.Case
+
+  alias PhoenixGuardrails.Credo.SizeGuard
+
+  defp check(source, filename, allowlist \\ []) do
+    source
+    |> to_source_file(filename)
+    |> run_check(SizeGuard, placeholders: :allow, allowlist: allowlist)
+  end
+
+  defp template(lines) do
+    body = Enum.map_join(1..lines, "\n", &"<p>row #{&1}</p>")
+
+    """
+    defmodule Sample do
+      use Phoenix.Component
+
+      def big(assigns) do
+        ~H\"\"\"
+    #{body}
+        \"\"\"
+      end
+    end
+    """
+  end
+
+  defp function(lines) do
+    body = Enum.map_join(1..lines, "\n", &"    x#{&1} = #{&1}")
+
+    """
+    defmodule Sample do
+      def long do
+    #{body}
+        :ok
+      end
+    end
+    """
+  end
+
+  test "flags a 151-line template" do
+    [issue] = template(151) |> check("lib/my_app_web/a.ex") |> List.wrap()
+    assert issue.message =~ "big"
+    assert issue.message =~ "150"
+  end
+
+  test "accepts a 150-line template" do
+    template(150) |> check("lib/my_app_web/a.ex") |> refute_issues()
+  end
+
+  test "an allowlisted template is not flagged" do
+    template(151)
+    |> check("lib/my_app_web/a.ex", [{"lib/my_app_web/a.ex", :big}])
+    |> refute_issues()
+  end
+
+  test "a stale allowlist entry is flagged, naming the configured allowlist file" do
+    template(10)
+    |> check("lib/my_app_web/a.ex", [{"lib/my_app_web/a.ex", :big}])
+    |> assert_issue(fn issue ->
+      assert issue.message =~ "no longer"
+      assert issue.message =~ "config/size_allowlist.exs"
+      refute issue.message =~ "credo/size_allowlist.exs"
+    end)
+
+    template(10)
+    |> to_source_file("lib/my_app_web/a.ex")
+    |> run_check(SizeGuard,
+      placeholders: :allow,
+      allowlist: [{"lib/my_app_web/a.ex", :big}],
+      allowlist_file: "config/other_list.exs"
+    )
+    |> assert_issue(fn issue -> assert issue.message =~ "config/other_list.exs" end)
+  end
+
+  @tag :tmp_dir
+  test "the allowlist file is read again after a same-second rewrite of another size", %{
+    tmp_dir: dir
+  } do
+    file = Path.join(dir, "allowlist.exs")
+    same = {{2030, 1, 1}, {0, 0, 0}}
+    File.write!(file, ~s([{"lib/my_app_web/a.ex", :big, "legacy"}]))
+    File.touch!(file, same)
+
+    run = fn ->
+      template(10)
+      |> to_source_file("lib/my_app_web/a.ex")
+      |> run_check(SizeGuard, placeholders: :allow, allowlist_file: file)
+    end
+
+    run.() |> assert_issue(fn issue -> assert issue.message =~ "no longer" end)
+
+    File.write!(file, "[]\n")
+    File.touch!(file, same)
+
+    run.() |> refute_issues()
+  end
+
+  test "an excluded prefix matches whole path segments" do
+    source = template(151)
+
+    for {prefix, file, flagged?} <- [
+          {"lib/data", "lib/data/a.ex", false},
+          {"data", "lib/data/a.ex", false},
+          {"data", "lib/database.ex", true},
+          {"lib/app/data", "lib/app/database.ex", true},
+          {"lib/data/a.ex", "lib/data/a.ex", false}
+        ] do
+      issues =
+        source
+        |> to_source_file(file)
+        |> run_check(SizeGuard, placeholders: :allow, allowlist: [], excluded: [prefix])
+        |> List.wrap()
+
+      assert issues != [] == flagged?, "#{prefix} vs #{file}"
+    end
+  end
+
+  test "flags a plain function above 50 lines, not one at 50" do
+    # `def long do` + n statements + `:ok` + `end` spans n + 3 lines (so 47 is the 50-line limit).
+    function(47) |> check("lib/my_app/a.ex") |> refute_issues()
+    function(48) |> check("lib/my_app/a.ex") |> assert_issue(&assert(&1.message =~ "long"))
+  end
+
+  test "templates rank above the other outliers" do
+    template_issue = template(151) |> check("lib/my_app_web/a.ex") |> List.wrap() |> hd()
+    function_issue = function(60) |> check("lib/my_app/a.ex") |> List.wrap() |> hd()
+    assert template_issue.priority == :higher
+    assert function_issue.priority == :normal
+  end
+
+  test "one allowlist entry covers one outlier, not a second one of the same name" do
+    source = """
+    defmodule Sample do
+    #{function_body("render")}
+    #{function_body("render")}
+    end
+    """
+
+    entry = {"lib/my_app/a.ex", :render}
+    source |> check("lib/my_app/a.ex", [entry, entry]) |> refute_issues()
+    source |> check("lib/my_app/a.ex", [entry]) |> assert_issue()
+  end
+
+  defp function_body(name) do
+    body = Enum.map_join(1..60, "\n", &"    x#{&1} = #{&1}")
+    "  def #{name}(a) do\n#{body}\n  end"
+  end
+
+  test "flags a LiveView above 800 lines" do
+    pad = String.duplicate("  @a 1\n", 801)
+
+    """
+    defmodule Sample do
+      use MyAppWeb, :live_view
+    #{pad}end
+    """
+    |> check("lib/my_app_web/live/a.ex")
+    |> assert_issue(&assert(&1.message =~ "web module"))
+  end
+
+  for kind <- [:live_component, :html] do
+    test "flags a #{kind} module above 800 lines" do
+      pad = String.duplicate("  @a 1\n", 801)
+
+      """
+      defmodule Sample do
+        use MyAppWeb, #{inspect(unquote(kind))}
+      #{pad}end
+      """
+      |> check("lib/my_app_web/live/a.ex")
+      |> assert_issue(&assert(&1.message =~ "web module"))
+    end
+  end
+
+  test "flags a context module above 1000 lines" do
+    pad = String.duplicate("  @a 1\n", 1001)
+
+    "defmodule Sample do\n#{pad}end\n"
+    |> check("lib/my_app/a.ex")
+    |> assert_issue(&assert(&1.message =~ "context"))
+  end
+
+  test "an unmatched duplicate entry is flagged as stale" do
+    entry = {"lib/my_app/a.ex", :long}
+
+    function(60)
+    |> check("lib/my_app/a.ex", [entry, entry])
+    |> assert_issue(&assert(&1.message =~ "no longer"))
+  end
+
+  test "an excluded path prefix is skipped, whatever the directory the run starts from" do
+    source = template(151)
+
+    assert [_] =
+             source
+             |> to_source_file("lib/my_app_web/a.ex")
+             |> run_check(SizeGuard, placeholders: :allow, allowlist: [])
+
+    for excluded <- [["lib/my_app_web/"], ["my_app_web/"]] do
+      source
+      |> to_source_file("lib/my_app_web/a.ex")
+      |> run_check(SizeGuard, placeholders: :allow, allowlist: [], excluded: excluded)
+      |> refute_issues()
+    end
+
+    assert [_] =
+             source
+             |> to_source_file("lib/my_app_web/a.ex")
+             |> run_check(SizeGuard,
+               placeholders: :allow,
+               allowlist: [],
+               excluded: ["lib/other/"]
+             )
+  end
+
+  describe "file cap (max_file)" do
+    defp flat_file(lines),
+      do: Enum.map_join(1..lines, "\n", &"# line #{&1}") <> "\ndefmodule Flat do\nend\n"
+
+    test "a file above 800 lines is an advisory issue named :file, in any directory" do
+      [issue] = flat_file(850) |> check("lib/other/flat.ex") |> List.wrap()
+      assert issue.trigger == "file"
+      assert issue.message =~ "800"
+      assert issue.priority < 0
+    end
+
+    test "800 lines or fewer pass, the cap is a param, false turns it off" do
+      flat_file(790) |> check("lib/other/flat.ex") |> refute_issues()
+
+      assert [_] =
+               flat_file(100)
+               |> to_source_file("lib/other/flat.ex")
+               |> run_check(SizeGuard, placeholders: :allow, allowlist: [], max_file: 50)
+
+      flat_file(850)
+      |> to_source_file("lib/other/flat.ex")
+      |> run_check(SizeGuard, placeholders: :allow, allowlist: [], max_file: false)
+      |> refute_issues()
+    end
+
+    test "an allowlist entry for :file holds it, and goes stale once the file shrinks" do
+      flat_file(850)
+      |> check("lib/other/flat.ex", [{"lib/other/flat.ex", :file}])
+      |> refute_issues()
+
+      flat_file(10)
+      |> check("lib/other/flat.ex", [{"lib/other/flat.ex", :file}])
+      |> assert_issue(&assert(&1.message =~ "no longer"))
+    end
+
+    test "excluded paths are skipped" do
+      flat_file(850)
+      |> to_source_file("lib/data/catalog.ex")
+      |> run_check(SizeGuard, placeholders: :allow, allowlist: [], excluded: ["lib/data/"])
+      |> refute_issues()
+    end
+
+    test "a module already over its module limit is reported once" do
+      body = Enum.map_join(1..10, "\n", &"  def f#{&1}, do: #{&1}")
+      pad = String.duplicate("\n", 850)
+      source = "defmodule MyAppWeb.BigLive do\n  use Phoenix.LiveView\n#{body}#{pad}end\n"
+
+      assert [issue] = source |> check("lib/my_app_web/big_live.ex") |> List.wrap()
+      assert issue.trigger == "module"
+    end
+  end
+end

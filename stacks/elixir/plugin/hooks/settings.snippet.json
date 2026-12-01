@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [ { "type": "command", "command": "\"<playbook>/stacks/elixir/plugin/hooks/credo-changed.sh\"", "timeout": 90 } ]
+      }
+    ]
+  }
+}

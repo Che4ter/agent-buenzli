@@ -1,0 +1,45 @@
+# Rule-id prefixes and their stack. One row per prefix: PREFIX STACK.
+# Ids are permanent: never renumbered, never re-prefixed, a retired id is never
+# reused. New-stack ids: <PREFIX>-<two or three digits>, gap-free per prefix.
+# A prefix never equals an existing one. scripts/next-rule-id and scripts/check-rule-lines read this file.
+
+# core (stack-neutral rules in core/rules/, 2026-11-30)
+WRITE    core
+TIME     core
+INPUT    core
+
+# elixir (existing prefixes, kept as they are, gaps included)
+LV       elixir
+ECTO     elixir
+FP       elixir
+OTP      elixir
+UNSAFE   elixir
+TEST     elixir
+CFG      elixir
+WEB      elixir
+SEC      elixir
+OBAN     elixir
+PUB      elixir
+MIG      elixir
+TOOL     elixir
+I18N     elixir
+JS       elixir
+A11Y     elixir
+PING     elixir
+PAY      elixir
+ELX      elixir
+AUTHGEN  elixir
+
+# android (2026-11-30; AND kept for the remaining framework rules; ANDUI, ANDA11Y, ANDDATA, ANDARCH split from it before the first push)
+KT       android
+KTCORO   android
+KTTEST   android
+AND      android
+ANDUI    android
+ANDA11Y  android
+ANDDATA  android
+ANDARCH  android
+ANDSEC   android
+GRADLE   android
+
+# go and rust: same grammar; the rows are added with the stack folder.

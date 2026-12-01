@@ -1,0 +1,431 @@
+# Guardrail checks (the :phoenix_guardrails dependency). Credo reads ./config/.credo.exs
+# after ./.credo.exs and appends `checks.extra` to the enabled checks, so .credo.exs
+# stays untouched: copy this file to config/.credo.exs and replace `MyApp`/`my_app`.
+# Every check is hard (it fails `mix credo --strict`); existing sites are held by the
+# per-file ratchet config/guardrails_baseline.exs (`mix guardrails.credo_baseline`).
+# Scopes are explicit; a check runs only on the files listed here.
+g = PhoenixGuardrails.Credo
+web = "lib/my_app_web/"
+
+# Everything that names the app. A check whose app-specific param is still at its `MyApp`
+# placeholder reports an issue naming the param, so replace `MyApp`/`my_app` below;
+# a param the example does not set keeps a `MyApp` default and the test of the example
+# lists it. `ctx` is the domain layer's module prefix (with the trailing dot).
+ctx = "MyApp."
+clock = "MyApp.TimeSource.utc_now"
+
+# Function-name prefixes that write. One list for the write checks; the checks keep the
+# same literal as their param default (Credo needs it at compile time; a test pins the
+# agreement). Extend it here when the project has more verbs.
+writes =
+  ~w(create update delete put set insert save reorder pick leave mark copy duplicate move add remove replace attach apply reply resolve reopen open close start end fire send schedule register deliver request join submit approve reject revoke rename merge issue ask)
+
+# Pure, cheap formatters, predicates and constants (no Repo, no process calls, no fold
+# over content) that templates and components may call. Name-shaped formatters and
+# constants (`*_label`, `*_param`, `*_title`, `*_variant`, `max_*`, `*_options`) are
+# allowed by the checks' `pure_names:` default; list the rest here, by full name or glob.
+pure = [
+  "MyApp.Accounts.display_name",
+  "MyApp.Markdown.to_text"
+]
+
+# A LiveComponent's update/2 may additionally call anything that reads no database: a
+# pure domain core, the clock, changeset builders for forms (`change_*`, listed by name
+# once each is known to read nothing), string helpers.
+update_pure =
+  pure ++
+    [
+      "MyApp.TimeSource.utc_now",
+      "MyApp.Markdown.*"
+    ]
+
+# Rule table of ForbiddenCall (the app-specific parts come from `ctx` and `web` above; a table
+# that still holds `MyApp` reports once per file in scope, on line 1): one row per rule id and path scope (the check's default table
+# is empty). `calls` are patterns after alias resolution; `marker` names the reasoned
+# `# <marker>: <reason>` that exempts a site. Every id is a rule of stacks/elixir; drop a row
+# the project does not follow. Hits go through the per-file baseline (`GUARDRAILS_BASELINE`).
+forbidden_calls = [
+  # ECTO-11: a new transaction is `Repo.transact/2`. A pipe that starts at `Ecto.Multi` and ends
+  # in `Repo.transaction()` is exempt (`skip_pipe_from`).
+  %{
+    id: "ECTO-11",
+    message: "ECTO-11: use Repo.transact/2, not Repo.transaction",
+    calls: [ctx <> "Repo.transaction"],
+    paths: ["lib/", "test/"],
+    skip_pipe_from: ["Ecto.Multi"],
+    marker: "repo-transaction-ok"
+  },
+  # FP-12: handle the three Req outcomes; mix tasks are a CLI boundary.
+  %{
+    id: "FP-12",
+    message: "FP-12: use the non-bang Req call and handle {:error, _}",
+    calls: ["Req.*!"],
+    paths: ["lib/"],
+    except: ["lib/mix/"]
+  },
+  # OTP-20: no process dictionary; "$"-prefixed keys (`:"$callers"`) are library conventions.
+  %{
+    id: "OTP-20",
+    message: "OTP-20: no process dictionary; pass the value as an argument",
+    calls: ["Process.put", "Process.get", "Process.delete"],
+    paths: ["lib/"],
+    skip_key_prefix: "$"
+  },
+  # OTP-16: schedule with Process.send_after/3.
+  %{
+    id: "OTP-16",
+    message: "OTP-16: schedule with Process.send_after/3 and keep the ref, not :timer.send_*",
+    calls: [
+      ":timer.send_after",
+      ":timer.send_interval",
+      ":timer.apply_after",
+      ":timer.apply_interval"
+    ],
+    paths: ["lib/"]
+  },
+  # OTP-19: `:sys.get_state/1` is for tests.
+  %{
+    id: "OTP-19",
+    message: "OTP-19: :sys.get_state/replace_state is for tests, never runtime code",
+    calls: [":sys.get_state", ":sys.replace_state"],
+    paths: ["lib/"]
+  },
+  # OTP-09: background work runs under a Task.Supervisor; `Task.start_link` in the child's own
+  # `start_link/1` is the supervised start function (`skip_in`).
+  %{
+    id: "OTP-09",
+    message:
+      "OTP-09: run background work under a Task.Supervisor; fire-and-forget needs # task-loss-ok: <reason>",
+    calls: [
+      "Task.start",
+      "Task.start_link",
+      "Task.Supervisor.start_child",
+      ":erlang.spawn",
+      ":erlang.spawn_link"
+    ],
+    locals: [:spawn, :spawn_link],
+    paths: ["lib/"],
+    skip_in: [{"Task.start_link", "start_link/1"}],
+    marker: "task-loss-ok"
+  },
+  # OTP-14 and OTP-15: a shared table and a persistent term each say who writes / how often.
+  # Only a `:public` table is flagged (`only_with_option`; an options list that is not a literal
+  # counts as public).
+  %{
+    id: "OTP-14",
+    message: "OTP-14: a :public ETS table needs # ets-ok: <who writes>",
+    calls: [":ets.new"],
+    only_with_option: :public,
+    paths: ["lib/"],
+    marker: "ets-ok"
+  },
+  %{
+    id: "OTP-15",
+    message: "OTP-15: :persistent_term.put needs # pterm-ok: <update frequency>",
+    calls: [":persistent_term.put"],
+    paths: ["lib/"],
+    marker: "pterm-ok"
+  },
+  # TEST-13: test a worker with perform_job/3 (only with Oban; modules/oban.md).
+  %{
+    id: "TEST-13",
+    message: "TEST-13: test a worker with perform_job/3, never Worker.perform/1",
+    calls: [ctx <> "*.perform"],
+    paths: ["test/"]
+  },
+  # UNSAFE-18, CFG-04, ECTO-09: forbidden shapes.
+  %{
+    id: "UNSAFE-18",
+    message: "UNSAFE-18: untrusted XML only through :xmerl_sax_parser; :xmerl_scan creates atoms",
+    calls: [":xmerl_scan.*"],
+    paths: ["lib/"]
+  },
+  %{
+    id: "CFG-04",
+    message: "CFG-04: outbound TLS verifies peers; never verify: :verify_none",
+    pairs: [verify: :verify_none],
+    calls: [],
+    paths: ["lib/"]
+  },
+  %{
+    id: "ECTO-09",
+    message:
+      "ECTO-09: on_conflict: {:replace, fields} or {:replace_all_except, [...]}, never :replace_all",
+    pairs: [on_conflict: :replace_all],
+    calls: [],
+    paths: ["lib/"]
+  },
+  # WEB-10, WEB-15, LV-08: web layer.
+  %{
+    id: "WEB-10",
+    message: "WEB-10: serve stored files through the one download helper",
+    calls: ["Plug.Conn.send_file", "Phoenix.Controller.send_download"],
+    locals: [:send_file, :send_download],
+    paths: [web],
+    except: [web <> "download.ex"]
+  },
+  %{
+    id: "WEB-15",
+    message: "WEB-15: never trust client_type; detect the type server-side",
+    fields: [:client_type],
+    calls: [],
+    paths: [web]
+  },
+  %{
+    id: "LV-08",
+    message: "LV-08: use assign/3, assign_new/3 or update/3, never Map.put/merge into assigns",
+    calls: ["Map.put", "Map.merge", "Map.put_new", "Map.update"],
+    first_arg_var: :assigns,
+    paths: [web]
+  }
+]
+
+# Category table of UnsafeApi (the check's default table is empty, then it reads only the
+# Sobelow skips). A site needs `# unsafe-ok: <category>: <reason>` (UNSAFE-01, UNSAFE-02);
+# the names are the categories of rules/unsafe-apis.md.
+unsafe_categories = [
+  %{
+    name: "sql",
+    id: "UNSAFE-03",
+    calls: [
+      {ctx <> "Repo.query*", 0},
+      {"Ecto.Adapters.SQL.query*", 1},
+      {"Ecto.Adapters.SQL.stream", 1}
+    ],
+    # `repo.query!(...)` on a variable repo (Multi.run and transact callbacks)
+    receivers: ["repo"],
+    receiver_calls: ["query", "query!", "query_many", "query_many!"],
+    # a SQL string that is not a literal is reported and no marker exempts it
+    hard_when: :interpolated
+  },
+  %{name: "sql", id: "UNSAFE-04", locals: ["fragment"]},
+  %{
+    name: "sql",
+    id: "UNSAFE-04",
+    locals: ["identifier", "constant", "splice"],
+    inside: ["fragment"]
+  },
+  %{
+    name: "atom",
+    id: "UNSAFE-06",
+    calls: [
+      "String.to_atom",
+      "List.to_atom",
+      ":erlang.binary_to_atom",
+      ":erlang.list_to_atom",
+      "Module.concat"
+    ]
+  },
+  %{name: "term", id: "UNSAFE-08", calls: [":erlang.binary_to_term", ":file.consult"]},
+  %{
+    name: "eval",
+    id: "UNSAFE-07",
+    calls: ["Code.eval_*", "Code.compile_string", "EEx.eval_*", ":file.eval", ":file.script"],
+    except: ["lib/mix/"]
+  },
+  %{
+    name: "cmd",
+    id: "UNSAFE-09",
+    calls: ["System.cmd", "System.shell", "MuonTrap.cmd", "Port.open", ":os.cmd"]
+  },
+  %{
+    name: "regex",
+    id: "UNSAFE-15",
+    calls: ["Regex.compile", "Regex.compile!"],
+    non_literal_arg: 0
+  }
+]
+
+# Sobelow finding class (or prefix) => the category its `# unsafe-ok:` marker names (UNSAFE-19).
+# A class that is not listed accepts a reasoned marker of any category.
+sobelow_categories = %{
+  "SQL" => "sql",
+  "Traversal" => "path",
+  "XSS" => "html",
+  "RCE" => "eval",
+  "CI" => "cmd",
+  "Misc.BinToTerm" => "term",
+  "DOS.BinToAtom" => "atom",
+  "DOS.StringToAtom" => "atom",
+  "DOS.ListToAtom" => "atom",
+  "DOS.ModuleConcat" => "atom",
+  "DOS.Regex" => "regex",
+  "Crypto.WeakHash" => "weak-hash"
+}
+
+%{
+  configs: [
+    %{
+      name: "default",
+      checks: %{
+        extra: [
+          # LiveView data flow
+          {Module.concat(g, NoReadInBroadcastHandler),
+           [
+             # REPLACE these example atoms with your app's broadcast message atoms (the first
+             # element of a tuple message counts): left as they are, the check watches nothing.
+             # An empty list is reported.
+             messages: [:entry_events, :clock_tick, :user_seen],
+             forbidden: [
+               "MyApp.Repo.*",
+               "Ecto.Query.*",
+               "MyApp.*.get_*",
+               "MyApp.*.fetch_*",
+               "MyApp.*.list_*"
+             ],
+             files: %{included: [web]}
+           ]},
+          {Module.concat(g, NoWorkInRender),
+           [
+             allow: pure,
+             context_prefix: ctx,
+             forbidden: [clock, "DateTime.utc_now"],
+             files: %{included: [web]}
+           ]},
+          {Module.concat(g, NoContextCallInComponent),
+           [
+             allow: pure,
+             context_prefix: ctx,
+             forbidden: [clock, "DateTime.utc_now"],
+             files: %{included: [web <> "components/"]}
+           ]},
+          {Module.concat(g, NoContextReadInUpdate),
+           [allow: update_pure, context_prefix: ctx, files: %{included: [web]}]},
+          {Module.concat(g, StreamRowsInAssigns), [files: %{included: [web]}]},
+          {Module.concat(g, StreamResetPlacement), [files: %{included: [web]}]},
+          {Module.concat(g, NoFunctionInAssigns), [files: %{included: [web]}]},
+          {Module.concat(g, UnmarkedSelfTimer), [files: %{included: [web]}]},
+          {Module.concat(g, NoPollingTick), [files: %{included: [web]}]},
+          # HEEx change tracking and components
+          {Module.concat(g, ForWithoutKey), [files: %{included: [web]}]},
+          {Module.concat(g, ForBlockWithoutKey), [files: %{included: [web]}]},
+          {Module.concat(g, NoDynamicAttrSpread), [files: %{included: [web]}]},
+          {Module.concat(g, NoAssignsAsValue), [files: %{included: [web]}]},
+          {Module.concat(g, ComponentWithoutAttrs), [files: %{included: [web]}]},
+          {Module.concat(g, SizeGuard),
+           [
+             web_path: web,
+             context_path: "lib/my_app/",
+             web_module: "MyAppWeb",
+             files: %{included: ["lib/"]}
+           ]},
+          # `phx-click` on a native control; `style=` only when the CSP forbids inline styles
+          {Module.concat(g, PhxClickOnlyOnButtonOrLink), [files: %{included: [web]}]},
+          {Module.concat(g, NoInlineStyle), [files: %{included: [web]}]},
+          # writes and their errors
+          {Module.concat(g, OneWritePerEvent),
+           [context_prefix: ctx, write_prefixes: writes, files: %{included: [web]}]},
+          {Module.concat(g, BangInEvent),
+           [context_prefix: ctx, write_prefixes: writes, files: %{included: [web]}]},
+          {Module.concat(g, SwallowedChangesetError),
+           [context_prefix: ctx, write_prefixes: writes, files: %{included: [web]}]},
+          {Module.concat(g, NoCatchAllWithElse), [files: %{included: ["lib/"]}]},
+          {Module.concat(g, CatchAllElse), [files: %{included: ["lib/"]}]},
+          {Module.concat(g, CatchAllRescue), [files: %{included: ["lib/"]}]},
+          {Module.concat(g, NoRawErrorInLogger), [files: %{included: ["lib/"]}]},
+          {Module.concat(g, NoRawErrorNearLogger),
+           [
+             describe: "MyApp.ErrorText.describe_error/1",
+             describers: ["MyApp.ErrorText.*"],
+             files: %{included: ["lib/"]}
+           ]},
+          # clock
+          {Module.concat(g, NoSystemClock),
+           [
+             clock: clock <> "/0",
+             # a legacy marker spelling the project still has (each needs its reason):
+             # marker_aliases: ["system-clock"],
+             files: %{
+               included: ["lib/", "test/"],
+               excluded: ["lib/my_app/time_source.ex", ~r"^test/support/time"]
+             }
+           ]},
+          # OTP
+          {Module.concat(g, ExitCatchAll), [files: %{included: ["lib/"]}]},
+          {Module.concat(g, HandleInfoCatchAllViaHelper),
+           [helper: {MyApp.Messages, :ignore}, files: %{included: ["lib/"]}]},
+          {Module.concat(g, InfinityNeedsReason),
+           [files: %{included: ["lib/"], excluded: ["lib/mix/"]}]},
+          # one table for the forbidden calls and one for the unsafe APIs (above)
+          {Module.concat(g, ForbiddenCall),
+           [rules: forbidden_calls, files: %{included: ["lib/", "test/"]}]},
+          {Module.concat(g, UnsafeApi),
+           [
+             categories: unsafe_categories,
+             sobelow: sobelow_categories,
+             files: %{included: ["lib/", "test/support/"]}
+           ]},
+          {Module.concat(g, NoIoInInit),
+           [
+             forbidden: [
+               "MyApp.Repo.*",
+               "Ecto.Adapters.SQL.*",
+               "File.*",
+               "Req.*",
+               ":httpc.*",
+               "MyApp.Accounts.*"
+             ],
+             files: %{included: ["lib/"]}
+           ]},
+          {Module.concat(g, GenServerCallInOwner), [files: %{included: ["lib/"]}]},
+          # security: the on_mount modules of LiveViews that low-trust visitors reach
+          # (invite links, public pages); each must re-check the actor per event.
+          {Module.concat(g, LowTrustEventGate), [files: %{included: [web <> "guest_auth.ex"]}]},
+          {Module.concat(g, ControllerParamGuards),
+           [router: web <> "router.ex", files: %{included: [web <> "controllers/"]}]},
+          {Module.concat(g, UnboundedIdParse),
+           [helper: "MyAppWeb.Params.parse_positive/1", files: %{included: [web]}]},
+          {Module.concat(g, NoTokenInLog), [files: %{included: ["lib/"]}]},
+          # LiveViews of a delegated role whose every write re-checks the actor (`authorize:`).
+          {Module.concat(g, HelperWriteRecheck),
+           [
+             authorize: ["MyAppWeb.Actor.authorize"],
+             context_prefix: ctx,
+             files: %{included: [web <> "live/delegate_live/"]}
+           ]},
+          # shared helpers: name => {the shared module or nil, what to use instead, opts}
+          {Module.concat(g, ForbiddenLocalHelper),
+           [
+             names: [
+               blank_to_nil:
+                 {"MyApp.EctoHelpers",
+                  "cast/4 empty_values or EctoHelpers.blank_to_nil/2 in the changeset"},
+               time_text:
+                 {nil, "the shared HH:MM formatter (MyAppWeb.TimeFormat)",
+                  body: ["Calendar.strftime"], except_paths: ["lib/my_app/core/"]},
+               schedule_reload:
+                 {"MyAppWeb.PubSubTopic", "MyAppWeb.PubSubTopic.schedule_reload/1"},
+               trim_blank: {nil, "update_change/3 in the changeset"}
+             ],
+             files: %{included: ["lib/"]}
+           ]},
+          # tests
+          {Module.concat(g, NoProcessSleep),
+           [
+             allowed_files: [],
+             files: %{included: ["lib/", "test/"], excluded: ["test/support/test_wait.ex"]}
+           ]},
+          {Module.concat(g, NoPrivateWaitHelper),
+           [
+             helper: "MyApp.TestWait.until/2",
+             files: %{included: ["test/"], excluded: ["test/support/"]}
+           ]},
+          {Module.concat(g, NoStatePeek),
+           [
+             # a legacy marker spelling the project still has (each needs its reason):
+             # marker_aliases: ["internal"],
+             files: %{included: ["test/"]}
+           ]},
+          {Module.concat(g, NoBareGetStateSyncInTests),
+           [
+             barrier: "MyApp.TestSync.settle/2",
+             files: %{included: ["test/"], excluded: ["test/support/"]}
+           ]},
+          {Module.concat(g, NoApplicationPutEnvInTests),
+           [exempt_moduletags: [:integration], files: %{included: ["test/"]}]},
+          {Module.concat(g, RenderSubmitWithValues), [files: %{included: ["test/"]}]}
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+---
+paths:
+  - "lib/**"
+  - "test/**"
+  - "config/**"
+  - "priv/repo/**"
+  - "mix.exs"
+---
+<!-- stacks/elixir/rules/elixir.md · loads on all Elixir code, tests, config -->
+
+# Elixir
+
+- **ELX-01** A compiler or type warning is a bug: fix the code; never silence it with `_ =`, a guard or a pattern that only exists to please the checker. This includes a clause the Elixir 1.20 type checker reports as never matching (a defensive clause for a shape no caller passes): delete it once no caller passes that shape; a clause the checker flags wrongly is reported upstream, never kept with a workaround pattern. *(gate: `mix compile --warnings-as-errors`)*
+- **ELX-02** Application config is global state: read it at the boundary (`Application.compile_env/3` for compile-time values, `Application.get_env/3` or `fetch_env!/2` at runtime in `runtime.exs`-backed code) and pass values down as arguments; never `Application.put_env/3` at runtime.
+- **ELX-03** Time that is domain logic (deadlines, expiry, windows) is a value the caller can supply in tests; how a project gets "now" is a house rule. Real-world time (token expiry, rate limits) reads the system clock with a reason instead (TIME-01; check: NoSystemClock, `# clock-ok: <reason>`).
+- **ELX-04** A boundary enforced with Credo's `Warning.ForbiddenModule` is a cheap tripwire, not a guarantee; what it matches: `stacks/elixir/checks/README.md`, "Credo's ForbiddenModule". A guarantee is the boundary compiler (SEC-01). *(review: does a call reach the forbidden module through a parent alias?)*
+- **ELX-05** A mix task or script parses its arguments with `OptionParser.parse/2` in `strict:` mode and stops (with `Mix.raise/1` in a mix task, elsewhere with an error on stderr and a non-zero exit) when the invalid list or the remaining arguments hold anything it does not expect; it never runs on with defaults. *prevents* a mistyped option that runs the task with defaults (the wrong target, the whole data set). *(planned check: OptionParserStrict)*

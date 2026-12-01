@@ -1,0 +1,52 @@
+name: Rule or check proposal
+description: Propose a new rule, a changed rule or a new check.
+title: "rule: "
+labels: ["rule"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pull requests are not accepted; the maintainer lands accepted proposals from the private workspace.
+        Do not include project, customer or person names, hosts, local paths or code from a private project.
+  - type: input
+    id: stack
+    attributes:
+      label: Stack and file
+      description: The stack and the rule file or module it belongs in (see the layer tables in stacks/elixir/rules/README.md and stacks/android/README.md), or core/rules for a rule that names no language.
+      placeholder: "elixir, stacks/elixir/rules/liveview.md"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What goes wrong when an agent (or a person) writes this code today.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: What happened and what fixed it, with a minimal invented example.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Official source
+      description: Link to the official documentation or standard for the version in question.
+    validations:
+      required: true
+  - type: textarea
+    id: rule-line
+    attributes:
+      label: Proposed rule line
+      description: One checkable sentence with the API names, in the form of core/templates/rule-file-template.md, with the enforcement annotation you suggest. The maintainer assigns the id.
+      placeholder: "- **PREFIX-NN** ... *(check: Name)* or *(review: question)*"
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Check (optional)
+      description: When a failing check is possible, which hit, non-hit and marker cases it needs.

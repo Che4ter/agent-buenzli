@@ -1,0 +1,58 @@
+<!-- Status (2026-11-29): current — draft v0.1, lean CLAUDE.md template from agent-buenzli <sha>. Keep it a map: rule text lives in docs/ and .claude/rules/. -->
+
+## Project map
+
+<One paragraph: what MyApp is, the stack, where things live.>
+
+| Area | Code | Tests | Rules |
+|---|---|---|---|
+| <domain area> | `<src path>` | `<test path>` | `.claude/rules/<topic>.md` (path-scoped) |
+| UI | `<ui path>` | `<ui test path>` | `.claude/rules/ui.md` |
+
+## Binding norms (every agent)
+
+- **Done means checked.** Before reporting done: run the touched area's tests
+  and the static checks once after the last edit; quote both result lines.
+- **Read narrowly.** Locate with grep, then read only the range you need. Never
+  read <the big files> whole. Do not re-read a file already in context.
+- **Edits must match or fail**: the Edit tool, or a script that asserts the old
+  text occurs exactly once. No line-number edits.
+- **Wait once** per check: under ~3 minutes in the foreground; longer in the
+  background with one wait on your own output file. Never sleep-poll.
+- Never `git stash`. Commit or push only when asked.
+- Reviewers read `docs/decisions/README.md` (and `docs/product/decisions.md`
+  for UI) before reporting a finding.
+
+## For X read Y
+
+| When you … | Read first |
+|---|---|
+| brainstorm, write or run a plan | agent-buenzli `core/process/working-with-agents.md` @ <sha> (linked, not copied; the project's own changes only in `docs/agents/<file>.md`) |
+| touch the UI | `.claude/rules/ui.md` and the screen's mockup or board |
+| write tests | `docs/testing.md` |
+| make or change a decision | `docs/README.md`, then the decision logs |
+| work on docs | `docs/README.md` |
+
+## Worktrees and shared resources
+
+- Create worktrees with `<worktree command>` (for example `git worktree add .worktrees/<name> -b <branch>`,
+  or the project's script that also copies dependencies), always under `.worktrees/`
+  (git-ignored) or outside the checkout, never under `.claude/`.
+- <How worktrees share databases, ports and caches without editing config. Elixir example:
+  `config/dev.exs` and `config/test.exs` append a database-name suffix from an env var,
+  and every command in a worktree runs with `export <APP>_DB_SUFFIX=_<wt>`. Android
+  example: one emulator or Gradle build directory per worktree.>
+- Drop a worktree's databases and scratch dirs when you remove it.
+
+## Gates
+
+| When | Command |
+|---|---|
+| after each edit | `<run one test file>` (Elixir: `mix test test/x_test.exs`; Android: `./gradlew :app:testDebugUnitTest --tests '<Class>'`) |
+| while iterating | `<quick static checks>` (Elixir: `mix format --check-formatted && mix credo --strict <files>`; Android: `./gradlew detekt lintDebug`) |
+| before reporting a task done | `<area tests>` and `<full static checks>` once |
+| after a red run | `<rerun failed tests>` (Elixir: `mix test --failed`) |
+| end of a batch (controller) | `<full suite>` |
+| once before a merge (controller) | `<pre-merge gate>` |
+
+A red gate is not rerun unchanged. Flakes: `<flake register, e.g. docs/test-suite-health.md>`.

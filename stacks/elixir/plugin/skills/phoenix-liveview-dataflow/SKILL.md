@@ -1,0 +1,67 @@
+---
+name: phoenix-liveview-dataflow
+description: Use when writing or reviewing Phoenix LiveView modules, LiveComponents, function components or forms: the data-flow digest (broadcast not poll, bounded broadcast handlers, no reads in render, streams without rows in assigns, one write per event, changeset forms) with the Credo check behind each rule where one exists, and the self-review checklist.
+---
+
+# Phoenix LiveView data flow
+
+Each rule names the check that enforces it, where one exists in the `:phoenix_guardrails` package (`stacks/elixir/checks/` of agent-buenzli); a check is only active when the project enabled it in its Credo config. The checks are the contract; this text is the why. Rule ids (`LV-`, `PUB-`, ...) point into the project's `.claude/rules/` copies of the stack rules.
+
+- Views get data by broadcast, never by polling; a timer only re-derives display (PUB-01; NoPollingTick, UnmarkedSelfTimer: `# tick-ok:`/`# debounce-ok:`/`# expiry-ok: <reason>` on the line).
+- A broadcast handler does bounded work per burst and coalesces bursts (PUB-06); whether it may read follows the project's pubsub module: with `pubsub-payload` it does no read and applies the payload (PAY-04; NoReadInBroadcastHandler), with `pubsub-ping-reread` it re-reads the changed rows through the context with its own scope (PING-01; a query-count test per ping).
+- `render/1` and function components only format assigns: no context calls, folds or clock reads (LV-06; NoWorkInRender, NoContextCallInComponent).
+- Growing lists are streams. Keep ids/counts/versions, never the rows (LV-11; StreamRowsInAssigns). Re-insert the one changed row; `reset: true` only when filter, screen or selection changes (LV-12; StreamResetPlacement, `PhoenixGuardrails.LiveAssert` stream-diff test).
+- A changing `:for` gets `:key` (LV-18; ForWithoutKey, ratchet `for_without_key`); components declare attr/slot (LV-19; ComponentWithoutAttrs, ratchet); pass named attrs, never `{assigns}`, `@streams`, closures or template locals (LV-07; NoFunctionInAssigns, NoAssignsAsValue).
+- Forms: `to_form(changeset)` + `<.form id phx-change>` + `<.input field>`; the changeset is the only validator; on `{:error, %Ecto.Changeset{}}` assign `to_form(cs, action: :validate)` (LV-20, LV-21; SwallowedChangesetError, ratchet `raw_form_tags`). Details: `.claude/rules/liveview.md`, "Forms and writes".
+- One user action = one context write in one `Repo.transact/2` (LV-31, FP-10; OneWritePerEvent). `with`: happy path only, no catch-all else on a write (FP-03; CatchAllElse, NoCatchAllWithElse).
+- Normalise (trim, blank -> nil) in the changeset, never in a view (ECTO-02; ForbiddenLocalHelper, ratchet `blank_to_nil_defs`).
+- Time that is domain logic is a value the caller can supply in tests; how the project gets "now" is a house rule (ELX-03). Where the project enabled NoSystemClock, read "now" through its clock module and mark a real-time read with `# clock-ok: <reason>`.
+- GenServer: `init/1` does no slow IO (OTP-08; NoIoInInit); call wrappers on user paths turn every exit into a tagged error (OTP-22; ExitCatchAll). A LiveComponent's `update/2` does not read (NoContextReadInUpdate).
+- Low-trust surfaces: every `on_mount` branch attaches the fail-closed event hook (LowTrustEventGate); helper writes re-check the actor (HelperWriteRecheck); controller params are guarded with `is_binary` and have a fallback clause (ControllerParamGuards); ids parse through one bounded helper (SEC-10; UnboundedIdParse); no `Exception.message`/`inspect` of DB errors or tokens in logs (FP-15; NoRawErrorInLogger, NoRawErrorNearLogger, NoTokenInLog).
+- Tests: no `Process.sleep` (TEST-01; NoProcessSleep), no private wait helpers (TEST-02; NoPrivateWaitHelper), no `:sys.get_state` field peeks (TEST-03; NoStatePeek).
+- Messages are copied: a view keeps derived values, never the event log (LV-32; `PhoenixGuardrails.LiveAssert.socket_size/1` budget).
+- Type warnings are bugs: fix the code; never silence them with `_ =` or a guard (ELX-01; `mix compile --warnings-as-errors`).
+- Failure paths: for each multi-step change ask what is committed when step N fails, and what a retry after `{:error, :timeout}` does (FP-10, FP-11). Review-only.
+- Start from the generator and the reference modules your plan names (`mix guardrails.gen.live_list`, `mix guardrails.gen.form`, `mix guardrails.gen.context_write`; LV-34); copy the shape of the reference module, not of nearby code.
+- Before commit: `mix credo --strict <changed files>` is clean, and for every changed LiveView or component the checklist below (and in `.claude/rules/liveview.md`) holds.
+- A marker (`# <kind>-ok: <reason>`) needs a real reason; a bare marker does not exempt. Existing sites sit in the baseline `config/guardrails_baseline.exs`; a count there only falls (`mix guardrails.credo_baseline`).
+
+## LiveView self-review checklist
+
+Walk it before every commit for each changed LiveView, LiveComponent or component module, and as the reviewer's worksheet. Adapted from the j-morgan6 LiveView checklist (MIT; attribution: <https://github.com/Che4ter/agent-buenzli/blob/main/THIRD-PARTY-NOTICES.md>). A line with a check is enforced where the project enabled it; the others are review-only.
+
+Mount and params
+- [ ] Every assign the template reads is set in `mount/3` or `handle_params/3`; URL state lives in `handle_params/3`.
+- [ ] Subscriptions and timers only inside `if connected?(socket)`, in mount (or `handle_params` when the topic depends on the URL).
+- [ ] Slow or optional data uses `assign_async`/`start_async`/`stream_async`, capturing plain values, never the socket.
+- [ ] A LiveComponent's `update/2` only assigns; loads go to `assign_new` or the parent (NoContextReadInUpdate).
+
+Data flow
+- [ ] Live data arrives by broadcast; no timer re-reads the server or the database (NoPollingTick, UnmarkedSelfTimer).
+- [ ] Every self-timer line says why: `# tick-ok:`, `# debounce-ok:` or `# expiry-ok: <reason>`.
+- [ ] A broadcast handler does bounded work per burst and coalesces bursts (PUB-06); it reads only if the project's pubsub module says so: payload module no read (PAY-04, NoReadInBroadcastHandler), ping-reread module re-read through the context (PING-01, query-count test).
+- [ ] The view keeps derived values, never the event log or a payload copy (socket_size budget).
+
+Streams
+- [ ] Growing lists are streams; the container has `phx-update="stream"` and an id; each child `id={id}` (stream_templates_test).
+- [ ] No rows (or a copy of them) in another assign; keep ids, counts or a version (StreamRowsInAssigns).
+- [ ] A broadcast or toggle re-inserts or deletes the one changed row; `reset: true` only on filter, screen or selection change (StreamResetPlacement, LiveAssert stream-diff test).
+- [ ] A row whose rendering depends on a changed assign is `stream_insert`ed again.
+- [ ] Never `Enum`/`length` over `@streams`.
+
+Templates
+- [ ] `render/1` and function components only format assigns: no context calls, folds or clock reads (NoWorkInRender, NoContextCallInComponent).
+- [ ] Function components declare `attr`/`slot` with `default:` (ComponentWithoutAttrs).
+- [ ] A changing `:for` has `:key` (ForWithoutKey).
+- [ ] Named attrs only: no `{assigns}`, `streams={@streams}`, closures or template locals (template_assigns_test, NoFunctionInAssigns).
+- [ ] The project's shared components are reused, no copied markup.
+
+Events and writes
+- [ ] One write call per user action, into one context function in one `Repo.transact/2` (OneWritePerEvent).
+- [ ] Forms use `to_form` + `<.form id phx-change phx-submit>` + `<.input field>`; changeset errors go back to the form (SwallowedChangesetError; LV-20, LV-21 in `.claude/rules/liveview.md`).
+- [ ] `with` covers the happy path only; each step returns a named reason; no catch-all else (CatchAllElse, NoCatchAllWithElse).
+- [ ] Expected failures (invalid, not allowed, stale, outage, timeout) get a message, never a crash.
+- [ ] Low-trust views re-check the actor on every write; ids parse through one bounded helper (LowTrustEventGate, HelperWriteRecheck, UnboundedIdParse, fuzz tests).
+
+Failure paths
+- [ ] For each multi-step change: what is committed when step N fails, which side effect already ran, and what a retry after `{:error, :timeout}` does.

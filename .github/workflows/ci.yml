@@ -1,0 +1,57 @@
+# CI for the public repo: runs on pushes to main (the export) and by hand.
+# No pull_request_target, no secrets, read-only token. The repo accepts issues, not pull requests.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  elixir-checks:
+    name: Elixir package (test, format, compile)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: stacks/elixir/checks
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@5304e04ea2b355f03681464e683d92e3b2f18451 # v1.18.2
+        with:
+          otp-version: "27"
+          elixir-version: "1.20.5"
+      - run: mix deps.get
+      - run: mix test
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - name: Plugin hook fixture test (builds a temp project, fetches Credo from Hex)
+        run: bash ../test/plugin/credo_changed_test.sh
+
+  shell-tests:
+    name: Shell tests (scripts, plugin hooks, skills)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Git identity for the tests that build throwaway repos
+        run: |
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.invalid"
+      - run: bash scripts/test/check-plugin-version-test.sh
+      - run: bash scripts/test/fetch-rules-test.sh
+      - run: bash scripts/test/next-rule-id-test.sh
+      - run: bash scripts/test/check-rule-lines-test.sh
+      - run: bash scripts/test/workflow-template-test.sh
+      - run: bash scripts/test/denylist-scan-test.sh
+      - run: bash scripts/test/export-stage-test.sh
+      - run: bash stacks/elixir/test/plugin/skill_names_test.sh
+      - run: bash stacks/elixir/test/plugin/credo_changed_unit_test.sh
+      - run: bash core/test/plugin/hooks_test.sh
+      - name: Rule-line grammar of the whole tree
+        run: scripts/check-rule-lines

@@ -1,0 +1,315 @@
+> **Status (2026-11-30):** current — draft v0.1, distilled from unattended plan runs on two web apps.
+
+# Working with agents
+
+The flow: **brainstorm → spec → plan → execution → merge**. The owner (the person who owns the project and its decisions) decides;
+agents build, review and gate. Every stage has a written output that the next
+stage reads, so any stage can run in a fresh session.
+
+## Checklists
+
+Tick lists for the three moments that go wrong most; each item links to its
+reasoning below.
+
+**Plan, before task 1** (§3):
+
+- [ ] every task states its estimated changed lines; none over ~600
+- [ ] at least 6 tasks, or the plan says why it is urgent
+- [ ] a model per task; every strongest-model task names its §8 row
+- [ ] an interfaces block with the shared signatures
+- [ ] a review focus per task
+- [ ] anchors are names, not line numbers
+- [ ] a batch table (gate, model, lane)
+- [ ] the mockup-changes table is signed off; the rubric and one reference module per pattern exist
+- [ ] every acceptance signal has a mechanical code-quality counterpart
+- [ ] the last task updates the docs; the plan was reviewed on the strongest model
+
+**Controller, per task** (§4, §5):
+
+- [ ] a fresh implementer; the brief names paths, symbols, the rule files to Read and the 8-line report
+- [ ] the ledger has the task, BASE sha and agent before dispatch
+- [ ] the report has both result lines quoted and the revert check
+- [ ] a task review ran, even for a small diff, ending in the fixed VERDICT line
+- [ ] every finding is fixed (≤3 fix rounds, fresh agent each, delta re-review from round 2) or registered with an owner
+- [ ] a count that fell without the pattern changing is a finding
+- [ ] one wait per agent or check; no sleep-polling
+- [ ] the ledger has the verdict, open findings and rulings; rotate after ~15 dispatched agents
+
+**Merge** (§4, §6):
+
+- [ ] the final whole-branch review passed (≤3 rounds) and the drift audit ran
+- [ ] main was merged into the branch before the last batch gate
+- [ ] the pre-merge gate ran, and its result lines are quoted from its output
+- [ ] the docs task is done (decision records, roadmap status, status lines)
+- [ ] every decision record or spec this plan adds or marks built that states a measurable requirement or a data guarantee names its test, and that test fails on the reverted code (§7)
+- [ ] the owner granted merge authority for this plan, and it is not yet spent
+
+## 1. Brainstorm
+
+- **User stories first.** Who does what, and why. Solutions come after the
+  stories are agreed.
+- **Why before how.** Each requirement carries its reason; a requirement
+  without one is a question for the owner.
+- **One question at a time**, each with a recommendation. Batch only when the
+  owner asks for it.
+- Check the roadmap, the ideas file and the decision logs first. Do not
+  re-open what a record settles unless you give a "revisit if" reason.
+- Output: goals, non-goals, anti-goals (failures even if the result looks
+  fine), two or three approaches with the owner's pick.
+
+## 2. Spec
+
+- One file per feature, `docs/specs/YYYY-MM-DD-<topic>-design.md`, with a
+  status line.
+- **Approved by the owner** before a plan is written. Builder's calls inside
+  the spec are marked as such.
+- Cites published practice (official docs, RFCs, standards) where a choice
+  rests on it.
+- New owner rulings go straight into a decision record or the product log
+  ([docs-approach](../docs-approach/README.md)), not only into the spec.
+
+## 3. Plan
+
+| Rule | Why |
+|---|---|
+| **Each task states its estimated changed lines** (code + tests); over ~600 is split at a natural seam | measured: implementers with 1,200–2,500-line tasks passed 200k context; tasks under 600 stayed far below |
+| **At least 6 tasks per plan**, unless urgent | fixed costs per plan (worktree, gates, final review) amortise |
+| **Model per task** (§8); a task on the strongest model says which row justifies it | the strongest model on routine work was the largest avoidable cost |
+| **Interfaces block**: the functions, types and messages tasks share, with signatures | parallel or later tasks build against the same contract |
+| **Review focus per task**: what the reviewer must check (locking, failure paths, a named rule) | reviewers otherwise check what is easy to see |
+| **Anchor on names**, not line numbers | lines move between tasks |
+| **Ratchets by direction**: a plan states which way each ratchet count moves (falls, stays), not its end value | tasks move sites between related ratchets: converting a site in one task moved it from one counted pattern to another and broke a plan's expected end count |
+| **Each test the plan writes says what it fails on** with the change reverted; plan review and task review apply the revert rule to plan-written tests too | in one run four plan-written tests passed before the change (an attribute-presence check, refutes of text that never existed) |
+| **Batch table**: which tasks share a gate, model, lane (one lane by default) | |
+| **Changes from the mockups** table, signed off before task 1 ([mockups-and-parity](mockups-and-parity.md)) | open design questions go to the owner in one batch before the run, not mid-run |
+| **Rubric and one reference module per pattern exist before task 1** | retrofitting the quality rules after most of the code was written cost a whole hardening plan |
+| **Every acceptance signal has a code-quality counterpart** checked as mechanically (parity or a visual match alone rewards the look, not the code behind it) | see [checks](checks.md) |
+| **Estimate from the latest measured gate and run**, not from a guess; a plan's first estimate ran about 2x short on review-heavy work (on the order of ten minutes per web task, a few per mechanical task, plus an hour or two for gate, parity and final review) and a gate estimate ran several times long | estimates drive scheduling and limit spacing |
+| **Last task updates the docs**: decision records, roadmap status, ideas, status lines of plan and spec | docs drift otherwise |
+| **Plan review** on the strongest model before execution; findings go to a file, a fresh agent applies them | plan review fails round 1 almost every time; it is cheap compared with a wrong task |
+
+The writer reads narrowly: headings by grep, then only the sections it needs.
+Wide code reading goes to a fact-finding agent that writes its facts to a file
+and answers in at most 8 lines.
+
+## 4. Execution
+
+**Controller** (one session per plan, or a script: [overnight-workflow](overnight-workflow.md)):
+
+- **Fresh implementer per task.** The brief names exact paths, symbols, the
+  rule files to Read ([rule-delivery](rule-delivery.md)), the environment line,
+  and ends with: "Report in at most 8 lines: status, commit SHAs, the two
+  result lines, the path of your report file."
+- **Never assume an instruction file reaches a subagent.** Subagents may load
+  only the main checkout's copy, cached at launch; an edit fixes nothing for a
+  running run. Verify in a transcript and make every prompt start with explicit
+  reads ([rule-delivery](rule-delivery.md)).
+- **Task review**: spec compliance and code quality, against the task's review
+  focus and the decision logs. Reviewer verdicts end with a fixed line, e.g.
+  `VERDICT: pass|fail; critical=N important=N minor=N`.
+- **Fix loop ≤3 rounds**, each in a **fresh agent** with the review file and
+  the diff (exception: while the task's implementer is still running in the
+  files the fix touches, the fix round goes to it, so two agents never edit the
+  same files). From round 2 the re-review is a **delta re-review**: only the
+  listed findings and the fix commits. New findings in untouched code go to the
+  bug ledger (a tracked repo file, [overnight-workflow](overnight-workflow.md)
+  §3), they do not fail the task. After round 3: BLOCKED.
+- **Every finding is fixed; none is parked.** A run under "parked minors need
+  an owner" left dozens of minors. The rule: fix it in the task's fix round or
+  the final fix wave; an out-of-scope finding goes to the bug ledger, a tracked repo
+  file that the last fix pass works through, with a named owner; a plan not yet
+  written, the controller ledger or a gitignored report is no register, so such
+  a finding is fixed in the current round.
+- **A controller never skips a task review because the diff is small.** A
+  10-line task covered only by the final review was the miss in a probe run.
+- **A task that blocks after the fix cap is often coordinator-sized** (for
+  example dead clauses plus a fixture broken by an earlier task): fix it by hand
+  instead of another agent round.
+- **Ratchet gaming.** An implementer can make a count fall without the pattern
+  changing (converting only a wrapper, keeping the hand-built parts). The review
+  brief says "a count that falls without the pattern changing is a finding";
+  where possible add a second ratchet on the pattern's substance.
+- **Validate a rule's scope before a sweep, not after.** A rule that is too
+  strict makes agents write copied markers with shared reasons, and some of
+  those hide real bugs; an independent review that narrows the rule afterwards
+  makes the sweep's markers unnecessary.
+- **A strong reviewer on a web layer finds real defects but roughly halves the
+  pace** compared with a mid-tier one; keep it for forms, read paths and
+  security, and route mechanical sweeps to a cheaper reviewer.
+- **Pipeline reviews**: the next implementer runs while the previous task is
+  reviewed from a static diff package.
+- **Path-scoped snapshots** keep a fix round reviewable when two implementers
+  share a checkout (an exception to one lane): build a tree from a temporary
+  index that holds only the files the fix touched (`GIT_INDEX_FILE=<tmp> git
+  read-tree HEAD`, `git add <files>`, `git write-tree`, `git commit-tree`). The
+  result is an unreferenced commit, so keep its SHA, or a ref, for the reviewer.
+- **Formatters run on the touched files only** in a brief for parallel agents;
+  a project-wide format by one agent rewrites files another agent is editing.
+- **Final whole-branch review on the strongest model** (≤3 rounds), then a
+  drift audit of the whole codebase (duplicates, new dead code, ratchet counts).
+  On a large branch diff (around a megabyte) split it by layer (domain and
+  config, web) between reviewers; cross-task defects such as a lock-order
+  inversion between two tasks or a bulk write that skips the optimistic-lock
+  version survive every per-task review and surface only here.
+- **Merge authority** is granted by the owner per plan and is **spent once
+  used**. No authority, no merge: the run stops at AWAITING-MERGE.
+
+**Definition of done** for an implementer or fix agent (the reviewer rejects a
+report without it):
+
+1. the touched area's tests green; for a bug fix, the test shown red first;
+2. the static checks run once after the last edit;
+3. both result lines quoted verbatim;
+4. every new test fails with the change reverted (a revert check), or a
+   one-line reason why it cannot;
+5. every non-obvious API choice checked against the official docs for the
+   locked dependency version, with the doc URL cited in the report.
+
+**Waiting.** Every wake-up re-sends the agent's whole context.
+
+- Under ~3 minutes: one foreground call.
+- Longer: run in the background to your own output file, then **one** wait on
+  that file (an until-loop monitor). Never sleep-poll, never several short
+  waits, never a machine-wide process match (it sees other worktrees' runs).
+- Wait for an agent's hand-back, never for a file it may write.
+- Stay quiet while agents run: no narration turns.
+
+## 5. Session scheduling
+
+| Session | Does | Model |
+|---|---|---|
+| **Light interactive** | decisions, brainstorms, spec approval, rulings, merges the owner wants to watch | strongest, short |
+| **Heavy unattended** | one fresh headless session per plan (`claude -p`, see https://code.claude.com/docs/en/headless) | mid-tier controller, strongest as advisor for rulings |
+
+- **Unattended plan chains** as one script (lanes, status ledger, checkpoints,
+  limit waits): [overnight-workflow](overnight-workflow.md).
+- **Ledger for resume.** The controller appends every step (task, BASE sha,
+  agent, verdict, open findings, rulings) to a ledger file in the worktree. The
+  ledger plus `git log` is the canonical resume path: any fresh session can
+  resume from it. A replay cache (below) is only an optimisation on top.
+- **Controller rotation.** After ~15 dispatched agents, finish the batch and
+  its gate, write the handoff into the ledger, end the session; the chain
+  starts a fresh controller on the same plan. Context grows with every
+  hand-back; only a restart resets it.
+- **Watchdog.** The chain script relaunches on API errors (bounded) and
+  **waits out a usage limit** until the reset time in the error, without
+  counting it as a relaunch.
+- **HOLD stop file.** The chain checks for a `HOLD` file before each plan and
+  stops cleanly. The owner can stop a night chain from anywhere.
+- **Spacing.** Projects that share one usage limit space their heavy runs; one
+  implementer lane by default (a second lane spends the same tokens in fewer
+  hours and hits the limit sooner). Two lanes only when nothing else shares the
+  usage limit and the lanes share no files.
+- **Heads-up messages** between sessions that share a machine or limit: a short
+  file or message before a heavy run (ports, databases, expected burn).
+- **Shared infrastructure**: per-worktree database suffixes, a port range per
+  project, check port and database before each gate.
+- A decision that is not cheap to reverse stops the run for the owner; a cheap
+  one becomes a ledgered ruling. "Rulings, not stalls" lets a controller decide
+  cheap process questions itself, but **owner-only questions** (UI copy, policy,
+  product behaviour) need an explicit stop or an owner list, never a controller
+  ruling.
+- **Replay cache (optimisation).** Some orchestrators can replay finished steps
+  from a cache instead of resuming from the ledger. A cached replay is keyed on
+  byte-identical arguments; changing one placeholder reruns the whole plan. Save the args file at
+  launch, resume only with it unchanged, and for a change launch fresh from a
+  named plan. To rerun only a blocked step, add a coordinator note to that
+  step's prompt: that step misses the cache and everything before it replays free.
+- **Owner questions need recommendations and a short list.** Hundreds of
+  open items get bulk answers, which are weak decisions (see
+  [docs-approach](../docs-approach/README.md)); surface the few with real
+  user-visible trade-offs and let the rest default as weak.
+
+## 6. Gates
+
+- **Gates are scripts**, not agents running "until green". The controller
+  quotes the result lines; no quoted line, no green. A gate that silently did
+  not run looks exactly like a green one.
+- Gates per batch (static checks + full suite), once before merge (the full
+  pre-merge gate). Merge main into the branch before the last batch gate; in a
+  plan chain, each plan's setup step merges main into the integration branch
+  before the plan branch is cut ([overnight-workflow](overnight-workflow.md)).
+- **A red gate is never rerun unchanged.** Fix, then rerun only the failing part.
+- **Flakes.** A failure in a file the branch did not touch is rerun alone with
+  its seed, once. If it passes, add a sighting to the **flake register** (one
+  current file: test, signature, seed, last seen). On the **second sighting**
+  in a branch: quarantine (a `flaky` tag excluded from gates plus its register
+  entry). A plan run never root-causes a flake in untouched code; that is a
+  test-health plan's job, where the coordinator collects the evidence (seeded
+  runs, log counts) and one agent finds the cause.
+- Flaky tests are fixed or quarantined, never retried green; never raise a
+  timeout to make a test pass.
+- **Verify the gate ran from its output**, not from the controller's word: one
+  gate silently did not run, and the manual gate then caught real failures.
+- **Measure the gate's phases before tuning it.** In one measured full gate of
+  about ten minutes, writing the coverage report as thousands of HTML files, one
+  after another, took over a minute although only a summary threshold was
+  enforced; coverage cost a few minutes in total (in-test instrumentation plus
+  the export), and the "tests wall clock" line hid the export half. Print a timestamp per step.
+- **Size checks** (ABC size, module lines) are review input and advisory, not
+  hard gates: a limit drives splits at arbitrary seams.
+- Move-only refactors: a light gate (one review + the pre-merge gate).
+
+## 7. Test strategy (stack-neutral core)
+
+- **One rule, one home**: business rules at the domain/service level; UI tests
+  check wiring only (renders, event reaches the domain, key element by id).
+- **A test must fail when its change is reverted.** Tests that cannot fail are
+  deleted.
+- **A documented guarantee names its test.** A decision record, spec or doc
+  that states a measurable requirement (a timeout, an idle limit, a size limit,
+  a retention period) or a guarantee about data ("an import can only add")
+  names the test that fails when the code does not meet it, and that test
+  feeds the case that breaks it (for "can only add": replace a non-empty list
+  with another non-empty one). A record without its test is not built,
+  whatever its status says; a review checks that the named test exists and
+  fails on the reverted code, and reports a record marked built that the code
+  does not meet.
+- **No real-time waits**: synchronise on messages, barriers or by moving the
+  persisted deadline.
+- **Explicit inputs over global state**, so tests run in parallel.
+- **Fixtures never serialise or wait** (no global locks, no clocks).
+- **Expensive inputs are tagged slow**; the inner loop skips them, gates run them.
+- A single test over ~1 s needs a reason. Coverage is a floor, not a target.
+
+## 8. Model routing
+
+| Tier | Example | Work |
+|---|---|---|
+| **Cheap** | Haiku | re-reviews of listed findings, fixes whose change the review states, lint/format fixes, mechanical renames, ledger and roadmap updates, mechanical implementer tasks (≤~4 files, ≤~300 lines, brief does the exploring) |
+| **Mid** | Sonnet | implementers of new logic and screens, first task reviews, fixes that need judgment, visual comparison, unattended controllers |
+| **Strongest** | Opus or the strongest available | hard multi-file work (locking, concurrency, parsers, hard UI idiom), plan review, final whole-branch reviews, security reviews, critical/important fixes in security, authorisation, concurrency |
+
+- Pick by **how hard the idiom is**, not by task size: a small task in a layer
+  with subtle rules (reactive UI state, forms, concurrency) is hard.
+- Name the model on every dispatch; start each dispatch description with a
+  phase tag (`implement:`, `review:`, `re-review:`, `fix:`, `final-review:`,
+  `gate-fix:`, `explore:`, `plan-review:`) so audits can count phases.
+- **Do not under-model the hardest layer.** Most tasks are "not hard", which tempts
+  routing UI work to the mid tier; the best-scored areas of one project were the
+  simplest to get right, and the weakest layer was the one with subtle idioms.
+- A cheap model's cost goes to turns above ~100k context and to waiting; keep
+  its tasks small and its waits single.
+
+## 9. Metrics per run
+
+Write one `docs/runs/<YYYY-MM-DD>-<plan>.json` at the end of each plan (or
+next to the ledger when the project keeps run data out of `docs/`), from the
+logs. Fields (JSON keys in brackets):
+
+| Field | Alarm when |
+|---|---|
+| tasks, wall time per task (`tasks`, `wall_s_per_task`) | |
+| tokens (or cost) per task, by phase (`tokens_by_phase`: phase tag → tokens) | rising across plans |
+| first-pass rate, tasks approved without a fix round (`first_pass_rate`) | below ~70% |
+| fix rounds per task, histogram (`fix_rounds`: rounds → task count) | any task at the cap |
+| **review yield**, findings per review by severity (`review_yield`: severity → findings per review) | **0.00 for a plan: spot-check the reviewers** |
+| gate runs, red gates by cause (`gates`, `red_gates`: cause → count) | the same cause twice |
+| controller share of tokens (`controller_token_share`) | rising |
+| rule delivery, editors that loaded the rule files (`rule_delivery`: loaded / editors) | below 100% of editors ([rule-delivery](rule-delivery.md)) |
+
+A review that finds nothing is an alarm, not a pass.
+
+## Sources
+
+The lessons above were distilled from real runs; the run reports are project-specific and stay private.

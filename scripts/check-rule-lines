@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Validate the rule-line grammar of core/templates/rule-file-template.md.
+
+Scans core/rules/*.md, stacks/*/rules/*.md and stacks/*/modules/*.md (README.md files
+skipped) for lines that start `- **` (unindented) and checks:
+  - the id is `<PREFIX>-<NN>`: capital prefix, two or three digits, a space after `**`;
+  - the prefix is registered in core/id-prefixes.txt for the stack of the file
+    (core/rules is stack `core`, stacks/<s>/... is stack `<s>`);
+  - no id occurs twice in the tree;
+  - an enforcement annotation is one of `*(check: X)*`, `*(planned check: X)*`,
+    `*(test: X)*`, `*(review: X)*` with a non-empty text and a closing `)*` at the end
+    of the line; a miscased or misspelled keyword before a colon (`*(Check: X)*`,
+    `*(plannedcheck: X)*`) and an unclosed annotation are errors. Other trailing notes
+    (`*(compiler warns)*`) are free text and pass. A rule without an annotation passes
+    (the annotation is optional for review-only rules and for retired lines).
+
+Usage: scripts/check-rule-lines [--root DIR]   (DIR defaults to the repo root)
+Exit 0 clean, 1 findings (file:line and the reason on stdout), 2 usage or read error.
+"""
+import re
+import sys
+from pathlib import Path
+
+LINE = re.compile(r"^- \*\*([^*]*)\*\*(.*)$")
+ID = re.compile(r"^([A-Z][A-Z0-9]*)-(\d{2,3})$")
+LOOKS_LIKE_ID = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\S*$")
+KEYWORDS = ("check", "planned check", "test", "review")
+START = re.compile(r"\*\((check|planned check|test|review): ")
+TRAILING = re.compile(r".*\*\((.*)\)\*\s*$")
+
+
+def rule_files(root):
+    for pattern in ("core/rules/*.md", "stacks/*/rules/*.md", "stacks/*/modules/*.md"):
+        for path in sorted(root.glob(pattern)):
+            if path.name != "README.md":
+                yield path
+
+
+def stack_of(root, path):
+    parts = path.relative_to(root).parts
+    return "core" if parts[0] == "core" else parts[1]
+
+
+def registry(root):
+    table = {}
+    for line in (root / "core" / "id-prefixes.txt").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            fields = line.split()
+            if len(fields) >= 2:
+                table[fields[0]] = fields[1]
+    return table
+
+
+def squash(word):
+    return re.sub(r"[^a-z]", "", word.lower())
+
+
+def annotation_problem(rest):
+    """A reason when the annotation grammar is broken, else None."""
+    if START.search(rest) and not re.search(r"\)\*\s*$", rest):
+        return "annotation not closed with `)*` at the end of the line"
+    m = TRAILING.search(rest)
+    if not m:
+        return None
+    text = m.group(1)
+    km = re.match(r"([A-Za-z][A-Za-z -]*?):(?:\s|$)", text)
+    if not km:
+        return None
+    word = km.group(1)
+    if word in KEYWORDS:
+        if not text[km.end():].strip():
+            return f"empty `*({word}: ...)*` annotation"
+        return None
+    if squash(word) in {squash(k) for k in KEYWORDS}:
+        return f"annotation keyword `{word}` must be one of: check, planned check, test, review"
+    return None
+
+
+def main(argv):
+    args = argv[1:]
+    root = Path(__file__).resolve().parent.parent
+    if args[:1] == ["--root"] and len(args) == 2:
+        root = Path(args[1])
+    elif args:
+        print("usage: check-rule-lines [--root DIR]", file=sys.stderr)
+        return 2
+    try:
+        table = registry(root)
+    except OSError as e:
+        print(f"cannot read core/id-prefixes.txt: {e.strerror}", file=sys.stderr)
+        return 2
+    findings = []
+    seen = {}
+    for path in rule_files(root):
+        rel = path.relative_to(root)
+        stack = stack_of(root, path)
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            m = LINE.match(line)
+            if not m:
+                continue
+            rid, rest = m.group(1), m.group(2)
+            if not LOOKS_LIKE_ID.match(rid):
+                continue  # a bold label such as `- **Given:**`, not a rule line
+            where = f"{rel}:{n}"
+            im = ID.match(rid)
+            if not im:
+                findings.append(f"{where}: bad id `{rid}` (want PREFIX-NN, capitals, two or three digits)")
+                continue
+            if not rest.startswith(" "):
+                findings.append(f"{where}: {rid}: a space must follow the id")
+            owner = table.get(im.group(1))
+            if owner is None:
+                findings.append(f"{where}: {rid}: prefix {im.group(1)} is not registered in core/id-prefixes.txt")
+            elif owner != stack:
+                findings.append(f"{where}: {rid}: prefix {im.group(1)} is registered for stack {owner}, not {stack}")
+            if rid in seen:
+                findings.append(f"{where}: duplicate id {rid} (first at {seen[rid]})")
+            else:
+                seen[rid] = where
+            problem = annotation_problem(rest)
+            if problem:
+                findings.append(f"{where}: {rid}: {problem}")
+    for f in findings:
+        print(f)
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

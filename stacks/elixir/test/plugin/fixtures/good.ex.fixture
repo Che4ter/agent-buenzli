@@ -1,0 +1,4 @@
+defmodule MyApp.HookFixture do
+  @moduledoc false
+  def now, do: MyApp.TimeSource.utc_now()
+end

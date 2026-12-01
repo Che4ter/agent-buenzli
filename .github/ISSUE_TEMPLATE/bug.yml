@@ -1,0 +1,35 @@
+name: Bug report
+description: A rule, check, script, hook or document that is wrong or broken.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pull requests are not accepted; please describe the problem here.
+        Do not include project, customer or person names, hosts, local paths or code from a private project.
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: The file or tool (path, rule id, check name, script).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The command, the input (invented, minimal) and the output.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit or tag you pinned, and the Elixir/OTP or Python version for a tool.

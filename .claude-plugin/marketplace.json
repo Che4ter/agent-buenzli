@@ -1,0 +1,19 @@
+{
+  "name": "agent-buenzli",
+  "owner": { "name": "Che4ter" },
+  "metadata": {
+    "description": "agent-buenzli: the stickler for your coding agents. One plugin per stack plus a language-free core."
+  },
+  "plugins": [
+    {
+      "name": "buenzli-core",
+      "source": "./core/plugin",
+      "description": "Language-free hooks: rule-delivery log and rule digest injection for subagents."
+    },
+    {
+      "name": "buenzli-elixir",
+      "source": "./stacks/elixir/plugin",
+      "description": "Elixir/Phoenix/LiveView: Credo on changed lines, LiveView data-flow skill."
+    }
+  ]
+}

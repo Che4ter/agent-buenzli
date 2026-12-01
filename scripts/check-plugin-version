@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Fail when a plugin changed since its last release tag without a version bump.
+
+Run it in the PUBLIC clone, after `scripts/export-stage` filled it (release tags
+exist only there; the private repo has none). Plugins come from
+.claude-plugin/marketplace.json (`source` = the plugin dir). The last tag of a
+plugin is the newest `<plugin>--v<semver>` tag (the scheme of `claude plugin tag`).
+The changed set is the plugin dir as it is on disk (committed, staged, modified and
+untracked files, via a temporary index) against that tag's tree, so a fresh export
+with unchanged files is not a change and a new file is. A changed plugin needs a
+`version` in plugin.json that differs from the tagged one. A plugin without a tag
+yet passes while other plugins have tags (its first release is tagged from the
+committed version). A clone with no `*--v*` tag at all is refused (exit 2: tags not
+fetched?) unless `--first-release` says that is the very first release.
+
+Usage: scripts/check-plugin-version [--first-release] <public-clone>
+Exit 0 ok, 1 missing bump, 2 usage or git error (not a repo, no tags at all).
+Prints only plugin names, versions and counts.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+class GitError(Exception):
+    pass
+
+
+def git(root, *args, env=None):
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                       env={**os.environ, **(env or {})})
+    if r.returncode != 0:
+        raise GitError(f"git {' '.join(args[:2])} failed in {root}")
+    return r.stdout.strip()
+
+
+def changed_files(root, tag, src):
+    """Files under src that differ from the tag's tree, working tree and untracked files included."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        git(root, "add", "-A", "--", src, env=env)
+        out = git(root, "diff", "--cached", "--name-only", tag, "--", src, env=env)
+    return [f for f in out.splitlines() if f]
+
+
+def main():
+    args = sys.argv[1:]
+    first = "--first-release" in args
+    args = [a for a in args if a != "--first-release"]
+    if len(args) != 1:
+        print("usage: scripts/check-plugin-version [--first-release] <public-clone>", file=sys.stderr)
+        return 2
+    root = Path(args[0])
+    try:
+        market = json.loads((root / ".claude-plugin" / "marketplace.json").read_text())
+        git(root, "rev-parse", "--git-dir")
+        if not first and not git(root, "tag", "--list", "*--v*"):
+            print("error: no release tag in the clone (tags not fetched?); "
+                  "pass --first-release for the very first release", file=sys.stderr)
+            return 2
+        return check(root, market)
+    except (OSError, ValueError, KeyError, GitError) as e:
+        print(f"error: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+
+
+def check(root, market):
+    failed = False
+    for entry in market["plugins"]:
+        name, src = entry["name"], entry["source"].removeprefix("./").rstrip("/")
+        manifest = f"{src}/.claude-plugin/plugin.json"
+        version = json.loads((root / manifest).read_text()).get("version")
+        if not version:
+            print(f"FAIL {name}: no version in {manifest}")
+            failed = True
+            continue
+        tags = git(root, "tag", "--list", f"{name}--v*", "--sort=-v:refname")
+        tag = tags.splitlines()[0] if tags else None
+        if tag is None:
+            print(f"ok   {name} {version}: no tag yet")
+            continue
+        old_version = json.loads(git(root, "show", f"{tag}:{manifest}")).get("version")
+        files = changed_files(root, tag, src)
+        if files and version == old_version:
+            print(f"FAIL {name}: {len(files)} file(s) changed since {tag}, version still {version}")
+            failed = True
+        else:
+            print(f"ok   {name} {version}: {len(files)} file(s) changed since {tag}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

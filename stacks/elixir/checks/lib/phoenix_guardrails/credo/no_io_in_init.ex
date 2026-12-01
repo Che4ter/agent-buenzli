@@ -1,0 +1,86 @@
+defmodule PhoenixGuardrails.Credo.NoIoInInit do
+  use Credo.Check,
+    base_priority: :high,
+    category: :warning,
+    param_defaults: [
+      placeholders: :error,
+      forbidden: [
+        "MyApp.Repo.*",
+        "Ecto.Adapters.SQL.*",
+        "File.*",
+        "Req.*",
+        ":httpc.*",
+        "MyApp.Accounts.*"
+      ],
+      depth: 4
+    ],
+    explanations: [
+      check: """
+      `init/1` runs inside the supervisor's `start_child` call: a slow `init` blocks
+      the supervisor (and every other start), and a failing one counts against its
+      restart budget. Return `{:ok, state, {:continue, :boot}}` and do database,
+      file and network work in `handle_continue/2`.
+
+      In a module with `use GenServer`, flags a `forbidden:` call reached from
+      `init/1`, following local functions up to `depth:` levels. A capture stored as
+      data (a map, struct or keyword value, or the default of `Keyword.get/3` /
+      `Map.get/3`: `sweep_fun: Keyword.get(opts, :sweep_fun, &sweep/1)`) is not a call
+      and is not followed.
+      Marker: `# init-io-ok: <reason>`.
+      """,
+      params: [
+        forbidden: "Calls that do IO (\"Mod.fun\", \"Mod.prefix*\", \"Mod.*\").",
+        depth: "How many local call levels to follow."
+      ]
+    ]
+
+  alias PhoenixGuardrails.Credo.Common
+  alias Credo.IssueMeta
+
+  @impl true
+  def run(%Credo.SourceFile{} = source_file, params \\ []),
+    do: Common.when_configured(source_file, params, __MODULE__, [:forbidden], &configured_run/2)
+
+  defp configured_run(%Credo.SourceFile{} = source_file, params) do
+    issue_meta = IssueMeta.for(source_file, params)
+    forbidden = Params.get(params, :forbidden, __MODULE__)
+    depth = Params.get(params, :depth, __MODULE__)
+    lines = Credo.SourceFile.lines(source_file)
+    ast = Credo.SourceFile.ast(source_file)
+    aliases = Common.aliases(ast)
+
+    issues =
+      for body <- Common.module_bodies(ast),
+          Common.uses?(body, [:GenServer]),
+          funs = Common.functions(body),
+          clause <- Map.get(funs, {:init, 1}, []),
+          {:remote, mod, fun, _arity, line} <-
+            Common.reached_calls(clause.body, funs, aliases, depth, prune: &data_captures/1),
+          Common.call_matches?(mod, fun, forbidden),
+          not Common.marked?(lines, line, ["init-io"]) do
+        Common.issue(
+          issue_meta,
+          __MODULE__,
+          "init/1 reaches #{mod}.#{fun}: return {:ok, state, {:continue, :boot}} and do IO in handle_continue/2.",
+          line,
+          "#{fun}"
+        )
+      end
+
+    Common.finish(issues, __MODULE__, source_file, issue_meta)
+  end
+
+  # Captures that are stored, not invoked, are dropped from the walk.
+  defp data_captures({:%{}, meta, pairs}) when is_list(pairs),
+    do: {:%{}, meta, Enum.map(pairs, &drop_value_capture/1)}
+
+  defp data_captures({{:., _, [{:__aliases__, _, [mod]}, :get]} = call, meta, [a, b, {:&, _, _}]})
+       when mod in [:Keyword, :Map],
+       do: {call, meta, [a, b, nil]}
+
+  defp data_captures(list) when is_list(list), do: Enum.map(list, &drop_value_capture/1)
+  defp data_captures(node), do: node
+
+  defp drop_value_capture({key, {:&, _, _}}) when is_atom(key), do: {key, nil}
+  defp drop_value_capture(other), do: other
+end
