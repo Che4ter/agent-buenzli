@@ -1,6 +1,6 @@
 #!/bin/sh
 # Keeps the shipped skills generic: every dotted module name is MyApp*, PhoenixGuardrails*
-# or a library module on the allow-list; every mix task is guardrails.*, credo or compile;
+# or a library module on the allow-list; every mix task is guardrails.*, credo, compile, test or deps.get;
 # no review-finding ids (I1, A2, X3, ...). Run from anywhere:
 #   sh stacks/elixir/test/plugin/skill_names_test.sh
 set -u
@@ -10,7 +10,7 @@ for f in "$here"/../../plugin/skills/*/SKILL.md; do
   bad=$(grep -oE '\b[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+' "$f" | sort -u |
     grep -vE '^(MyApp|MyAppWeb|PhoenixGuardrails|Phoenix|Ecto|Exception|Process|Repo|Task|GenServer|Logger)(\.|$)')
   [ -z "$bad" ] || { echo "FAIL $f: module names outside the allow-list: $bad"; fail=1; }
-  bad=$(grep -oE 'mix [a-z_.]+' "$f" | sort -u | grep -vE '^mix (guardrails\.[a-z_.]+|credo|compile)$')
+  bad=$(grep -oE 'mix [a-z_.]+' "$f" | sort -u | grep -vE '^mix (guardrails\.[a-z_.]+|credo|compile|test|deps\.get)$')
   [ -z "$bad" ] || { echo "FAIL $f: mix tasks outside guardrails.*: $bad"; fail=1; }
   bad=$(grep -oE '\b[a-z_]+\.gen\.[a-z_]+' "$f" | sort -u | grep -v '^guardrails\.')
   [ -z "$bad" ] || { echo "FAIL $f: generator tasks outside guardrails.*: $bad"; fail=1; }

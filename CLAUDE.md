@@ -23,7 +23,7 @@ Project, customer and person names; local paths; hosts; file:line or code from a
 ## How to test
 
 - Elixir: `cd stacks/elixir/checks && mix deps.get && mix test && mix format --check-formatted && mix compile --warnings-as-errors`.
-- Elixir plugin: `sh stacks/elixir/test/plugin/credo_changed_unit_test.sh` (the hook's pure parts), `sh stacks/elixir/test/plugin/credo_changed_test.sh` (builds a temp fixture project on `stacks/elixir/checks`) and `sh stacks/elixir/test/plugin/skill_names_test.sh`; core hooks: `sh core/test/plugin/hooks_test.sh`.
+- Elixir plugin: `sh stacks/elixir/test/plugin/credo_changed_unit_test.sh` (the hook's pure parts), `sh stacks/elixir/test/plugin/credo_changed_test.sh` (builds a temp fixture project on `stacks/elixir/checks`), `sh stacks/elixir/test/plugin/setup_check_test.sh` (the SessionStart setup check) and `sh stacks/elixir/test/plugin/skill_names_test.sh`; core hooks: `sh core/test/plugin/hooks_test.sh`.
 - Rule delivery for other stacks: `sh scripts/test/fetch-rules-test.sh`.
 - Rule lines: `scripts/check-rule-lines` (the whole tree must pass); tests `sh scripts/test/check-rule-lines-test.sh` and `sh scripts/test/next-rule-id-test.sh`. The next free id of a prefix: `scripts/next-rule-id <PREFIX>`.
 - Plugins: `claude plugin validate .` and `scripts/check-plugin-version <public clone>` (run in the public clone after `export-stage`; a plugin changed since its last `<plugin>--v<semver>` tag needs a `plugin.json` version bump; tests: `scripts/test/check-plugin-version-test.sh`).

@@ -1,5 +1,6 @@
 # CI for the public repo: runs on pushes to main (the export) and by hand.
-# No pull_request_target, no secrets, read-only token. The repo accepts issues, not pull requests.
+# No pull_request_target, no secrets, read-only token. Runner pinned (not ubuntu-latest):
+# setup-beam maps the image to prebuilt OTP builds, and a new image can lack them. The repo accepts issues, not pull requests.
 name: ci
 
 on:
@@ -13,15 +14,15 @@ permissions:
 jobs:
   elixir-checks:
     name: Elixir package (test, format, compile)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: stacks/elixir/checks
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: erlef/setup-beam@5304e04ea2b355f03681464e683d92e3b2f18451 # v1.18.2
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: "27"
           elixir-version: "1.20.5"
@@ -34,9 +35,9 @@ jobs:
 
   shell-tests:
     name: Shell tests (scripts, plugin hooks, skills)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Git identity for the tests that build throwaway repos
@@ -52,6 +53,7 @@ jobs:
       - run: bash scripts/test/export-stage-test.sh
       - run: bash stacks/elixir/test/plugin/skill_names_test.sh
       - run: bash stacks/elixir/test/plugin/credo_changed_unit_test.sh
+      - run: bash stacks/elixir/test/plugin/setup_check_test.sh
       - run: bash core/test/plugin/hooks_test.sh
       - name: Rule-line grammar of the whole tree
         run: scripts/check-rule-lines

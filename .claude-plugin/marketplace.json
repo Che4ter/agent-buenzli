@@ -13,7 +13,7 @@
     {
       "name": "buenzli-elixir",
       "source": "./stacks/elixir/plugin",
-      "description": "Elixir/Phoenix/LiveView: Credo on changed lines, LiveView data-flow skill."
+      "description": "Elixir/Phoenix/LiveView: Credo on changed lines, session-start setup check, adopt and LiveView data-flow skills."
     }
   ]
 }

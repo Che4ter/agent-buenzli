@@ -1,4 +1,4 @@
-> **Status (2026-12-01):** current, 0.1.0 (first public release).
+> **Status (2026-12-01):** current, 0.2.0 (buenzli-elixir 0.2.0, buenzli-core 0.1.0).
 
 # agent-buenzli
 
@@ -69,7 +69,7 @@ To pin the marketplace, add `"ref": "<tag, branch or full sha>"` inside `source`
 | Plugin | Holds |
 |---|---|
 | `buenzli-core` ([core/plugin](core/plugin/README.md)) | language-free hooks: a rule-delivery log and a rule digest injected into subagents |
-| `buenzli-elixir` ([stacks/elixir/plugin](stacks/elixir/plugin/README.md)) | Credo on the changed lines after each edit; the LiveView data-flow skill |
+| `buenzli-elixir` ([stacks/elixir/plugin](stacks/elixir/plugin/README.md)) | Credo on the changed lines after each edit; a session-start check that points to the `adopt` skill when `:phoenix_guardrails` is missing; the `adopt` and LiveView data-flow skills |
 
 
 ## Quickstart

@@ -2,6 +2,15 @@
 
 Every new or tightened check with its expected baseline effect, and every marker-grammar change with its migration script. A number not yet measured on a project is added when it is.
 
+## 0.2.0 — setup check and adopt skill (2026-12-01)
+
+### Plugin version
+
+- Plugin `buenzli-elixir` is version 0.2.0 (minor: a new hook and a new skill); the package `@version` follows the newest heading (public-release.md section 5) and is 0.2.0 with no code change. `buenzli-core` is unchanged.
+- New SessionStart hook `setup-check.sh`: in a project with a `mix.exs` that does not reference `:phoenix_guardrails` (root, or `apps/*/mix.exs` of an umbrella; a session in an umbrella app reads the umbrella root; commented-out lines do not count) it adds a context message pointing to the `buenzli-elixir:adopt` skill and telling the agent to inform the user and change nothing and run nothing unless the user asks (`SessionStart` matcher `startup|clear`); with the dependency but no `.claude/rules/glob-table.json` the message points to `mix guardrails.rules_sync`. Silent without a readable `mix.exs`, when set up, with hand-copied `.claude/rules/*.md`, with `BUENZLI_SETUP_CHECK=off` or the file `.claude/buenzli-setup-check-off`; text checks only, any error exits 0. Test: `stacks/elixir/test/plugin/setup_check_test.sh`.
+- New skill `adopt`: the Adopt section of `stacks/elixir/README.md` as an agent checklist. `skill_names_test.sh` also allows `mix test` and `mix deps.get` in skills.
+- Baseline effect: none.
+
 ## 0.1.0 — first public release (2026-12-01)
 
 Status: **stable: used daily by agents in two actively developed Phoenix apps**. Consumers pin a commit sha (the latest of `main`); plugin tags are `buenzli-elixir--v<semver>`, a stack tag scheme is not decided yet. Baseline effects are per consumer: run `mix guardrails.credo_baseline --write` once after the bump, then read the diff of `config/guardrails_baseline.exs` (counts only fall from then on).

@@ -44,7 +44,7 @@ No project, customer or person names, local paths, hosts, code or file:line refe
 Run from the repository root; run what a change touches before it lands:
 
 - Elixir checks: `cd stacks/elixir/checks && mix deps.get && mix test && mix format --check-formatted && mix compile --warnings-as-errors`
-- Elixir plugin: `sh stacks/elixir/test/plugin/credo_changed_unit_test.sh`, `sh stacks/elixir/test/plugin/credo_changed_test.sh` and `sh stacks/elixir/test/plugin/skill_names_test.sh`
+- Elixir plugin: `sh stacks/elixir/test/plugin/credo_changed_unit_test.sh`, `sh stacks/elixir/test/plugin/credo_changed_test.sh`, `sh stacks/elixir/test/plugin/setup_check_test.sh` and `sh stacks/elixir/test/plugin/skill_names_test.sh`
 - Core plugin hooks: `sh core/test/plugin/hooks_test.sh`
 - Rule delivery for other stacks: `sh scripts/test/fetch-rules-test.sh`
 - Rule lines: `scripts/check-rule-lines` on the tree; the scripts' own tests: `sh scripts/test/check-rule-lines-test.sh` and `sh scripts/test/next-rule-id-test.sh`
