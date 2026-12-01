@@ -38,6 +38,8 @@ defmodule PhoenixGuardrails.Credo.NoSystemClock do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -48,12 +50,12 @@ defmodule PhoenixGuardrails.Credo.NoSystemClock do
     marker_aliases = Params.get(params, :marker_aliases, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
+    aliases = Aliases.aliases(ast)
 
     {_ast, issues} =
       Macro.prewalk(ast, [], fn node, acc ->
-        with {:remote, mod, fun, _arity, line} <- Common.call_of(node, aliases),
-             true <- Common.call_matches?(mod, fun, calls),
+        with {:remote, mod, fun, _arity, line} <- Calls.call_of(node, aliases),
+             true <- Calls.call_matches?(mod, fun, calls),
              false <- Common.marked?(lines, line, ["clock"], aliases: marker_aliases) do
           message =
             "#{mod}.#{fun} reads the wall clock: use #{clock}, or add `# clock-ok: <reason>`."

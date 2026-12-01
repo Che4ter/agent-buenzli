@@ -25,6 +25,8 @@ defmodule PhoenixGuardrails.Credo.StreamResetPlacement do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Writes
   alias Credo.IssueMeta
 
   @impl true
@@ -36,10 +38,10 @@ defmodule PhoenixGuardrails.Credo.StreamResetPlacement do
     ast = Credo.SourceFile.ast(source_file)
 
     issues =
-      for {{name, _arity}, clauses} <- Common.functions(ast),
+      for {{name, _arity}, clauses} <- Calls.functions(ast),
           not allowed?(name, allowed, parts),
           clause <- clauses,
-          {stream, _rows, opts, line} <- Common.stream_calls(clause.body),
+          {stream, _rows, opts, line} <- Writes.stream_calls(clause.body),
           reset?(opts),
           not Common.marked?(lines, line, ["stream-reset"]) do
         Common.issue(

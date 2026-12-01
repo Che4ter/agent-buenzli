@@ -30,6 +30,9 @@ defmodule PhoenixGuardrails.Credo.NoContextCallInComponent do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Render
   alias Credo.IssueMeta
 
   @impl true
@@ -55,13 +58,13 @@ defmodule PhoenixGuardrails.Credo.NoContextCallInComponent do
     opts = Map.put(opts, :events, false)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
+    aliases = Aliases.aliases(ast)
 
     issues =
-      for {_key, clauses} <- Common.functions(ast),
+      for {_key, clauses} <- Calls.functions(ast),
           clause <- clauses,
-          not Common.renders?(clause),
-          {trigger, line} <- Common.render_work(clause.body, aliases, opts),
+          not Calls.renders?(clause),
+          {trigger, line} <- Render.render_work(clause.body, aliases, opts),
           not Common.marked?(lines, line, ["render"]) do
         Common.issue(
           issue_meta,

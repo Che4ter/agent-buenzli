@@ -29,6 +29,8 @@ defmodule PhoenixGuardrails.Credo.LowTrustEventGate do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Render
   alias Credo.IssueMeta
 
   @impl true
@@ -37,14 +39,14 @@ defmodule PhoenixGuardrails.Credo.LowTrustEventGate do
     depth = Params.get(params, :depth, __MODULE__)
     optional = Params.get(params, :optional_mounts, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
-    ast = source_file |> Credo.SourceFile.ast() |> Common.unpipe()
-    c = %{funs: Common.functions(ast), depth: depth}
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
+    c = %{funs: Calls.functions(ast), depth: depth}
 
     issues =
       for clause <- Map.get(c.funs, {:on_mount, 4}, []),
           not optional_mount?(clause, optional),
           not Common.marked?(lines, clause.line, ["event-gate"]),
-          uncovered?(Common.unpipe(clause.body), false, c, depth, MapSet.new()) do
+          uncovered?(Calls.unpipe(clause.body), false, c, depth, MapSet.new()) do
         Common.issue(
           issue_meta,
           __MODULE__,
@@ -59,7 +61,7 @@ defmodule PhoenixGuardrails.Credo.LowTrustEventGate do
   end
 
   defp optional_mount?(%{args: [name | _]}, globs) when is_atom(name),
-    do: Common.name_matches?(name, globs)
+    do: Render.name_matches?(name, globs)
 
   defp optional_mount?(_clause, _globs), do: false
 
@@ -115,7 +117,7 @@ defmodule PhoenixGuardrails.Credo.LowTrustEventGate do
       d > 0 and Map.has_key?(c.funs, key) and not MapSet.member?(s, key) ->
         cov = cov or attach?(args, c, c.depth, MapSet.new())
         s = MapSet.put(s, key)
-        Enum.any?(Map.fetch!(c.funs, key), &uncovered?(Common.unpipe(&1.body), cov, c, d - 1, s))
+        Enum.any?(Map.fetch!(c.funs, key), &uncovered?(Calls.unpipe(&1.body), cov, c, d - 1, s))
 
       true ->
         Enum.any?(args, &uncovered?(&1, cov, c, d, s))
@@ -138,7 +140,7 @@ defmodule PhoenixGuardrails.Credo.LowTrustEventGate do
   # following local functions.
   defp attach?(ast, c, d, s) do
     {_ast, found} =
-      Macro.prewalk(Common.unpipe(ast), false, fn
+      Macro.prewalk(Calls.unpipe(ast), false, fn
         _node, true ->
           {nil, true}
 

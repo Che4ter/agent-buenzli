@@ -25,6 +25,8 @@ defmodule PhoenixGuardrails.Credo.NoCatchAllWithElse do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Markers
   alias Credo.IssueMeta
 
   @impl true
@@ -65,7 +67,7 @@ defmodule PhoenixGuardrails.Credo.NoCatchAllWithElse do
       Common.marked?(lines, line, ["else"]) ->
         nil
 
-      Common.credo_disabled_with_reason?(lines, line, disable_check) ->
+      Markers.credo_disabled_with_reason?(lines, line, disable_check) ->
         nil
 
       disabled?(lines, line, disable_check) ->
@@ -100,7 +102,7 @@ defmodule PhoenixGuardrails.Credo.NoCatchAllWithElse do
   defp swallows?({:_, _, ctx}, _body) when is_atom(ctx), do: true
 
   defp swallows?({name, _, ctx}, body) when is_atom(name) and is_atom(ctx) do
-    name |> Atom.to_string() |> String.starts_with?("_") or not Common.uses_var?(body, name)
+    name |> Atom.to_string() |> String.starts_with?("_") or not Calls.uses_var?(body, name)
   end
 
   defp swallows?({:error, {name, _, ctx}}, _body) when is_atom(name) and is_atom(ctx),

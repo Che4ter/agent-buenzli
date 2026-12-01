@@ -25,6 +25,7 @@ defmodule PhoenixGuardrails.Credo.NoDynamicAttrSpread do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Heex
   alias Credo.IssueMeta
 
   @component_tag ~r/\A<(?:\.[a-z_]\w*|[A-Z][\w.]*\.[a-z_]\w*)/
@@ -60,7 +61,7 @@ defmodule PhoenixGuardrails.Credo.NoDynamicAttrSpread do
           message = message(component?, tag, expr),
           message != nil do
         pos = idx + len + offset
-        {Common.heex_line_at(first, text, idx), Common.heex_line_at(first, text, pos), message}
+        {Heex.heex_line_at(first, text, idx), Heex.heex_line_at(first, text, pos), message}
       end
     end)
   end

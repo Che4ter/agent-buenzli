@@ -44,6 +44,7 @@ defmodule PhoenixGuardrails.Ratchets do
   """
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Heex
 
   @counts [
     :blank_to_nil_defs,
@@ -238,7 +239,7 @@ defmodule PhoenixGuardrails.Ratchets do
       source |> String.split("\n") |> Enum.with_index(1) |> Enum.map(fn {t, n} -> {n, t} end)
 
     # HEEx comments are not rendered: scanned blank (offsets kept), markers read from `source`
-    scanned = Common.blank_heex_comments(source)
+    scanned = Heex.blank_heex_comments(source)
 
     ~r/:for=\{/
     |> Regex.scan(scanned, return: :index)
@@ -372,7 +373,7 @@ defmodule PhoenixGuardrails.Ratchets do
     {_, found} =
       Macro.prewalk(ast, false, fn
         {:sigil_H, _, [{:<<>>, _, [text]}, _]} = node, acc when is_binary(text) ->
-          text = Common.blank_heex_comments(text)
+          text = Heex.blank_heex_comments(text)
           {node, acc or Regex.match?(~r/@[a-z_]|\bassigns\b/, text)}
 
         node, acc ->

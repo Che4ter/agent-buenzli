@@ -9,4 +9,4 @@ Opt-in rule files. A project lists the modules it takes and copies those into `.
 | `pubsub-payload.md` | `lib/**` | every subscriber of a topic may see the same small payload; alternative to the previous one; broadcast handlers do no read here (PAY-04), while ping-reread requires the re-read (PING-01) |
 | `i18n.md` | `lib/my_app_web/**`, `lib/my_app/**`, `priv/gettext/**` | Gettext in use |
 | `gen-auth-exceptions.md` | generator-default auth paths | the project kept `mix phx.gen.auth` code |
-| `accessibility.md` | `lib/my_app_web/**`, `assets/css/**` | a browser UI for real users |
+| `accessibility.md` | `lib/my_app_web/**`, `assets/css/**`, `assets/js/**` | a browser UI for real users |

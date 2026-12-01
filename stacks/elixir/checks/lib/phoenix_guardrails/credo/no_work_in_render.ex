@@ -35,6 +35,9 @@ defmodule PhoenixGuardrails.Credo.NoWorkInRender do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Render
   alias Credo.IssueMeta
 
   @impl true
@@ -59,14 +62,14 @@ defmodule PhoenixGuardrails.Credo.NoWorkInRender do
 
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
+    aliases = Aliases.aliases(ast)
 
     issues =
-      for {{_name, 1}, clauses} <- Common.functions(ast),
+      for {{_name, 1}, clauses} <- Calls.functions(ast),
           clause <- clauses,
           clause.kind == :def or clause.kind == :defp,
-          Common.renders?(clause),
-          {trigger, line} <- Common.render_work(clause.body, aliases, opts),
+          Calls.renders?(clause),
+          {trigger, line} <- Render.render_work(clause.body, aliases, opts),
           not Common.marked?(lines, line, ["render"]) do
         Common.issue(
           issue_meta,

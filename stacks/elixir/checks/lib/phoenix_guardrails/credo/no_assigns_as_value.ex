@@ -20,6 +20,7 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValue do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Heex
   alias Credo.IssueMeta
 
   @assigns_value ~r/\A\{\s*(?:assigns|Map\.(?:take|drop|merge|put|new|delete|reject|filter|update)\(\s*assigns\b.*)\s*\}\z/s
@@ -51,7 +52,7 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValue do
       expr = take_balanced(rest, 0, "")
 
       if Regex.match?(@assigns_value, expr),
-        do: [{Common.heex_line_at(first, text, idx), expr}],
+        do: [{Heex.heex_line_at(first, text, idx), expr}],
         else: []
     end)
   end

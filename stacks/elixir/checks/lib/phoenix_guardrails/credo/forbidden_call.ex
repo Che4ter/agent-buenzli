@@ -19,7 +19,7 @@ defmodule PhoenixGuardrails.Credo.ForbiddenCall do
       Param `rules:`, a list of maps with the keys
 
         * `id` (rule id, cited in the message), `message` (optional text)
-        * `calls` (optional, default `[]`; remote-call patterns, `Common.call_matches?/3` grammar after alias
+        * `calls` (optional, default `[]`; remote-call patterns, `Calls.call_matches?/3` grammar after alias
           resolution: `"MyApp.Repo.transaction"`, `"Req.*!"`, `":timer.send_*"`), `pairs`
           (keyword pairs such as `{:on_conflict, :replace_all}`), `fields` (a field read such
           as `entry.client_type`)
@@ -52,6 +52,8 @@ defmodule PhoenixGuardrails.Credo.ForbiddenCall do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
 
   @keys ~w(id message calls pairs fields paths except marker locals first_arg_var
            only_with_option skip_key_prefix skip_pipe_from skip_in)a
@@ -95,7 +97,7 @@ defmodule PhoenixGuardrails.Credo.ForbiddenCall do
     issue_meta = IssueMeta.for(source_file, params)
     lines = SourceFile.lines(source_file)
     ast = SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
+    aliases = Aliases.aliases(ast)
     piped = piped_steps(ast, aliases, rules)
 
     {_ast, {_stack, hits}} =
@@ -182,7 +184,7 @@ defmodule PhoenixGuardrails.Credo.ForbiddenCall do
   defp pipe_root_module({:|>, _, [lhs, _step]}, aliases), do: pipe_root_module(lhs, aliases)
 
   defp pipe_root_module(expr, aliases) do
-    case Common.call_of(expr, aliases) do
+    case Calls.call_of(expr, aliases) do
       {:remote, mod, _fun, _arity, _line} -> mod
       _ -> nil
     end
@@ -205,13 +207,13 @@ defmodule PhoenixGuardrails.Credo.ForbiddenCall do
     if skip_pipe?(node, rule, piped) do
       []
     else
-      call_hit(Common.call_of(node, aliases), node, Map.get(rule, :calls, []), rule, stack)
+      call_hit(Calls.call_of(node, aliases), node, Map.get(rule, :calls, []), rule, stack)
     end
   end
 
   defp call_hit({:remote, mod, fun, _arity, line}, node, calls, rule, stack)
        when is_binary(mod) do
-    if Common.call_matches?(mod, fun, calls) and arg_ok?(node, rule) and
+    if Calls.call_matches?(mod, fun, calls) and arg_ok?(node, rule) and
          not skip_in?(rule, mod, fun, stack),
        do: [{line, "#{mod}.#{fun}"}],
        else: []
@@ -230,7 +232,7 @@ defmodule PhoenixGuardrails.Credo.ForbiddenCall do
 
   defp skip_in?(rule, mod, fun, stack) do
     Enum.any?(Map.get(rule, :skip_in, []), fn {pattern, function} ->
-      Common.call_matches?(mod, fun, [pattern]) and
+      Calls.call_matches?(mod, fun, [pattern]) and
         Enum.any?(stack, fn {_node, key} -> key == function end)
     end)
   end

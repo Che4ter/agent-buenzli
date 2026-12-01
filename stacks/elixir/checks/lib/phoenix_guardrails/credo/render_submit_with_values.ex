@@ -23,6 +23,8 @@ defmodule PhoenixGuardrails.Credo.RenderSubmitWithValues do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
 
   @doc false
   @impl true
@@ -32,8 +34,8 @@ defmodule PhoenixGuardrails.Credo.RenderSubmitWithValues do
     ast = SourceFile.ast(source_file)
 
     ast
-    |> Common.unpipe()
-    |> sites(Common.aliases(ast))
+    |> Calls.unpipe()
+    |> sites(Aliases.aliases(ast))
     |> Enum.map(fn {line, message} ->
       Common.issue(issue_meta, __MODULE__, message, line, "render_submit")
     end)
@@ -59,7 +61,7 @@ defmodule PhoenixGuardrails.Credo.RenderSubmitWithValues do
   end
 
   defp live_view_test?(node, aliases) do
-    match?({:remote, "Phoenix.LiveViewTest", :render_submit, _, _}, Common.call_of(node, aliases))
+    match?({:remote, "Phoenix.LiveViewTest", :render_submit, _, _}, Calls.call_of(node, aliases))
   end
 
   # `render_submit(view, "event")` names an event and carries no values.

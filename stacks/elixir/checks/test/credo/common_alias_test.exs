@@ -1,13 +1,14 @@
 defmodule PhoenixGuardrails.Credo.CommonAliasTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
 
   defp ast(code), do: Code.string_to_quoted!(code)
 
   test "`alias __MODULE__.X` resolves to the enclosing module" do
     table =
-      Common.aliases(
+      Aliases.aliases(
         ast("""
         defmodule MyApp.Server do
           alias __MODULE__.State
@@ -22,7 +23,7 @@ defmodule PhoenixGuardrails.Credo.CommonAliasTest do
 
   test "`alias __MODULE__.{A, B}` resolves every child" do
     table =
-      Common.aliases(
+      Aliases.aliases(
         ast("""
         defmodule MyApp.Server do
           alias __MODULE__.{State, Opts.Cfg}
@@ -36,7 +37,7 @@ defmodule PhoenixGuardrails.Credo.CommonAliasTest do
 
   test "a nested module resolves __MODULE__ to its own full name and the stack unwinds" do
     table =
-      Common.aliases(
+      Aliases.aliases(
         ast("""
         defmodule Outer do
           defmodule Inner do
@@ -53,14 +54,14 @@ defmodule PhoenixGuardrails.Credo.CommonAliasTest do
   end
 
   test "a bare `alias __MODULE__` names the module by its last segment" do
-    table = Common.aliases(ast("defmodule MyApp.Server do\n  alias __MODULE__\nend\n"))
+    table = Aliases.aliases(ast("defmodule MyApp.Server do\n  alias __MODULE__\nend\n"))
     assert table[:Server] == [:MyApp, :Server]
   end
 
   test "full_name never raises on a non-atom part" do
-    assert Common.full_name([{:__MODULE__, [], nil}, :State], %{}) == nil
-    assert Common.full_name([:A, {:x, [], nil}], %{}) == nil
-    assert Common.full_name([], %{}) == nil
+    assert Aliases.full_name([{:__MODULE__, [], nil}, :State], %{}) == nil
+    assert Aliases.full_name([:A, {:x, [], nil}], %{}) == nil
+    assert Aliases.full_name([], %{}) == nil
   end
 
   test "a `__MODULE__.State.x()` call is matched as the enclosing module's State" do
@@ -71,27 +72,27 @@ defmodule PhoenixGuardrails.Credo.CommonAliasTest do
     """
 
     tree = ast(code)
-    aliases = Common.aliases(tree)
+    aliases = Aliases.aliases(tree)
 
     {_, calls} =
       Macro.prewalk(tree, [], fn node, acc ->
-        case Common.call_of(node, aliases) do
+        case Calls.call_of(node, aliases) do
           {:remote, _, _, _, _} = c -> {node, [c | acc]}
           _ -> {node, acc}
         end
       end)
 
     assert [{:remote, "Outer.State", :x, 0, _}] = calls
-    assert Common.call_matches?("Outer.State", :x, ["Outer.State.x"])
+    assert Calls.call_matches?("Outer.State", :x, ["Outer.State.x"])
   end
 
   defp remote_calls(code) do
     tree = ast(code)
-    aliases = Common.aliases(tree)
+    aliases = Aliases.aliases(tree)
 
     {_, calls} =
       Macro.prewalk(tree, [], fn node, acc ->
-        case Common.call_of(node, aliases) do
+        case Calls.call_of(node, aliases) do
           {:remote, mod, fun, _, _} -> {node, [{mod, fun} | acc]}
           _ -> {node, acc}
         end

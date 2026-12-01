@@ -17,6 +17,7 @@ defmodule PhoenixGuardrails.Credo.NoFunctionInAssigns do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -27,7 +28,7 @@ defmodule PhoenixGuardrails.Credo.NoFunctionInAssigns do
     {_ast, issues} =
       source_file
       |> Credo.SourceFile.ast()
-      |> Common.unpipe()
+      |> Calls.unpipe()
       |> Macro.prewalk([], fn node, acc ->
         found =
           for {key, value, line} <- assign_values(node),

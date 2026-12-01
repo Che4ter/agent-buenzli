@@ -42,6 +42,8 @@ defmodule PhoenixGuardrails.Credo.NoContextReadInUpdate do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -63,14 +65,14 @@ defmodule PhoenixGuardrails.Credo.NoContextReadInUpdate do
     depth = Params.get(params, :depth, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
+    aliases = Aliases.aliases(ast)
 
     issues =
-      for module <- Common.module_bodies(ast),
-          Common.uses?(module, [:live_component]),
-          funs = Common.functions(module),
+      for module <- Calls.module_bodies(ast),
+          Calls.uses?(module, [:live_component]),
+          funs = Calls.functions(module),
           clause <- Map.get(funs, {:update, 2}, []),
-          body = Common.unpipe(clause.body),
+          body = Calls.unpipe(clause.body),
           opts = walk_opts(body, aliases, guards),
           {line, calls} <- sites(body, funs, aliases, depth, opts, prefix, allow),
           not Common.marked?(lines, line, ["update-load"]) do
@@ -92,10 +94,10 @@ defmodule PhoenixGuardrails.Credo.NoContextReadInUpdate do
   # One entry per origin line in update/2: the domain calls reached from it.
   defp sites(body, funs, aliases, depth, opts, prefix, allow) do
     body
-    |> Common.reached_calls(funs, aliases, depth, opts)
+    |> Calls.reached_calls(funs, aliases, depth, opts)
     |> Enum.flat_map(fn
       {:remote, mod, fun, _arity, line} ->
-        if String.starts_with?(mod <> ".", prefix) and not Common.call_matches?(mod, fun, allow),
+        if String.starts_with?(mod <> ".", prefix) and not Calls.call_matches?(mod, fun, allow),
           do: [{line, {mod, fun}}],
           else: []
 
@@ -147,7 +149,7 @@ defmodule PhoenixGuardrails.Credo.NoContextReadInUpdate do
          _v
        )
        when is_list(args) and guards != [] do
-    if Common.call_matches?(Common.full_name(parts, aliases, ameta[:line]), fun, guards),
+    if Calls.call_matches?(Aliases.full_name(parts, aliases, ameta[:line]), fun, guards),
       do: {call, meta, Enum.map(args, &drop_capture/1)},
       else: node
   end
@@ -215,5 +217,5 @@ defmodule PhoenixGuardrails.Credo.NoContextReadInUpdate do
       end)
   end
 
-  defp binds?(pattern, name), do: name in Common.pattern_vars(pattern)
+  defp binds?(pattern, name), do: name in Calls.pattern_vars(pattern)
 end

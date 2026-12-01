@@ -15,13 +15,13 @@ bad() { cases=$((cases + 1)); echo "FAIL $1"; fail=1; }
 # run <cwd> <stdin> [VAR=value ...]: sets $out and $rc
 run() {
   cwd=$1; input=$2; shift 2
-  out=$(cd "$cwd" && printf '%s' "$input" | env -i PATH="$PATH" HOME="$work" "$@" sh "$hook" 2>/dev/null)
+  out=$(cd "$cwd" && printf '%s' "$input" | env -i PATH="$PATH" HOME="$work" "$@" "$hook" 2>/dev/null)
   rc=$?
 }
 # run_in <process cwd> <payload cwd> [VAR=value ...]: the process cwd differs from the payload cwd
 run_in() {
   pcwd=$1; pl=$2; shift 2
-  out=$(cd "$pcwd" && printf '%s' "$(payload "$pl")" | env -i PATH="$PATH" HOME="$work" "$@" sh "$hook" 2>/dev/null)
+  out=$(cd "$pcwd" && printf '%s' "$(payload "$pl")" | env -i PATH="$PATH" HOME="$work" "$@" "$hook" 2>/dev/null)
   rc=$?
 }
 # json_ok: $out is valid JSON with the SessionStart shape; sets $ctx
@@ -143,13 +143,108 @@ run "$work/p" "$(payload "$work/p")"
 json_ok && case $ctx in *"lists :phoenix_guardrails"*) ok ;; *) bad "exact atom: counts as the dependency" ;; esac || bad "exact atom: valid JSON"
 printf 'defmodule MyApp.MixProject do\n  defp deps, do: [:phoenix_guardrails]\nend\n' >"$work/p/mix.exs"
 run "$work/p" "$(payload "$work/p")"
-json_ok && case $ctx in *"lists :phoenix_guardrails"*) ok ;; *) bad "atom at end of line: counts" ;; esac || bad "atom at end of line: valid JSON"
-
-# hand-copied rules (no glob-table.json): silent
-mkdir -p "$work/p/.claude/rules"; echo '# digest' >"$work/p/.claude/rules/digest.md"
+json_ok && case $ctx in *"has not adopted"*) ok ;; *) bad "bare atom, no tuple: not the dependency" ;; esac || bad "bare atom: valid JSON"
+printf 'defmodule MyApp.MixProject do\n  @moduledoc """\n  Add :phoenix_guardrails to your deps.\n  """\nend\n' >"$work/p/mix.exs"
 run "$work/p" "$(payload "$work/p")"
-[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "hand-copied rules without glob-table: silent"
+json_ok && case $ctx in *"has not adopted"*) ok ;; *) bad "heredoc prose mention: not listed" ;; esac || bad "heredoc mention: valid JSON"
+printf 'defmodule MyApp.MixProject do\n  defp deps, do: [{:other, "# x"}, {:phoenix_guardrails, git: "x"}]\nend\n' >"$work/p/mix.exs"
+run "$work/p" "$(payload "$work/p")"
+json_ok && case $ctx in *"lists :phoenix_guardrails"*) ok ;; *) bad "# in a string before the dep: listed" ;; esac || bad "# in string: valid JSON"
+printf 'defmodule MyApp.MixProject do\nend\n' >"$work/p/mix.exs"
+
+# unrelated .md in .claude/rules is not a hand copy: message still appears
+mkdir -p "$work/p/.claude/rules"; echo '# mine' >"$work/p/.claude/rules/my-own.md"
+run "$work/p" "$(payload "$work/p")"
+json_ok && ok || bad "unrelated .md only: message"
+# hand-copied rules (no glob-table.json): silent, without the dependency
+printf '1. Web code. (SEC-01)\n' >"$work/p/.claude/rules/digest.md"
+run "$work/p" "$(payload "$work/p")"
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "hand copy without dep: silent"
+# and with the dependency
+printf 'defmodule MyApp.MixProject do\n  defp deps, do: [{:phoenix_guardrails, git: "x"}]\nend\n' >"$work/p/mix.exs"
+run "$work/p" "$(payload "$work/p")"
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "hand copy with dep, no glob-table: silent"
 rm -r "$work/p/.claude"
+printf 'defmodule MyApp.MixProject do\nend\n' >"$work/p/mix.exs"
+
+# umbrella without git: from an app and from the root
+new; mkdir -p "$work/p/apps/web/lib"
+printf 'defmodule U.MixProject do\n  def project, do: [apps_path: "apps"]\nend\n' >"$work/p/mix.exs"
+printf 'defmodule Web.MixProject do\nend\n' >"$work/p/apps/web/mix.exs"
+mkdir -p "$work/p/.claude/rules"; echo '{}' >"$work/p/.claude/rules/glob-table.json"
+printf 'defmodule U.MixProject do\n  def project, do: [apps_path: "apps", deps: [{:phoenix_guardrails, git: "x"}]]\nend\n' >"$work/p/mix.exs"
+run "$work/p/apps/web/lib" "$(payload "$work/p/apps/web/lib")"
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "umbrella without git, app subfolder: silent when set up at the root"
+run "$work/p" "$(payload "$work/p")"
+[ -z "$out" ] && ok || bad "umbrella without git, root: silent when set up"
+rm "$work/p/.claude/rules/glob-table.json"
+run "$work/p/apps/web" "$(payload "$work/p/apps/web")"
+json_ok && case $ctx in *glob-table*) ok ;; *) bad "umbrella without git, app cwd: root message" ;; esac || bad "umbrella without git: valid JSON"
+
+# nested cwd below a non-toplevel mix root
+new; git init -q "$work/p"; mkdir -p "$work/p/backend/lib/x"
+printf 'defmodule MyApp.MixProject do\nend\n' >"$work/p/backend/mix.exs"
+run "$work/p/backend/lib/x" "$(payload "$work/p/backend/lib/x")"
+json_ok && ok || bad "nested cwd below a non-toplevel mix root: message"
+mkdir -p "$work/p/backend/.claude"; touch "$work/p/backend/.claude/buenzli-setup-check-off"
+run "$work/p/backend/lib/x" "$(payload "$work/p/backend/lib/x")"
+[ -z "$out" ] && ok || bad "nested cwd: opt-out read at the Mix root"
+
+# git toplevel without mix.exs, cwd at the toplevel: silent
+run "$work/p" "$(payload "$work/p")"
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "git toplevel without mix.exs: silent"
+
+# umbrella with a custom apps_path: the dependency in an app under it is found
+new; mkdir -p "$work/p/services/core/lib" "$work/p/.claude/rules"
+printf 'defmodule U.MixProject do\n  def project, do: [apps_path: "services"]\nend\n' >"$work/p/mix.exs"
+printf 'defmodule C.MixProject do\n  defp deps, do: [{:phoenix_guardrails, git: "x"}]\nend\n' >"$work/p/services/core/mix.exs"
+run "$work/p/services/core/lib" "$(payload "$work/p/services/core/lib")"
+json_ok && case $ctx in *glob-table*) ok ;; *) bad "apps_path services: dep in app found (rules_sync message)" ;; esac || bad "apps_path services: valid JSON"
+
+# a project's own testing.md without rule ids is not a hand copy; a copy with an id line is
+new; mkdir -p "$work/p/.claude/rules"; printf 'defmodule MyApp.MixProject do\nend\n' >"$work/p/mix.exs"
+printf '# our testing notes\nuse ExUnit\n' >"$work/p/.claude/rules/testing.md"
+run "$work/p" "$(payload "$work/p")"
+json_ok && ok || bad "own testing.md without ids: message"
+printf -- '- **TEST-01** No sleeps.\n' >"$work/p/.claude/rules/testing.md"
+run "$work/p" "$(payload "$work/p")"
+[ -z "$out" ] && ok || bad "copied testing.md with an id line: silent"
+# every real playbook rule and module file counts as a hand copy
+repo=$(cd "$here/../../../.." && pwd)
+for f in "$repo"/stacks/elixir/rules/*.md "$repo"/stacks/elixir/modules/*.md; do
+  case $f in */README.md) continue ;; esac
+  rm -f "$work"/p/.claude/rules/*.md; cp "$f" "$work/p/.claude/rules/${f##*/}"
+  run "$work/p" "$(payload "$work/p")"
+  [ -z "$out" ] && ok || bad "playbook file counts as hand copy: ${f##*/}"
+done
+
+# dependency tuple split over two lines
+new; printf 'defmodule MyApp.MixProject do\n  defp deps do\n    [\n      {\n        :phoenix_guardrails,\n        git: "x"\n      }\n    ]\n  end\nend\n' >"$work/p/mix.exs"
+run "$work/p" "$(payload "$work/p")"
+json_ok && case $ctx in *"lists :phoenix_guardrails"*) ok ;; *) bad "multi-line tuple: listed" ;; esac || bad "multi-line tuple: valid JSON"
+
+# no git: a stray mix.exs in $HOME is ignored, also from HOME itself
+new; mkdir -p "$work/p/notes/sub"; printf 'defmodule Stray.MixProject do\nend\n' >"$work/p/mix.exs"
+out=$(cd "$work/p/notes/sub" && printf '%s' "$(payload "$work/p/notes/sub")" | env -i PATH="$PATH" HOME="$work/p" "$hook" 2>/dev/null)
+[ -z "$out" ] && ok || bad "stray mix.exs in HOME, cwd below: silent"
+out=$(cd "$work/p" && printf '%s' "$(payload "$work/p")" | env -i PATH="$PATH" HOME="$work/p" "$hook" 2>/dev/null)
+[ -z "$out" ] && ok || bad "mix.exs in HOME, cwd HOME: silent"
+
+# without jq: the fixed JSON is still valid (checked with the real jq afterwards)
+new; printf 'defmodule MyApp.MixProject do\nend\n' >"$work/p/mix.exs"
+nojq="$work/nojq"; mkdir -p "$nojq"
+for t in sh cat dirname grep sed head git printf env; do
+  tp=$(command -v "$t") && ln -sf "$tp" "$nojq/$t"
+done
+out=$(cd "$work/p" && printf '%s' "$(payload "$work/p")" | env -i PATH="$nojq" HOME="$work" "$hook" 2>/dev/null)
+json_ok && ok || bad "jq-less branch: valid JSON"
+
+# the embedded rule names equal the file names in stacks/elixir/rules and modules
+repo=$(cd "$here/../../../.." && pwd)
+embedded=$(sed -n 's/^for n in \(.*\) ; do$/\1/p' "$hook" | tr ' ' '\n' | sort)
+actual=$( (ls "$repo/stacks/elixir/rules" "$repo/stacks/elixir/modules") | grep '\.md$' | grep -v '^README.md$' | sort -u)
+[ -n "$embedded" ] && [ "$embedded" = "$actual" ] && ok || bad "embedded rule names equal stacks/elixir/rules and modules"
+[ -x "$hook" ] && ok || bad "hook has the exec bit"
 
 # broken input: exit 0, no crash
 rm -f "$work/p/.claude/buenzli-setup-check-off"
@@ -172,6 +267,12 @@ chmod 644 "$work/p/mix.exs"
 # the hooks.json matcher keeps the check off after compaction and resume
 m=$(jq -r '.hooks.SessionStart[0].matcher' "$here/../../plugin/hooks/hooks.json" 2>/dev/null)
 [ "$m" = 'startup|clear' ] && ok || bad "hooks.json: SessionStart matcher startup|clear"
+# hooks.json: the command points to an existing executable file, the timeout is a number
+cmd=$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$here/../../plugin/hooks/hooks.json" 2>/dev/null)
+tmo=$(jq -r '.hooks.SessionStart[0].hooks[0].timeout | select(type == "number")' "$here/../../plugin/hooks/hooks.json" 2>/dev/null)
+rel=${cmd#\"\$\{CLAUDE_PLUGIN_ROOT\}/}; rel=${rel%\"}
+[ "$rel" != "$cmd" ] && [ -x "$here/../../plugin/$rel" ] && ok || bad "hooks.json: command is an executable file in the plugin"
+[ -n "$tmo" ] && ok || bad "hooks.json: numeric timeout"
 m=$(jq -r '.hooks.SessionStart[0].matcher' "$here/../../plugin/hooks/settings.snippet.json" 2>/dev/null)
 [ "$m" = 'startup|clear' ] && ok || bad "settings.snippet.json: SessionStart entry with matcher"
 

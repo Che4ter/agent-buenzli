@@ -95,13 +95,12 @@ defmodule PhoenixGuardrails.RulesSync do
   with `{:stale_edit, ...}`, as does an edit whose source no file uses.
   """
 
+  alias PhoenixGuardrails.RulesSync.Options
+  alias PhoenixGuardrails.RulesSync.Output
+  alias PhoenixGuardrails.RulesSync.Render
+
   @generator "mix guardrails.rules_sync"
   @version 1
-  @default_playbook_name "phoenix_guardrails"
-  @default_house_dir "rules/house"
-  @default_edits_file "rules/upstream_edits.exs"
-  @default_out_dir ".claude/rules"
-  @stack_dir "stacks/elixir"
 
   @type diff_entry :: %{path: Path.t() | nil, kind: :missing | :changed | :extra | :build_error}
 
@@ -122,34 +121,38 @@ defmodule PhoenixGuardrails.RulesSync do
              | {:bad_config, String.t()}
              | {:unknown_version, Path.t(), integer()}}
   def build(opts) do
-    with {:ok, opts} <- normalize(opts) do
+    with {:ok, opts} <- Options.normalize(opts) do
       do_build(opts)
     end
   end
 
   defp do_build(opts) do
-    lock = File.read(Path.join(opts.root, "mix.lock")) |> lock_text()
+    lock = File.read(Path.join(opts.root, "mix.lock")) |> Options.lock_text()
 
-    with :ok <- require_no_whitespace(opts),
-         :ok <- require_dir(opts),
-         :ok <- require_locked(lock, opts),
-         {:ok, _} <- generated_files(opts),
-         :ok <- check_edit_sources(opts),
-         {:ok, rendered} <- render_files(opts, lock) do
+    with :ok <- Options.require_no_whitespace(opts),
+         :ok <- Options.require_dir(opts),
+         :ok <- Options.require_locked(lock, opts),
+         {:ok, _} <- Output.generated_files(opts),
+         :ok <- Options.check_edit_sources(opts),
+         {:ok, rendered} <- Render.render_files(opts, lock) do
       files =
         Map.new(rendered, fn {name, text, _paths} -> {Path.join(opts.out_dir, name), text} end)
 
       own = for {name, _text, paths} <- rendered, paths != [], do: {name, paths}
-      table = own ++ foreign_table(opts, MapSet.new(for {name, _, _} <- rendered, do: name))
-      {:ok, Map.put(files, Path.join(opts.out_dir, "glob-table.json"), glob_table_json(table))}
+
+      table =
+        own ++ Render.foreign_table(opts, MapSet.new(for {name, _, _} <- rendered, do: name))
+
+      {:ok,
+       Map.put(files, Path.join(opts.out_dir, "glob-table.json"), Render.glob_table_json(table))}
     end
   end
 
   @spec check(keyword() | map()) :: :ok | {:error, [diff_entry]}
   def check(opts) do
-    with {:ok, opts} <- normalize(opts),
+    with {:ok, opts} <- Options.normalize(opts),
          {:ok, files} <- do_build(opts) do
-      case diffs(opts, files) do
+      case Output.diffs(opts, files) do
         [] -> :ok
         entries -> {:error, entries}
       end
@@ -161,112 +164,12 @@ defmodule PhoenixGuardrails.RulesSync do
   end
 
   @doc """
-  Writes a built file map under `root`: every target is checked first (a symlink at a
-  target or in the folders below `root` is `{:error, {:symlink, path}}` and nothing is
-  written), then each file goes to a temp file in its folder and is renamed into place, so
-  a link is never followed and a reader never sees half a file. The symlink check is not
-  race-proof against an attacker who writes into these folders concurrently (the temp file
-  is created exclusively, the folders are not locked); it guards against a stray link.
-  """
-  @spec write(Path.t(), %{Path.t() => String.t()}) :: :ok | {:error, {:symlink, Path.t()}}
-  def write(root, files) do
-    root = Path.expand(root)
-
-    case Enum.find(Map.keys(files), &symlinked?(root, &1)) do
-      nil ->
-        Enum.each(files, fn {rel, content} -> write_file(Path.expand(rel, root), content) end)
-
-      rel ->
-        {:error, {:symlink, rel}}
-    end
-  end
-
-  # A link at the target or at any existing folder between `root` and it.
-  defp symlinked?(root, rel) do
-    path = Path.expand(rel, root)
-
-    path
-    |> Path.relative_to(root)
-    |> Path.split()
-    |> Enum.scan(root, &Path.join(&2, &1))
-    |> Enum.any?(&match?({:ok, %File.Stat{type: :symlink}}, File.lstat(&1)))
-  end
-
-  defp write_file(path, content) do
-    File.mkdir_p!(Path.dirname(path))
-    tmp = "#{path}.tmp-#{System.unique_integer([:positive])}"
-
-    try do
-      File.write!(tmp, content, [:exclusive])
-      File.rename!(tmp, path)
-    after
-      File.rm(tmp)
-    end
-  end
-
-  @doc """
-  Deletes the files in the output folder whose header names this generator and that
-  `files` (the result of `build/1`) does not contain. Returns the deleted paths, relative
-  to the root, so the caller can log them. Hand-written files and files of another
-  generator stay.
-  """
-  @spec prune(keyword() | map(), %{Path.t() => String.t()}) ::
-          {:ok, [Path.t()]} | {:error, term()}
-  def prune(opts, files) do
-    with {:ok, opts} <- normalize(opts),
-         {:ok, generated} <- generated_files(opts) do
-      stale =
-        for {rel, @generator} <- generated, not Map.has_key?(files, rel), do: rel
-
-      Enum.each(stale, &File.rm!(abs_path(opts, &1)))
-      {:ok, stale}
-    end
-  end
-
-  @doc false
-  # The directory of dependency `name` relative to `root` when Mix knows it and it lies
-  # below the root (this is what makes `deps_path:` and `MIX_DEPS_PATH` work), else
-  # `deps/<name>`. A directory outside the root is returned as its absolute path.
-  # `deps_paths` is the keyword list of `Mix.Project.deps_paths/0`.
-  def dep_path(root, deps_paths, name) do
-    case Enum.find_value(deps_paths, fn {dep, path} -> Atom.to_string(dep) == name && path end) do
-      nil -> Path.join("deps", name)
-      found -> relative_or_absolute(Path.expand(found), root)
-    end
-  end
-
-  # `path` relative to `root` when it lies below it, else the absolute path.
-  defp relative_or_absolute(path, root) do
-    relative = Path.relative_to(path, Path.expand(root))
-    if Path.type(relative) == :relative, do: relative, else: path
-  end
-
-  # Names of the running project's path dependencies (they never appear in `mix.lock`).
-  defp mix_path_deps do
-    for dep <- Mix.Project.config()[:deps] || [],
-        {name, opts} = dep_name_opts(dep),
-        is_list(opts) and Keyword.has_key?(opts, :path),
-        do: Atom.to_string(name)
-  end
-
-  defp dep_name_opts({name, opts}), do: {name, opts}
-  defp dep_name_opts({name, _req, opts}), do: {name, opts}
-  defp dep_name_opts(other), do: {other, nil}
-
-  defp mix_deps_paths do
-    Mix.Project.deps_paths()
-  rescue
-    # rescue-ok: boundary: deps_paths/0 raises when the project's deps cannot be loaded; no deps then means the defaults
-    _ -> []
-  end
-
-  @doc """
   Parses the generated header of a rule file's text (see the moduledoc grammar).
   `{:error, :no_header}` when the first HTML comment after the optional frontmatter is
   not a `GENERATED` header; `{:error, {:unknown_version, n}}` for a version other than 1.
   """
   @spec parse_header(String.t()) ::
-          {:ok, header()} | {:error, :no_header | {:unknown_version, integer()}}
+          {:ok, Render.header()} | {:error, :no_header | {:unknown_version, integer()}}
   def parse_header(text) do
     case Regex.run(
            ~r/\A(?:---\n(?:(?!---\n)[^\n]*\n)*?---\n)?<!-- GENERATED v(\d+) by ([^;\n]+);([^\n]*)\n?/,
@@ -347,608 +250,35 @@ defmodule PhoenixGuardrails.RulesSync do
 
   def format_error(other), do: "guardrails.rules_sync: #{inspect(other)}"
 
-  # -- options -------------------------------------------------------------
-
-  defp normalize(opts) do
-    opts = Map.new(opts)
-    root = Map.get(opts, :root) || File.cwd!()
-
-    config =
-      Map.get(opts, :config) || Mix.Project.config()[:rules] ||
-        raise ArgumentError, "no :rules in mix.exs"
-
-    with :ok <- validate_config(config),
-         house_dir = config |> Keyword.get(:house_dir, @default_house_dir) |> normalize_dir(root),
-         :ok <- house_inside_root(house_dir),
-         out_dir = config |> Keyword.get(:out_dir, @default_out_dir) |> normalize_dir(root),
-         :ok <- out_inside_root(out_dir),
-         edits_file = Keyword.get(config, :edits_file, @default_edits_file),
-         edits = Map.get_lazy(opts, :edits, fn -> load_edits(root, edits_file) end),
-         :ok <- validate_edits(edits) do
-      deps_paths = Map.get_lazy(opts, :deps_paths, &mix_deps_paths/0)
-      default = default_playbook(root, deps_paths)
-      playbook = config |> Keyword.get(:playbook, default) |> normalize_dir(root)
-
-      with :ok <- out_clear_of_sources(out_dir, [house_dir, playbook, "deps", default]) do
-        {:ok,
-         %{
-           root: root,
-           config: config,
-           files: Keyword.fetch!(config, :files),
-           playbook: playbook,
-           repo: repo_name(playbook, default, root),
-           deps_paths: deps_paths,
-           path_deps: Map.get_lazy(opts, :path_deps, &mix_path_deps/0),
-           house_dir: house_dir,
-           out_dir: out_dir,
-           edits: edits
-         }}
-      end
-    end
-  end
-
-  # The output folder is wiped of stale generated files and rewritten; it must never be
-  # (or lie inside) the overlay folder, the playbook or the dependencies folder.
-  defp out_clear_of_sources(out_dir, sources) do
-    case Enum.find(sources, &(Path.type(&1) == :relative and within?(out_dir, &1))) do
-      nil -> :ok
-      source -> bad(":out_dir #{inspect(out_dir)} must not be or lie inside #{inspect(source)}")
-    end
-  end
-
-  defp within?(path, dir), do: path == dir or String.starts_with?(path, dir <> "/")
-
-  # The playbook's repo name is its lock entry: the dependency's app name when the playbook
-  # is the dependency's directory (wherever a path dep or `deps_path:` puts it), else the
-  # last segment of the configured path.
-  defp repo_name(playbook, default, root) do
-    if Path.expand(playbook, root) == Path.expand(default, root),
-      do: @default_playbook_name,
-      else: Path.basename(playbook)
-  end
-
-  # The header names the overlay folder; outside the project it would be an absolute,
-  # machine-specific path, so `--check` would drift between checkouts.
-  defp house_inside_root(house_dir) do
-    if Path.type(house_dir) == :absolute,
-      do: bad(":house_dir must lie inside the project, got #{inspect(house_dir)}"),
-      else: :ok
-  end
-
-  defp out_inside_root(out_dir) do
-    if Path.type(out_dir) == :absolute,
-      do: bad(":out_dir must lie inside the project, got #{inspect(out_dir)}"),
-      else: :ok
-  end
-
-  @config_keys [:playbook, :house_dir, :edits_file, :out_dir, :files]
-
-  defp validate_config(config) do
-    with :ok <- check_keyword(config, "the `rules:` config"),
-         :ok <- check_known_keys(config),
-         :ok <- check_strings(config),
-         {:ok, files} <- fetch_files(config) do
-      with :ok <- check_no_duplicates(files) do
-        Enum.find_value(files, :ok, fn file ->
-          case validate_file(file) do
-            :ok -> nil
-            error -> error
-          end
-        end)
-      end
-    end
-  end
-
-  defp check_no_duplicates(files) do
-    names = for {name, _} <- files, is_binary(name), do: name
-
-    case names -- Enum.uniq(names) do
-      [] -> :ok
-      [name | _] -> bad("duplicate output file #{inspect(name)}")
-    end
-  end
-
-  @name_regex ~r/\A[a-z0-9][a-z0-9_.-]*\.md\z/
-
-  defp bad(message), do: {:error, {:bad_config, message}}
-
-  defp check_keyword(value, what) do
-    if Keyword.keyword?(value), do: :ok, else: bad("#{what} must be a keyword list")
-  end
-
-  defp check_known_keys(config) do
-    case Keyword.keys(config) -- @config_keys do
-      [] -> :ok
-      unknown -> bad("unknown key #{inspect(hd(unknown))} (known: #{inspect(@config_keys)})")
-    end
-  end
-
-  defp check_strings(config) do
-    Enum.find_value([:playbook, :house_dir, :edits_file, :out_dir], :ok, fn key ->
-      case Keyword.fetch(config, key) do
-        {:ok, value} when not is_binary(value) -> bad("#{inspect(key)} must be a string")
-        _ -> nil
-      end
-    end)
-  end
-
-  defp fetch_files(config) do
-    case Keyword.fetch(config, :files) do
-      {:ok, files} when is_list(files) -> {:ok, files}
-      {:ok, _} -> bad(":files must be a list of {name, spec} tuples")
-      :error -> bad("missing key :files")
-    end
-  end
-
-  defp validate_file({name, spec}) when is_binary(name) and is_list(spec) do
-    cond do
-      name == "glob-table.json" ->
-        bad("#{inspect(name)} is the glob table, not a rule file")
-
-      not Regex.match?(@name_regex, name) ->
-        bad(
-          "#{inspect(name)} is not a valid output name (lower-case letters, digits, `_`, `.`, `-`, " <>
-            "ending in .md; no folders)"
-        )
-
-      not Keyword.keyword?(spec) ->
-        bad("the spec of #{inspect(name)} must be a keyword list")
-
-      not match?({:ok, sources} when is_list(sources), Keyword.fetch(spec, :sources)) ->
-        bad("#{inspect(name)} needs :sources, a list of strings")
-
-      not Enum.all?(Keyword.fetch!(spec, :sources), &is_binary/1) ->
-        bad(":sources of #{inspect(name)} must be a list of strings")
-
-      not is_list(Keyword.get(spec, :paths, [])) ->
-        bad(":paths of #{inspect(name)} must be a list")
-
-      not Enum.all?(Keyword.get(spec, :paths, []), &(is_binary(&1) or &1 == :oban_workers)) ->
-        bad(":paths of #{inspect(name)} must hold glob strings and `:oban_workers` only")
-
-      not is_binary(Keyword.get(spec, :house, "")) ->
-        bad(":house of #{inspect(name)} must be a string")
-
-      (unknown = Keyword.keys(spec) -- [:sources, :paths, :house]) != [] ->
-        bad(
-          "unknown key(s) #{inspect(unknown)} in the spec of #{inspect(name)}; allowed: :sources, :paths, :house"
-        )
-
-      true ->
-        :ok
-    end
-  end
-
-  defp validate_file(other),
-    do: bad("each file must be {\"name.md\", sources: [...]}, got #{inspect(other)}")
-
-  # One spelling for the output folder: expanded, relative to the root when below it, so the
-  # keys of the built files, the generated list and the glob table always agree.
-  defp normalize_dir(dir, root), do: relative_or_absolute(Path.expand(dir, root), root)
-
-  # The playbook is the git checkout's root. For the documented `sparse: "stacks/elixir",
-  # subdir: "checks"` dependency Mix reports the package directory,
-  # `deps/phoenix_guardrails/stacks/elixir/checks`, so walk up to the directory that holds
-  # `stacks/elixir` (at most `stacks/elixir/checks` deep); a path that has none is kept.
-  defp default_playbook(root, deps_paths) do
-    dep = dep_path(root, deps_paths, @default_playbook_name)
-    abs = Path.expand(dep, root)
-
-    case Enum.find(candidates(abs), &File.dir?(Path.join(&1, @stack_dir))) do
-      nil -> dep
-      found -> relative_or_absolute(found, root)
-    end
-  end
-
-  # Only the dependency's own folder or the checkout root above its `stacks/elixir/checks`
-  # subdir, and only when the folder exists (a missing `deps/` must never adopt an
-  # unrelated parent or the project itself).
-  defp candidates(abs) do
-    cond do
-      not File.dir?(abs) ->
-        []
-
-      Path.basename(abs) == "checks" and Path.basename(Path.dirname(abs)) == "elixir" and
-          Path.basename(Path.dirname(Path.dirname(abs))) == "stacks" ->
-        [abs, abs |> Path.dirname() |> Path.dirname() |> Path.dirname()]
-
-      true ->
-        [abs]
-    end
-  end
-
-  defp abs_path(opts, rel), do: Path.expand(rel, opts.root)
-
-  @edit_actions [:replace, :drop]
-
-  defp validate_edits(edits) when is_list(edits) do
-    edits
-    |> Enum.with_index(1)
-    |> Enum.find_value(:ok, fn {edit, n} ->
-      case edit_problem(edit) do
-        nil -> nil
-        problem -> bad("edit ##{n}: #{problem}")
-      end
-    end)
-  end
-
-  defp validate_edits(_), do: bad("the upstream edits must be a list of maps")
-
-  defp edit_problem(%{} = edit) do
-    cond do
-      not is_binary(edit[:source]) ->
-        "needs a :source string"
-
-      edit[:action] not in @edit_actions ->
-        "needs :action, :replace or :drop"
-
-      not (is_binary(edit[:match]) and String.trim(edit[:match]) != "") ->
-        "needs a non-empty :match string"
-
-      edit[:action] == :replace and not is_binary(edit[:with]) ->
-        "a :replace needs a :with string"
-
-      true ->
-        nil
-    end
-  end
-
-  defp edit_problem(_), do: "must be a map"
-
-  defp load_edits(root, edits_file) do
-    path = Path.join(root, edits_file)
-
-    if File.exists?(path) do
-      {edits, _} = Code.eval_file(path)
-      edits
-    else
-      []
-    end
-  end
-
-  defp lock_text({:ok, text}), do: text
-  defp lock_text(_), do: ""
-
-  # -- rendering -----------------------------------------------------------
-
-  # An edit whose source no file uses would never apply and never report.
-  defp check_edit_sources(opts) do
-    used = Enum.flat_map(opts.files, fn {_name, spec} -> Keyword.fetch!(spec, :sources) end)
-
-    case Enum.find(opts.edits, &(&1.source not in used)) do
-      nil ->
-        :ok
-
-      edit ->
-        {:error,
-         {:stale_edit,
-          Map.take(Map.put_new(edit, :reason, "its source is in no file's sources"), [
-            :source,
-            :match,
-            :action,
-            :reason
-          ])}}
-    end
-  end
-
-  defp render_files(opts, lock) do
-    opts.files
-    |> Enum.reduce_while({:ok, []}, fn {name, spec}, {:ok, acc} ->
-      case render_file(opts, lock, name, spec) do
-        {:ok, rendered} -> {:cont, {:ok, [rendered | acc]}}
-        {:error, _} = error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      error -> error
-    end
-  end
-
-  defp render_file(opts, lock, name, spec) do
-    sources = Keyword.fetch!(spec, :sources)
-    paths = spec |> Keyword.get(:paths, []) |> expand_paths(opts.root)
-
-    with {:ok, parts} <- read_sources(opts, lock, sources),
-         {:ok, house} <- read_house(opts, Keyword.get(spec, :house, name)) do
-      parts = parts ++ house
-      header = header(Enum.map(parts, & &1.origin), opts.house_dir)
-      body = Enum.map_join(parts, "\n", & &1.text)
-      {:ok, {name, frontmatter(paths) <> header <> "\n\n" <> body, paths}}
-    end
-  end
-
-  defp read_sources(opts, lock, sources) do
-    sources
-    |> Enum.reduce_while({:ok, []}, fn source, {:ok, acc} ->
-      case read_source(opts, lock, source) do
-        {:ok, part} -> {:cont, {:ok, [part | acc]}}
-        {:error, _} = error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      error -> error
-    end
-  end
-
-  defp read_source(opts, lock, source) do
-    case String.split(source, ":", parts: 2) do
-      [pkg, name] ->
-        rel =
-          Path.join([dep_path(opts.root, opts.deps_paths, pkg), "usage-rules", name <> ".md"])
-
-        # the header path is relative to the dependency's own root, not to the project
-        read_found(opts, source, rel, pkg, "usage-rules/#{name}.md", lock, false)
-
-      [_] ->
-        repo = opts.repo
-
-        case find_in_playbook(opts, source) do
-          {:ok, rel} ->
-            read_found(opts, source, rel, repo, relative_to_playbook(opts, rel), lock, true)
-
-          :error ->
-            {:error, {:missing_source, Path.join(opts.playbook, source)}}
-        end
-    end
-  end
-
-  defp read_found(opts, source, rel, repo, shown_path, lock, strip?) do
-    case File.read(abs_path(opts, rel)) do
-      {:ok, text} ->
-        text = if strip?, do: strip_preamble(text), else: text
-
-        with {:ok, text} <- apply_edits(text, source, opts.edits) do
-          origin = "#{repo} #{lock_version(lock, repo)} #{shown_path}"
-          {:ok, %{origin: origin, text: String.trim(text) <> "\n"}}
-        end
-
-      {:error, _} ->
-        {:error, {:missing_source, rel}}
-    end
-  end
-
-  # `<playbook>/<source>` first, then the short form below `stacks/elixir/`.
-  defp find_in_playbook(opts, source) do
-    [Path.join(opts.playbook, source), Path.join([opts.playbook, @stack_dir, source])]
-    |> Enum.find(&File.regular?(abs_path(opts, &1)))
-    |> case do
-      nil -> :error
-      rel -> {:ok, rel}
-    end
-  end
-
-  defp relative_to_playbook(opts, rel), do: String.replace_prefix(rel, opts.playbook <> "/", "")
-
-  defp read_house(opts, name) do
-    rel = Path.join(opts.house_dir, name)
-
-    case File.read(abs_path(opts, rel)) do
-      {:ok, text} -> {:ok, [%{origin: "house - #{rel}", text: String.trim(text) <> "\n"}]}
-      {:error, _} -> {:ok, []}
-    end
-  end
-
-  defp strip_preamble(text) do
-    text = Regex.replace(~r/\A---\n(?:(?!---\n)[^\n]*\n)*?---\n/, text, "")
-    Regex.replace(~r/\A\s*<!--.*?-->\n?/s, text, "")
-  end
-
-  defp apply_edits(text, source, edits) do
-    edits
-    |> Enum.filter(&(&1.source == source))
-    |> Enum.reduce_while({:ok, text}, fn edit, {:ok, text} ->
-      match = String.trim_trailing(edit.match)
-
-      with 1 <- count(text, match),
-           new when new != text <- apply_edit(text, edit.action, match, edit[:with]) do
-        {:cont, {:ok, new}}
-      else
-        _ -> {:halt, {:error, {:stale_edit, Map.take(edit, [:source, :match, :action, :reason])}}}
-      end
-    end)
-  end
-
-  defp count(text, match), do: length(:binary.matches(text, match))
-
-  defp apply_edit(text, :replace, match, replacement) do
-    String.replace(text, match, String.trim_trailing(replacement), global: false)
-  end
-
-  # Removes the match and the line break after it (LF or CRLF, none at the end of the
-  # file); the blank lines around the gap collapse to one, there and nowhere else.
-  defp apply_edit(text, :drop, match, _) do
-    {at, len} = :binary.match(text, match)
-    before = binary_part(text, 0, at)
-    rest = binary_part(text, at + len, byte_size(text) - at - len)
-    rest = Regex.replace(~r/\A\r?\n/, rest, "", global: false)
-
-    before_run = run(before, ~r/(?:\r?\n)+\z/)
-    rest_run = run(rest, ~r/\A(?:\r?\n)+/)
-
-    if rest_run != "" and breaks(before_run) + breaks(rest_run) >= 3 do
-      eol = if String.contains?(before_run <> rest_run, "\r\n"), do: "\r\n", else: "\n"
-
-      String.replace_suffix(before, before_run, "") <>
-        eol <> eol <> String.replace_prefix(rest, rest_run, "")
-    else
-      before <> rest
-    end
-  end
-
-  # The run of line breaks (LF or CRLF) matched by `re`, "" when there is none.
-  defp run(text, re), do: List.first(Regex.run(re, text) || [""])
-  defp breaks(run), do: length(Regex.scan(~r/\n/, run))
-
-  # The commit of a git dep, the version of a hex dep, from `mix.lock`.
-  defp lock_version(lock, repo) do
-    name = Regex.escape(repo)
-
-    cond do
-      m = Regex.run(~r/"#{name}": \{:git, "[^"]*", "([0-9a-f]+)"/, lock) -> Enum.at(m, 1)
-      m = Regex.run(~r/"#{name}": \{:hex, :[a-z_]+, "([^"]+)"/, lock) -> Enum.at(m, 1)
-      true -> "unlocked"
-    end
-  end
-
-  defp header(origins, house_dir) do
-    lines = Enum.map_join(origins, "\n", &"  #{&1}")
-
-    "<!-- GENERATED v#{@version} by #{@generator}; do not edit. " <>
-      "Edit the playbook or #{house_dir}/. Sources, in order:\n#{lines}\n-->"
-  end
-
-  defp frontmatter([]), do: ""
-
-  defp frontmatter(paths) do
-    "---\npaths:\n" <> Enum.map_join(paths, "", &"  - #{JSON.encode!(&1)}\n") <> "---\n"
-  end
-
-  # -- paths ---------------------------------------------------------------
-
-  defp expand_paths(paths, root) do
-    Enum.flat_map(paths, fn
-      :oban_workers -> oban_workers(root)
-      glob when is_binary(glob) -> [glob]
-    end)
-  end
-
-  defp oban_workers(root) do
-    root
-    |> Path.join("lib/**/*.ex")
-    |> Path.wildcard()
-    |> Enum.filter(&(File.read!(&1) =~ ~r/^\s*use Oban\.Worker\b/m))
-    |> Enum.map(&Path.relative_to(&1, root))
-    |> Enum.sort()
-  end
-
-  # The header names the playbook commit; an unlocked dep would stamp `unlocked`.
-  defp require_locked(lock, opts) do
-    repo = opts.repo
-
-    cond do
-      lock_version(lock, repo) != "unlocked" -> :ok
-      repo in opts.path_deps -> {:error, {:path_dependency, repo}}
-      true -> {:error, {:unlocked, repo}}
-    end
-  end
-
-  # The header is one space-separated line per source: no whitespace in what it names.
-  defp require_no_whitespace(opts) do
-    named =
-      [opts.house_dir, opts.repo] ++
-        Enum.flat_map(opts.files, fn {name, spec} ->
-          [name, Keyword.get(spec, :house, name) | Keyword.fetch!(spec, :sources)]
-        end)
-
-    case Enum.find(named, &(&1 =~ ~r/\s/)) do
-      nil -> :ok
-      value -> {:error, {:whitespace, value}}
-    end
-  end
-
-  defp require_dir(opts) do
-    if File.dir?(abs_path(opts, opts.playbook)),
-      do: :ok,
-      else: {:error, {:missing_source, opts.playbook}}
-  end
-
-  # -- glob table ----------------------------------------------------------
-
-  # Pretty JSON by hand: the stdlib encoder does not keep key order.
-  defp glob_table_json([]), do: "{}\n"
-
-  defp glob_table_json(table) do
-    entries =
-      Enum.map_join(table, ",\n", fn {name, paths} ->
-        globs = Enum.map_join(paths, ",\n", &"    #{JSON.encode!(&1)}")
-        "  #{JSON.encode!(name)}: [\n#{globs}\n  ]"
-      end)
-
-    "{\n#{entries}\n}\n"
-  end
-
-  # Entries of the existing table for files another generator wrote.
-  defp foreign_table(opts, own_names) do
-    with {:ok, text} <- File.read(abs_path(opts, Path.join(opts.out_dir, "glob-table.json"))),
-         {:ok, %{} = table} <- JSON.decode(text) do
-      table
-      |> Enum.filter(fn {name, globs} ->
-        name not in own_names and is_list(globs) and foreign?(opts, name)
-      end)
-      |> Enum.sort()
-    else
-      _ -> []
-    end
-  end
-
-  defp foreign?(opts, name) do
-    case header_of(opts, name) do
-      {:ok, %{generator: generator}} -> generator != @generator
-      _ -> false
-    end
-  end
-
-  defp header_of(opts, name) do
-    case File.read(abs_path(opts, Path.join(opts.out_dir, name))) do
-      {:ok, text} -> parse_header(text)
-      error -> error
-    end
-  end
-
-  # -- check ---------------------------------------------------------------
-
-  defp diffs(opts, files) do
-    expected = for {rel, content} <- files, diff = diff(opts, rel, content), do: diff
-
-    extra =
-      for {rel, @generator} <- elem(generated_files(opts), 1),
-          not Map.has_key?(files, rel),
-          do: %{path: rel, kind: :extra}
-
-    Enum.sort_by(expected ++ extra, & &1.path)
-  end
-
-  # `{relative path, generator}` for every `.md` in the output folder that has a header;
-  # hand-written (and non-UTF-8) files have none. An unknown header version is an error.
-  defp generated_files(opts) do
-    opts
-    |> abs_path(Path.join(opts.out_dir, "*.md"))
-    |> Path.wildcard()
-    |> Enum.sort()
-    |> Enum.map(&relative_or_absolute(&1, opts.root))
-    |> Enum.reduce_while({:ok, []}, fn rel, {:ok, acc} ->
-      with {:ok, text} <- File.read(abs_path(opts, rel)),
-           {:error, {:unknown_version, version}} <- parse_header(text) do
-        {:halt, {:error, {:unknown_version, rel, version}}}
-      else
-        {:ok, %{generator: generator}} -> {:cont, {:ok, [{rel, generator} | acc]}}
-        _ -> {:cont, {:ok, acc}}
-      end
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      error -> error
-    end
-  end
-
-  defp diff(opts, rel, content) do
-    case File.read(abs_path(opts, rel)) do
-      {:ok, ^content} ->
-        nil
-
-      {:ok, found} ->
-        if same_table?(rel, found, content), do: nil, else: %{path: rel, kind: :changed}
-
-      {:error, _} ->
-        %{path: rel, kind: :missing}
-    end
-  end
-
-  # Two generators in one project write the table in different orders: compare its content.
-  defp same_table?(rel, found, content) do
-    Path.basename(rel) == "glob-table.json" and
-      match?({:ok, _}, JSON.decode(found)) and JSON.decode(found) == JSON.decode(content)
-  end
+  @doc false
+  # The generator name the header carries; `Output` and `Render` compare against it.
+  def generator, do: @generator
+
+  @doc false
+  # The header grammar version this generator writes and reads.
+  def version, do: @version
+
+  @doc """
+  Writes a built file map under `root`: every target is checked first (a symlink at a
+  target or in the folders below `root` is `{:error, {:symlink, path}}` and nothing is
+  written), then each file goes to a temp file in its folder and is renamed into place, so
+  a link is never followed and a reader never sees half a file. The symlink check is not
+  race-proof against an attacker who writes into these folders concurrently (the temp file
+  is created exclusively, the folders are not locked); it guards against a stray link.
+  """
+  @spec write(Path.t(), %{Path.t() => String.t()}) :: :ok | {:error, {:symlink, Path.t()}}
+  defdelegate write(root, files), to: Output
+
+  @doc """
+  Deletes the files in the output folder whose header names this generator and that
+  `files` (the result of `build/1`) does not contain. Returns the deleted paths, relative
+  to the root, so the caller can log them. Hand-written files and files of another
+  generator stay.
+  """
+  @spec prune(keyword() | map(), %{Path.t() => String.t()}) ::
+          {:ok, [Path.t()]} | {:error, term()}
+  defdelegate prune(opts, files), to: Output
+
+  @doc false
+  defdelegate dep_path(root, deps_paths, name), to: Options
 end

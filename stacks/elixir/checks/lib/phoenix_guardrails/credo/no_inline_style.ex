@@ -20,6 +20,7 @@ defmodule PhoenixGuardrails.Credo.NoInlineStyle do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Heex
 
   @doc false
   @impl true
@@ -47,10 +48,10 @@ defmodule PhoenixGuardrails.Credo.NoInlineStyle do
     |> Regex.scan(text, return: :index)
     |> Enum.flat_map(fn [{idx, len}] ->
       tag = binary_part(text, idx + 1, len - 1)
-      attrs = Common.heex_masked_attrs(text, idx + len)
+      attrs = Heex.heex_masked_attrs(text, idx + len)
 
       for [{pos, _}] <- Regex.scan(~r/(?<![\w:.@-])style\s*=/, attrs, return: :index) do
-        {Common.heex_line_at(first, text, idx + len + pos), tag}
+        {Heex.heex_line_at(first, text, idx + len + pos), tag}
       end
     end)
   end

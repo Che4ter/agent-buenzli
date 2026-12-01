@@ -18,6 +18,7 @@ defmodule PhoenixGuardrails.Credo.ForBlockWithoutKey do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Slots
   alias Credo.IssueMeta
 
   @block_for ~r/<%=?\s*for\s/
@@ -26,7 +27,7 @@ defmodule PhoenixGuardrails.Credo.ForBlockWithoutKey do
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
-    decls = Common.declared_slots(source_file)
+    decls = Slots.declared_slots(source_file)
 
     source_file
     |> Common.heex_texts()
@@ -49,7 +50,7 @@ defmodule PhoenixGuardrails.Credo.ForBlockWithoutKey do
   # Line of each block `for`, matched on the whole text so a `for` split from its `<%=`
   # across lines is found too.
   defp block_for_lines({first, text}, decls) do
-    slots = Common.declarations_at(decls, first).slots
+    slots = Slots.declarations_at(decls, first).slots
 
     for [{idx, len}] <- Regex.scan(@block_for, text, return: :index),
         not slot_loop?(text, idx + len, slots) do
@@ -62,7 +63,7 @@ defmodule PhoenixGuardrails.Credo.ForBlockWithoutKey do
     rest = binary_part(text, from, byte_size(text) - from)
 
     case Regex.run(~r/\A(.*?)\s+do\s*%>/s, rest) do
-      [_, expr] -> Common.slot_source?(expr, slots)
+      [_, expr] -> Slots.slot_source?(expr, slots)
       _ -> false
     end
   end

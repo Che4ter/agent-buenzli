@@ -13,6 +13,7 @@ defmodule PhoenixGuardrails.Credo.ComponentWithoutAttrs do
 
   alias Credo.IssueMeta
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Heex
 
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
@@ -101,7 +102,7 @@ defmodule PhoenixGuardrails.Credo.ComponentWithoutAttrs do
     {_, found} =
       Macro.prewalk(ast, false, fn
         {:sigil_H, _, [{:<<>>, _, [text]}, _]} = node, acc when is_binary(text) ->
-          {node, acc or Regex.match?(~r/@[a-z_]|\bassigns\b/, Common.blank_heex_comments(text))}
+          {node, acc or Regex.match?(~r/@[a-z_]|\bassigns\b/, Heex.blank_heex_comments(text))}
 
         node, acc ->
           {node, acc}

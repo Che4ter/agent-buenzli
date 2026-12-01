@@ -9,6 +9,8 @@ Reads <root>/.claude/buenzli.toml:
     ref    = "<40-hex sha or tag>"                    # resolved to a sha (a branch works but moves: warned)
     stacks = ["android"]
     core   = true                                     # optional, default true: core/rules/core-*.md
+    core_stack = "elixir"                             # only with stacks = []: core rules alone, globs of that stack
+    otp_app = "my_app"                                # with core_stack: replaces my_app in those globs
     [modules]
     android = ["room", "kmp"]                         # opt-in stacks/<stack>/modules/<name>.md
     [overrides."android-testing.md"]                  # keyed by output name
@@ -29,11 +31,16 @@ an output file (a rules file or `glob-table.json`) that is a symlink, and an out
 that resolves outside the project root; outputs are written through a temporary file and
 never follow a link.
 
+Core-only mode for an Elixir project (its stack rules come from `mix guardrails.rules_sync`):
+`stacks = []`, `core_stack = "elixir"` and `otp_app = "<otp_app>"` (only with `core` true) write just
+core/rules/core-*.md, with the globs of the "Globs per stack" row of that stack, `my_app` replaced by `otp_app`. The glob-table entries of the mix
+task's files are kept.
+
 Writes .claude/rules/<stack>-<file>.md (core rules keep their core- names) and
 .claude/rules/glob-table.json, and deletes files in .claude/rules/ whose header names this
 script but that the configuration no longer produces (each deletion is logged). The header and table formats are a contract:
-core/process/rule-delivery.md, section 5. Elixir does not use this script
-(`mix guardrails.rules_sync`).
+core/process/rule-delivery.md, section 5. Elixir uses this script for the core rules only
+(its stack rules: `mix guardrails.rules_sync`).
 
 Exit codes: 0 ok; 1 drift (--check); 2 config, fetch or usage error.
 Python >= 3.11.4 (tomllib; tarfile extraction filters), standard library only.
@@ -63,11 +70,14 @@ VERSION = 1
 REPO_NAME = "agent-buenzli"
 OUT_DIR = ".claude/rules"
 CONFIG = ".claude/buenzli.toml"
-TOP_KEYS = {"repo", "ref", "stacks", "core", "modules", "overrides"}
+TOP_KEYS = {"repo", "ref", "stacks", "core", "core_stack", "otp_app", "modules", "overrides"}
+# Stacks whose own rules come from another generator and that may take core rules alone.
+CORE_ONLY_STACKS = ("elixir",)
 STAMP_DIR = ".stamps"
 HEX40 = re.compile(r"[0-9a-fA-F]{40}")
 ABBREV = re.compile(r"[0-9a-fA-F]{7,39}")
 NAME = re.compile(r"[a-z0-9_-]+")
+APP_NAME = re.compile(r"[a-z][a-z0-9_]*")
 OUT_NAME = re.compile(r"[a-z0-9_-]+\.md")
 # The frontmatter ends at its first closing `---` line, never at a later one.
 FRONT = r"---\n(?:(?!---\n)[^\n]*\n)*?---\n"
@@ -135,12 +145,34 @@ def load_config(root):
         if not isinstance(cfg.get(key), str) or not cfg[key]:
             raise Error(f"{CONFIG}: `{key}` must be a non-empty string")
     stacks = cfg.get("stacks")
-    if not isinstance(stacks, list) or not stacks or not all(isinstance(s, str) for s in stacks):
-        raise Error(f"{CONFIG}: `stacks` must be a non-empty list of strings")
+    core_stack = cfg.get("core_stack")
+    if core_stack is not None:
+        if not isinstance(core_stack, str) or not NAME.fullmatch(core_stack):
+            raise Error(f"{CONFIG}: `core_stack` must be a stack name (a-z, 0-9, _ and -)")
+        if core_stack not in CORE_ONLY_STACKS:
+            raise Error(
+                f"{CONFIG}: unknown core_stack {core_stack!r}; only {', '.join(map(repr, CORE_ONLY_STACKS))} "
+                "takes core rules alone (other stacks go in `stacks`)"
+            )
+        if stacks != []:
+            raise Error(f"{CONFIG}: `core_stack` is allowed only with `stacks = []`")
+        if cfg.get("core", True) is not True:
+            raise Error(f"{CONFIG}: `core_stack` needs `core = true` (it delivers nothing else)")
+        otp_app = cfg.get("otp_app")
+        if not isinstance(otp_app, str) or not APP_NAME.fullmatch(otp_app):
+            raise Error(
+                f"{CONFIG}: `core_stack` needs `otp_app = \"<otp_app>\"` (a-z, 0-9 and _, starting with a letter): "
+                "it replaces `my_app` in the stack's globs"
+            )
+    elif "otp_app" in cfg:
+        raise Error(f"{CONFIG}: `otp_app` is allowed only with `core_stack`")
+    elif not isinstance(stacks, list) or not stacks or not all(isinstance(s, str) for s in stacks):
+        raise Error(f"{CONFIG}: `stacks` must be a non-empty list of strings (or `stacks = []` with `core_stack = \"elixir\"`)")
     if "elixir" in stacks:
         raise Error(
-            "the elixir stack is not delivered by fetch-rules: use `mix guardrails.rules_sync` "
-            "(stacks/elixir/README.md, Adopt). Remove \"elixir\" from `stacks`."
+            "the elixir stack's own rules are not delivered by fetch-rules: use `mix guardrails.rules_sync` "
+            "(stacks/elixir/README.md, Adopt). Remove \"elixir\" from `stacks`; for the core rules alone "
+            "set `stacks = []` and `core_stack = \"elixir\"`."
         )
     for key in ("repo", "ref"):
         if cfg[key].startswith("-"):
@@ -217,7 +249,7 @@ def resolve_ref(repo, ref):
 
 
 def needed_paths(stacks, core):
-    paths = [f"stacks/{s}" for s in stacks]
+    paths = [f"stacks/{s}" for s in stacks]  # empty in core-only mode
     return paths + (["core"] if core else [])
 
 
@@ -410,7 +442,7 @@ def frontmatter(paths):
     return "---\npaths:\n" + "".join(f"  - {json.dumps(p, ensure_ascii=False)}\n" for p in paths) + "---\n"
 
 
-def core_globs(playbook, stacks):
+def core_globs(playbook, stacks, core_only=False, otp_app=None):
     """Per core file, the union of the stack rows of the table in core/rules/README.md."""
     with open(os.path.join(playbook, "core/rules/README.md"), encoding="utf-8") as f:
         text = f.read()
@@ -429,11 +461,12 @@ def core_globs(playbook, stacks):
         row = next((r for r in rows if r[0].lower() == stack.lower()), None)
         if row is None:
             raise Error(
-                f"core/rules/README.md has no globs row for stack {stack!r}; set `core = false` "
-                f"in {CONFIG} or add the row to the playbook"
+                f"core/rules/README.md has no globs row for stack {stack!r}; "
+                + ("add the row to the playbook (core-only mode needs it)" if core_only else
+                   f"set `core = false` in {CONFIG} or add the row to the playbook")
             )
         for name, cell in zip(files, row[1:]):
-            globs = re.findall(r"`([^`]+)`", cell)
+            globs = [g.replace("my_app", otp_app) if otp_app else g for g in re.findall(r"`([^`]+)`", cell)]
             if not globs:
                 raise Error(f"core/rules/README.md: no globs for {name} in the {stack} row")
             merged = table.setdefault(name, [])
@@ -453,7 +486,7 @@ def build(root, cfg, playbook, sha):
     """Return ({rel path: text}, {output name: paths}) in write order."""
     outputs = []  # (output name, source rel path, override-able default paths or None)
     if cfg["core"]:
-        globs = core_globs(playbook, cfg["stacks"])
+        globs = core_globs(playbook, [cfg["core_stack"]] if cfg.get("core_stack") else cfg["stacks"], bool(cfg.get("core_stack")), cfg.get("otp_app"))
         core_dir = os.path.join(playbook, "core/rules")
         for fname in sorted(os.listdir(core_dir)):
             if fname.startswith("core-") and fname.endswith(".md"):
@@ -476,6 +509,14 @@ def build(root, cfg, playbook, sha):
                 if not os.path.isfile(os.path.join(playbook, rel)):
                     raise Error(f"{rel} does not exist at {sha[:12]}")
                 outputs.append((f"{stack}-{name}.md", rel, None))
+
+    for out_name, rel, core_paths in outputs:
+        ov = cfg["overrides"].get(out_name, {})
+        if rel.startswith("core/rules/") and core_paths is None and "paths" not in ov and not ov.get("skip"):
+            raise Error(
+                f"{rel} has no column in the 'Globs per stack' table of core/rules/README.md; "
+                f"add the column to the playbook or set [overrides.\"{out_name}\"] paths in {CONFIG}"
+            )
 
     unknown = set(cfg["overrides"]) - {o[0] for o in outputs}
     if unknown:
@@ -613,10 +654,40 @@ def current_umask():
     return mask
 
 
+def warn_umbrella(root, files):
+    """Core-only mode in an umbrella: the globs name lib/ of one app, so each delivered core file needs `paths`."""
+    cfg = load_config(root)
+    if not cfg.get("core_stack"):
+        return
+    try:
+        with open(os.path.join(root, "mix.exs"), encoding="utf-8") as f:
+            umbrella = re.search(r"^[^#\n]*apps_path", f.read(), re.M)
+    except (OSError, UnicodeDecodeError):
+        return
+    if not umbrella:
+        return
+    missing = sorted(
+        n for n in (os.path.basename(p) for p in files)
+        if n.startswith("core-") and "paths" not in cfg["overrides"].get(n, {})
+    )
+    if missing:
+        print(
+            f"fetch-rules: warning: mix.exs has apps_path (an umbrella) and {CONFIG} sets no "
+            f"[overrides.\"<file>\"] paths for {', '.join(missing)}; their globs name lib/ and test/ of one app "
+            "(core/rules/README.md, Elixir umbrellas)",
+            file=sys.stderr,
+        )
+
+
 def run(args):
     root = os.path.abspath(args.root)
     files = plan(root)
+    for rel in files:  # a file another generator wrote is never overwritten, nor compared
+        gen = generator_of(os.path.join(root, rel)) if rel.endswith(".md") else None
+        if gen not in (None, GENERATOR):
+            raise Error(f"{rel} was generated by {gen}; this script will not overwrite or check it (remove it or skip it)")
     stale = extras(root, files)
+    warn_umbrella(root, files)
     if args.check:
         return check(root, files, stale)
     for rel in files:  # refuse before the first write

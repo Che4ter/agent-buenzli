@@ -31,6 +31,9 @@ defmodule PhoenixGuardrails.Credo.OneWritePerEvent do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Writes
   alias Credo.IssueMeta
 
   @impl true
@@ -50,8 +53,8 @@ defmodule PhoenixGuardrails.Credo.OneWritePerEvent do
     ast = Credo.SourceFile.ast(source_file)
 
     ctx = %{
-      aliases: Common.aliases(ast),
-      funs: Common.functions(ast),
+      aliases: Aliases.aliases(ast),
+      funs: Calls.functions(ast),
       prefix: Params.get(params, :context_prefix, __MODULE__),
       writes: Params.get(params, :write_prefixes, __MODULE__)
     }
@@ -62,7 +65,7 @@ defmodule PhoenixGuardrails.Credo.OneWritePerEvent do
       for {{:handle_event, 3}, clauses} <- ctx.funs,
           clause <- clauses,
           not Common.marked_between?(lines, clause.line, clause.line, ["multi-write"]),
-          {count, names} = Common.max_writes(clause.body, ctx, depth, MapSet.new()),
+          {count, names} = Writes.max_writes(clause.body, ctx, depth, MapSet.new()),
           count >= 2 do
         Common.issue(
           issue_meta,

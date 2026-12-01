@@ -1,4 +1,4 @@
-> **Status (2026-12-01):** current, 0.2.0 (buenzli-elixir 0.2.0, buenzli-core 0.1.0).
+> **Status (2026-12-01):** current, 0.3.0 (buenzli-elixir 0.2.1, buenzli-core 0.1.0).
 
 # agent-buenzli
 
@@ -87,7 +87,7 @@ A rule an agent never sees does not exist. Rules live as path-scoped files in th
 - Elixir: `mix guardrails.rules_sync` (sources and globs from the `rules:` config in `mix.exs`; `--check` for CI).
 - Other stacks: `core/scripts/fetch-rules` (Python 3.11.4 or later, no dependencies; reads `.claude/buenzli.toml`; `--check` for CI).
 
-Both write the same generated header and a `glob-table.json`; the why, the how and both formats: [core/process/rule-delivery.md](core/process/rule-delivery.md). For now the core rules (`core/rules/`) reach an Elixir project by the hand copy described in [core/rules/README.md](core/rules/README.md); `fetch-rules` delivers them for the other stacks.
+Both write the same generated header and a `glob-table.json`; the why, the how and both formats: [core/process/rule-delivery.md](core/process/rule-delivery.md). The core rules (`core/rules/`) reach an Elixir project through `fetch-rules` in core-only mode (`stacks = []`, `core_stack = "elixir"`; [core/rules/README.md](core/rules/README.md)); for the other stacks `fetch-rules` delivers them with the stack rules.
 
 ## Start a new project
 
@@ -125,7 +125,7 @@ Set up this project from the agent playbook.
 |---|---|
 | `core/` | what names no language: [process](core/process/), [docs approach](core/docs-approach/README.md), [templates](core/templates/), [neutral rules](core/rules/README.md), consumer scripts (`core/scripts/fetch-rules`), the plugin `buenzli-core`, the rule-id prefixes ([core/id-prefixes.txt](core/id-prefixes.txt)) |
 | `stacks/<stack>/` | per stack: `rules/`, `modules/`, optional `checks/` and `plugin/`, `README.md`, `CHANGELOG.md` |
-| `scripts/` | this repo's tooling, with tests in `scripts/test/`: `next-rule-id` (next free id of a prefix), `check-rule-lines` (rule-line grammar), `check-plugin-version` (plugin changed without a version bump); and the maintainer tooling `denylist-scan` and `export-stage`  |
+| `scripts/` | this repo's tooling, with tests in `scripts/test/`: `next-rule-id` (next free id of a prefix), `check-rule-lines` (rule-line grammar), `check-plugin-version` (plugin changed without a version bump); and the maintainer tooling `denylist-scan`, `export-stage` and `public-release` |
 | `.github/` | issue forms, the pull-request notice and the CI workflow |
 | `.claude-plugin/marketplace.json` | the marketplace `agent-buenzli` |
 | `SECURITY.md`, `THIRD-PARTY-NOTICES.md` | how to report a vulnerability; the MIT notices for adapted third-party wording |
@@ -156,7 +156,7 @@ Contributions arrive as issues, not pull requests: this public repository is an 
 
 Agents working in the private workspace read [CLAUDE.md](CLAUDE.md): the contracts (permanent rule ids, the marker grammar, the generated-rules formats, names), how to test, and the path for turning a learning into a rule or a check. A new check needs tests with hit, non-hit and marker cases, and becomes hard only at 80 % measured precision ([core/process/checks.md](core/process/checks.md)). Nothing from a private project goes into a proposal: no names, paths or code.
 
-The export tooling (`scripts/export-stage`, `scripts/denylist-scan`) is maintainer tooling published for transparency; it needs private lists and does not run in a clone.
+The export tooling (`scripts/public-release`, `scripts/export-stage`, `scripts/denylist-scan`) is maintainer tooling published for transparency; it needs private lists and does not run in a clone.
 
 ## License
 

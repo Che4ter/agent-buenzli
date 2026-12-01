@@ -36,6 +36,8 @@ defmodule PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelper do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
 
   @doc false
   @impl true
@@ -44,14 +46,14 @@ defmodule PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelper do
     exempt_on_mount = Params.get(params, :exempt_on_mount, __MODULE__)
     issue_meta = IssueMeta.for(source_file, params)
     ast = SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
+    aliases = Aliases.aliases(ast)
     helper = Enum.join(Module.split(mod), ".") <> "." <> Atom.to_string(fun)
 
     ctx = %{
       helper: helper,
       aliases: aliases,
       exempt_on_mount: exempt_on_mount,
-      funs: Common.functions(ast)
+      funs: Calls.functions(ast)
     }
 
     {_ast, issues} =
@@ -96,7 +98,7 @@ defmodule PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelper do
   # A clause body is fine when it calls the helper, hands the message to a local function that
   # delegates, or (an `on_mount` hook) ends in `{:cont, _}`.
   defp allowed?({name, _, _}, body, ctx, seen) do
-    forms = body |> body_forms() |> Common.unpipe()
+    forms = body |> body_forms() |> Calls.unpipe()
 
     calls_helper?(forms, ctx) or hands_on?(forms, name, ctx, seen) or
       (ctx.exempt_on_mount and cont?(forms))
@@ -113,7 +115,7 @@ defmodule PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelper do
   defp calls_helper?(forms, ctx) do
     {_, found} =
       Macro.prewalk(forms, false, fn node, acc ->
-        case Common.call_of(node, ctx.aliases) do
+        case Calls.call_of(node, ctx.aliases) do
           {:remote, mod, fun, _, _} when is_binary(mod) ->
             {node, acc or mod <> "." <> Atom.to_string(fun) == ctx.helper}
 

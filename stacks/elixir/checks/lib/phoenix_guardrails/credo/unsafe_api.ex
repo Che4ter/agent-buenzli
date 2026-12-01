@@ -34,7 +34,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApi do
         * `categories`: a list of maps, one row per rule id and call set:
           * `name` (the marker category, UNSAFE-02 names), `id` (the rule id cited in the
             message)
-          * `calls`: remote-call patterns (`Common.call_matches?/3` grammar after alias
+          * `calls`: remote-call patterns (`Calls.call_matches?/3` grammar after alias
             resolution), each a string or `{pattern, sql_arg}` naming the argument that holds
             the SQL string (default 0)
           * `receivers` and `receiver_calls`: calls on a variable of that name
@@ -55,6 +55,8 @@ defmodule PhoenixGuardrails.Credo.UnsafeApi do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
 
   @doc false
   @impl true
@@ -65,7 +67,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApi do
     file = source_file.filename |> Path.expand() |> Path.relative_to_cwd()
     issue_meta = IssueMeta.for(source_file, params)
     ast = SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
+    aliases = Aliases.aliases(ast)
     lines = SourceFile.lines(source_file)
 
     categories =
@@ -73,7 +75,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApi do
       |> Params.get(:categories, __MODULE__)
       |> Enum.filter(&applies?(&1, file, ast))
 
-    ast = Common.unpipe(ast)
+    ast = Calls.unpipe(ast)
     anchors = match_anchors(ast)
 
     {hard, ratchet} =
@@ -147,7 +149,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApi do
   defp applies?(cat, file, ast) do
     in_paths?(file, Map.get(cat, :paths)) and
       not Enum.any?(Map.get(cat, :except, []), &String.starts_with?(file, &1)) and
-      (is_nil(cat[:uses]) or Common.uses?(ast, [cat.uses]))
+      (is_nil(cat[:uses]) or Calls.uses?(ast, [cat.uses]))
   end
 
   defp in_paths?(_file, nil), do: true
@@ -185,7 +187,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApi do
   end
 
   defp node_hits(node, cat, aliases) do
-    case Common.call_of(node, aliases) do
+    case Calls.call_of(node, aliases) do
       {:remote, mod, fun, _arity, line} when is_binary(mod) ->
         remote_hits(node, cat, mod, fun, line)
 
@@ -201,7 +203,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApi do
   end
 
   defp remote_hits(node, cat, mod, fun, line) do
-    case Enum.find(Map.get(cat, :calls, []), &Common.call_matches?(mod, fun, [pattern(&1)])) do
+    case Enum.find(Map.get(cat, :calls, []), &Calls.call_matches?(mod, fun, [pattern(&1)])) do
       nil ->
         []
 
@@ -212,7 +214,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApi do
     end
   end
 
-  # `repo.query!(...)`: a remote call on a variable, which `Common.call_of/2` does not see.
+  # `repo.query!(...)`: a remote call on a variable, which `Calls.call_of/2` does not see.
   defp receiver_hits({{:., _, [{var, _, ctx}, fun]}, meta, args} = node, cat)
        when is_atom(var) and is_atom(ctx) and is_atom(fun) and is_list(args) do
     with true <- Atom.to_string(var) in Map.get(cat, :receivers, []),
@@ -259,7 +261,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApi do
   end
 
   defp nested_hit(node, cat, aliases) do
-    with {:local, name, _arity, line} <- Common.call_of(node, aliases),
+    with {:local, name, _arity, line} <- Calls.call_of(node, aliases),
          name = Atom.to_string(name),
          true <- name in cat.locals do
       [{cat, line, name, false}]

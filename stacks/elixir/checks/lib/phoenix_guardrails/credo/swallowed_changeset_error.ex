@@ -44,6 +44,9 @@ defmodule PhoenixGuardrails.Credo.SwallowedChangesetError do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Writes
   alias Credo.IssueMeta
 
   @impl true
@@ -60,8 +63,8 @@ defmodule PhoenixGuardrails.Credo.SwallowedChangesetError do
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
-    ast = source_file |> Credo.SourceFile.ast() |> Common.unpipe()
-    aliases = Common.aliases(ast)
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
+    aliases = Aliases.aliases(ast)
 
     ctx = %{
       aliases: aliases,
@@ -71,7 +74,7 @@ defmodule PhoenixGuardrails.Credo.SwallowedChangesetError do
     }
 
     source = Credo.SourceFile.source(source_file)
-    funs = Common.functions(ast)
+    funs = Calls.functions(ast)
     depth = Params.get(params, :depth, __MODULE__)
 
     patterns =
@@ -113,7 +116,7 @@ defmodule PhoenixGuardrails.Credo.SwallowedChangesetError do
   defp bodies(level, funs, aliases, depth, seen, acc) do
     keys =
       for body <- level,
-          {:local, name, arity, _line} <- Common.reached_calls(body, funs, aliases, 0),
+          {:local, name, arity, _line} <- Calls.reached_calls(body, funs, aliases, 0),
           Map.has_key?(funs, {name, arity}),
           key = {name, arity},
           not MapSet.member?(seen, key),
@@ -185,16 +188,16 @@ defmodule PhoenixGuardrails.Credo.SwallowedChangesetError do
        when is_atom(fun) and is_list(args) do
     case receiver_name(receiver) do
       name when is_atom(name) and name != nil ->
-        if name in ctx.dynamic and Common.domain_write?(ctx.prefix <> "Store", fun, ctx),
+        if name in ctx.dynamic and Writes.domain_write?(ctx.prefix <> "Store", fun, ctx),
           do: "#{name}.#{fun}",
-          else: Common.write_call(call, ctx)
+          else: Writes.write_call(call, ctx)
 
       _ ->
-        Common.write_call(call, ctx)
+        Writes.write_call(call, ctx)
     end
   end
 
-  defp write_call(call, ctx), do: Common.write_call(call, ctx)
+  defp write_call(call, ctx), do: Writes.write_call(call, ctx)
 
   defp receiver_name({{:., _, [_base, field]}, _, []}) when is_atom(field), do: field
   defp receiver_name({name, _, ctx}) when is_atom(name) and is_atom(ctx), do: name

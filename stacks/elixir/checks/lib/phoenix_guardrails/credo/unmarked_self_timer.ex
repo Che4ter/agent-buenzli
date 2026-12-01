@@ -22,6 +22,7 @@ defmodule PhoenixGuardrails.Credo.UnmarkedSelfTimer do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @timer_funs [:send_interval, :send_after, :apply_interval, :apply_after]
@@ -31,10 +32,10 @@ defmodule PhoenixGuardrails.Credo.UnmarkedSelfTimer do
     issue_meta = IssueMeta.for(source_file, params)
     markers = Params.get(params, :markers, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
-    ast = source_file |> Credo.SourceFile.ast() |> Common.unpipe()
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
 
     heads =
-      for {_key, clauses} <- Common.functions(ast), c <- clauses, do: {c.line, c.end_line}
+      for {_key, clauses} <- Calls.functions(ast), c <- clauses, do: {c.line, c.end_line}
 
     {_ast, issues} =
       Macro.prewalk(ast, [], fn node, acc ->

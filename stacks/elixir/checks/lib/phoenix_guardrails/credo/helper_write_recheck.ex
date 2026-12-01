@@ -30,6 +30,9 @@ defmodule PhoenixGuardrails.Credo.HelperWriteRecheck do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Writes
   alias Credo.IssueMeta
 
   @impl true
@@ -47,8 +50,8 @@ defmodule PhoenixGuardrails.Credo.HelperWriteRecheck do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
-    funs = Common.functions(ast)
+    aliases = Aliases.aliases(ast)
+    funs = Calls.functions(ast)
     authorize = Params.get(params, :authorize, __MODULE__)
     depth = Params.get(params, :depth, __MODULE__)
 
@@ -61,7 +64,7 @@ defmodule PhoenixGuardrails.Credo.HelperWriteRecheck do
     issues =
       for clause <- Map.get(funs, {:handle_event, 3}, []),
           not Common.marked?(lines, clause.line, ["recheck"]),
-          calls = Common.reached_calls(clause.body, funs, aliases, depth),
+          calls = Calls.reached_calls(clause.body, funs, aliases, depth),
           write = first_write(calls, ctx),
           write != nil,
           not Enum.any?(calls, &authorize?(&1, authorize)) do
@@ -80,7 +83,7 @@ defmodule PhoenixGuardrails.Credo.HelperWriteRecheck do
   defp first_write(calls, ctx) do
     Enum.find_value(calls, fn
       {:remote, mod, fun, _arity, _line} ->
-        if Common.domain_write?(mod, fun, ctx), do: "#{mod}.#{fun}"
+        if Writes.domain_write?(mod, fun, ctx), do: "#{mod}.#{fun}"
 
       _ ->
         nil
@@ -88,7 +91,7 @@ defmodule PhoenixGuardrails.Credo.HelperWriteRecheck do
   end
 
   defp authorize?({:remote, mod, fun, _arity, _line}, authorize),
-    do: Common.call_matches?(mod, fun, authorize)
+    do: Calls.call_matches?(mod, fun, authorize)
 
   defp authorize?(_, _), do: false
 end

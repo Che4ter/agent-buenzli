@@ -30,6 +30,7 @@ defmodule PhoenixGuardrails.Credo.PhxClickOnlyOnButtonOrLink do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Heex
 
   @doc false
   @impl true
@@ -67,14 +68,14 @@ defmodule PhoenixGuardrails.Credo.PhxClickOnlyOnButtonOrLink do
   end
 
   defp clicks(first, text, from, tag) do
-    masked = Common.heex_masked_attrs(text, from)
+    masked = Heex.heex_masked_attrs(text, from)
 
     if operable?(text, from, masked) do
       []
     else
       for [{pos, _}] <-
             Regex.scan(~r/(?<![\w:.@-])phx-click\s*=/, masked, return: :index) do
-        {Common.heex_line_at(first, text, from + pos), tag}
+        {Heex.heex_line_at(first, text, from + pos), tag}
       end
     end
   end

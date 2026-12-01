@@ -41,6 +41,8 @@ defmodule PhoenixGuardrails.Credo.BangInEvent do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -58,8 +60,8 @@ defmodule PhoenixGuardrails.Credo.BangInEvent do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
-    funs = Common.functions(ast)
+    aliases = Aliases.aliases(ast)
+    funs = Calls.functions(ast)
 
     ctx = %{
       aliases: aliases,
@@ -130,7 +132,7 @@ defmodule PhoenixGuardrails.Credo.BangInEvent do
   defp reached_clauses(clause, ctx, depth) do
     locals =
       for {:local, name, arity, _line} <-
-            Common.reached_calls(clause.body, ctx.funs, ctx.aliases, depth),
+            Calls.reached_calls(clause.body, ctx.funs, ctx.aliases, depth),
           reached <- Map.get(ctx.funs, {name, arity}, []),
           do: reached
 
@@ -140,7 +142,7 @@ defmodule PhoenixGuardrails.Credo.BangInEvent do
   defp hits(body, ctx) do
     {_ast, acc} =
       body
-      |> Common.unpipe()
+      |> Calls.unpipe()
       |> Macro.prewalk([], fn node, acc -> {node, hit(node, ctx) ++ acc} end)
 
     acc
@@ -153,7 +155,7 @@ defmodule PhoenixGuardrails.Credo.BangInEvent do
   end
 
   defp hit({{:., _, [{:__aliases__, _, _}, fun]}, meta, args} = node, ctx) when is_list(args) do
-    with {:remote, mod, ^fun, _arity, _line} <- Common.call_of(node, ctx.aliases),
+    with {:remote, mod, ^fun, _arity, _line} <- Calls.call_of(node, ctx.aliases),
          true <- context?(mod, ctx),
          true <- bang?(fun, ctx.bangs) do
       [{meta[:line], "#{mod}.#{fun}"}]
@@ -173,14 +175,14 @@ defmodule PhoenixGuardrails.Credo.BangInEvent do
   defp ok_pattern?(_), do: false
 
   defp write_call?(rhs, ctx) do
-    case Common.call_of(rhs, ctx.aliases) do
+    case Calls.call_of(rhs, ctx.aliases) do
       {:remote, mod, fun, _arity, _line} -> context?(mod, ctx) and prefixed?(fun, ctx.writes)
       _ -> false
     end
   end
 
   defp call_name(rhs, ctx) do
-    {:remote, mod, fun, _arity, _line} = Common.call_of(rhs, ctx.aliases)
+    {:remote, mod, fun, _arity, _line} = Calls.call_of(rhs, ctx.aliases)
     "#{mod}.#{fun}"
   end
 

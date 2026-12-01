@@ -130,7 +130,7 @@ Record the ratio in the run metrics.
 
 A stack's rules reach a project as copies in `.claude/rules/`, written by a
 generator: `mix guardrails.rules_sync` (Elixir, in the `:phoenix_guardrails`
-package) or `core/scripts/fetch-rules` (every other stack). Tools in the
+package) or `core/scripts/fetch-rules` (every other stack, and the core rules of an Elixir project). Tools in the
 consuming project parse the output (a rule-reminder hook, a transcript audit, a
 drift test), so three things are contracts: the generated header, the
 `glob-table.json` schema and the output file names. Changing one is a breaking
@@ -144,7 +144,7 @@ and [the output names](#output-names).
 
 | | `mix guardrails.rules_sync` | `core/scripts/fetch-rules` |
 |---|---|---|
-| For | Elixir | every other stack (Python >= 3.11.4, standard library) |
+| For | Elixir (stack rules) | every other stack, and the core rules of an Elixir project (Python >= 3.11.4, standard library) |
 | Config | `rules:` in `mix.exs` | `.claude/buenzli.toml` |
 | Playbook | the `:phoenix_guardrails` dependency's checkout (`deps/phoenix_guardrails` unless `deps_path:` or `MIX_DEPS_PATH` moves it; the task walks up from the package directory `stacks/elixir/checks` to the checkout root), a sparse git dependency (`stacks/elixir/`); a path dependency is refused, it has no commit | `repo` + `ref` fetched into `${XDG_CACHE_HOME:-~/.cache}/agent-buenzli/<sha>/`, or `BUENZLI_CHECKOUT=<dir>` (see below) |
 | Globs | per file in the config (`paths:`) | the source's own, replaced per file by `[overrides."<name>"] paths = [...]`; core rules from the per-stack table of `core/rules/README.md` |
@@ -203,20 +203,62 @@ override keys) must match `[a-z0-9_-]+` (override keys `<name>.md`); `repo` and
 `ref` must not start with `-`; a relative local `repo` path is resolved against
 `--root`. Python >= 3.11.4 (the tar extraction filter; an older interpreter exits 2 with a message). Exit
 codes: 0 ok, 1 drift, 2 config, fetch or usage error. `stacks = ["elixir"]` is
-refused with a pointer to the mix task. Core rules need a row for the stack in
+refused with a pointer to the mix task and to `core_stack` (below). Core rules need a row for the stack in
 the table of `core/rules/README.md` ("Globs per stack"); without one the script
 stops and names the gap (set `core = false` or add the row). Unknown top-level
 keys and a non-boolean `core` are refused (exit 2), as is an output file that is a
 symlink or a path that resolves outside the root. A fetched copy in `<cache>/agent-buenzli/<sha>/` is trusted only with its
 stamp in `.stamps/` (the tree sha of the folder, re-checked on every run).
 
-**Core rules for Elixir (decided 2026-12-01, not built yet).** The Elixir
-dependency is a sparse checkout of `stacks/elixir`, which does not hold `core/`,
-so `mix guardrails.rules_sync` does not deliver `core/rules/`; until the change
-below ships, a project takes them by hand (`core/rules/README.md`). Decision:
-`fetch-rules` learns a core-only mode for an Elixir project (`stacks = []`,
-`core_stack = "elixir"`), so both generators cover every project under the same
-header and table contract; the sparse Elixir dependency stays as it is.
+**Core rules for Elixir (core-only mode).** The Elixir dependency is a sparse
+checkout of `stacks/elixir`, which does not hold `core/`, so
+`mix guardrails.rules_sync` does not deliver `core/rules/`. An Elixir project
+takes them from `fetch-rules` in core-only mode; the sparse dependency stays as
+it is, and both generators cover the project under the same header and table
+contract. Config:
+
+```toml
+repo       = "<the playbook, as for the dependency>"
+ref        = "<the same 40-character sha or tag>"
+stacks     = []
+core_stack = "elixir"
+otp_app    = "my_app"        # the OTP app name; replaces my_app in the stack's globs
+```
+
+then `fetch-rules` (and `--check` in CI), run from a playbook clone at the pinned
+sha; the commands, the files to commit and the Python requirement are in
+`core/rules/README.md`, "Elixir: the playbook clone and the command". It fetches only `core/` (no `stacks/`), writes `core-*.md` (names
+prefixed `core-` as everywhere, see Output names) with the globs of the Elixir
+row of "Globs per stack" in `core/rules/README.md`, `my_app` replaced by `otp_app`,
+under the same header v1 (sources `agent-buenzli <sha> core/rules/<file>`), and
+`[overrides."core-<x>.md"]` still replaces a file's globs. Rules of this mode:
+
+- `core_stack` is allowed only with `stacks = []` and `core` true (an absent
+  `core` counts as true); `stacks = []` without `core_stack` is the usual
+  "non-empty list" error. `core_stack` must be `elixir` (the one stack whose own
+  rules another generator delivers; any other value exits 2 naming it, other
+  stacks go in `stacks`). `otp_app` is required with `core_stack` and refused without
+  it (`[a-z][a-z0-9_]*`). `[modules]` is refused (no listed stack). A playbook
+  without the Elixir row in the globs table exits 2 naming the gap.
+  `stacks = ["elixir"]` stays refused, with a pointer to the mix task and to
+  `core_stack`. Unknown keys stay refused.
+- `glob-table.json` is one shared file; no schema change was needed. Each
+  generator rewrites only its own entries and keeps the entries of files whose
+  header names another generator (see `glob-table.json` below), so
+  `rules_sync` and `fetch-rules` run in any order and the table stays one valid
+  object. The two generators own disjoint file names (Elixir's unprefixed, core's
+  `core-*`), and neither deletes the other's files.
+- A core file with no column in the "Globs per stack" table exits 2 naming the
+  file, in every mode, unless `[overrides."core-<x>.md"] paths` supplies its
+  globs. A target file whose header names another generator is refused (exit 2),
+  also with `--check`.
+- Umbrellas: the Elixir row names one app's `lib/<otp_app>/**`. An umbrella sets
+  `[overrides."core-<x>.md"] paths` per file (for example
+  `apps/<app>/lib/<app>/**`; example in `core/rules/README.md`); with `apps_path`
+  in `mix.exs` and no override, the script warns on stderr (not an error).
+- `--check` and the exit codes (0, 1 drift, 2 error), the stale-file pruning and
+  the symlink and root checks are the same as in the multi-stack mode; a file the
+  mix task wrote is neither compared nor pruned.
 
 **A local `repo` path.** A full sha already in `<cache>/agent-buenzli/<sha>/`
 (with its completion stamps) is used without contacting `repo`. On a cache miss

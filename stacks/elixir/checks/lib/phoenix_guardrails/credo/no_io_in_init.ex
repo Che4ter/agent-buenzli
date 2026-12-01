@@ -35,6 +35,8 @@ defmodule PhoenixGuardrails.Credo.NoIoInInit do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -47,16 +49,16 @@ defmodule PhoenixGuardrails.Credo.NoIoInInit do
     depth = Params.get(params, :depth, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
+    aliases = Aliases.aliases(ast)
 
     issues =
-      for body <- Common.module_bodies(ast),
-          Common.uses?(body, [:GenServer]),
-          funs = Common.functions(body),
+      for body <- Calls.module_bodies(ast),
+          Calls.uses?(body, [:GenServer]),
+          funs = Calls.functions(body),
           clause <- Map.get(funs, {:init, 1}, []),
           {:remote, mod, fun, _arity, line} <-
-            Common.reached_calls(clause.body, funs, aliases, depth, prune: &data_captures/1),
-          Common.call_matches?(mod, fun, forbidden),
+            Calls.reached_calls(clause.body, funs, aliases, depth, prune: &data_captures/1),
+          Calls.call_matches?(mod, fun, forbidden),
           not Common.marked?(lines, line, ["init-io"]) do
         Common.issue(
           issue_meta,

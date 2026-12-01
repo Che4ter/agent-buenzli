@@ -17,6 +17,8 @@ defmodule PhoenixGuardrails.Credo.StreamRowsInAssigns do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Writes
   alias Credo.IssueMeta
 
   @impl true
@@ -24,19 +26,19 @@ defmodule PhoenixGuardrails.Credo.StreamRowsInAssigns do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    stream_names = ast |> Common.stream_calls() |> MapSet.new(&elem(&1, 0))
+    stream_names = ast |> Writes.stream_calls() |> MapSet.new(&elem(&1, 0))
 
     same_name =
-      for {key, _value, line} <- Common.assign_writes(ast),
+      for {key, _value, line} <- Writes.assign_writes(ast),
           MapSet.member?(stream_names, key),
           do: {line, "assign :#{key} has the name of a stream: keep ids/counts, never the rows"}
 
     same_var =
-      for {_key, clauses} <- Common.functions(ast),
+      for {_key, clauses} <- Calls.functions(ast),
           clause <- clauses,
           vars = stream_row_vars(clause.body),
           vars != [],
-          {key, {var, _, ctx}, line} <- Common.assign_writes(clause.body),
+          {key, {var, _, ctx}, line} <- Writes.assign_writes(clause.body),
           is_atom(ctx) and var in vars,
           do:
             {line,
@@ -51,7 +53,7 @@ defmodule PhoenixGuardrails.Credo.StreamRowsInAssigns do
   end
 
   defp stream_row_vars(body) do
-    for {_name, {var, _, ctx}, _opts, _line} <- Common.stream_calls(body),
+    for {_name, {var, _, ctx}, _opts, _line} <- Writes.stream_calls(body),
         is_atom(var),
         is_atom(ctx),
         do: var

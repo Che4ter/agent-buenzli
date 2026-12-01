@@ -7,12 +7,12 @@ defmodule PhoenixGuardrails.Package.MarkerContractTest do
   # Every module of the package (checks, ratchets, generators, tasks), not only the
   # Credo checks: a ratchet or task that reads a marker follows the same grammar.
   @lib Path.expand("../../lib", __DIR__)
-  @common Path.join(@lib, "phoenix_guardrails/credo/common.ex")
+  @markers Path.join(@lib, "phoenix_guardrails/credo/common/markers.ex")
 
-  test "no module other than Common compiles its own -ok: marker pattern" do
+  test "no module other than Common.Markers compiles its own -ok: marker pattern" do
     offenders =
       for file <- Path.wildcard(Path.join(@lib, "**/*.ex")),
-          file != @common,
+          file != @markers,
           pattern <- marker_patterns(file),
           do: "#{Path.relative_to(file, @lib)}: #{inspect(pattern)}"
 

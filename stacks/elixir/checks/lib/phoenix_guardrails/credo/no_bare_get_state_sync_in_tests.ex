@@ -26,6 +26,7 @@ defmodule PhoenixGuardrails.Credo.NoBareGetStateSyncInTests do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
 
   @doc false
   @impl true
@@ -37,7 +38,7 @@ defmodule PhoenixGuardrails.Credo.NoBareGetStateSyncInTests do
     {_ast, issues} =
       source_file
       |> SourceFile.ast()
-      |> Common.unpipe()
+      |> Calls.unpipe()
       |> Macro.prewalk([], fn node, acc ->
         new =
           for expr <- discarded(node),

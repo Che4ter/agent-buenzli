@@ -49,7 +49,7 @@ Run from the repository root; run what a change touches before it lands:
 - Rule delivery for other stacks: `sh scripts/test/fetch-rules-test.sh`
 - Rule lines: `scripts/check-rule-lines` on the tree; the scripts' own tests: `sh scripts/test/check-rule-lines-test.sh` and `sh scripts/test/next-rule-id-test.sh`
 - Plugins: `claude plugin validate .` and, in the public clone after an export, `scripts/check-plugin-version <public clone>` (a plugin's files changed since its last tag need a version bump; the tags exist only in the public clone)
-- Export tooling (the tests use invented lists and need no private files): `sh scripts/test/denylist-scan-test.sh`, `sh scripts/test/export-stage-test.sh`
+- Export tooling (the tests use invented lists and need no private files): `sh scripts/test/denylist-scan-test.sh`, `sh scripts/test/export-stage-test.sh`, `sh scripts/test/public-release-test.sh`
 
 A plugin change also bumps the plugin's version, see "Releases" in [core/process/public-release.md](core/process/public-release.md).
 

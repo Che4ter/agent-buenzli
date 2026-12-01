@@ -18,6 +18,7 @@ defmodule PhoenixGuardrails.Credo.ExitCatchAll do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -27,7 +28,7 @@ defmodule PhoenixGuardrails.Credo.ExitCatchAll do
     ast = Credo.SourceFile.ast(source_file)
 
     found =
-      for body <- Common.module_bodies(ast), owner?(body), reduce: [] do
+      for body <- Calls.module_bodies(ast), owner?(body), reduce: [] do
         acc ->
           {_ast, {_protected, lines}} = Macro.prewalk(body, {0, []}, &walk(&1, &2))
           lines ++ acc

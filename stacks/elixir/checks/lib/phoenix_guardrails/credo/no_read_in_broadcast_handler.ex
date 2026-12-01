@@ -55,6 +55,8 @@ defmodule PhoenixGuardrails.Credo.NoReadInBroadcastHandler do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -87,8 +89,8 @@ defmodule PhoenixGuardrails.Credo.NoReadInBroadcastHandler do
     derive_modules = Params.get(params, :derive_modules, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
-    funs = Common.functions(ast)
+    aliases = Aliases.aliases(ast)
+    funs = Calls.functions(ast)
     recovery = recovery_clauses(funs)
 
     walk = [prune: &prune_recovery/1, skip_clause: &MapSet.member?(recovery, {&1.name, &1.line})]
@@ -122,7 +124,7 @@ defmodule PhoenixGuardrails.Credo.NoReadInBroadcastHandler do
   end
 
   defp handler_label({:handle_info, 2}, clause, messages, _page_keys) do
-    key = Common.message_key(hd(clause.args))
+    key = Calls.message_key(hd(clause.args))
     if key in messages, do: "handle_info(#{inspect(key)})"
   end
 
@@ -136,7 +138,7 @@ defmodule PhoenixGuardrails.Credo.NoReadInBroadcastHandler do
     {_ast, {behaviours, modules}} =
       Macro.prewalk(ast, {[], []}, fn
         {:@, _, [{:behaviour, _, [{:__aliases__, ameta, parts}]}]} = node, {b, m} ->
-          {node, {[Common.full_name(parts, aliases, ameta[:line]) | b], m}}
+          {node, {[Aliases.full_name(parts, aliases, ameta[:line]) | b], m}}
 
         {:defmodule, _, [{:__aliases__, _, parts} | _]} = node, {b, m} ->
           {node, {b, [Enum.join(parts, ".") | m]}}
@@ -155,10 +157,10 @@ defmodule PhoenixGuardrails.Credo.NoReadInBroadcastHandler do
 
   defp reads(body, funs, aliases, depth, walk, forbidden) do
     body
-    |> Common.reached_calls(funs, aliases, depth, walk)
+    |> Calls.reached_calls(funs, aliases, depth, walk)
     |> Enum.flat_map(fn
       {:remote, mod, fun, _arity, line} ->
-        if Common.call_matches?(mod, fun, forbidden), do: [{line, "#{mod}.#{fun}"}], else: []
+        if Calls.call_matches?(mod, fun, forbidden), do: [{line, "#{mod}.#{fun}"}], else: []
 
       _local ->
         []

@@ -30,6 +30,8 @@ defmodule PhoenixGuardrails.Credo.NoRawErrorNearLogger do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @levels [:debug, :info, :notice, :warning, :warn, :error, :critical, :alert, :emergency, :log]
@@ -40,10 +42,10 @@ defmodule PhoenixGuardrails.Credo.NoRawErrorNearLogger do
     describe = Params.get(params, :describe, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    safe = {Common.aliases(ast), Params.get(params, :describers, __MODULE__)}
+    safe = {Aliases.aliases(ast), Params.get(params, :describers, __MODULE__)}
 
     issues =
-      for {_key, clauses} <- Common.functions(ast),
+      for {_key, clauses} <- Calls.functions(ast),
           clause <- clauses,
           logger_calls = logger_calls(clause.body),
           logger_calls != [],
@@ -134,8 +136,8 @@ defmodule PhoenixGuardrails.Credo.NoRawErrorNearLogger do
           {:skip, acc}
 
         {{:., _, [{:__aliases__, ameta, parts}, fun]}, _, _} = node, acc when is_atom(fun) ->
-          if Common.call_matches?(
-               Common.full_name(parts, aliases, ameta[:line]),
+          if Calls.call_matches?(
+               Aliases.full_name(parts, aliases, ameta[:line]),
                fun,
                describers
              ),

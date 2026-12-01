@@ -35,6 +35,8 @@ defmodule PhoenixGuardrails.Credo.ForWithoutKey do
 
   alias Credo.IssueMeta
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Heex
+  alias PhoenixGuardrails.Credo.Common.Slots
 
   @for_start ~r/:for=\{/
 
@@ -45,7 +47,7 @@ defmodule PhoenixGuardrails.Credo.ForWithoutKey do
 
     ctx = %{
       marker_lines: marker_lines,
-      decls: Common.declared_slots(source_file)
+      decls: Slots.declared_slots(source_file)
     }
 
     source_file
@@ -57,8 +59,8 @@ defmodule PhoenixGuardrails.Credo.ForWithoutKey do
        when is_binary(text) do
     # The heredoc body starts on the line after the opening delimiter.
     first_line = (meta[:line] || 1) + 1
-    text = Common.blank_heex_comments(text)
-    decl = Common.declarations_at(ctx.decls, meta[:line] || 1)
+    text = Heex.blank_heex_comments(text)
+    decl = Slots.declarations_at(ctx.decls, meta[:line] || 1)
 
     found =
       text
@@ -96,7 +98,7 @@ defmodule PhoenixGuardrails.Credo.ForWithoutKey do
       expr = for_expression(text, start)
 
       if over_assign?(expr) and not slot_tag?(tag) and not String.contains?(tag, ":key=") and
-           not Common.slot_source?(expr, decl.slots) and
+           not Slots.slot_source?(expr, decl.slots) and
            not (stream_row?(tag) and stream_container?(enclosing_tag(text, tag_at))) and
            not error_list?(expr, tag, decl) do
         [{start, tag_at}]

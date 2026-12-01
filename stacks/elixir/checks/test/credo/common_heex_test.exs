@@ -2,6 +2,7 @@ defmodule PhoenixGuardrails.Credo.CommonHeexTest do
   use ExUnit.Case, async: true
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Heex
 
   defp texts(code, file \\ "lib/x.ex"),
     do: code |> Credo.SourceFile.parse(file) |> Common.heex_texts()
@@ -30,7 +31,7 @@ defmodule PhoenixGuardrails.Credo.CommonHeexTest do
 
   test "a non-binary sigil part keeps the line count and does not drop its width" do
     parts = ["<p>", {:foo, [], [{:bar, [], nil}]}, "</p>\n<i></i>\n"]
-    text = Common.sigil_text(parts)
+    text = Heex.sigil_text(parts)
 
     assert text =~ "<p>"
     assert text =~ "</p>\n<i></i>\n"

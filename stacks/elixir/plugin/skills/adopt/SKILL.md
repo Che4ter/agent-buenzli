@@ -9,7 +9,7 @@ The steps are the "Adopt" section of `stacks/elixir/README.md` in the agent-buen
 
 ## 0. Confirm first
 
-Tell the user what will change (`mix.exs`, `mix.lock`, `config/.credo.exs`, `config/guardrails_baseline.exs`, `.claude/rules/`, CI) and wait for a yes. Work on a branch. Do not touch anything on a no; offer to silence the session check instead (`BUENZLI_SETUP_CHECK=off`, or an empty file `.claude/buenzli-setup-check-off`). Resume at the first step whose output is missing when the project is half-way: the dependency is in `mix.exs` (step 1), `config/.credo.exs` exists (step 2), `config/guardrails_baseline.exs` exists (step 3), the `rules:` key is in `mix.exs` (step 4), `.claude/rules/glob-table.json` exists (step 5). The session check only knows about the dependency and the glob table.
+Tell the user everything the later steps change and wait for a yes: `mix.exs` and `mix.lock`, the config files (`config/.credo.exs`, `config/guardrails_baseline.exs`), the generated `.claude/rules/` (and the hand-copied core rules), CI, a scratch clone of the playbook outside the project (step 6), the plugin install (marketplace add, `claude plugin install` with its scope, and the keys `enabledPlugins` and `extraKnownMarketplaces` in `.claude/settings.json`, step 7) and any commits. Each commit and the plugin install are done only after the user says yes to that one. Work on a branch. Do not touch anything on a no; offer to silence the session check instead (`BUENZLI_SETUP_CHECK=off`, or an empty file `.claude/buenzli-setup-check-off`). Resume at the first step whose output is missing when the project is half-way: the dependency is in `mix.exs` (step 1), `config/.credo.exs` exists (step 2), `config/guardrails_baseline.exs` exists (step 3), the `rules:` key is in `mix.exs` (step 4), `.claude/rules/glob-table.json` exists (step 5). The session check only knows about the dependency and the glob table.
 
 ## 1. Dependency
 
@@ -29,7 +29,7 @@ mix deps.get
 
 ## 2. Credo config
 
-Copy `deps/phoenix_guardrails/stacks/elixir/checks/config.credo.exs.example` (a sparse git dependency keeps the repo layout under `deps/phoenix_guardrails/`) to `config/.credo.exs`, replace `MyApp`/`my_app` with the project's names, and keep only the checks that fit (a check that is not enabled reports nothing, also in the hook).
+Copy `deps/phoenix_guardrails/stacks/elixir/checks/config.credo.exs.example` (a sparse git dependency keeps the repo layout under `deps/phoenix_guardrails/`) to `config/.credo.exs`, replace `MyApp`/`my_app` with the project's names, and keep only the checks that fit (a check that is not enabled reports nothing, also in the hook); ask the user which fit. Every placeholder name in the file (for example `MyApp.TimeSource.utc_now`, `MyApp.Accounts.display_name`) must become a real module or function of the project, or the line is removed: never a mechanical `MyApp` rename. In an umbrella the globs refer to each app's paths (`apps/<app>/lib/...`).
 
 ## 3. Baseline
 
@@ -41,7 +41,7 @@ Existing sites go into `config/guardrails_baseline.exs`; its counts only fall fr
 
 ## 4. Modules and rules config
 
-Read `modules/README.md` of the stack (https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/modules/README.md) and pick the opt-in modules with the user (exactly one pubsub module). Add the `rules:` key to the keyword list `project/0` returns in `mix.exs`: the minimal form and the full list of rule files with their globs are in the README's Adopt step 5 and in `deps/phoenix_guardrails/stacks/elixir/checks/rules.config.exs.example` (replace `my_app`; no `playbook:` key).
+Read `modules/README.md` of the stack (https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/modules/README.md) and pick the opt-in modules with the user (exactly one pubsub module). Add the `rules:` key to the keyword list `project/0` returns in `mix.exs`: the minimal form and the full list of rule files with their globs are in the README's Adopt step 5 and in `deps/phoenix_guardrails/stacks/elixir/checks/rules.config.exs.example` (replace `my_app`; no `playbook:` key). The same rule as step 2 applies to every name and glob copied from the examples: real names only, and in an umbrella paths as `apps/<app>/lib/**`.
 
 ## 5. Generate the rules
 
@@ -49,15 +49,23 @@ Read `modules/README.md` of the stack (https://github.com/Che4ter/agent-buenzli/
 mix guardrails.rules_sync
 ```
 
-It writes `.claude/rules/*.md` and `glob-table.json`; commit the output. When the project has CI, add `mix guardrails.rules_sync --check` to it (run from the project root; exit 1 is drift, exit 2 a config error).
+It writes `.claude/rules/*.md` and `glob-table.json`; propose the commit to the user and make it only after a yes. When the project has CI, add `mix guardrails.rules_sync --check` to it (run from the project root; exit 1 is drift, exit 2 a config error).
 
-## 6. Core rules by hand
+## 6. Core rules (fetch-rules, core-only)
 
-`rules_sync` does not deliver `core/rules/core-*.md`. Copy them from the same pinned commit as described in `core/rules/README.md`, "Getting them into a project" (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md), and re-copy on every pin bump.
+`rules_sync` does not deliver `core/rules/core-*.md`; `core/scripts/fetch-rules` does, in core-only mode. Write `.claude/buenzli.toml` with the same `repo` and `ref` as the dependency, `stacks = []`, `core_stack = "elixir"` and `otp_app = "<otp_app>"` (section "Core rules for Elixir" of https://github.com/Che4ter/agent-buenzli/blob/main/core/process/rule-delivery.md). Then follow "Elixir: the playbook clone and the command" in https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md (Python >= 3.11.4); in short, from the project root: `sha=$(grep '"phoenix_guardrails"' mix.lock | grep -oE '[0-9a-f]{40}' | head -1)`, clone the playbook, check out `$sha`, and run `BUENZLI_CHECKOUT=<clone> <clone>/core/scripts/fetch-rules --root .`. An umbrella sets `[overrides."core-<x>.md"] paths` per file. It writes `.claude/rules/core-*.md` and keeps the `glob-table.json` entries of step 5; commit the output, add `fetch-rules --check` to CI, and rerun it on every pin bump.
 
 ## 7. Plugins
 
-Install `buenzli-core` and `buenzli-elixir` when they are missing (https://github.com/Che4ter/agent-buenzli#install). `buenzli-core` carries the `instructions-log` hook that step 8 uses.
+Install `buenzli-core` and `buenzli-elixir` when they are missing, after asking the user (scope and the `.claude/settings.json` edit included). The commands, from the [root README install section](https://github.com/Che4ter/agent-buenzli#install):
+
+```sh
+claude plugin marketplace add Che4ter/agent-buenzli
+claude plugin install buenzli-core@agent-buenzli --scope project
+claude plugin install buenzli-elixir@agent-buenzli --scope project
+```
+
+and, to commit for every checkout, `extraKnownMarketplaces` (`agent-buenzli`, source github `Che4ter/agent-buenzli`) and `enabledPlugins` (`buenzli-core@agent-buenzli`, `buenzli-elixir@agent-buenzli`) in `.claude/settings.json`; propose that commit. `buenzli-core` carries the `instructions-log` hook that step 8 uses.
 
 ## 8. Verify
 
@@ -65,5 +73,7 @@ Install `buenzli-core` and `buenzli-elixir` when they are missing (https://githu
 mix credo --strict
 mix test
 ```
+
+Credo stays silent on a configured module or function name that matches nothing, so check each name copied into `config/.credo.exs` and the `rules:` globs yourself: grep the project for the module (for example `grep -rn 'defmodule MyModule' lib`) and for each glob that it matches files.
 
 Until `MyApp`/`my_app` is replaced in `config/.credo.exs`, "still the placeholder" issues are expected; they name the param to set. Then ask the user to start a fresh session, edit one file per layer, and check with the `instructions-log` hook of `buenzli-core` (step 7) that each layer's rule files loaded. The session check stays silent once the dependency and `.claude/rules/glob-table.json` exist.

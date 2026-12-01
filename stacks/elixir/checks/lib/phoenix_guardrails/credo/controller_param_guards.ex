@@ -25,6 +25,7 @@ defmodule PhoenixGuardrails.Credo.ControllerParamGuards do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -35,7 +36,7 @@ defmodule PhoenixGuardrails.Credo.ControllerParamGuards do
     path_params = path_params(Params.get(params, :router, __MODULE__), controller_name(ast))
 
     issues =
-      for {{name, 2}, clauses} <- Common.functions(ast),
+      for {{name, 2}, clauses} <- Calls.functions(ast),
           Enum.all?(clauses, &(&1.kind == :def)),
           {clause, index} <- Enum.with_index(clauses),
           segments = Map.get(path_params, name, []),
@@ -84,7 +85,7 @@ defmodule PhoenixGuardrails.Credo.ControllerParamGuards do
           vars =
             for {key, value} <- pairs,
                 is_binary(key),
-                var <- Common.pattern_vars(value) -- map_bound(value),
+                var <- Calls.pattern_vars(value) -- map_bound(value),
                 do: {key, var}
 
           {node, vars ++ acc}

@@ -24,6 +24,7 @@ defmodule PhoenixGuardrails.Credo.NoStatePeek do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -32,7 +33,7 @@ defmodule PhoenixGuardrails.Credo.NoStatePeek do
     lines = Credo.SourceFile.lines(source_file)
     marker_aliases = Params.get(params, :marker_aliases, __MODULE__)
 
-    ast = source_file |> Credo.SourceFile.ast() |> Common.unpipe()
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
 
     direct = for line <- peek_lines(ast, &peek/1), do: line
     tracked = tracked_peek_lines(ast, lines)

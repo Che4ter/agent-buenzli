@@ -21,6 +21,8 @@ defmodule PhoenixGuardrails.Credo.NoPrivateWaitHelper do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -30,11 +32,11 @@ defmodule PhoenixGuardrails.Credo.NoPrivateWaitHelper do
     helper = Params.get(params, :helper, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    aliases = Common.aliases(ast)
+    aliases = Aliases.aliases(ast)
     {helper_mod, helper_fun} = helper_name(helper)
 
     issues =
-      for {{name, _arity}, [clause | _] = clauses} <- Common.functions(ast),
+      for {{name, _arity}, [clause | _] = clauses} <- Calls.functions(ast),
           wait_name?(name, names),
           not Enum.all?(clauses, &calls?(&1.body, aliases, helper_mod, helper_fun)),
           not Common.marked?(lines, clause.line, ["wait"]) do
@@ -69,7 +71,7 @@ defmodule PhoenixGuardrails.Credo.NoPrivateWaitHelper do
   defp calls?(body, aliases, mod, fun) do
     {_ast, found} =
       Macro.prewalk(body, false, fn node, acc ->
-        case Common.call_of(node, aliases) do
+        case Calls.call_of(node, aliases) do
           {:remote, ^mod, ^fun, _arity, _line} -> {node, true}
           _ -> {node, acc}
         end

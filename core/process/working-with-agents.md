@@ -28,7 +28,8 @@ reasoning below.
 
 - [ ] a fresh implementer; the brief names paths, symbols, the rule files to Read and the 8-line report
 - [ ] the ledger has the task, BASE sha and agent before dispatch
-- [ ] the report has both result lines quoted and the revert check
+- [ ] the report has both result lines quoted and the revert check, and the review ran a mutation pass per fix hunk
+- [ ] (once per restart) after a context clear: running agents found in the session's agent list before any restart
 - [ ] a task review ran, even for a small diff, ending in the fixed VERDICT line
 - [ ] every finding is fixed (≤3 fix rounds, fresh agent each, delta re-review from round 2) or registered with an owner
 - [ ] a count that fell without the pattern changing is a finding
@@ -104,9 +105,30 @@ and answers in at most 8 lines.
   only the main checkout's copy, cached at launch; an edit fixes nothing for a
   running run. Verify in a transcript and make every prompt start with explicit
   reads ([rule-delivery](rule-delivery.md)).
+- **After a context clear, find running agents before restarting any.**
+  Background subagents outlive the clear; they are not separate OS processes and
+  their result files appear late, so `ps` and a missing output file prove
+  nothing. Check the session's own agent list first; a handoff names each
+  running agent (name, task, worktree) so it can be found. A restart of work
+  that was still running produces two controllers, and the old one's agents
+  write uncommitted edits into the new one's worktrees.
+- **One brief file per controller.** A brief file the controller writes lives in
+  a folder of its own, and a brief is never rewritten while an
+  agent that read it is still running. Two controllers that share a brief path
+  let the second one change the instructions (worktree names included) under
+  the first one's agents, which then work in the wrong tree.
 - **Task review**: spec compliance and code quality, against the task's review
   focus and the decision logs. Reviewer verdicts end with a fixed line, e.g.
   `VERDICT: pass|fail; critical=N important=N minor=N`.
+- **Mutation proof per test case.** "Red first" for the task is not enough: a
+  test file can fail on one case and leave the others unproven. The revert
+  check (definition of done, item 4) reverts the whole change at once; it can
+  pass while some test cases prove nothing. The review brief includes a
+  mutation pass: for each fix hunk, revert or loosen it and name the test case
+  that goes red; a hunk with no red case is a finding, and the fix adds the
+  missing case. Apply each mutation as an uncommitted edit, run the named test,
+  then restore the file (`git checkout -- <file>`); finish with `git status`
+  clean and report that it is clean.
 - **Fix loop ≤3 rounds**, each in a **fresh agent** with the review file and
   the diff (exception: while the task's implementer is still running in the
   files the fix touches, the fix round goes to it, so two agents never edit the

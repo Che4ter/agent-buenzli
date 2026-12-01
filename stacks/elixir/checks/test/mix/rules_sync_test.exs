@@ -643,6 +643,15 @@ defmodule PhoenixGuardrails.RulesSyncTest do
 
       assert message =~ ":sources"
     end
+
+    test "a core- output name is refused: fetch-rules owns those files", %{tmp_dir: root} do
+      opts = fixture(root)
+      config = [files: [{"core-time.md", sources: ["rules/a.md"]}]]
+
+      assert {:error, {:bad_config, message}} = RulesSync.build(%{opts | config: config})
+      assert message =~ "core-time.md"
+      assert message =~ "fetch-rules"
+    end
   end
 
   describe "path spelling" do

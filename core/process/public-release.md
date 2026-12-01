@@ -1,4 +1,4 @@
-> **Status (2026-12-01):** current — draft v0.2, the scrub contract this repo itself follows.
+> **Status (2026-12-01):** current — draft v0.3, the scrub contract this repo itself follows.
 
 # Public release
 
@@ -78,8 +78,8 @@ private repo follows the same contract all along, so it stays public-ready.
 
 ## 4. Running the export (this repo; maintainers only)
 
-The export tooling (`scripts/export-stage`, `scripts/denylist-scan` and their
-tests) is maintainer tooling, published for transparency: it needs private
+The export tooling (`scripts/public-release`, `scripts/export-stage`,
+`scripts/denylist-scan` and their tests) is maintainer tooling, published for transparency: it needs private
 lists and does not run in a public clone.
 
 Owner setup once: the local denylist
@@ -109,43 +109,97 @@ holds only what an export of this repo produced, run
 without a commit (the first export) passes. A run whose copy or log write
 fails removes what it copied again.
 
-Run the block in a subshell (the parentheses): `set -e` would otherwise end an
-interactive shell on the first error.
+Run the export and the release with `scripts/public-release` on a clone of
+the public repo whose `.git` is its own folder (not a worktree, submodule or
+separate git dir); it fetches first and stops before the push:
 
 ```bash
-(
-set -euo pipefail
-# 1. a clean clone of the public repo, emptied (history stays its own)
-pub=$(mktemp -d)
-git clone <public-https-url> "$pub"
-git -C "$pub" rm -rq --ignore-unmatch .
-# 2. copy the allow-listed files (export/allow-list.txt) as committed in HEAD,
-#    rewrite, strip, scan with scripts/denylist-scan --export in a temporary
-#    folder, and copy into $pub only when the scan is clean; any failure stops
-#    here, before git add
-scripts/export-stage "$pub"
-# 3. commit with the public identity, never the local git config
-{ read -r name; read -r email; } < ~/.config/agent-buenzli/public-identity
-git -C "$pub" add -A
-git -C "$pub" -c user.name="$name" -c user.email="$email" commit -m "export $(date +%F)"
-# 4. fresh history, identities, tags and file contents of every public commit;
-#    must print nothing
-scripts/denylist-scan --public-repo "$pub"
-# 5. a plugin whose files changed since its last tag needs a version bump
-#    (section 5; the tags exist only in the public clone); exit 0 means clean.
-#    First export, nothing tagged yet:
-scripts/check-plugin-version --first-release "$pub"
-#    Every later export (once any plugin has a tag): the plain form
-#    scripts/check-plugin-version "$pub"
-# 6. owner reads the diff, approves, pushes by hand
-# 7. on a release commit: tag each released plugin in "$pub" (section 5), push the tags by hand
-#    claude plugin tag "$pub/<plugin dir>" --dry-run   # checks versions, prints the tag
-#    the tag itself with the public identity (an annotated tag records a tagger):
-#    git -C "$pub" -c user.name="$name" -c user.email="$email" tag -a <plugin>--v<semver> -m "<plugin> <semver>"
-#    scripts/denylist-scan --public-repo "$pub"   # rerun: it also scans tags
-echo "public clone: $pub"
-)
+scripts/public-release --dry-run <public clone>   # every step on a copy; changes nothing
+scripts/public-release <public clone>             # commit and tags in the clone, then
+                                                  # prints the review and push commands
 ```
+
+`--first-release` for the very first release (nothing tagged yet, step 5),
+`--commit REV` to refuse a HEAD that is not the commit meant for release,
+`--message TEXT` for the commit message (default `export <date>`),
+`--no-fetch` to work offline (the upstream is then as of the last fetch, the
+verdict says the push state is unknown and the tags are not checked against
+the remote, and a real run refuses when the clone has no remote-tracking ref
+for its branch). A failed fetch refuses a real run ("rerun when it works, or
+pass --no-fetch"); a dry run warns and goes on.
+A clone with no remote is allowed: the push lines are left out with a note.
+Exit 0 done
+or nothing to do, 1 hits or a missing version bump, 2 refusal or setup error;
+each failure names its step. Its tests are `scripts/test/public-release-test.sh`.
+What it does, in order (the reference for a run by hand):
+
+1. Preconditions. This checkout has no tracked change; the public clone is on
+   a branch with no change, untracked or ignored file. Then
+   `git fetch --prune --no-tags <remote>` (only remote-tracking refs change)
+   and `git ls-remote --tags <remote>` (the remote's tags; a current plugin
+   tag only the remote has, or one whose object differs between clone and
+   remote, is refused). The clone's own ssh settings apply; otherwise ssh runs
+   in batch mode. Every commit any ref of the clone reaches
+   (branches, remote-tracking refs, tags) has its tree in the export log, every
+   tag points at a commit, and the branch's upstream is an ancestor of `HEAD`
+   (else `git pull --ff-only` first).
+2. Empty the clone except `.git` and run `scripts/export-stage <clone>` (the
+   scan of the copy and the log row are part of it).
+3. `git add -A` and one commit under the public identity: author and
+   committer set explicitly, signing and the clone's hooks off; no commit when
+   the tree is unchanged.
+   The committed tree must be the logged one.
+4. `scripts/denylist-scan --public-repo <clone>`: fresh history, identities,
+   tags and file contents of every commit; must print nothing.
+5. `scripts/check-plugin-version [--first-release] <clone>` (section 5).
+6. For each plugin whose `plugin.json` version has no `<plugin>--v<version>`
+   tag yet: `claude plugin tag <plugin dir> --dry-run`, then
+   `git tag -a <plugin>--v<semver> -m "<plugin> <semver>"` on `HEAD` under the
+   public identity. An unchanged version gets no tag.
+7. `scripts/denylist-scan --public-repo <clone>` again: it also scans tags.
+8. Print the upstream it compared against (its sha, and whether as of this
+   run's fetch or the last one), each plugin tag's state (created now; the
+   remote lacks it, never pushed or deleted there, where a withdrawn version
+   needs a version bump, not a re-push; on the remote; not checked), the review command
+   (`git -C '<clone>' diff --stat <remote>/<branch> HEAD`, or
+   `git -C '<clone>' show --stat HEAD` before the first push) and the push
+   commands: the branch when it is ahead of its upstream, then every current
+   plugin tag the remote lacks (`refs/tags/...`). The owner pushes by hand.
+
+A failure after step 1 resets the clone to where it started (unpushed export
+commits stay) and deletes the tags of the run; the export log keeps the row, which does no harm. A run with
+nothing new (and nothing waiting to be pushed) makes no commit and no tag and
+exits 0.
+
+Rules the script encodes, from earlier runs:
+
+- **The public repo starts empty.** Create it with no README, LICENSE or
+  `.gitignore`: a host-generated first commit has an identity that fails
+  step 4 and is a tree no export produced; replacing it takes a one-time
+  force push, an owner decision outside the script. When step 1 refuses a
+  commit no export produced, it names each ref that reaches it, and the fix
+  goes in this order: (1) fetch with `--prune` and rerun (the script does that
+  unless `--no-fetch`); (2) a remote-tracking ref that still reaches it shows a
+  commit really on the remote: port it into the private repo, do not hide it;
+  (3) `git update-ref -d` only for a tracking ref of a branch the remote no
+  longer has; (4) a hand commit on the checked-out branch is saved (a branch
+  or `git format-patch`), ported, and the branch reset to the last export
+  commit, never deleted; another local branch or a local-only tag is saved and
+  then deleted.
+- **No hand-run shell block.** `set -e` is ignored inside `( ... )` when the
+  subshell is part of an `&&` or `||` list, so a failed step goes unnoticed.
+  The script checks each step's status explicitly. An orphan checkout keeps
+  the index, so emptying the clone with `git rm` fails; the script deletes the
+  files and lets `git add -A` record the deletions.
+- **Tags carry the public identity.** `claude plugin tag` without `--dry-run`
+  records the local git identity as tagger; the script tags with `git tag -a`
+  under the public identity, and step 7 checks the tagger.
+
+**A CI workflow that never ran is untested.** Before announcing a release with
+a new or changed workflow, run it once (a manual dispatch on a private mirror,
+or a private fork). Pin the runner image (`ubuntu-24.04`, not `ubuntu-latest`)
+for every action that maps the image to prebuilt toolchains, and keep action
+pins current.
 
 `scripts/denylist-scan --export PATH` fails closed: exit 2 when a list is
 missing, the local list is short or fails the canary self-test, any path
@@ -160,6 +214,6 @@ Versions live in three kinds of place, and two pairs must agree. A plugin's `ver
 
 Each plugin carries its own semver `version` in its `plugin.json` (`buenzli-core`, `buenzli-elixir`; both start at 0.1.0). Consumers update a plugin only when its version changes, so a change under a plugin's folder needs a bump: patch for a fix, minor for a new hook or skill, major for a breaking change to a hook contract.
 
-Tag scheme: `<plugin>--v<semver>`, for example `buenzli-core--v0.1.0`. Check it with `claude plugin tag <plugin dir> --dry-run` (it checks that `plugin.json` and the marketplace entry agree), then create the annotated tag with `git tag -a` under the public identity (section 4, step 7; `claude plugin tag` without `--dry-run` would record the local git identity as tagger), in the public repo on the release commit, and push it by hand like every public push. Add a line to the plugin's CHANGELOG (`core/CHANGELOG.md`, `stacks/elixir/CHANGELOG.md`) under the version it ships.
+Tag scheme: `<plugin>--v<semver>`, for example `buenzli-core--v0.1.0`. Check it with `claude plugin tag <plugin dir> --dry-run` (it checks that `plugin.json` and the marketplace entry agree), then create the annotated tag with `git tag -a` under the public identity (`claude plugin tag` without `--dry-run` would record the local git identity as tagger), in the public repo on the release commit, and push it by hand like every public push. `scripts/public-release` does both for every plugin whose version has no tag yet (section 4, step 6). Add a line to the plugin's CHANGELOG (`core/CHANGELOG.md`, `stacks/elixir/CHANGELOG.md`) under the version it ships.
 
-`scripts/check-plugin-version` fails when files under a plugin folder changed since that plugin's last tag while `plugin.json` still has the tagged version. Run `scripts/check-plugin-version <public clone>` after `scripts/export-stage` has filled the public clone and before every push: the tags exist only there. The changed set is the plugin folder as it is on disk (modified, staged and untracked files) against the tag, built with a temporary index, so a fresh export with unchanged files passes and a new file counts. Exit 2 on a missing argument, a non-repository or any git error, and on a clone with no `*--v*` tag at all (tags not fetched): pass `--first-release` for the very first release, where nothing is tagged yet. Its tests are `scripts/test/check-plugin-version-test.sh`. Once any plugin has a tag, a plugin without one passes (first release of that plugin).
+`scripts/check-plugin-version` fails when files under a plugin folder changed since that plugin's last tag while `plugin.json` still has the tagged version. It runs after `scripts/export-stage` has filled the public clone and before every push (`scripts/public-release` step 5): the tags exist only there. The changed set is the plugin folder as it is on disk (modified, staged and untracked files) against the tag, built with a temporary index, so a fresh export with unchanged files passes and a new file counts. Exit 2 on a missing argument, a non-repository or any git error, and on a clone with no `*--v*` tag at all (tags not fetched): pass `--first-release` for the very first release, where nothing is tagged yet. Its tests are `scripts/test/check-plugin-version-test.sh`. Once any plugin has a tag, a plugin without one passes (first release of that plugin).

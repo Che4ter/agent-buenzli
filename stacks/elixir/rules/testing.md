@@ -19,6 +19,10 @@ paths:
 - **TEST-25** A test that asserts something did not happen (`refute_receive`, `refute_received`, no row, no call) first proves that its observation works: it subscribes or attaches before acting, and the same test, or one next to it, asserts the positive case through the same channel. *prevents* a test that passes because it observes nothing. *(review: would this refute fail if the code did the forbidden thing?)*
 - **TEST-20** A test of coalescing or batching suspends the receiver with `:sys.suspend(pid)` (for a LiveView `view.pid`), sends the burst, calls `:sys.resume(pid)`, then asserts (`render(view)`). Nothing calls the suspended process synchronously before `:sys.resume/1` (TEST-02). *prevents* a test that races the scheduler: the receiver can drain an empty mailbox between two sends. *(test: passes `--repeat-until-failure 100` and fails with the coalescing reverted)*
 
+## Browser behaviour
+
+- **TEST-26** Behaviour that depends on event timing, `UIEvent.detail` (click count), focus movement or the text selection is tested in a real browser with real input events (Playwright's `mouse.down`/`mouse.up` with `clickCount`, `dblclick`, keyboard), not with synthetic or mocked events; synthetic events in a JS unit-test DOM or in LiveViewTest (which runs no JS) do not reproduce selection, focus order or click timing. *prevents* a fix proven against assumptions about the browser that the browser does not keep (the word already selected when the second click arrives, `detail` of the second click, a selection that survives a focus move). *(review: is each timing or selection assumption exercised with real mouse events?)*
+
 ## Config and logs
 
 - **TEST-06** No `Application.put_env` in tests; pass roots, settings and collaborators as arguments. *(check: NoApplicationPutEnvInTests; a module tagged with a configured `@moduletag` such as `:integration` is exempt)*

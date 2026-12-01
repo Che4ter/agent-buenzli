@@ -29,6 +29,9 @@ defmodule PhoenixGuardrails.Credo.UnboundedIdParse do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
+  alias PhoenixGuardrails.Credo.Common.Render
   alias Credo.IssueMeta
 
   @parsers ["Integer.parse", "String.to_integer"]
@@ -39,14 +42,14 @@ defmodule PhoenixGuardrails.Credo.UnboundedIdParse do
     helper = Params.get(params, :helper, __MODULE__)
     id_names = Params.get(params, :id_names, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
-    ast = source_file |> Credo.SourceFile.ast() |> Common.unpipe()
-    aliases = Common.aliases(ast)
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
+    aliases = Aliases.aliases(ast)
 
     issues =
-      for {{name, _arity}, clauses} <- Common.functions(ast),
+      for {{name, _arity}, clauses} <- Calls.functions(ast),
           clause <- clauses,
           {trigger, line, tokens} <- parses(clause, aliases),
-          Enum.any?([name | tokens], &Common.name_matches?(&1, id_names)),
+          Enum.any?([name | tokens], &Render.name_matches?(&1, id_names)),
           not Common.marked?(lines, line, ["id-parse"]) do
         message =
           "#{trigger} on an id: parse ids with #{helper}, or add `# id-parse-ok: <reason>`."
@@ -59,15 +62,15 @@ defmodule PhoenixGuardrails.Credo.UnboundedIdParse do
 
   # Every parse in the clause: {trigger, line, names around it}.
   defp parses(clause, aliases) do
-    body = Common.unpipe(clause.body)
+    body = Calls.unpipe(clause.body)
     bound = bindings(body)
-    head = Enum.flat_map(clause.args, &Common.pattern_vars/1)
+    head = Enum.flat_map(clause.args, &Calls.pattern_vars/1)
 
     {_ast, acc} =
       Macro.prewalk(body, [], fn node, acc ->
-        case Common.call_of(node, aliases) do
+        case Calls.call_of(node, aliases) do
           {:remote, mod, fun, _arity, line} when mod in ["Integer", "String"] ->
-            if Common.call_matches?(mod, fun, @parsers) do
+            if Calls.call_matches?(mod, fun, @parsers) do
               tokens = parse_tokens(node, bound, head)
               {node, [{"#{mod}.#{fun}", line, tokens} | acc]}
             else
@@ -94,10 +97,10 @@ defmodule PhoenixGuardrails.Credo.UnboundedIdParse do
     {_ast, acc} =
       Macro.prewalk(body, [], fn
         {op, _, [pattern, call]} = node, acc when op in [:<-, :=] ->
-          {node, [{call, Common.pattern_vars(pattern)} | acc]}
+          {node, [{call, Calls.pattern_vars(pattern)} | acc]}
 
         {:case, _, [call, [do: clauses]]} = node, acc when is_list(clauses) ->
-          vars = for {:->, _, [[pattern], _]} <- clauses, v <- Common.pattern_vars(pattern), do: v
+          vars = for {:->, _, [[pattern], _]} <- clauses, v <- Calls.pattern_vars(pattern), do: v
           {node, [{call, vars} | acc]}
 
         node, acc ->

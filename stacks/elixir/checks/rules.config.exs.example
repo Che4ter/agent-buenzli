@@ -126,7 +126,8 @@
      sources: ["stacks/elixir/modules/accessibility.md"],
      paths: [
        "lib/my_app_web/**",
-       "assets/css/**"
+       "assets/css/**",
+       "assets/js/**"
      ]},
     {"gen-auth-exceptions.md",
      sources: ["stacks/elixir/modules/gen-auth-exceptions.md"],

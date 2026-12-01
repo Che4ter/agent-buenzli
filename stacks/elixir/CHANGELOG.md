@@ -2,6 +2,29 @@
 
 Every new or tightened check with its expected baseline effect, and every marker-grammar change with its migration script. A number not yet measured on a project is added when it is.
 
+## 0.3.0 — new browser and clickable-row rules, core rules via fetch-rules, setup-check fixes (2026-12-01)
+
+### Plugin version
+
+- Plugin `buenzli-elixir` is version 0.2.1 (patch: fixes to the `setup-check.sh` hook and the `adopt` skill, listed under Plugin below); the package `@version` follows this heading and is 0.3.0 (minor: new rules, `rules_sync` refuses `core-` output names). `buenzli-core` is unchanged.
+
+### Rules
+
+- New: **TEST-26** (`testing.md`): timing, click-count, focus and text-selection behaviour is tested in a real browser with real input events (*review*). **A11Y-08**, **A11Y-09** and **A11Y-10** (`modules/accessibility.md`, `(policy)`): a clickable table row has a real control as its one tab stop and the row click only forwards to it (*review*); the forwarding handler waits a short delay, cancels on a double click or a new selection, compares a selection snapshot, ignores interactive targets (*test*); A11Y-10 (*test*): a pending forward flushes when another row is clicked and is skipped when its control is gone; the module now has ten rules and also loads on `assets/js/**`, as it did for `assets/css/**` with A11Y-07 (the handler is client JS). **JS-14** (`assets-js.md`, always loaded): a JS handler that depends on timing, click count, focus or selection is proven in a real browser (TEST-26) (*review*). Sources: WAI-ARIA APG (Disclosure pattern for the expanding button; Table pattern: a table is static; widgets inside it are tab stops), MDN `Selection` and `UIEvent.detail`, Playwright `Mouse` API. From a consuming project (project A). Baseline effect: none.
+
+### Package
+
+- `mix guardrails.rules_sync` refuses an output name that starts with `core-`: those files belong to `core/scripts/fetch-rules` (core-only mode), and two generators writing one file would overwrite each other. Baseline effect: none.
+- Internal: the helpers of `PhoenixGuardrails.Credo.Common` moved to `Common.Markers`, `Slots`, `Aliases`, `Calls`, `Render`, `Writes` and `Heex`, and `RulesSync` is split into `Options`, `Sources`, `Render` and `Output`. `Common` keeps `marked?`, `marked_between?`, `marker_aliases`, `heex_texts`, `finish`, `issue`, `when_configured`, `placeholder?` and `unconfigured`; a project's own check that called another `Common` helper calls it on its new module. Output and behaviour are unchanged. Baseline effect: none.
+
+### Plugin
+
+- `adopt` skill step 6 and the README's Adopt step 6: core rules come from `fetch-rules` in core-only mode (`stacks = []`, `core_stack = "elixir"`, `otp_app`), not by hand. No check or marker change; baseline effect: none.
+- `setup-check.sh`: the hand-copy exemption applies with or without the dependency, and only when `.claude/rules/` holds a file named like a playbook Elixir rule or module (the list is embedded and a test keeps it equal to `rules/` and `modules/`); an unrelated `.md` there no longer silences the check. The root is found by walking up from the cwd to the nearest `mix.exs` and on to the outermost enclosing umbrella root, without git (bounded by the git toplevel, else `$HOME`), so a session below the Mix root or in an umbrella outside git reads the right root; a git toplevel without `mix.exs` stays silent. The dependency is the tuple `{:phoenix_guardrails` on a non-comment line (prose, heredoc mentions and a bare atom no longer count; a `#` inside a string no longer hides it). The message says the plugin is enabled in this session instead of claiming the project uses it.
+- `setup-check.sh`, follow-ups: an umbrella's apps are read from its `apps_path` value (not only `apps/`); a hand copy must also hold a playbook rule id (a project's own `testing.md` does not silence the check); a dependency tuple split over two lines counts; without git the walk stops below `$HOME` (a stray `~/mix.exs` is ignored); a symlinked umbrella app resolving outside the umbrella is a documented limit.
+- `adopt` skill: step 0 lists everything the later steps change (including the scratch clone, the plugin install and its settings keys, commits) and that commits and the plugin install wait for a yes; step 5 proposes the commit; step 7 gives the exact install commands; steps 2 and 4 replace every placeholder name with a real module or function (umbrella globs per app) and step 8 verifies that each configured name exists.
+- Baseline effect: none.
+
 ## 0.2.0 — setup check and adopt skill (2026-12-01)
 
 ### Plugin version

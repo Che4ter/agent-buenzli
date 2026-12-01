@@ -30,6 +30,8 @@ defmodule PhoenixGuardrails.Credo.ForbiddenLocalHelper do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
@@ -44,7 +46,7 @@ defmodule PhoenixGuardrails.Credo.ForbiddenLocalHelper do
           not excluded?(source_file.filename, opts),
           do: {name, {owner, hint, opts}}
 
-    c = %{names: names, lines: lines, issue_meta: issue_meta, aliases: Common.aliases(ast)}
+    c = %{names: names, lines: lines, issue_meta: issue_meta, aliases: Aliases.aliases(ast)}
 
     {_ast, {_stack, issues}} = Macro.traverse(ast, {[], []}, &pre(&1, &2, c), &post/2)
 
@@ -101,9 +103,9 @@ defmodule PhoenixGuardrails.Credo.ForbiddenLocalHelper do
   defp body_matches?(body, patterns, aliases) do
     {_ast, found} =
       Macro.prewalk(body, false, fn node, acc ->
-        case Common.call_of(node, aliases) do
+        case Calls.call_of(node, aliases) do
           {:remote, mod, fun, _arity, _line} ->
-            {node, acc or Common.call_matches?(mod, fun, patterns)}
+            {node, acc or Calls.call_matches?(mod, fun, patterns)}
 
           _ ->
             {node, acc}

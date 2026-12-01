@@ -32,7 +32,7 @@ defmodule PhoenixGuardrails.Credo.InfinityNeedsReason do
       `Task.async_stream` is not covered: its `timeout: :infinity` is the documented idiom for a
       bounded stream with back-pressure.
 
-      Params: `calls`, each a pattern of `Common.call_matches?/3`, or `{pattern, index}`
+      Params: `calls`, each a pattern of `Calls.call_matches?/3`, or `{pattern, index}`
       (zero-based position of the timeout argument; negative counts from the end), or
       `{pattern, index, min_arity}` (ignored below that arity). A plain pattern uses the
       built-in position of the default calls, else the last argument. Scope it with Credo's
@@ -59,6 +59,8 @@ defmodule PhoenixGuardrails.Credo.InfinityNeedsReason do
   }
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Aliases
+  alias PhoenixGuardrails.Credo.Common.Calls
 
   @doc false
   @impl true
@@ -66,8 +68,8 @@ defmodule PhoenixGuardrails.Credo.InfinityNeedsReason do
     calls = Params.get(params, :calls, __MODULE__)
     issue_meta = IssueMeta.for(source_file, params)
     lines = SourceFile.lines(source_file)
-    ast = source_file |> SourceFile.ast() |> Common.unpipe()
-    aliases = Common.aliases(ast)
+    ast = source_file |> SourceFile.ast() |> Calls.unpipe()
+    aliases = Aliases.aliases(ast)
 
     {_ast, hits} =
       Macro.prewalk(ast, [], fn node, acc ->
@@ -93,7 +95,7 @@ defmodule PhoenixGuardrails.Credo.InfinityNeedsReason do
   end
 
   defp infinity_call({_, _, args} = node, calls, aliases) when is_list(args) do
-    with {:remote, mod, fun, _arity, line} when is_binary(mod) <- Common.call_of(node, aliases),
+    with {:remote, mod, fun, _arity, line} when is_binary(mod) <- Calls.call_of(node, aliases),
          spec when not is_nil(spec) <- spec(mod, fun, calls),
          arg when not is_nil(arg) <- timeout_arg(args, spec),
          true <- infinity_arg?(arg) do
@@ -110,13 +112,13 @@ defmodule PhoenixGuardrails.Credo.InfinityNeedsReason do
   defp spec(mod, fun, calls) do
     Enum.find_value(calls, fn
       {pattern, index} ->
-        if Common.call_matches?(mod, fun, [pattern]), do: [{index, {:min, 0}}]
+        if Calls.call_matches?(mod, fun, [pattern]), do: [{index, {:min, 0}}]
 
       {pattern, index, min} ->
-        if Common.call_matches?(mod, fun, [pattern]), do: [{index, {:min, min}}]
+        if Calls.call_matches?(mod, fun, [pattern]), do: [{index, {:min, min}}]
 
       pattern ->
-        if Common.call_matches?(mod, fun, [pattern]),
+        if Calls.call_matches?(mod, fun, [pattern]),
           do: Map.get(@positions, pattern, [{-1, {:min, 0}}])
     end)
   end

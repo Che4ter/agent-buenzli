@@ -1,0 +1,423 @@
+#!/bin/sh
+# Run the public export and release of core/process/public-release.md (sections 4
+# and 5) end to end, up to the push. Maintainer tooling, published for
+# transparency: it needs the maintainers' private lists and does not run in a
+# public clone.
+#
+# Usage:
+#   scripts/public-release [--dry-run] [--no-fetch] [--first-release]
+#                          [--commit REV] [--message TEXT] PUBLIC_CLONE
+#
+# Steps, each checked; the first failure names its step and stops:
+#   1. preconditions: this checkout has no tracked change (the export reads
+#      HEAD) and HEAD equals REV when --commit is given; the public clone is a
+#      repository top level whose .git is its own folder (not a worktree,
+#      submodule or separate git dir), on a branch, with no change, untracked
+#      or ignored file. Then `git fetch --prune --no-tags <remote>` (only
+#      remote-tracking refs change) and `git ls-remote --tags <remote>`, both
+#      skipped with --no-fetch; a failed fetch refuses a real run (a dry run
+#      warns), and with --no-fetch the push state is reported as unknown.
+#      Every commit any ref reaches (branches, remote-tracking refs, tags) has
+#      its tree in the export log, so the clone holds only export history;
+#      every tag points at a commit; the branch's upstream is an ancestor of
+#      HEAD. Without a remote-tracking ref for the branch after a failed fetch
+#      or with --no-fetch, a real run refuses: it cannot tell what is pushed.
+#   2. scripts/export-stage into the emptied clone (it scans the copy with
+#      scripts/denylist-scan --export before copying, and logs the tree)
+#   3. `git add -A` and one commit under the public identity (author and
+#      committer; no signing, no hooks); none when the tree is unchanged; the
+#      committed tree must be a logged tree
+#   4. scripts/denylist-scan --public-repo on the clone
+#   5. scripts/check-plugin-version (--first-release passed through)
+#   6. for every plugin of .claude-plugin/marketplace.json whose plugin.json
+#      version has no `<plugin>--v<version>` tag yet: `claude plugin tag
+#      --dry-run`, then an annotated tag on HEAD under the public identity
+#   7. scripts/denylist-scan --public-repo again (it also scans tags)
+#   8. print the upstream it compared against, the review command and the push
+#      commands (branch when ahead, every current plugin tag the remote lacks),
+#      and stop. It never pushes.
+#
+# A failure after the fetch puts the clone back where it started (reset to its
+# old HEAD, unpushed commits kept; tags of this run deleted); the export log
+# keeps its row, which is harmless (core/process/public-release.md section 4).
+# A run with nothing new (same tree, every version tagged and on the remote,
+# branch not ahead) makes no commit and no tag and exits 0. A clone with no
+# remote is allowed: no fetch, and the push lines are left out with a note.
+#
+# --dry-run runs every step on a copy of the clone (cp -a; the fetch goes into
+# the copy) with a copy of the export log, prints what the run would commit,
+# tag and push, and removes the copy: the public clone and the export log stay
+# unchanged.
+#
+# Environment: BUENZLI_PUBLIC_IDENTITY (default
+# ~/.config/agent-buenzli/public-identity: line 1 name, line 2 e-mail),
+# BUENZLI_EXPORT_LOG (default ~/.config/agent-buenzli/exports.log),
+# BUENZLI_CLAUDE (the claude command, default `claude`), and the variables of
+# the scripts it runs.
+# Exit 0 done or nothing to do, 1 hits or a missing version bump (the failing
+# tool's status), 2 refusal or setup error.
+set -eu
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_COMMON_DIR
+GIT_TERMINAL_PROMPT=0
+export GIT_TERMINAL_PROMPT
+
+prog=public-release
+usage() { echo "usage: scripts/public-release [--dry-run] [--no-fetch] [--first-release] [--commit REV] [--message TEXT] PUBLIC_CLONE" >&2; exit 2; }
+
+dry=0 fetch=1 first="" want_rev="" msg="export $(date -u +%F)" pub_arg=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --dry-run) dry=1 ;;
+    --no-fetch) fetch=0 ;;
+    --first-release) first=--first-release ;;
+    --commit) [ $# -ge 2 ] || usage; want_rev=$2; shift ;;
+    --message) [ $# -ge 2 ] || usage; msg=$2; shift ;;
+    --*) usage ;;
+    *) [ -z "$pub_arg" ] || usage; pub_arg=$1 ;;
+  esac
+  shift
+done
+[ -n "$pub_arg" ] || usage
+[ -n "$msg" ] || usage
+
+touched=0 old_head="" branch="" created_tags="" work="" pub=""
+
+# Put the clone back where it started; only after the fetch touched it.
+restore() {
+  [ "$touched" = 1 ] || return 0
+  touched=0
+  for t in $created_tags; do git -C "$pub" tag -d "$t" >/dev/null 2>&1 || true; done
+  if [ -n "$old_head" ]; then
+    git -C "$pub" reset -q --hard "$old_head" >/dev/null 2>&1 || true
+    git -C "$pub" clean -ffdxq >/dev/null 2>&1 || true
+  else
+    git -C "$pub" update-ref -d "refs/heads/$branch" >/dev/null 2>&1 || true
+    git -C "$pub" read-tree --empty >/dev/null 2>&1 || true
+    find "$pub" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} + 2>/dev/null || true
+  fi
+  [ "$dry" = 1 ] || echo "$prog: the public clone is back at its starting state" >&2
+}
+
+# fail STATUS STEP MESSAGE: report, restore, exit with STATUS
+fail() {
+  echo "$prog: $2: $3" >&2
+  restore
+  exit "$1"
+}
+
+# run STEP CMD...: run CMD, fail with its status when it is not 0
+run() {
+  step=$1; shift
+  rc=0
+  "$@" || rc=$?
+  [ "$rc" = 0 ] || fail "$rc" "$step" "exit $rc; stopped"
+}
+
+# q WORD: WORD quoted for a shell command line
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+cleanup() { [ -z "$work" ] || rm -rf "$work"; }
+trap cleanup EXIT
+trap 'fail 2 interrupted "signal received"' INT TERM HUP
+
+here=$(cd "$(dirname "$0")" && pwd) || fail 2 setup "cannot find the scripts folder"
+root=$(git -C "$here" rev-parse --show-toplevel) || fail 2 setup "not in a git checkout"
+ident=${BUENZLI_PUBLIC_IDENTITY:-$HOME/.config/agent-buenzli/public-identity}
+log_file=${BUENZLI_EXPORT_LOG:-$HOME/.config/agent-buenzli/exports.log}
+claude=${BUENZLI_CLAUDE:-claude}
+work=$(mktemp -d) || fail 2 setup "mktemp failed"
+
+# --- 1. preconditions ------------------------------------------------------
+[ -r "$ident" ] || fail 2 identity "the public-identity file is missing (section 4 of the runbook)"
+pname=$(sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' "$ident") || fail 2 identity "cannot read the public-identity file"
+pemail=$(sed -n '2{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' "$ident") || fail 2 identity "cannot read the public-identity file"
+[ -n "$pname" ] && [ -n "$pemail" ] || fail 2 identity "the public-identity file needs two lines: name, e-mail"
+
+command -v "$claude" >/dev/null 2>&1 || fail 2 setup "the claude command is not found (needed for claude plugin tag --dry-run)"
+command -v python3 >/dev/null 2>&1 || fail 2 setup "python3 is not found"
+
+dirty=$(git -C "$root" status --porcelain --untracked-files=no) || fail 2 private "git status failed"
+[ -z "$dirty" ] || fail 2 private "this checkout has uncommitted changes; commit first (the export reads HEAD)"
+src_sha=$(git -C "$root" rev-parse HEAD) || fail 2 private "no HEAD"
+if [ -n "$want_rev" ]; then
+  want_sha=$(git -C "$root" rev-parse -q --verify "$want_rev^{commit}") || fail 2 private "--commit $want_rev is not a commit here"
+  [ "$want_sha" = "$src_sha" ] || fail 2 private "HEAD is not --commit $want_rev; check out the commit to release"
+fi
+
+[ -d "$pub_arg" ] || fail 2 clone "$pub_arg is not a folder"
+real_pub=$(cd "$pub_arg" && pwd -P) || fail 2 clone "cannot enter $pub_arg"
+# its own .git folder: a .git file (worktree, submodule, separate git dir) or a
+# symlink would let a copy write into the real repository
+[ -d "$real_pub/.git" ] && [ ! -L "$real_pub/.git" ] || fail 2 clone "the clone's .git must be its own folder (not a worktree, submodule, separate git dir or symlink)"
+gitdir=$(git -C "$real_pub" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || fail 2 clone "not a git repository"
+[ "$(cd "$gitdir" && pwd -P)" = "$real_pub/.git" ] || fail 2 clone "the clone's git directory is not its own .git folder"
+top=$(git -C "$real_pub" rev-parse --show-toplevel 2>/dev/null) || fail 2 clone "not a git repository"
+[ "$(cd "$top" && pwd -P)" = "$real_pub" ] || fail 2 clone "give the top folder of the public clone"
+case $real_pub/ in "$(cd "$root" && pwd -P)"/*) fail 2 clone "the public clone must be outside this checkout" ;; esac
+
+if [ "$dry" = 1 ]; then
+  cp -a "$real_pub" "$work/clone" || fail 2 dry-run "cannot copy the clone"
+  if [ -e "$log_file" ]; then cp "$log_file" "$work/exports.log" || fail 2 dry-run "cannot copy the export log"; fi
+  log_file=$work/exports.log
+  pub=$work/clone
+else
+  pub=$real_pub
+fi
+BUENZLI_EXPORT_LOG=$log_file
+export BUENZLI_EXPORT_LOG
+
+branch=$(git -C "$pub" symbolic-ref -q --short HEAD) || fail 2 clone "HEAD is detached; check out the branch to release"
+st=$(git -C "$pub" status --porcelain --ignored --untracked-files=all) || fail 2 clone "git status failed"
+[ -z "$st" ] || fail 2 clone "the clone has changes, untracked or ignored files; it must equal its HEAD"
+old_head=$(git -C "$pub" rev-parse -q --verify HEAD) || old_head=""
+
+# The remote: the branch's, else origin when configured, else none (allowed).
+remote=$(git -C "$pub" config "branch.$branch.remote") || remote=""
+if [ -z "$remote" ] && git -C "$pub" config remote.origin.url >/dev/null; then remote=origin; fi
+if [ -n "$remote" ]; then
+  git -C "$pub" config "remote.$remote.url" >/dev/null || fail 2 clone "remote $remote has no url"
+fi
+
+# Non-interactive ssh, unless the user chose an ssh command of their own.
+if [ -z "${GIT_SSH_COMMAND:-}" ] && [ -z "${GIT_SSH:-}" ] && ! git -C "$pub" config core.sshCommand >/dev/null; then
+  GIT_SSH_COMMAND="ssh -o BatchMode=yes"
+  export GIT_SSH_COMMAND
+fi
+
+# Fetch (only remote-tracking refs change: --no-tags, the remote's tags are
+# read with ls-remote; --prune drops tracking refs of branches the remote no
+# longer has). A failed fetch refuses a real run: it could not tell what is
+# pushed. With --no-fetch the push state is as of the last fetch.
+fetched=0 fetch_note="" remote_tags="" tags_known=0 push_unknown=0
+if [ -n "$remote" ] && [ "$fetch" = 1 ]; then
+  if git -C "$pub" fetch -q --prune --no-tags "$remote" </dev/null \
+      && git -C "$pub" ls-remote --tags "$remote" </dev/null > "$work/remote-tags"; then
+    fetched=1 fetch_note="as of fetch at $(date -u +%FT%TZ)"
+    remote_tags=$(sed -n 's#^\([0-9a-f]*\)[[:space:]]refs/tags/\([^^]*\)$#\2 \1#p' "$work/remote-tags")
+    tags_known=1
+  elif [ "$dry" = 1 ]; then
+    echo "$prog: warning: fetch from $remote failed; the dry run goes on against the last fetch" >&2
+    fetch_note="as of the last fetch (the fetch failed)" push_unknown=1
+  else
+    fail 2 fetch "fetch from $remote failed; rerun when it works, or pass --no-fetch to release against the last fetch"
+  fi
+elif [ -n "$remote" ]; then
+  fetch_note="as of the last fetch (--no-fetch)" push_unknown=1
+fi
+upstream=""
+if [ -n "$remote" ]; then
+  upstream=$(git -C "$pub" rev-parse -q --verify "refs/remotes/$remote/$branch") || upstream=""
+  if [ -z "$upstream" ] && [ "$fetched" = 0 ]; then
+    if [ "$dry" = 1 ]; then
+      echo "$prog: warning: no refs/remotes/$remote/$branch and no fetch; the run cannot tell what is already pushed" >&2
+    else
+      fail 2 upstream "no refs/remotes/$remote/$branch and no fetch: run git fetch $remote first; the run cannot tell what is already pushed"
+    fi
+  fi
+fi
+
+# L12: only export history on every ref
+if ! grep -E '^[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+([0-9a-f]{40}|[0-9a-f]{64})[[:space:]]*$' "$log_file" 2>/dev/null \
+    | awk '{ print $3 }' > "$work/trees"; then
+  : > "$work/trees"
+fi
+git -C "$pub" for-each-ref refs/tags --format='%(refname) %(objecttype) %(*objecttype)' > "$work/tags" || fail 2 history "git for-each-ref failed"
+while read -r ref typ peeled; do
+  [ "$typ" = commit ] || { [ "$typ" = tag ] && [ "$peeled" = commit ]; } || fail 2 history "$ref does not point at a commit; not an export tag"
+done < "$work/tags"
+git -C "$pub" log --all --format='%H %T' > "$work/commits" || fail 2 history "git log --all failed"
+if [ -s "$work/commits" ] && [ ! -f "$log_file" ]; then
+  fail 2 history "the clone has commits and there is no export log; bootstrap once with scripts/export-stage --record-current"
+fi
+bad=$(awk 'FILENAME == ARGV[1] { ok[$1] = 1; next } !($2 in ok) { print $1 }' "$work/trees" "$work/commits") || fail 2 history "awk failed"
+if [ -n "$bad" ]; then
+  c=$(printf '%s\n' "$bad" | tail -n 1)  # the oldest one git log listed
+  for b in $bad; do
+    git -C "$pub" for-each-ref --contains "$b" --format='%(refname)' || fail 2 history "git for-each-ref failed"
+  done > "$work/bad-refs"
+  advice=""
+  for ref in $(sort -u "$work/bad-refs"); do
+    case $ref in
+      "refs/heads/$branch")
+        a="$ref: a commit on the checked-out branch is not an export (a hand commit?). Save it (git branch or git format-patch), port it into the private repo, then reset $branch to the last export commit" ;;
+      refs/heads/*)
+        a="$ref: a local branch not made by an export. Save and port what it holds, then delete it (git branch -D ${ref#refs/heads/})" ;;
+      refs/remotes/*/HEAD) continue ;;
+      refs/remotes/*)
+        if [ "$fetched" = 1 ]; then
+          a="$ref: it is on the remote (fetched just now, stale refs pruned). Port it into the private repo; do not hide it"
+        else
+          a="$ref: run again with the fetch (git fetch --prune $remote). If the ref still reaches it, it is on the remote: port it. git update-ref -d only for a tracking ref of a branch the remote no longer has"
+        fi ;;
+      refs/tags/*)
+        a="$ref: a tag not made by an export. If the remote has it, port what it holds; a local-only tag: check it, then git tag -d ${ref#refs/tags/}" ;;
+      *) a="$ref: not made by an export" ;;
+    esac
+    advice="$advice
+  $a"
+  done
+  fail 2 history "$(printf '%s\n' "$bad" | wc -l | tr -d ' ') commit(s) hold a tree no export produced, e.g. $(printf %.12s "$c"). Reached from:$advice"
+fi
+
+# The branch's upstream must be in HEAD's history (other remote branches only
+# have to pass the history check above).
+if [ -n "$upstream" ]; then
+  [ -n "$old_head" ] || fail 2 upstream "$remote/$branch exists but $branch has no commit; check out $remote/$branch first"
+  git -C "$pub" merge-base --is-ancestor "$upstream" HEAD || fail 2 upstream "$remote/$branch is not an ancestor of HEAD (the remote has commits the clone lacks): git pull --ff-only first"
+fi
+old_tree=""
+[ -z "$old_head" ] || old_tree=$(git -C "$pub" rev-parse "HEAD^{tree}") || fail 2 history "git rev-parse failed"
+
+echo "$prog: releasing $src_sha into $real_pub ($branch)$( [ "$dry" = 1 ] && echo ', dry run on a copy')"
+
+# --- 2. export ---------------------------------------------------------------
+# Empty the clone except .git: no `git rm` and no reliance on the index (an
+# orphan checkout keeps it); `git add -A` below records every deletion.
+touched=1
+find "$pub" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} + || fail 2 export "cannot empty the clone"
+run "export-stage" "$here/export-stage" "$pub"
+
+# --- 3. commit ---------------------------------------------------------------
+nosign=""
+if git tag -h 2>&1 | grep -q -e '--\[no-\]sign' -e '--no-sign'; then nosign=--no-sign; fi
+pubgit() {
+  GIT_AUTHOR_NAME=$pname GIT_AUTHOR_EMAIL=$pemail GIT_COMMITTER_NAME=$pname GIT_COMMITTER_EMAIL=$pemail \
+    git -C "$pub" -c user.name="$pname" -c user.email="$pemail" -c core.hooksPath=/dev/null \
+      -c commit.gpgSign=false -c tag.gpgSign=false -c tag.forceSignAnnotated=false "$@"
+}
+run "git add" git -C "$pub" add -A
+new_tree=$(git -C "$pub" write-tree) || fail 2 commit "git write-tree failed"
+committed=0
+if [ "$new_tree" != "$old_tree" ]; then
+  run "commit" pubgit commit -q --no-verify --no-gpg-sign -m "$msg"
+  committed=1
+  who=$(git -C "$pub" log -1 --format='%an|%ae|%cn|%ce') || fail 2 commit "git log failed"
+  [ "$who" = "$pname|$pemail|$pname|$pemail" ] || fail 2 commit "the commit does not carry the public identity"
+  grep -E '^[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+([0-9a-f]{40}|[0-9a-f]{64})[[:space:]]*$' "$log_file" 2>/dev/null \
+    | awk '{ print $3 }' | grep -qxF "$new_tree" \
+    || fail 2 commit "the committed tree is not a logged tree; the next run would refuse the clone"
+fi
+
+# --- 4. history scan ----------------------------------------------------------
+run "denylist-scan --public-repo" "$here/denylist-scan" --public-repo "$pub"
+
+# --- 5. plugin versions ------------------------------------------------------
+run "check-plugin-version" "$here/check-plugin-version" $first "$pub"
+
+# --- 6. tags -------------------------------------------------------------------
+plugins=$(python3 - "$pub" <<'PY'
+import json, os, re, sys
+root = sys.argv[1]
+with open(os.path.join(root, ".claude-plugin", "marketplace.json"), encoding="utf-8") as f:
+    market = json.load(f)
+for p in market["plugins"]:
+    name, src = p["name"], p["source"].removeprefix("./").rstrip("/")
+    with open(os.path.join(root, src, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+        ver = json.load(f).get("version", "")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or not re.fullmatch(r"[\w./-]+", src) \
+            or ".." in src.split("/") or not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", ver):
+        sys.exit(f"plugin entry {name!r}: name, source or version malformed")
+    print(name, src, ver)
+PY
+) || fail 2 tags "cannot read the plugins of .claude-plugin/marketplace.json"
+[ -n "$old_head" ] || [ "$committed" = 1 ] || fail 2 tags "nothing to tag: the clone has no commit"
+tag_report="" push_tags=""
+while read -r name src ver; do
+  [ -n "$name" ] || continue
+  tag="$name--v$ver"
+  remote_sha=""
+  [ "$tags_known" = 0 ] || remote_sha=$(printf '%s\n' "$remote_tags" | awk -v t="$tag" '$1 == t { print $2 }')
+  if local_sha=$(git -C "$pub" rev-parse -q --verify "refs/tags/$tag"); then
+    if [ "$tags_known" = 0 ]; then
+      tag_report="$tag_report
+  $tag has a local tag; on the remote: not checked"
+    elif [ -z "$remote_sha" ]; then
+      tag_report="$tag_report
+  $tag: the remote lacks it (never pushed, or deleted there; a withdrawn version needs a version bump, not a re-push)"
+      push_tags="$push_tags $tag"
+    elif [ "$remote_sha" = "$local_sha" ]; then
+      tag_report="$tag_report
+  $tag is on the remote"
+    else
+      fail 2 tags "$tag differs between the clone and the remote; fetch the remote's tag and check"
+    fi
+    continue
+  fi
+  [ -z "$remote_sha" ] || fail 2 tags "the remote has $tag but the clone does not: git fetch --tags $remote first"
+  out=$("$claude" plugin tag "$pub/$src" --dry-run </dev/null 2>&1) || { printf '%s\n' "$out" >&2; fail 2 "claude plugin tag --dry-run" "$name $ver refused"; }
+  run "tag $tag" pubgit tag -a $nosign "$tag" -m "$name $ver"
+  created_tags="$created_tags $tag"
+  push_tags="$push_tags $tag"
+  tag_report="$tag_report
+  $tag created now"
+done <<EOF
+$plugins
+EOF
+
+# --- 7. history scan again, with the tags -------------------------------------
+[ -z "$created_tags" ] || run "denylist-scan --public-repo (tags)" "$here/denylist-scan" --public-repo "$pub"
+
+# --- 8. report -----------------------------------------------------------------
+touched=0
+head=$(git -C "$pub" rev-parse -q --verify HEAD) || head=""
+ahead=0
+[ "$head" = "$upstream" ] || ahead=1
+qp=$(q "$real_pub")
+unknown_at="as of the last fetch at no tracking ref"
+[ -z "$upstream" ] || unknown_at="as of the last fetch at $(printf %.12s "$upstream")"
+
+if [ -z "$remote" ]; then
+  echo "$prog: no remote configured: push lines left out; add a remote, then push $branch and the tags listed below"
+elif [ -n "$upstream" ]; then
+  echo "$prog: upstream $remote/$branch at $(printf %.12s "$upstream") ($fetch_note)"
+else
+  echo "$prog: $remote has no branch $branch yet ($fetch_note)"
+fi
+[ -z "$tag_report" ] || echo "$prog: plugin tags:$tag_report"
+
+review="git -C $qp show --stat HEAD"
+[ -z "$upstream" ] || review="git -C $qp diff --stat $remote/$branch HEAD"
+push_lines=""
+if [ -n "$remote" ]; then
+  [ "$ahead" = 0 ] || push_lines="  git -C $qp push $remote $branch"
+  if [ -n "$push_tags" ]; then
+    refs=""
+    for t in $push_tags; do refs="$refs refs/tags/$t"; done
+    push_lines="$push_lines${push_lines:+
+}  git -C $qp push $remote$refs"
+  fi
+fi
+
+if [ "$dry" = 1 ]; then
+  if [ "$committed" = 1 ]; then
+    if [ -n "$old_head" ]; then stat=$(git -C "$pub" diff --shortstat "$old_head" HEAD) || stat=""; else stat=$(git -C "$pub" show --shortstat --format= HEAD) || stat=""; fi
+    echo "$prog: dry run: would commit \"$msg\":$stat"
+  else
+    echo "$prog: dry run: no commit (the tree equals HEAD)"
+  fi
+  echo "$prog: dry run: would tag:${created_tags:- nothing}"
+  [ -z "$push_lines" ] || printf '%s\n%s\n' "$prog: dry run: the push commands would be:" "$push_lines"
+  [ "$push_unknown" = 0 ] || echo "$prog: dry run: push state unknown: $unknown_at"
+  echo "$prog: dry run: every check passed; the public clone and the export log are unchanged"
+  exit 0
+fi
+
+if [ "$committed" = 0 ] && [ -z "$created_tags" ] && [ -z "$push_lines" ]; then
+  if [ "$push_unknown" = 1 ]; then
+    echo "$prog: nothing to release: the clone already holds this export and every plugin version has its tag; push state unknown: $unknown_at"
+  else
+    echo "$prog: nothing to release: the clone already holds this export, every plugin version has its tag and nothing is waiting to be pushed"
+  fi
+  exit 0
+fi
+[ "$push_unknown" = 0 ] || echo "$prog: push state unknown: $unknown_at"
+echo "$prog: ready; nothing has been pushed"
+[ "$committed" = 0 ] || echo "  committed: $(git -C "$pub" log -1 --format='%h %s')"
+[ -z "$created_tags" ] || echo "  tagged:   $created_tags"
+echo "review (owner):"
+echo "  $review"
+if [ -n "$push_lines" ]; then
+  echo "push (owner, after the review):"
+  printf '%s\n' "$push_lines"
+fi
+exit 0
