@@ -9,12 +9,18 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValue do
       change tracking: the value is a new map whenever any assign changes, so the component
       re-renders on every change of its parent. Pass named attrs.
 
-      A direct template call such as `{panel(assigns)}` bypasses the named attribute contract.
+      A template call that hands the whole assigns to a function (`{panel(assigns)}`,
+      `<%= panel(assigns) %>`, `{Mod.panel(assigns)}`, `{assigns |> panel() |> f()}`)
+      bypasses the named attribute contract the same way. Reading one key
+      (`assigns.x`, `assigns[:x]`, `Map.get(assigns, :x)`) is not flagged.
 
-      Scans `~H` sigils of `.ex` files and `.heex` files, any tag. Elixir code outside `~H`
-      is not scanned: `comp(assigns)` in a function body hands the caller's assigns,
-      `__changed__` included, to another function component, which keeps change tracking.
-      The bare spread `{assigns}` is NoDynamicAttrSpread's.
+      Scans the Elixir expressions of `~H` sigils of `.ex` files and of `.heex` files (body
+      `{...}`, EEx tags and `name={...}` values, any tag); comments, quoted static attribute
+      values, `{...}` in the body of a `phx-no-curly-interpolation` tag and everything but EEx
+      tags in `<script>`/`<style>` bodies are not code. Elixir code outside `~H` is not
+      scanned: `comp(assigns)` in a function body hands the caller's assigns, `__changed__`
+      included, to another function component, which keeps change tracking. The bare
+      spread `{assigns}` is NoDynamicAttrSpread's.
 
       Marker: `<%!-- assigns-value-ok: <reason> --%>` on the line or in the comment block
       above it (`# assigns-value-ok: <reason>` in Elixir).
@@ -22,12 +28,12 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValue do
     ]
 
   alias PhoenixGuardrails.Credo.Common
+  alias PhoenixGuardrails.Credo.Common.Calls
   alias PhoenixGuardrails.Credo.Common.Heex
   alias Credo.IssueMeta
 
-  @assigns_value ~r/\A\{\s*(?:assigns|Map\.(?:take|drop|merge|put|new|delete|reject|filter|update)\(\s*assigns\b.*)\s*\}\z/s
-
-  @template_call ~r/\{\s*[a-z_][\w]*[!?]?\s*\(\s*assigns\s*\)\s*\}/
+  # One-key reads of assigns: not the whole map as a value.
+  @key_reads [{Access, :get}, {Map, :get}, {Map, :fetch}, {Map, :fetch!}, {Map, :has_key?}]
 
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
@@ -36,7 +42,7 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValue do
 
     source_file
     |> Common.heex_texts()
-    |> Enum.flat_map(fn {first, text} -> values(first, text) ++ calls(first, text) end)
+    |> Enum.flat_map(&offending/1)
     |> Enum.reject(fn {line, _expr} ->
       Common.marked_between?(lines, line, line, ["assigns-value"])
     end)
@@ -47,42 +53,79 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValue do
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
-  defp calls(first, text) do
-    for [{index, length}] <- Regex.scan(@template_call, text, return: :index) do
-      {Heex.heex_line_at(first, text, index), binary_part(text, index, length)}
+  # `{line, shown expression}` per template expression that passes the whole assigns.
+  defp offending({first, text}) do
+    for {offset, kind, code} <- Heex.heex_expressions(text),
+        ast = parse(kind, code),
+        ast != nil,
+        whole_assigns?(kind, ast) do
+      {Heex.heex_line_at(first, text, offset), shown(kind, code)}
     end
   end
 
-  # `{line, expression}` per `name={...}` attribute value that is the whole assigns.
-  defp values(first, text) do
-    ~r/[\w:.-]=\{/
-    |> Regex.scan(text, return: :index)
-    |> Enum.flat_map(fn [{idx, len}] ->
-      rest = binary_part(text, idx + len - 1, byte_size(text) - idx - len + 1)
-      expr = take_balanced(rest, 0, "")
-
-      if Regex.match?(@assigns_value, expr),
-        do: [{Heex.heex_line_at(first, text, idx), expr}],
-        else: []
-    end)
+  # An EEx tag that opens a block (`<%= if ok?(assigns) do %>`) parses once closed.
+  defp parse(kind, code) do
+    case Code.string_to_quoted(code) do
+      {:ok, ast} -> ast
+      {:error, _} when kind == :eex -> parse_block(code)
+      {:error, _} -> nil
+    end
   end
 
-  # The `{...}` expression at the start of `text`, braces balanced.
-  defp take_balanced(<<>>, _depth, acc), do: acc
-
-  defp take_balanced(<<"\"", t::binary>>, d, acc) do
-    {str, rest} = take_string(t, "\"")
-    take_balanced(rest, d, acc <> str)
+  defp parse_block(code) do
+    case Code.string_to_quoted(code <> "\nend") do
+      {:ok, ast} -> ast
+      {:error, _} -> nil
+    end
   end
 
-  defp take_balanced(<<"}", _::binary>>, 1, acc), do: acc <> "}"
-  defp take_balanced(<<"}", t::binary>>, d, acc), do: take_balanced(t, d - 1, acc <> "}")
-  defp take_balanced(<<"{", t::binary>>, d, acc), do: take_balanced(t, d + 1, acc <> "{")
-  defp take_balanced(<<c, t::binary>>, d, acc), do: take_balanced(t, d, acc <> <<c>>)
+  defp shown(:eex, code), do: "<%= #{String.trim(code)} %>"
+  defp shown(_kind, code), do: "{#{String.trim(code)}}"
 
-  # A double-quoted string literal (opening quote already consumed), braces inside ignored.
-  defp take_string(<<>>, acc), do: {acc, <<>>}
-  defp take_string(<<"\\", c, t::binary>>, acc), do: take_string(t, acc <> <<"\\", c>>)
-  defp take_string(<<"\"", t::binary>>, acc), do: {acc <> "\"", t}
-  defp take_string(<<c, t::binary>>, acc), do: take_string(t, acc <> <<c>>)
+  # An attribute value that is the assigns itself, or any call with the bare assigns as
+  # an argument (pipes rewritten to calls first).
+  defp whole_assigns?(:attr, ast) do
+    assigns?(ast) or passes_assigns?(ast)
+  end
+
+  defp whole_assigns?(_kind, ast), do: passes_assigns?(ast)
+
+  defp passes_assigns?(ast) do
+    {_ast, found} =
+      ast
+      |> Calls.unpipe()
+      |> Macro.prewalk(false, fn node, found ->
+        {node, found or Enum.any?(call_args(node), &assigns?/1)}
+      end)
+
+    found
+  end
+
+  defp assigns?({:assigns, _meta, ctx}) when is_atom(ctx), do: true
+  defp assigns?(_node), do: false
+
+  # The arguments of a call node, [] for a one-key read and for anything that is not a
+  # call (`assigns.x` is a call on the variable, with no argument).
+  defp call_args({{:., _, [{:__aliases__, _, parts}, fun]}, _, args}) when is_list(args) do
+    # `__MODULE__.Panel` or `@mod.Panel` has a non-atom part: not a one-key read.
+    if Enum.all?(parts, &is_atom/1) and {Module.concat(parts), fun} in @key_reads,
+      do: [],
+      else: args
+  end
+
+  defp call_args({{:., _, [mod, fun]}, _, args}) when is_atom(mod) and is_list(args) do
+    if {mod, fun} in @key_reads, do: [], else: args
+  end
+
+  defp call_args({{:., _, [_receiver, _fun]}, _, args}) when is_list(args), do: args
+  defp call_args({{:., _, [_fun]}, _, args}) when is_list(args), do: args
+
+  defp call_args({name, _, args} = node) when is_atom(name) and is_list(args) do
+    case Calls.call_of(node, %{}) do
+      {:local, _name, _arity, _line} -> args
+      _ -> []
+    end
+  end
+
+  defp call_args(_node), do: []
 end

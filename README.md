@@ -1,4 +1,4 @@
-> **Status (2026-12-04):** current, 0.3.1 (buenzli-elixir 0.3.0, buenzli-core 0.1.1).
+> **Status (2026-12-04):** current: Elixir stack 0.3.3, core 0.2.3; plugins buenzli-elixir 0.3.4 (Claude Code and Codex), buenzli-core 0.1.2.
 
 # agent-buenzli
 
@@ -70,6 +70,9 @@ To pin the marketplace, add `"ref": "<tag, branch or full sha>"` inside `source`
 |---|---|
 | `buenzli-core` ([core/plugin](core/plugin/README.md)) | language-free hooks: a rule-delivery log and a rule digest injected into subagents |
 | `buenzli-elixir` ([stacks/elixir/plugin](stacks/elixir/plugin/README.md)) | Credo on the changed lines after each edit; a session-start check that points to the `adopt` skill when `:phoenix_guardrails` is missing; the `adopt` and LiveView data-flow skills |
+| `buenzli-elixir` for Codex ([stacks/elixir/codex](stacks/elixir/codex/README.md)) | the same plugin packaged for Codex, same version: rule digest for the session and subagents, setup check, Credo on lines changed by `apply_patch` and shell commands, the skills |
+
+**Codex** (Elixir projects): from a checkout of this repo run `stacks/elixir/codex/build <plugin-directory>`, point a local Codex marketplace entry at that directory and install the plugin from it; after installing or upgrading, approve the Bünzli hooks when Codex asks, otherwise none of them runs. Details: [stacks/elixir/codex/README.md](stacks/elixir/codex/README.md).
 
 
 ## Quickstart

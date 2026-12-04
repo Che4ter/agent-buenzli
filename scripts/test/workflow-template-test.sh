@@ -408,4 +408,12 @@ for phrase in "resolve every conflicted file the same way" "drop the lines the p
 done
 tr '\n' ' ' < "$doc" | grep -q "the plan's questions by hand" || { echo "FAIL doc lacks the re-tick by hand"; exit 1; }
 echo "ok   the doc states the un-merge resolution and the questions-file rule"
+# The template is stack-neutral: it names no stack skill; the process doc names the
+# Elixir skill only as an example of a stack's pre-flight.
+template="$root/core/templates/workflow/plan-chain.js"
+grep -q "phoenix-\|liveview" "$template" && { echo "FAIL the template names a stack skill"; exit 1; }
+grep -q "the stack skill's plan pre-flight" "$template" || { echo "FAIL the template lacks the stack pre-flight step"; exit 1; }
+grep -q "the stack skill's plan pre-flight where the stack has one (Elixir:" "$root/core/process/working-with-agents.md" \
+  || { echo "FAIL working-with-agents.md names the pre-flight stack-neutrally"; exit 1; }
+echo "ok   the plan pre-flight is stack-neutral"
 echo "all ok"

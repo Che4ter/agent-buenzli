@@ -1,0 +1,13 @@
+# Every input of the Codex package: <source, repo-relative> <destination in the package>.
+# Read by `build` (which copies exactly these) and by scripts/check-plugin-version
+# (a change to any source needs a buenzli-elixir version bump). Paths hold no spaces.
+stacks/elixir/codex/plugin.json .codex-plugin/plugin.json
+stacks/elixir/codex/hooks.json hooks/hooks.json
+stacks/elixir/codex/codex_hook.py hooks/codex_hook.py
+stacks/elixir/plugin/hooks/setup-check.sh hooks/setup-check.sh
+stacks/elixir/plugin/hooks/credo_changed.py hooks/credo_changed.py
+core/plugin/hooks/instructions-log.sh hooks/instructions-log.sh
+stacks/elixir/rules/digest.md hooks/elixir-digest.md
+stacks/elixir/plugin/skills/adopt skills/adopt
+stacks/elixir/plugin/skills/phoenix-liveview-dataflow skills/phoenix-liveview-dataflow
+stacks/elixir/codex/buenzli-phoenix.md skills/buenzli-phoenix/SKILL.md

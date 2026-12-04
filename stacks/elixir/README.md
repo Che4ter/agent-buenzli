@@ -9,6 +9,7 @@ Shared guardrails for agent-built Elixir/Phoenix/LiveView projects: rule texts, 
 | `checks/` | mix package `:phoenix_guardrails`: Credo checks with tests, baseline ratchet, generators, test support; a git dep (dev/test only, pinned by a commit sha, see Adopt) |
 | `modules/` | opt-in rule files with a "Use when" section (oban, pubsub-payload vs pubsub-ping-reread, gen-auth exceptions, i18n, accessibility, ...) |
 | `plugin/` | Claude Code plugin `buenzli-elixir`: Credo hook and LiveView skill (no rules: plugins cannot ship them) |
+| `codex/` | the Codex package of plugin `buenzli-elixir` (same version and tag): sources, `package-sources.txt` and `build`, which assembles the package into a directory a local Codex marketplace entry points at ([codex/README.md](codex/README.md)) |
 | `CHANGELOG.md` | every new or tightened check with its baseline effect; marker-grammar changes with their migration script |
 
 

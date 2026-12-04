@@ -72,6 +72,26 @@ run && ok "a sibling manifest of another plugin is not a companion" || bad "a si
 rm -r "$r/other" "$r/unrelated.json"
 run && ok "clean tree with companion passes" || bad "clean tree with companion passes"
 
+# (f) a companion's package-sources.txt adds its build inputs outside both folders
+mkdir -p "$r/shared"
+echo digest >"$r/shared/digest.md"
+printf '# comment\ncodex/plugin.json .codex-plugin/plugin.json\nshared/digest.md hooks/digest.md\n' >"$r/codex/package-sources.txt"
+manifest 0.1.3; companion 0.1.3; commit "sources list"; git -C "$r" tag pl--v0.1.3
+run && ok "listed inputs unchanged pass" || bad "listed inputs unchanged pass"
+echo changed >>"$r/shared/digest.md"
+run && bad "listed input outside the plugin changed without bump fails" || ok "listed input outside the plugin changed without bump fails"
+git -C "$r" checkout -q -- shared/digest.md
+rm "$r/shared/digest.md"
+run && bad "listed input deleted without bump fails" || ok "listed input deleted without bump fails"
+git -C "$r" checkout -q -- shared/digest.md
+echo other >"$r/shared/unlisted.md"
+run && ok "unlisted file next to a listed input passes" || bad "unlisted file next to a listed input passes"
+rm "$r/shared/unlisted.md"
+printf '../outside x\n' >>"$r/codex/package-sources.txt"
+run; rc=$?
+[ $rc -eq 2 ] && ok "source outside the repo exits 2" || bad "source outside the repo exits 2 (got $rc)"
+git -C "$r" checkout -q -- codex/package-sources.txt
+
 # (d) git errors and usage are exit 2, never a pass
 # the plugin folders exist, so git is what fails, not a missing manifest
 mkdir -p "$tmp/plain"

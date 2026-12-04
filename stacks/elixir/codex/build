@@ -6,7 +6,6 @@ if [ "$#" -ne 1 ]; then
   exit 2
 fi
 source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-elixir_plugin=$(dirname "$source_dir")/plugin
 repo=$(CDPATH='' cd -- "$source_dir/../../.." && pwd)
 destination=$1
 # A rebuild replaces the generated folders, so files removed upstream do not linger.
@@ -22,11 +21,23 @@ if [ -d "$destination" ]; then
   done
   rm -rf "$destination/.codex-plugin" "$destination/hooks" "$destination/skills"
 fi
-mkdir -p "$destination/.codex-plugin" "$destination/hooks" "$destination/skills/buenzli-phoenix"
-cp "$source_dir/plugin.json" "$destination/.codex-plugin/plugin.json"
-cp "$source_dir/hooks.json" "$source_dir/codex_hook.py" "$destination/hooks/"
-cp "$elixir_plugin/hooks/setup-check.sh" "$elixir_plugin/hooks/credo_changed.py" "$destination/hooks/"
-cp "$repo/core/plugin/hooks/instructions-log.sh" "$destination/hooks/"
-cp "$elixir_plugin/../rules/digest.md" "$destination/hooks/elixir-digest.md"
-cp -R "$elixir_plugin/skills/adopt" "$elixir_plugin/skills/phoenix-liveview-dataflow" "$destination/skills/"
-cp "$source_dir/buenzli-phoenix.md" "$destination/skills/buenzli-phoenix/SKILL.md"
+# package-sources.txt lists every input; scripts/check-plugin-version reads the same list.
+mkdir -p "$destination"
+set -f # the fields are paths: no glob expansion when they are split
+# `|| [ -n "$line" ]`: a last line without a newline still counts.
+while IFS= read -r line || [ -n "$line" ]; do
+  # shellcheck disable=SC2086 # split into fields on purpose
+  set -- $line
+  source=${1-} target=${2-} extra=${3-}
+  case "$source" in ''|'#'*) continue ;; esac
+  case "$target" in
+    ''|/*|*..*) echo "$0: bad destination '$target' in package-sources.txt" >&2; exit 2 ;;
+    .codex-plugin/*|hooks/*|skills/*) ;;
+    *) echo "$0: destination '$target' is outside .codex-plugin, hooks and skills" >&2; exit 2 ;;
+  esac
+  case "$source" in /*|*..*) echo "$0: bad source '$source' in package-sources.txt" >&2; exit 2 ;; esac
+  [ -z "$extra" ] || { echo "$0: extra field in package-sources.txt: $source" >&2; exit 2; }
+  [ -e "$repo/$source" ] || { echo "$0: missing source $source" >&2; exit 2; }
+  mkdir -p "$destination/$(dirname "$target")"
+  cp -R "$repo/$source" "$destination/$target"
+done < "$source_dir/package-sources.txt"

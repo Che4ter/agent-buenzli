@@ -26,15 +26,33 @@ touch "$fixture/foreign/notes.txt" "$fixture/foreign/hooks/keep"
 if "$build" "$fixture/foreign" 2>/dev/null; then echo "FAIL build into a foreign directory"; exit 1; fi
 [ -f "$fixture/foreign/notes.txt" ] && [ -f "$fixture/foreign/hooks/keep" ] \
   || { echo "FAIL build touched a foreign directory"; exit 1; }
-python3 - "$fixture" <<'PY'
+# A package-sources.txt whose last line has no newline still builds that line: build a
+# copy of the listed inputs with the newline stripped.
+copy="$fixture/source-copy"
+mkdir -p "$copy/stacks/elixir/codex"
+cp "$repo/stacks/elixir/codex/build" "$copy/stacks/elixir/codex/"
+grep -v '^#' "$repo/stacks/elixir/codex/package-sources.txt" | while read -r src _dest; do
+  [ -n "$src" ] || continue
+  mkdir -p "$copy/$(dirname "$src")"
+  cp -R "$repo/$src" "$copy/$src"
+done
+printf '%s' "$(cat "$repo/stacks/elixir/codex/package-sources.txt")" > "$copy/stacks/elixir/codex/package-sources.txt"
+[ "$(tail -c 1 "$copy/stacks/elixir/codex/package-sources.txt" | od -An -c | tr -d ' ')" != '\n' ] \
+  || { echo "FAIL fixture still ends in a newline"; exit 1; }
+"$copy/stacks/elixir/codex/build" "$fixture/no-newline-build"
+last=$(tail -n 1 "$copy/stacks/elixir/codex/package-sources.txt" | cut -d' ' -f2)
+[ -e "$fixture/no-newline-build/$last" ] || { echo "FAIL last line without newline was dropped ($last)"; exit 1; }
+python3 - "$fixture" "$repo" <<'PY'
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from unittest import mock
 from unittest.mock import patch
 
 fixture = Path(sys.argv[1])
+repo = Path(sys.argv[2])
 hooks = fixture / "plugin/hooks"
 linked = fixture / "linked"
 
@@ -43,17 +61,44 @@ def invoke(event, **extra):
     return subprocess.run([sys.executable, hooks / "codex_hook.py"],
                           input=json.dumps(payload), text=True, capture_output=True, check=True)
 
-missing = json.loads(invoke("SubagentStart").stdout)["hookSpecificOutput"]
+# No Mix project, no digest and no setting: nothing to say, outside Git and in a Git
+# repository alike (the delivery is still logged).
+for where in (fixture, fixture / "primary"):
+    assert not invoke("SubagentStart", cwd=str(where)).stdout, where
+(fixture / "empty").mkdir()
+with patch.dict(os.environ, {"GUARDRAILS_PROJECT_ROOT": str(fixture / "empty")}):
+    missing = json.loads(invoke("SubagentStart").stdout)["hookSpecificOutput"]
 assert missing["hookEventName"] == "SubagentStart"
-assert "GUARDRAILS_PROJECT_ROOT" in missing["additionalContext"]
+assert "GUARDRAILS_PROJECT_ROOT applies only outside" in missing["additionalContext"]
+assert "GUARDRAILS_DIGEST" in missing["additionalContext"]
 assert "linked-worktree-sentinel" not in missing["additionalContext"]
 os.environ["GUARDRAILS_PROJECT_ROOT"] = str(linked)
 output = json.loads(invoke("SubagentStart", agent_id="child").stdout)
 assert "linked-worktree-sentinel" in output["hookSpecificOutput"]["additionalContext"]
 entries = [json.loads(line) for line in (fixture / "instructions.log").read_text().splitlines()]
-assert entries[0]["outcome"] == "no_digest"
-assert entries[1]["project_root"] == str(linked)
-assert entries[1]["outcome"] == "delivered"
+assert [e["outcome"] for e in entries] == ["no_digest"] * 3 + ["delivered"], entries
+assert entries[-1]["project_root"] == str(linked)
+
+# The delivery logger's stdout never reaches the hook's JSON.
+logger = hooks / "instructions-log.sh"
+original_logger = logger.read_text()
+logger.write_text("cat >/dev/null; echo logger-noise")
+noisy = invoke("SubagentStart")
+assert "logger-noise" not in noisy.stdout
+assert "linked-worktree-sentinel" in json.loads(noisy.stdout)["hookSpecificOutput"]["additionalContext"]
+logger.write_text(original_logger)
+
+# A SubagentStart looks up the Git root once.
+counting = fixture / "counting-git"
+counting.mkdir()
+git_path = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+(counting / "git").write_text(
+    f'#!/bin/sh\necho "$*" >> "{counting}/calls"\nexec "{git_path}" "$@"\n')
+(counting / "git").chmod(0o755)
+with patch.dict(os.environ, {"PATH": f"{counting}{os.pathsep}{os.environ['PATH']}"}):
+    invoke("SubagentStart", cwd=str(linked))
+assert (counting / "calls").read_text().count("rev-parse --show-toplevel") == 1
 
 # SessionStart delivers the same pinned rules alongside the adoption advisory.
 session = json.loads(invoke("SessionStart").stdout)["hookSpecificOutput"]
@@ -132,7 +177,7 @@ invoke("PreToolUse", **tool)
 assert not invoke("PostToolUse", **tool).stdout
 patch = f"*** Begin Patch\n*** Update File: {new}\n*** End Patch"
 result = invoke("PostToolUse", tool_name="apply_patch", tool_input={"patch": patch},
-                cwd=str(fixture / "primary"))
+                cwd=str(linked))
 assert str(new) in result.stdout
 moved = old.rename(linked / "lib/moved.ex")
 move_patch = f"*** Begin Patch\n*** Update File: {old}\n*** Move to: {moved}\n*** End Patch"
@@ -150,12 +195,32 @@ os.environ["CREDO_HOOK_LOG"] = str(log)
 def log_entries():
     return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
-# Shell without workdir: GUARDRAILS_PROJECT_ROOT beats a cwd in another Git worktree.
+# One resolver: the Git worktree of the cwd beats an inherited GUARDRAILS_PROJECT_ROOT
+# for shell checks and patch checks alike.
+(primary / "lib").mkdir(exist_ok=True)
 tool = {"tool_name": "Bash", "tool_use_id": "primary-cwd", "cwd": str(primary)}
 invoke("PreToolUse", **tool)
 configured = linked / "lib/configured.ex"
 configured.write_text("configured\n")
-assert str(configured) in invoke("PostToolUse", **tool).stdout
+own = primary / "lib/own.ex"
+own.write_text("own\n")
+shell_output = invoke("PostToolUse", **tool).stdout
+assert str(own) in shell_output and str(configured) not in shell_output, shell_output
+relative = "*** Begin Patch\n*** Update File: lib/own.ex\n*** End Patch"
+assert str(own) in invoke("PostToolUse", tool_name="apply_patch",
+                          tool_input={"patch": relative}, cwd=str(primary)).stdout
+# A patched path outside the worktree is skipped, and the skip is logged.
+other = f"*** Begin Patch\n*** Update File: {configured}\n*** End Patch"
+assert not invoke("PostToolUse", tool_name="apply_patch", tool_input={"patch": other},
+                  cwd=str(primary)).stdout
+assert any(e.get("reason") == "outside the project root" and e.get("file") == str(configured)
+           and e.get("root") == str(primary) for e in log_entries()), log_entries()
+# An apply_patch payload without patch text is a logged skip, not a silent pass.
+for tool_input in ({}, {"patch": "no file headers"}):
+    assert not invoke("PostToolUse", tool_name="apply_patch", tool_input=tool_input,
+                      cwd=str(primary)).stdout
+reasons = [e.get("reason") for e in log_entries()]
+assert "no patch text" in reasons and "no file in patch text" in reasons, reasons
 # The tool's workdir beats GUARDRAILS_PROJECT_ROOT.
 tool = {"tool_name": "Bash", "tool_use_id": "workdir", "cwd": str(fixture),
         "tool_input": {"workdir": str(primary)}}
@@ -222,6 +287,84 @@ assert any("PLUGIN_DATA" in r for r in reasons), reasons
 assert "no shell snapshot for this tool call" in reasons, reasons
 assert "git status timed out" in reasons, reasons
 assert all(e.get("hook") == "codex" for e in log_entries())
+
+# hooks.json: a missing hook script or a missing python3 fails open (exit 0), so a broken
+# install never blocks a shell call (a PreToolUse exit 2 would).
+hooks_config = json.loads((hooks / "hooks.json").read_text())
+commands = [hook["command"] for groups in hooks_config["hooks"].values()
+            for group in groups for hook in group["hooks"]]
+assert len(commands) == 4, commands
+pre_tool = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(fixture),
+                       "session_id": "test", "tool_use_id": "fail-open"})
+(fixture / "no-python").mkdir()
+for command in commands:
+    for env in ({"PLUGIN_ROOT": str(fixture / "no-plugin")},
+                {"PLUGIN_ROOT": str(fixture / "plugin"), "PATH": str(fixture / "no-python")}):
+        run = subprocess.run(["/bin/sh", "-c", command], input=pre_tool, text=True,
+                             capture_output=True, check=False, env=dict(os.environ, **env))
+        assert run.returncode == 0 and not run.stdout, (command, env, run)
+# ... and an installed script runs.
+started = subprocess.run(["/bin/sh", "-c", hooks_config["hooks"]["SubagentStart"][0]["hooks"][0]["command"]],
+                         input=json.dumps({"hook_event_name": "SubagentStart", "cwd": str(linked)}),
+                         text=True, capture_output=True, check=True,
+                         env=dict(os.environ, PLUGIN_ROOT=str(fixture / "plugin")))
+assert "linked-worktree-sentinel" in started.stdout, started
+
+# Digest selection: the Codex adapter and core digest-inject.sh (the written spec in
+# core/plugin/README.md) pick the same files for the same layout.
+import importlib.util
+spec = importlib.util.spec_from_file_location("codex_hook", hooks / "codex_hook.py")
+codex_hook = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(codex_hook)
+layout = fixture / "layout"
+def make(path, text="x"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+for repo_dir in ("nested", "worktrees"):
+    subprocess.run(["git", "init", "-q", str(layout / repo_dir)], check=True)
+nested_root = layout / "nested"
+for name in ("digest.md", "a-digest.md", "B-digest.md", "zz-digest.md", "testing.md",
+             ".old-digest.md"):
+    make(nested_root / ".claude/rules" / name)
+make(nested_root / "sub/.claude/rules/android-digest.md")
+(nested_root / "sub/deeper").mkdir(parents=True)
+(nested_root / "plain/deeper").mkdir(parents=True)
+wt = layout / "worktrees"
+make(wt / ".worktrees/older/.claude/rules/digest.md")
+make(wt / ".worktrees/newer/.claude/rules/digest.md")
+make(wt / ".worktrees/.hidden/.claude/rules/digest.md")
+make(wt / ".worktrees/empty/.claude/rules/testing.md")
+for rules, stamp in (("older", 1_000_000), ("newer", 2_000_000), (".hidden", 3_000_000),
+                     ("empty", 4_000_000)):
+    os.utime(wt / ".worktrees" / rules / ".claude/rules", (stamp, stamp))
+# A dangling rules link, newest of all, is skipped (not a failed start).
+(wt / ".worktrees/dangling/.claude").mkdir(parents=True)
+(wt / ".worktrees/dangling/.claude/rules").symlink_to(layout / "gone")
+os.utime(wt / ".worktrees/dangling/.claude/rules", (5_000_000, 5_000_000), follow_symlinks=False)
+make(layout / "outside/.claude/rules/digest.md")
+(layout / "outside/below").mkdir()
+clean = {k: v for k, v in os.environ.items()
+         if k not in ("GUARDRAILS_PROJECT_ROOT", "GUARDRAILS_DIGEST")}
+inject = repo / "core/plugin/hooks/digest-inject.sh"
+# The order must not depend on the locale (en_US sorts `a-` before `B-`, C the reverse).
+clean["LC_ALL"] = "en_US.UTF-8"
+for start in (nested_root / "plain/deeper", nested_root / "sub/deeper", nested_root,
+              wt, layout / "outside", layout / "outside/below"):
+    shell = subprocess.run(["sh", str(inject)], input=json.dumps({"cwd": str(start)}), text=True,
+                           capture_output=True, check=True, env=clean).stdout
+    shell_paths = []
+    if shell:
+        text = json.loads(shell)["hookSpecificOutput"]["additionalContext"]
+        shell_paths = [line[len("Project rule digest ("):-len("), binding:")]
+                       for line in text.splitlines() if line.startswith("Project rule digest (")]
+    with mock.patch.dict(os.environ, clean, clear=True):
+        codex_paths, _mix = codex_hook.digest_paths(*codex_hook.resolve_root(start.resolve()))
+    assert shell_paths == [str(path) for path in codex_paths], (start, shell_paths, codex_paths)
+    assert shell_paths or start == layout / "outside/below", start
+    assert not any("/." in path.rsplit("/rules/", 1)[-1] or path.endswith("/.old-digest.md")
+                   for path in shell_paths), shell_paths
+nested_digests = [Path(path).name for path in codex_hook.digest_paths(nested_root, nested_root)[0]]
+assert nested_digests == ["B-digest.md", "a-digest.md", "digest.md", "zz-digest.md"], nested_digests
 
 print("Codex linked-worktree and shell-edit hooks passed")
 PY

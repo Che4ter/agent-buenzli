@@ -486,7 +486,7 @@ Check the decision records first; a finding a record covers is reported only if 
   phase('Plan')
   const LANES_TEXT = `For every task return kind ("feature", "fix" or "mechanical": one stated pattern, no judgement), files (every path or glob it creates or changes, tests and docs included; a shared file makes it run alone; [] only if unbounded) and after (the task numbers whose commits it really needs).`
   let planned = await call(`${CTX}
-${override(plan)}Write (or, if ${PLAN_FILE} is committed, re-read and return) the implementation plan for this plan only, following core/process/working-with-agents.md section 3: each task with its estimated changed lines (split above ~600), model, review focus, exact files, interfaces and test names; anchors are names, not line numbers. Apply the stack plan pre-flight in section 3 when the change crosses screens or roles.
+${override(plan)}Write (or, if ${PLAN_FILE} is committed, re-read and return) the implementation plan for this plan only, following core/process/working-with-agents.md section 3: each task with its estimated changed lines (split above ~600), model, review focus, exact files, interfaces and test names; anchors are names, not line numbers. When the change crosses screens or roles, name its boundaries and reference module (section 3) and apply the stack skill's plan pre-flight where the stack has one.
 First tasks: every open ${BUGS} entry owned by ${plan.id} or an earlier plan. Last task: the docs this plan changes.
 Mark hard=true only for deep-reasoning tasks (migrations, concurrency, payload contracts, security surfaces). A task that adds a check also fixes the existing code that check flags, or comes before the code it guards.
 ${LANES_TEXT}

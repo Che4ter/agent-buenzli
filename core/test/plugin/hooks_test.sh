@@ -70,6 +70,17 @@ a=$(printf '%s' "$c" | grep -n "ANDROID DIGEST" | cut -d: -f1)
 z=$(printf '%s' "$c" | grep -n "ZZ DIGEST" | cut -d: -f1)
 [ -n "$a" ] && [ -n "$z" ] && [ "$a" -lt "$z" ] && ok || bad "digest: stack digests not sorted"
 
+# bytewise order in any locale (C: `B-` before `a-`); a hidden file is no digest
+mixed="$work/mixed"; mkdir -p "$mixed/.claude/rules"
+printf 'LOWER\n' > "$mixed/.claude/rules/a-digest.md"
+printf 'UPPER\n' > "$mixed/.claude/rules/B-digest.md"
+printf 'HIDDEN\n' > "$mixed/.claude/rules/.old-digest.md"
+c=$(ctx "$(run_hook digest-inject.sh "$(payload "$mixed")" LC_ALL=en_US.UTF-8)")
+u=$(printf '%s' "$c" | grep -n "UPPER" | cut -d: -f1)
+l=$(printf '%s' "$c" | grep -n "LOWER" | cut -d: -f1)
+[ -n "$u" ] && [ -n "$l" ] && [ "$u" -lt "$l" ] && ok || bad "digest: order is not bytewise under a UTF-8 locale"
+printf '%s' "$c" | grep -q "HIDDEN" && bad "digest: injected a hidden file" || ok
+
 # only a stack digest, no digest.md
 only="$work/only"; mkdir -p "$only/.claude/rules"; printf 'ONLY ANDROID\n' > "$only/.claude/rules/android-digest.md"
 c=$(ctx "$(run_hook digest-inject.sh "$(payload "$only")")")

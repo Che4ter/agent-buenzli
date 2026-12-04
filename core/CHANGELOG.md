@@ -2,7 +2,18 @@
 
 Changes to `core/rules/` (ids, texts, globs) and to other core contracts. Newest first.
 
-## Unreleased
+## 0.2.3 — stack-neutral plan pre-flight, companion build inputs, locale-independent digest order (2026-12-04)
+
+Plugin `buenzli-core` is 0.1.2 (patch: the `digest-inject.sh` fix below).
+
+- `digest-inject.sh` sorts the digests of the chosen folder, and the newest-worktree candidates, with `LC_ALL=C`: the order is bytewise (`B-digest.md` before `a-digest.md`) in every locale, where `sort` followed the locale before. Hidden files are not digests (unchanged, now stated). The Codex adapter of `buenzli-elixir` follows the same spec. Tests: `core/test/plugin/hooks_test.sh`.
+
+- `core/process/working-with-agents.md` section 3 and `core/templates/workflow/plan-chain.js` name the cross-screen plan pre-flight stack-neutrally: the stack skill's pre-flight where the stack has one (Elixir: `phoenix-liveview-dataflow`, LV-42). `scripts/test/workflow-template-test.sh` pins it.
+- `scripts/check-plugin-version`: a companion package lists every build input outside its folder in `package-sources.txt` (`<source> <destination>` per line, read by its build too), and each listed source counts as part of the plugin's changed set (a deleted source counts; a source outside the repo exits 2). `core/process/public-release.md` section 5 says so. Tests: `scripts/test/check-plugin-version-test.sh`.
+
+## 0.2.2 — cross-screen plan pre-flight (2026-12-04)
+
+Plugin `buenzli-core` is unchanged and stays 0.1.1. Published as "Unreleased" with the `buenzli-elixir--v0.3.3` release; this heading gives it its version.
 
 - The shared plan workflow checks architecture boundaries before cross-screen or cross-role changes. The stack skill provides the pre-flight.
 

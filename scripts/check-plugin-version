@@ -17,7 +17,10 @@ A companion package of a plugin (another host's package of the same plugin, e.g.
 `stacks/elixir/codex/plugin.json` next to the Claude Code plugin `stacks/elixir/plugin`)
 is a `plugin.json` in a sibling folder of the plugin dir with the same `name`. It
 carries the plugin's version (one version and one tag per plugin): a different
-version fails, and its folder counts as part of the plugin's changed set.
+version fails, and its folder counts as part of the plugin's changed set. A companion
+built from files outside its folder lists every build input in
+`<companion>/package-sources.txt` (`<source> <destination>` per line, `#` comments; the
+same file its build reads), and each listed source counts too.
 
 Usage: scripts/check-plugin-version [--first-release] <public-clone>
 Exit 0 ok, 1 missing bump, 2 usage or git error (not a repo, no tags at all).
@@ -47,7 +50,9 @@ def changed_files(root, tag, srcs):
     """Files under srcs that differ from the tag's tree, working tree and untracked files included."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
-        git(root, "add", "-A", "--", *srcs, env=env)
+        present = [s for s in srcs if (root / s).exists()]
+        if present:
+            git(root, "add", "-A", "--", *present, env=env)
         out = git(root, "diff", "--cached", "--name-only", tag, "--", *srcs, env=env)
     return [f for f in out.splitlines() if f]
 
@@ -61,6 +66,23 @@ def companions(root, name, src):
         if folder != src and json.loads(manifest.read_text()).get("name") == name:
             found.append(folder)
     return found
+
+
+def package_sources(root, folder):
+    """Repo-relative sources listed in <folder>/package-sources.txt (none without it)."""
+    listing = root / folder / "package-sources.txt"
+    if not listing.is_file():
+        return []
+    sources = []
+    for line in listing.read_text().splitlines():
+        fields = line.split()
+        if not fields or fields[0].startswith("#"):
+            continue
+        source = fields[0]
+        if source.startswith("/") or ".." in Path(source).parts:
+            raise ValueError(f"{folder}/package-sources.txt: source outside the repo: {source}")
+        sources.append(source)
+    return sources
 
 
 def main():
@@ -110,7 +132,8 @@ def check(root, market):
             print(f"ok   {name} {version}: no tag yet")
             continue
         old_version = json.loads(git(root, "show", f"{tag}:{manifest}")).get("version")
-        files = changed_files(root, tag, [src, *others])
+        inputs = [src, *others, *(s for f in others for s in package_sources(root, f))]
+        files = changed_files(root, tag, list(dict.fromkeys(inputs)))
         if files and version == old_version:
             print(f"FAIL {name}: {len(files)} file(s) changed since {tag}, version still {version}")
             failed = True

@@ -31,9 +31,9 @@ Each rule names the check that enforces it, where one exists in the `:phoenix_gu
 
 ## Plan pre-flight for changes across screens or roles
 
-Open the closest project reference module before writing the plan. In the affected task, record which LiveView owns the route and events for each role, where actor checks happen, which context owns reads and writes, and which named inputs shared components receive. Follow the reference for the same responsibility and give a reason for any different boundary. The plan reviewer verifies those choices against the code before implementation.
+Open the closest project reference module before writing the plan. In the affected task, record which LiveView owns the route and events for each role, where actor checks happen, which context owns reads and writes, and which named inputs shared components receive (LV-42). Follow the reference for the same responsibility and give a reason for any different boundary. The plan reviewer verifies those choices against the code before implementation.
 
-At review, trace one changed interaction from its event through authorization and persistence to the visible update, including any broadcast. If persistence can succeed before an error reaches the caller, trace what the retry does with the same request ID. Use the project's query-count helper for a path whose work may grow per row.
+At review, trace one changed interaction from its event through authorization and persistence to the visible update, including any broadcast (LV-43). If persistence can succeed before an error reaches the caller, trace what the retry does with the same request ID (FP-11). A path whose work may grow per row gets a query-count test with the project's query-counter helper (TEST-12).
 
 ## LiveView self-review checklist
 

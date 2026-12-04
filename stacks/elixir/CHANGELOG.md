@@ -2,17 +2,48 @@
 
 Every new or tightened check with its expected baseline effect, and every marker-grammar change with its migration script. A number not yet measured on a project is added when it is.
 
-## Plugin 0.3.3 — shared LiveView planning and worktree rules (2026-12-04)
+## 0.3.3 — one Codex project resolver, Mise fallback, NoAssignsAsValue on HEEx expressions, LV-42 and LV-43 (2026-12-04)
+
+### Plugin version
+
+- Plugin `buenzli-elixir` is version 0.3.4 (patch: the fixes listed under Plugin below). The Claude Code plugin and the Codex package carry this one version and share the tag `buenzli-elixir--v0.3.4`. The package `@version` follows this heading and is 0.3.3 (patch: a tightened check and new review rules). `buenzli-core` is 0.1.2 (patch: locale-independent digest order in `digest-inject.sh`; `core/CHANGELOG.md` 0.2.3).
+
+### Rules
+
+- New: **LV-42** (`liveview.md`): a plan for a change across screens or roles names, against the closest reference module, which LiveView owns the route and events per role, where the actor check runs, which context owns reads and writes and which named inputs shared components receive (*review*). **LV-43**: the review of such a change traces one interaction from event to visible update, the retry with the same request id (FP-11) and a query-count test for per-row work (TEST-12) (*review*). The LiveView skill's plan pre-flight and the Codex skill cite them. Baseline effect: none.
+
+### Checks
+
+- `NoAssignsAsValue` reads the Elixir expressions of a HEEx text (new helper `Common.Heex.heex_expressions/1`: body `{...}`, EEx tags, `name={...}` values with or without spaces around `=`; strings, charlists, char literals, sigils and `#` comments are skipped when finding an expression's end, also inside EEx tags; an apostrophe in a comment, in HTML text or in an unquoted attribute value opens nothing) instead of a regex over the raw text. It now flags every call anywhere in a template expression that takes the bare `assigns` as an argument: EEx tags (`<%= panel(assigns) %>`), remote and dynamic calls (`{Mod.panel(assigns)}`, `{__MODULE__.Panel.render(assigns)}`, `{f.(assigns)}`), pipes (`{assigns |> panel()}`), and also multi-argument and nested calls (`{path(@x, assigns, :y)}`, `{active?(assigns) and @z}`) and such calls in attribute values. It no longer flags text in quoted static attribute values, in the body of a `phx-no-curly-interpolation` tag or outside EEx tags in `<script>`/`<style>` bodies (HEEx comments were already blanked). One-key reads (`assigns.x`, `assigns[:x]`, `Map.get/fetch(assigns, ...)`) are not flagged. An odd template never crashes the check. Markers unchanged. Baseline effect: newly flagged EEx, remote, piped, multi-argument and nested calls; on one consumer project 23 issues in all, about 7 of them newly flagged (multi-argument and nested calls); a project fixes the new sites or marks them with a reason.
+
+### Plugin
+
+- Codex package: every hook event resolves the project the same way, the Git worktree of the directory the event runs in first and `GUARDRAILS_PROJECT_ROOT` only outside any Git repository (an inherited root no longer makes `apply_patch` skip every file of another worktree in silence); a patched file outside the worktree, an `apply_patch` without patch text or file headers, and a patch call outside Git are logged skips. A hook command whose script or `python3` is missing exits 0 instead of blocking every shell call. The no-digest message appears only in a Mix project or with `GUARDRAILS_PROJECT_ROOT`/`GUARDRAILS_DIGEST` set. Digest selection follows `digest-inject.sh` (`core/plugin/README.md`, the one written spec: no hidden files, sorted by name bytewise in every locale, newest `.worktrees/*` fallback, a dangling rules link skipped) plus the bundled Elixir digest, and a test pins equal results under a UTF-8 locale. The delivery logger's output is captured; a start runs one Git lookup. The README documents the checker's diff-since-`HEAD` scope: an unfixed blocking issue in a file's uncommitted changes blocks every later `apply_patch` on that file, and that Codex asks to approve the hooks after every install or upgrade (without the approval no hook runs).
+- Codex package build inputs: `stacks/elixir/codex/package-sources.txt` lists every source with its place in the package; `build` copies exactly that list (a last line without a newline included), and `scripts/check-plugin-version` counts each listed source (also `stacks/elixir/rules/digest.md` and `core/plugin/hooks/instructions-log.sh`) as part of `buenzli-elixir`.
+- `credo_changed.py`: with Mise installed but no `elixir` or `erlang` requested for the project (`mise ls --current --json elixir erlang` empty: Mise for other languages, Elixir from asdf, nix or the distro) it runs plain `mix` instead of skipping every check. When Mise does request them, the 0.3.1 rule stays: `mise exec`, and a skip when Mise cannot resolve Mix. A failed or slow `mise ls` (an untrusted config in paranoid mode, over 2 s) skips.
+- `skill_names_test.sh` also covers the Codex package's skills as `build` assembles them and checks each skill's `name:` against its folder.
+- Known open points of the Codex package: a real Codex install of 0.3.3 confirmed the `apply_patch` path (the hooks fire, `PLUGIN_ROOT` resolves, the edit payload parses, the Credo checks run). Not yet verified in a real Codex session: whether Codex sets `PLUGIN_DATA` for the shell-check snapshots (without it every shell check is a logged skip), and whether a resumed session gets the digest again (SessionStart is wired for `startup|clear` only). Both paths fail open with a logged skip.
+
+## 0.3.2 — shared LiveView planning and worktree rules (2026-12-04)
+
+### Plugin version
+
+- Plugin `buenzli-elixir` is version 0.3.3, released as the tag `buenzli-elixir--v0.3.3`; buenzli-elixir 0.3.1 and 0.3.2 were never released (the public releases went from 0.3.0 straight to 0.3.3). This entry was published under the heading "Plugin 0.3.3" and with the package `@version` still at 0.3.1; by the version contract (`core/process/public-release.md` section 5) its stack version is 0.3.2 (patch: a tightened check and plugin changes). `buenzli-core` is 0.1.1.
+
+### Checks
+
+- `NoAssignsAsValue` also flags direct local HEEx calls such as `{panel(assigns)}`. Existing attribute checks and markers carry over. Baseline effect: newly detected calls only; downstream counts are unmeasured.
+
+### Plugin
 
 - Claude Code and Codex use the same LiveView pre-flight for cross-screen or cross-role changes and trace a concrete write and retry in review.
 - The Codex adapter delivers the project digest to the main session and subagents. A lifecycle event inside a Git worktree uses its own rules; an explicitly configured root remains a fallback for launches outside Git.
-- `NoAssignsAsValue` also flags direct local HEEx calls such as `{panel(assigns)}`. Existing attribute checks and markers carry over. Baseline effect: newly detected calls only; downstream counts are unmeasured.
 
 ## 0.3.1 — Codex package, Codex and Credo hook fixes (2026-12-04)
 
 ### Plugin version
 
-- Plugin `buenzli-elixir` is version 0.3.0 (minor: a new Codex package of the plugin with its own hooks and skill, plus the fixes listed under Plugin below). The Claude Code plugin (`stacks/elixir/plugin/.claude-plugin/plugin.json`) and the Codex package (`stacks/elixir/codex/plugin.json`) carry one version and share the tag `buenzli-elixir--v0.3.0`; `scripts/check-plugin-version` fails when the two differ and counts `stacks/elixir/codex/` as part of the plugin. The package `@version` follows this heading and is 0.3.1 (patch: rule text only, no check changes). `buenzli-core` is 0.1.1 (`core/CHANGELOG.md`).
+- Plugin `buenzli-elixir` is version 0.3.0, released as the tag `buenzli-elixir--v0.3.0` (minor: a new Codex package of the plugin with its own hooks and skill, plus the fixes listed under Plugin below). The Claude Code plugin (`stacks/elixir/plugin/.claude-plugin/plugin.json`) and the Codex package (`stacks/elixir/codex/plugin.json`) carry one version and share that tag; `scripts/check-plugin-version` fails when the two differ and counts `stacks/elixir/codex/` as part of the plugin. The package `@version` follows this heading and is 0.3.1 (patch: rule text only, no check changes). `buenzli-core` is 0.1.1 (`core/CHANGELOG.md`).
 
 ### Rules
 

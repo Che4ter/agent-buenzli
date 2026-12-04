@@ -70,6 +70,11 @@ paths:
 - **LV-38** `(policy)` A component `attr` that enables an action (renders a control whose event only some views handle) defaults to `false`; each view that handles the event opts in. *prevents* a crash (`FunctionClauseError`, or `UndefinedFunctionError` when the view has no `handle_event/3`) when the control is used in a view without the handler. *(review: does a capability attr default to `true`?)*
 - **LV-32** The view keeps derived values, never the event log or a copy of a message: messages are copied into the process, so a retained payload grows the heap. *(test: a socket-size budget helper)*
 
+## Changes across screens or roles
+
+- **LV-42** A plan for a change across screens or roles names, in the affected task and after opening the closest project reference module, which LiveView owns the route and events for each role, where the actor check runs, which context owns the reads and writes, and which named inputs shared components receive; a boundary that differs from the reference states its reason. *prevents* runtime ownership and permission choices made mid-implementation. *(review: does the plan name these boundaries, and does the code the reviewer opens agree?)*
+- **LV-43** A review of such a change traces one changed interaction from its event through the actor check and the write to the visible update, broadcast included; where the write can commit before an error reaches the caller, it traces what a retry with the same request id does (FP-11), and a path whose work may grow per row gets a query-count test (TEST-12). *prevents* a change whose pieces each pass review while the path between them (a missing actor check, a lost broadcast, a duplicate write on retry) was never followed. *(review: which interaction was traced, and what does the retry do?)*
+
 ## Self-review checklist
 
 Walk it before every commit for each changed LiveView, LiveComponent or component module, and as the reviewer's worksheet. A line naming a check is enforced; the others are review-only.

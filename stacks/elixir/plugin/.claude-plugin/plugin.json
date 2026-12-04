@@ -1,6 +1,6 @@
 {
   "name": "buenzli-elixir",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Hooks and skills for agent-built Elixir/Phoenix/LiveView projects: Credo on changed lines, a setup check and adopt skill for :phoenix_guardrails, LiveView data-flow reference. Rules are not shipped by the plugin; projects generate .claude/rules with mix guardrails.rules_sync.",
   "author": { "name": "Che4ter" },
   "license": "MIT"

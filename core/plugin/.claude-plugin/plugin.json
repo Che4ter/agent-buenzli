@@ -1,6 +1,6 @@
 {
   "name": "buenzli-core",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Language-free hooks for agent-built projects: rule-delivery log (InstructionsLoaded) and rule digest injection for subagents (SubagentStart). Rules are not shipped by the plugin; projects generate .claude/rules from each stack (mix guardrails.rules_sync, core/scripts/fetch-rules).",
   "author": { "name": "Che4ter" },
   "license": "MIT"

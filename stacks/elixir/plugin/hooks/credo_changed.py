@@ -80,16 +80,39 @@ def changed_lines(payload, path, root):
 
 
 class NoRunner(Exception):
-    """Mise is installed but cannot resolve Mix for the project."""
+    """Mise manages Elixir or Erlang for the project but cannot resolve Mix, or the
+    lookup itself failed (untrusted config, timeout)."""
+
+
+def mise_manages_beam(mise, root):
+    """True when the project's Mise config requests elixir or erlang. `mise ls --current
+    --json elixir erlang` lists the versions the loaded config files request (installed or
+    not); an empty list means Mise is used for other tools only. A failed or slow lookup
+    (an untrusted config in paranoid mode, a broken config, a cold start) raises NoRunner."""
+    try:
+        lookup = subprocess.run([mise, "ls", "--current", "--json", "elixir", "erlang"],
+                                cwd=root, capture_output=True, text=True, timeout=2, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise NoRunner(f"mise ls: {type(error).__name__}") from error
+    if lookup.returncode != 0:
+        raise NoRunner(f"mise ls: exit {lookup.returncode}")
+    try:
+        requested = json.loads(lookup.stdout or "[]")
+    except ValueError as error:
+        raise NoRunner("mise ls: unreadable output") from error
+    if isinstance(requested, dict):  # one key per tool
+        return any(requested.values())
+    return bool(requested)
 
 
 def mix_runner(root):
-    """(name, argv prefix) for Mix: through Mise when it is installed, plain `mix` only
-    without Mise. A Mise that cannot resolve Mix (untrusted config, cold start past the
-    timeout, no tool configured) raises NoRunner: a system Elixir from the path could
-    compile into the project's _build."""
+    """(name, argv prefix) for Mix. Without Mise, or with a Mise that manages no Elixir or
+    Erlang for the project (Elixir from asdf, nix or the distro), plain `mix` from the path.
+    When Mise does manage them, Mix runs through `mise exec`, and a Mise that cannot
+    resolve Mix within 2 s raises NoRunner: a system Elixir from the path could compile
+    into the project's _build."""
     mise = shutil.which("mise")
-    if not mise:
+    if not mise or not mise_manages_beam(mise, root):
         return "mix", ["mix"]
     try:
         lookup = subprocess.run([mise, "which", "mix"], cwd=root, capture_output=True,

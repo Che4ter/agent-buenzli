@@ -186,7 +186,8 @@ class Outcomes(unittest.TestCase):
             payload = {"tool_name": "Write", "tool_input": {"file_path": file}}
             mise = os.path.join(root, "bin", "mise")
             with open(mise, "w") as out:  # resolves Mix, then runs the fake one
-                out.write('#!/bin/sh\n[ "$1" = which ] && exit 0\nshift 2\nexec "$@"\n')
+                out.write('#!/bin/sh\n[ "$1" = ls ] && echo \'[{"version":"1"}]\' && exit 0\n'
+                          '[ "$1" = which ] && exit 0\nshift 2\nexec "$@"\n')
             os.chmod(mise, 0o755)
             for script in (
                 """echo '{"issues":[]}'""",
@@ -214,8 +215,12 @@ class Outcomes(unittest.TestCase):
             self.assertEqual([item.get("runner") for item in entries[:3]], ["mise"] * 3)
 
 
+MANAGED = """[ "$1" = ls ] && echo '[{"version":"1.19"}]' && exit 0"""
+
+
 class Runner(unittest.TestCase):
-    """Plain mix only without Mise; a Mise that cannot resolve Mix skips the check."""
+    """Plain mix without Mise or when Mise manages no Elixir/Erlang for the project; a Mise
+    that manages them but cannot resolve Mix, or whose lookup fails, skips the check."""
 
     def run_hook(self, mise_script):
         root = tempfile.mkdtemp()
@@ -257,15 +262,34 @@ class Runner(unittest.TestCase):
         self.assertEqual((entry["outcome"], entry["runner"]), ("checked", "mix"))
 
     def test_mise_that_cannot_resolve_mix_skips(self):
-        entry, ran = self.run_hook('[ "$1" = which ] && exit 1\nexec "$@"')
+        entry, ran = self.run_hook(MANAGED + '\n[ "$1" = which ] && exit 1\nexec "$@"')
         self.assertFalse(ran, "fell back to plain mix")
         self.assertEqual((entry["outcome"], entry["reason"]), ("skipped", "mise cannot resolve mix"))
+
+    def test_mise_that_resolves_mix_runs_through_mise(self):
+        entry, ran = self.run_hook(MANAGED + '\n[ "$1" = which ] && exit 0\nshift 2\nexec "$@"')
+        self.assertTrue(ran)
+        self.assertEqual((entry["outcome"], entry["runner"]), ("checked", "mise"))
+
+    def test_mise_without_elixir_or_erlang_runs_plain_mix(self):
+        # Mise for other languages only: `mise which mix` fails, plain mix is right.
+        for listing in ("[]", "{}"):
+            entry, ran = self.run_hook(f"[ \"$1\" = ls ] && echo '{listing}' && exit 0\nexit 1")
+            self.assertTrue(ran, listing)
+            self.assertEqual((entry["outcome"], entry["runner"]), ("checked", "mix"))
+
+    def test_untrusted_or_broken_mise_config_skips(self):
+        for script in ('[ "$1" = ls ] && echo "not trusted" >&2 && exit 1\nexit 0',
+                       '[ "$1" = ls ] && echo "not json" && exit 0\nexit 0'):
+            entry, ran = self.run_hook(script)
+            self.assertFalse(ran, "fell back to plain mix")
+            self.assertEqual((entry["outcome"], entry["reason"]), ("skipped", "mise cannot resolve mix"))
 
     def test_slow_mise_skips(self):
         entry, ran = self.run_hook("sleep 5")
         self.assertFalse(ran, "fell back to plain mix")
         self.assertEqual((entry["outcome"], entry["reason"]), ("skipped", "mise cannot resolve mix"))
-        self.assertEqual(entry["error"], "TimeoutExpired")
+        self.assertEqual(entry["error"], "mise ls: TimeoutExpired")
 
 
 unittest.main(argv=["credo-changed-unit"], verbosity=1)

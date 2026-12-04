@@ -5,8 +5,9 @@
 # from the hook cwd up to its Git worktree root, and last, only when none has a
 # digest, the folder of the newest .worktrees/*/.claude/rules (or the older
 # .claude/worktrees/*/.claude/rules) under the cwd. The digests of the chosen folder
-# are digest.md and every *-digest.md (stack digests), sorted by name. The cwd falls
-# back to $PWD when the payload has none. Never fails.
+# are digest.md and every *-digest.md (stack digests; no hidden files), sorted by name
+# bytewise (LC_ALL=C, the same order in every locale; newest-worktree ties too). The cwd
+# falls back to $PWD when the payload has none. Never fails.
 input=$(cat)
 cwd=$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)
 cwd=${cwd:-$PWD}
@@ -36,7 +37,7 @@ else
     candidate=$parent
   done
   if [ -z "$dir" ]; then
-    newest=$(ls -td "$cwd"/.worktrees/*/.claude/rules "$cwd"/.claude/worktrees/*/.claude/rules 2>/dev/null |
+    newest=$(LC_ALL=C ls -td "$cwd"/.worktrees/*/.claude/rules "$cwd"/.claude/worktrees/*/.claude/rules 2>/dev/null |
       while IFS= read -r d; do has_digest "$d" && { echo "$d"; break; }; done)
     [ -n "$newest" ] && dir=$newest
   fi
@@ -45,7 +46,7 @@ else
       [ -f "$f" ] && files="$files$f
 "
     done
-    files=$(printf '%s' "$files" | sort -u)
+    files=$(printf '%s' "$files" | LC_ALL=C sort -u)
   fi
 fi
 [ -n "$files" ] || exit 0

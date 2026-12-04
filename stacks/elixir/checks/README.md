@@ -93,7 +93,7 @@ listed in each check's explanation (`mix credo explain <Check>`).
 | ForWithoutKey | `:for` over an assign carries `:key`; streams, slot entries (`slot :name` declared on the same function) and rows with an `id=` directly under a `phx-update="stream"` (or dynamic `phx-update={...}`) container, and `<.error :for={msg <- @errors}>` where the function declares `attr :errors, :list` (the `phx.new` `input/1`) pass; a list replaced as a whole takes `for-key-ok:` | - |
 | ForBlockWithoutKey | no block `for` in HEEx (it cannot carry `:key`); a single-generator `for` over a declared `slot` (the `phx.new` table shape) passes; `for-ok:` | - |
 | NoDynamicAttrSpread | no bare `{...}` part on a component tag (it turns change tracking off) | - |
-| NoAssignsAsValue | the whole assigns is never one attribute value or the argument to a direct local HEEx call | - |
+| NoAssignsAsValue | the whole assigns is never one attribute value or an argument of a call in a HEEx expression (body `{...}`, EEx tag, attribute value; local or remote, piped or not; one-key reads allowed) | - |
 | ComponentWithoutAttrs | a function component declares `attr`/`slot` | - |
 | SizeGuard | template, LiveView, context and function size limits and an advisory 800-line cap for every file, with a shrinking allowlist | `allowlist`, `allowlist_file` (`config/size_allowlist.exs`; missing file: no entries), `excluded` (path prefixes skipped, data catalogs), `web_path`, `context_path`, `web_module`, `max_template`, `max_live_view`, `max_context`, `max_function`, `max_file` (800; `false` turns the cap off) |
 | OneWritePerEvent | one user action is one context write | `context_prefix`, `write_prefixes`, `depth` |

@@ -44,32 +44,80 @@ def git_root(cwd):
     return Path(git.stdout.strip()).resolve() if git.returncode == 0 else None
 
 
-def digest_paths(cwd, root):
+def resolve_root(cwd):
+    """(start, root) for every event: the Git worktree of cwd when there is one, else
+    GUARDRAILS_PROJECT_ROOT (a directory; root is its Git worktree, if any), else cwd
+    with no root. Digest discovery starts at `start`; checks are bounded by `root`."""
+    root = git_root(cwd)
+    if root:
+        return cwd, root
+    configured = os.environ.get("GUARDRAILS_PROJECT_ROOT")
+    if configured:
+        project = Path(configured).expanduser().resolve()
+        if project.is_dir():
+            return project, git_root(project)
+    return cwd, None
+
+
+def digests_in(rules):
+    """digest.md and every *-digest.md of a rules folder (no hidden files, as the shell
+    glob), sorted by name bytewise (as `LC_ALL=C sort`)."""
+    return sorted((path for path in rules.glob("*digest.md")
+                   if path.is_file() and not path.name.startswith(".")
+                   and (path.name == "digest.md" or path.name.endswith("-digest.md"))),
+                  key=lambda path: os.fsencode(path))
+
+
+def newest_first(folders):
+    """Rules folders newest first by their own mtime (lstat), ties by path bytewise, as
+    `LC_ALL=C ls -td`; a dangling link or an unreadable entry is skipped."""
+    stamped = []
+    for folder in folders:
+        try:
+            if folder.is_dir():
+                stamped.append((-folder.lstat().st_mtime_ns, os.fsencode(folder), folder))
+        except OSError:
+            continue
+    return [folder for *_key, folder in sorted(stamped)]
+
+
+def digest_paths(start, root):
+    """(digest paths, Mix project seen). The selection of core/plugin/README.md
+    (`digest-inject.sh`), the single written spec, plus one Codex step at the end:
+    GUARDRAILS_DIGEST (that file only); else the nearest .claude/rules with a digest
+    from start up to the Git root (start only outside Git); else the newest
+    <start>/.worktrees/*/.claude/rules (or <start>/.claude/worktrees/*/.claude/rules)
+    with a digest; else, for a Mix project between start and the root, the bundled
+    Elixir digest. codex_hooks_test.sh pins equal results with digest-inject.sh."""
     override = os.environ.get("GUARDRAILS_DIGEST")
     if override:
         path = Path(override).expanduser()
-        return [path] if path.is_file() else []
+        return ([path] if path.is_file() else []), False
 
     has_mix_project = False
-    for directory in (cwd, *cwd.parents):
+    for directory in (start, *start.parents):
         has_mix_project = has_mix_project or (directory / "mix.exs").is_file()
-        rules = directory / ".claude/rules"
-        files = sorted(rules.glob("*-digest.md"))
-        if (rules / "digest.md").is_file():
-            files.insert(0, rules / "digest.md")
+        files = digests_in(directory / ".claude/rules")
         if files:
-            return files
-        if directory == root:
+            return files, has_mix_project
+        if root is None or directory == root:
             break
+    # As the shell glob: `*` skips hidden worktree folders.
+    worktrees = [rules for rules in (*start.glob(".worktrees/*/.claude/rules"),
+                                     *start.glob(".claude/worktrees/*/.claude/rules"))
+                 if not rules.parent.parent.name.startswith(".")]
+    for rules in newest_first(worktrees):
+        files = digests_in(rules)
+        if files:
+            return files, has_mix_project
     fallback = HOOKS / "elixir-digest.md"
     if has_mix_project and fallback.is_file():
-        return [fallback]
-    return []
+        return [fallback], True
+    return [], has_mix_project
 
 
-def rule_context(payload, cwd):
-    root = git_root(cwd) or cwd
-    paths = digest_paths(cwd, root)
+def rule_context(payload, start, root):
+    paths, has_mix_project = digest_paths(start, root)
     context = ["Read the project's AGENTS.md and matching path-scoped rules before editing. "
                "Project-specific rules take precedence over the upstream Bünzli guidance."]
     loaded = []
@@ -83,24 +131,26 @@ def rule_context(payload, cwd):
     delivery = {key: payload[key] for key in
                 ("hook_event_name", "session_id", "agent_id", "agent_type") if key in payload}
     delivery["cwd"] = payload.get("cwd")
-    delivery["project_root"] = str(root)
+    delivery["project_root"] = str(root or start)
     delivery["outcome"] = "delivered" if loaded else "no_digest"
     delivery["delivered_digest_paths"] = loaded
     try:
-        subprocess.run(["sh", str(HOOKS / "instructions-log.sh")],
-                       input=json.dumps(delivery), text=True, timeout=3, check=False)
+        # Captured: the logger's output must never reach the hook's JSON on stdout.
+        subprocess.run(["sh", str(HOOKS / "instructions-log.sh")], input=json.dumps(delivery),
+                       text=True, capture_output=True, timeout=3, check=False)
     except (OSError, subprocess.SubprocessError):
         pass
 
     if not loaded:
-        if payload["hook_event_name"] == "SessionStart" and not (
-            os.environ.get("GUARDRAILS_PROJECT_ROOT") or os.environ.get("GUARDRAILS_DIGEST")
-        ):
+        # Outside a Mix project and without an explicit setting there is nothing to miss.
+        if not (has_mix_project or os.environ.get("GUARDRAILS_PROJECT_ROOT")
+                or os.environ.get("GUARDRAILS_DIGEST")):
             return ""
         guidance = (
             "Check that GUARDRAILS_DIGEST names a readable file, or unset it to use project discovery."
             if os.environ.get("GUARDRAILS_DIGEST")
-            else "Start Codex in the intended worktree or set GUARDRAILS_PROJECT_ROOT for the session."
+            else "Start Codex in the intended worktree (GUARDRAILS_PROJECT_ROOT applies only "
+                 "outside any Git repository), or set GUARDRAILS_DIGEST for the session."
         )
         context.append("Bünzli did not load a rule digest. " + guidance)
     return "\n\n".join(context)
@@ -114,12 +164,16 @@ def check_patch(payload, cwd, root):
         r"^\*\*\* (?:Add File: |Update File: )([^\r\n]+)(?:\r?\n\*\*\* Move to: ([^\r\n]+))?",
         patch, re.MULTILINE,
     )
+    if not files:
+        log_event({"outcome": "skipped", "cwd": str(cwd),
+                   "reason": "no patch text" if not patch else "no file in patch text"})
+        return 0
     return check_paths([(cwd / (destination or original)).resolve()
                         for original, destination in files], root)
 
 
 def check_paths(paths, cwd, shell=False):
-    """Run the changed-line Credo checker on each Elixir path below cwd.
+    """Run the changed-line Credo checker on each Elixir path below cwd (the root).
 
     apply_patch: blocking issues exit 2 with stderr feedback. Shell commands: a
     PostToolUse block (exit 2 or decision "block") replaces the command's own
@@ -130,7 +184,11 @@ def check_paths(paths, cwd, shell=False):
     deadline = time.monotonic() + 75
     for name in dict.fromkeys(paths):
         path = (cwd / name).resolve()
-        if not path.is_relative_to(cwd) or path.suffix not in (".ex", ".exs"):
+        if path.suffix not in (".ex", ".exs"):
+            continue
+        if not path.is_relative_to(cwd):
+            log_event({"file": str(path), "outcome": "skipped", "root": str(cwd),
+                       "reason": "outside the project root"})
             continue
         remaining = deadline - time.monotonic()
         # Leave room for Git's changed-line lookup, the lock, and process cleanup.
@@ -191,8 +249,7 @@ def dirty_elixir(root):
     return files
 
 
-def shell_edits(payload, cwd, before):
-    root = git_root(cwd)
+def shell_edits(payload, cwd, root, before):
     directory = os.environ.get("PLUGIN_DATA")
     session = payload.get("session_id")
     call = payload.get("tool_use_id")
@@ -264,29 +321,30 @@ def main():
         return 0
     cwd = Path(payload.get("cwd") or os.getcwd()).resolve()
     event = payload.get("hook_event_name")
-    configured = os.environ.get("GUARDRAILS_PROJECT_ROOT")
-    project = Path(configured).expanduser().resolve() if configured else cwd
-    if not project.is_dir():
-        project = cwd
+    # One resolver for every event (resolve_root): the Git worktree of the directory the
+    # event runs in, GUARDRAILS_PROJECT_ROOT only outside any Git repository.
     if event in ("SessionStart", "SubagentStart"):
-        # The active worktree is authoritative. An explicit root is a fallback
-        # for sessions launched outside a repository.
-        if git_root(cwd):
-            project = cwd
-        context = rule_context(payload, project)
+        start, root = resolve_root(cwd)
+        context = rule_context(payload, start, root)
         if event == "SessionStart":
-            advisory = setup_context(payload, project)
+            advisory = setup_context(payload, start)
             context = "\n\n".join(filter(None, (context, advisory)))
         if context:
             emit(event, context)
     elif payload.get("tool_name") in ("Bash", "exec_command"):
-        # Precedence: the tool's workdir, then GUARDRAILS_PROJECT_ROOT, then the cwd.
+        # A shell call runs in its workdir when it names one.
         workdir = tool_args(payload).get("workdir")
-        if isinstance(workdir, str):
-            project = (cwd / workdir).resolve()
-        return shell_edits(payload, project, event == "PreToolUse")
+        base = (cwd / workdir).resolve() if isinstance(workdir, str) else cwd
+        _start, root = resolve_root(base)
+        return shell_edits(payload, base, root, event == "PreToolUse")
     elif event == "PostToolUse":
-        return check_patch(payload, cwd, git_root(project) or project)
+        _start, root = resolve_root(cwd)
+        if root is None:
+            log_event({"outcome": "skipped", "reason": "patch check without Git worktree",
+                       "cwd": str(cwd)})
+            return 0
+        # Relative patch paths resolve against the tool's cwd; the root bounds the check.
+        return check_patch(payload, cwd, root)
     return 0
 
 

@@ -38,4 +38,18 @@ defmodule PhoenixGuardrails.Credo.CommonHeexTest do
     assert byte_size(text) > byte_size("<p></p>\n<i></i>\n")
     assert length(String.split(text, "\n")) == 3
   end
+
+  test "heex_expressions: body, EEx and attribute values with their offsets; static text skipped" do
+    text =
+      ~S[<.x a={@a} {@rest} title="{no}">{b("}")}<%= c %><%# d %><script>{e}</script></.x>]
+
+    assert Heex.heex_expressions(text) == [
+             {6, :attr, "@a"},
+             {32, :body, ~S[b("}")]},
+             {40, :eex, " c "}
+           ]
+
+    for {offset, _kind, _code} <- Heex.heex_expressions(text),
+        do: assert(binary_part(text, offset, 1) in ["{", "<"])
+  end
 end
