@@ -27,7 +27,8 @@
 # a session started in $HOME is silent. A multi-line dependency tuple ({ and :phoenix_guardrails
 # on separate lines) counts.
 #
-# Silent when there is no (readable) mix.exs, when set up (dependency and glob-table.json),
+# Silent when no mix.exs is readable or when set up (dependency, generated
+# Elixir rules and glob-table.json),
 # when .claude/rules holds hand-copied playbook rule files, with or without the dependency (at
 # least one file named like a playbook Elixir rule or module, e.g. digest.md or liveview.md, that
 # also holds a playbook rule id; the documented fallback has no glob-table.json; other .md files
@@ -91,20 +92,41 @@ for f in "$root/mix.exs" "$root/${appsdir:-apps}"/*/mix.exs; do
   [ -r "$f" ] && live "$f" | tr '\n' ' ' | grep -Eq '\{[[:space:]]*:phoenix_guardrails([^[:alnum:]_?!]|$)' && { has_dep=1; break; }
 done
 
-# hand-copied playbook rule files (the documented fallback has no glob-table.json). The names
-# are the unprefixed output names of stacks/elixir/rules and stacks/elixir/modules; a test keeps
-# this list equal to those folders.
-for n in accessibility.md assets-js.md choosing-the-tool.md digest.md ecto.md elixir.md failure-paths.md gen-auth-exceptions.md i18n.md liveview.md migrations.md oban.md otp.md pubsub.md pubsub-payload.md pubsub-ping-reread.md security-config.md security.md security-web.md testing.md unsafe-apis.md writing-better-phoenix-code.md ; do
-  # a project's own testing.md or security.md does not count: the file must hold a playbook
-  # rule id (a bold **ID-nn** line, or an (ID-nn) citation as in digest.md)
-  [ -f "$root/.claude/rules/$n" ] && grep -Eq '\*\*[A-Z][A-Z0-9]*-[0-9]{2,3}\*\*|\([A-Z][A-Z0-9]*-[0-9]{2,3}[,) ]' "$root/.claude/rules/$n" 2>/dev/null && exit 0
+# Recognize provenance only at the start or immediately after frontmatter.
+rule_header() {
+  awk '
+    NR == 1 && $0 == "---" { frontmatter = 1; next }
+    frontmatter && $0 == "---" { frontmatter = 0; next }
+    frontmatter { next }
+    /^<!-- GENERATED v[0-9]+ by / { print }
+    { exit }
+  ' "$1" 2>/dev/null
+}
+
+generated=""
+for file in "$root/.claude/rules/"*.md; do
+  [ -f "$file" ] || continue
+  case $(rule_header "$file") in
+    '<!-- GENERATED v1 by mix guardrails.rules_sync;'*) generated=1; break ;;
+  esac
 done
+
+# Only canonical names count for the hand-copy fallback. Generated files
+# can use project-selected names and need their glob table.
+if [ -z "$generated" ]; then
+  for n in accessibility.md assets-js.md choosing-the-tool.md digest.md ecto.md elixir.md failure-paths.md gen-auth-exceptions.md i18n.md liveview.md migrations.md oban.md otp.md pubsub.md pubsub-payload.md pubsub-ping-reread.md security-config.md security.md security-web.md testing.md unsafe-apis.md writing-better-phoenix-code.md ; do
+    file="$root/.claude/rules/$n"
+    [ -f "$file" ] && [ -z "$(rule_header "$file")" ] &&
+      grep -Eq '\*\*[A-Z][A-Z0-9]*-[0-9]{2,3}\*\*|\([A-Z][A-Z0-9]*-[0-9]{2,3}[,) ]' "$file" 2>/dev/null &&
+      exit 0
+  done
+fi
 
 tail_msg="Inform the user; change nothing and run nothing (no mix.exs edit, no mix guardrails.rules_sync) unless the user asks. The buenzli-elixir:adopt skill has the steps. To silence this check, set BUENZLI_SETUP_CHECK=off or create .claude/buenzli-setup-check-off."
 if [ -z "$has_dep" ]; then
   msg="The buenzli-elixir plugin is enabled in this session and this Elixir project has not adopted :phoenix_guardrails (the Mix dependency that delivers the Credo checks and the generated .claude/rules). $tail_msg"
-elif [ ! -f "$root/.claude/rules/glob-table.json" ]; then
-  msg="The buenzli-elixir plugin is enabled in this session. This project lists :phoenix_guardrails in mix.exs but has no generated .claude/rules/glob-table.json (mix guardrails.rules_sync has not run), so the rules are not delivered. $tail_msg"
+elif [ -z "$generated" ] || [ ! -f "$root/.claude/rules/glob-table.json" ]; then
+  msg="The buenzli-elixir plugin is enabled in this session. This project lists :phoenix_guardrails in mix.exs, but the generated Elixir rules or .claude/rules/glob-table.json are missing. The glob table can also come from the core rules generator. The adoption checklist covers mix guardrails.rules_sync. $tail_msg"
 else
   exit 0
 fi

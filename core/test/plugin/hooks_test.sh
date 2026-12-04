@@ -79,6 +79,8 @@ printf '%s' "$c" | grep -q "ONLY ANDROID" && ok || bad "digest: stack-only diges
 printf 'EXPLICIT\n' > "$work/explicit.md"
 c=$(ctx "$(run_hook digest-inject.sh "$(payload "$proj")" GUARDRAILS_DIGEST="$work/explicit.md")")
 printf '%s' "$c" | grep -q "EXPLICIT" && ok || bad "digest: GUARDRAILS_DIGEST override"
+c=$(ctx "$(run_hook digest-inject.sh "$(payload "$work/deleted-worktree")" GUARDRAILS_DIGEST="$work/explicit.md")")
+printf '%s' "$c" | grep -q "EXPLICIT" && ok || bad "digest: explicit override works with a missing cwd"
 
 # worktree fallback (row 35): used only when the cwd and its git toplevel have no digest;
 # the newest worktree's folder wins, and its stack digests come with it
@@ -116,6 +118,11 @@ if command -v git >/dev/null 2>&1; then
   printf 'TOPLEVEL\n' > "$repo/.claude/rules/digest.md"
   c=$(ctx "$(run_hook digest-inject.sh "$(payload "$repo/sub/dir")" GIT_CEILING_DIRECTORIES="$work")")
   printf '%s' "$c" | grep -q "TOPLEVEL" && ok || bad "digest: git toplevel lookup from a subdirectory"
+  mkdir -p "$repo/sub/.claude/rules"
+  printf 'NESTED DIGEST\n' > "$repo/sub/.claude/rules/digest.md"
+  c=$(ctx "$(run_hook digest-inject.sh "$(payload "$repo/sub/dir")" GIT_CEILING_DIRECTORIES="$work")")
+  printf '%s' "$c" | grep -q "NESTED DIGEST" && ! printf '%s' "$c" | grep -q "TOPLEVEL" &&
+    ok || bad "digest: nearest ancestor wins over git toplevel"
 fi
 
 # nothing found: silent, exit 0

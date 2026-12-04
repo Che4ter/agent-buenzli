@@ -102,7 +102,8 @@ class Timeout(unittest.TestCase):
             elapsed = time.monotonic() - t0
         finally:
             os.environ["PATH"] = old
-        pid = int(open(marker).read())
+        with open(marker) as inp:
+            pid = int(inp.read())
         alive = True
         for _ in range(20):  # SIGKILL is delivered at once; allow the reparented child to be reaped
             try:
@@ -134,13 +135,137 @@ class Crash(unittest.TestCase):
         old = os.environ["PATH"]
         os.environ["PATH"] = bindir + ":/usr/bin:/bin"
         try:
-            self.assertEqual(mod.run_credo(d, "lib/a.ex", 20), [])
+            self.assertIsNone(mod.run_credo(d, "lib/a.ex", 20))
         finally:
             os.environ["PATH"] = old
             del os.environ["CREDO_HOOK_LOG"]
-        entry = json.loads(open(log).read().splitlines()[0])
+        with open(log) as inp:
+            entry = json.loads(next(inp))
         self.assertEqual(entry["error"], "no credo json")
+        self.assertEqual(entry["outcome"], "error")
+        self.assertEqual(entry["exit"], 1)
+        self.assertGreater(entry["stderr_bytes"], 0)
+        self.assertNotIn("stderr", entry)  # compiler output stays out by default
+
+    def test_opt_in_logs_the_stderr_tail(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        bindir = os.path.join(d, "bin")
+        os.makedirs(bindir)
+        fake = os.path.join(bindir, "mix")
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\necho "** (Mix) boom" >&2\nexit 1\n')
+        os.chmod(fake, 0o755)
+        log = os.path.join(d, "hook.log")
+        old = dict(os.environ)
+        os.environ.update(CREDO_HOOK_LOG=log, CREDO_HOOK_LOG_STDERR="1",
+                          PATH=bindir + ":/usr/bin:/bin")
+        try:
+            self.assertIsNone(mod.run_credo(d, "lib/a.ex", 20))
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        with open(log) as inp:
+            entry = json.loads(next(inp))
         self.assertIn("boom", entry["stderr"])
+
+
+class Outcomes(unittest.TestCase):
+    def test_cli_distinguishes_clean_missing_report_and_timeout(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "lib"))
+            os.mkdir(os.path.join(root, "bin"))
+            open(os.path.join(root, "mix.exs"), "w").close()
+            file = os.path.join(root, "lib", "a.ex")
+            with open(file, "w") as out:
+                out.write("defmodule Fixture do\nend\n")
+            fake = os.path.join(root, "bin", "mix")
+            log = os.path.join(root, "hook.log")
+            env = dict(os.environ, PATH=os.path.join(root, "bin") + ":/usr/bin:/bin",
+                       CREDO_HOOK_LOG=log, CREDO_HOOK_BUDGET="1")
+            payload = {"tool_name": "Write", "tool_input": {"file_path": file}}
+            mise = os.path.join(root, "bin", "mise")
+            with open(mise, "w") as out:  # resolves Mix, then runs the fake one
+                out.write('#!/bin/sh\n[ "$1" = which ] && exit 0\nshift 2\nexec "$@"\n')
+            os.chmod(mise, 0o755)
+            for script in (
+                """echo '{"issues":[]}'""",
+                'echo "private compiler output" >&2; exit 1',
+                'sleep 10',
+            ):
+                with open(fake, "w") as out:
+                    out.write("#!/bin/sh\n" + script + "\n")
+                os.chmod(fake, 0o755)
+                result = subprocess.run([sys.executable, os.environ["HOOK"]],
+                                        input=json.dumps(payload), text=True,
+                                        capture_output=True, env=env, check=True)
+                self.assertEqual(result.stdout, "")
+            os.unlink(file)
+            subprocess.run([sys.executable, os.environ["HOOK"]],
+                           input=json.dumps(payload), text=True,
+                           capture_output=True, env=env, check=True)
+            with open(log) as inp:
+                entries = [json.loads(line) for line in inp]
+            self.assertEqual([item["outcome"] for item in entries], ["checked", "error", "timeout", "error"])
+            self.assertEqual(entries[-1]["error"], "FileNotFoundError")
+            self.assertEqual(entries[0]["issues"], 0)
+            self.assertNotIn("issues", entries[1])
+            self.assertNotIn("stderr", entries[1])
+            self.assertEqual([item.get("runner") for item in entries[:3]], ["mise"] * 3)
+
+
+class Runner(unittest.TestCase):
+    """Plain mix only without Mise; a Mise that cannot resolve Mix skips the check."""
+
+    def run_hook(self, mise_script):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        os.mkdir(os.path.join(root, "lib"))
+        os.mkdir(os.path.join(root, "bin"))
+        open(os.path.join(root, "mix.exs"), "w").close()
+        file = os.path.join(root, "lib", "a.ex")
+        with open(file, "w") as out:
+            out.write("defmodule Fixture do\nend\n")
+        ran = os.path.join(root, "mix-ran")
+        fake = os.path.join(root, "bin", "mix")
+        with open(fake, "w") as out:
+            out.write(f"#!/bin/sh\ntouch '{ran}'\necho '{{\"issues\":[]}}'\n")
+        os.chmod(fake, 0o755)
+        if mise_script is not None:
+            mise = os.path.join(root, "bin", "mise")
+            with open(mise, "w") as out:
+                out.write("#!/bin/sh\n" + mise_script + "\n")
+            os.chmod(mise, 0o755)
+        log = os.path.join(root, "hook.log")
+        # No /usr/bin on the path: a host Mise must not be found.
+        bindir = os.path.join(root, "sysbin")
+        os.mkdir(bindir)
+        for tool in ("sh", "git", "touch", "sleep"):
+            os.symlink(shutil.which(tool), os.path.join(bindir, tool))
+        env = dict(os.environ, PATH=os.path.join(root, "bin") + ":" + bindir, CREDO_HOOK_LOG=log)
+        payload = {"tool_name": "Write", "tool_input": {"file_path": file}}
+        result = subprocess.run([sys.executable, os.environ["HOOK"]], input=json.dumps(payload),
+                                text=True, capture_output=True, env=env, check=True)
+        self.assertEqual(result.stdout, "")
+        with open(log) as inp:
+            entries = [json.loads(line) for line in inp]
+        return entries[-1], os.path.exists(ran)
+
+    def test_without_mise_plain_mix_runs(self):
+        entry, ran = self.run_hook(None)
+        self.assertTrue(ran)
+        self.assertEqual((entry["outcome"], entry["runner"]), ("checked", "mix"))
+
+    def test_mise_that_cannot_resolve_mix_skips(self):
+        entry, ran = self.run_hook('[ "$1" = which ] && exit 1\nexec "$@"')
+        self.assertFalse(ran, "fell back to plain mix")
+        self.assertEqual((entry["outcome"], entry["reason"]), ("skipped", "mise cannot resolve mix"))
+
+    def test_slow_mise_skips(self):
+        entry, ran = self.run_hook("sleep 5")
+        self.assertFalse(ran, "fell back to plain mix")
+        self.assertEqual((entry["outcome"], entry["reason"]), ("skipped", "mise cannot resolve mix"))
+        self.assertEqual(entry["error"], "TimeoutExpired")
 
 
 unittest.main(argv=["credo-changed-unit"], verbosity=1)

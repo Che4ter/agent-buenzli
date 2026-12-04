@@ -1,0 +1,32 @@
+#!/bin/sh
+# Assemble the Codex package at a caller-selected staging directory.
+set -eu
+if [ "$#" -ne 1 ]; then
+  echo "Usage: $0 STAGING_DIRECTORY" >&2
+  exit 2
+fi
+source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+elixir_plugin=$(dirname "$source_dir")/plugin
+repo=$(CDPATH='' cd -- "$source_dir/../../.." && pwd)
+destination=$1
+# A rebuild replaces the generated folders, so files removed upstream do not linger.
+# Anything else in the destination means it is not a package directory: refuse.
+if [ -d "$destination" ]; then
+  for entry in "$destination"/* "$destination"/.[!.]* "$destination"/..?*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    case "${entry##*/}" in
+      .codex-plugin|hooks|skills) ;;
+      *) echo "$0: $destination holds ${entry##*/}, not only a Codex package; choose an empty directory" >&2
+         exit 2 ;;
+    esac
+  done
+  rm -rf "$destination/.codex-plugin" "$destination/hooks" "$destination/skills"
+fi
+mkdir -p "$destination/.codex-plugin" "$destination/hooks" "$destination/skills/buenzli-phoenix"
+cp "$source_dir/plugin.json" "$destination/.codex-plugin/plugin.json"
+cp "$source_dir/hooks.json" "$source_dir/codex_hook.py" "$destination/hooks/"
+cp "$elixir_plugin/hooks/setup-check.sh" "$elixir_plugin/hooks/credo_changed.py" "$destination/hooks/"
+cp "$repo/core/plugin/hooks/instructions-log.sh" "$destination/hooks/"
+cp "$elixir_plugin/../rules/digest.md" "$destination/hooks/elixir-digest.md"
+cp -R "$elixir_plugin/skills/adopt" "$elixir_plugin/skills/phoenix-liveview-dataflow" "$destination/skills/"
+cp "$source_dir/buenzli-phoenix.md" "$destination/skills/buenzli-phoenix/SKILL.md"

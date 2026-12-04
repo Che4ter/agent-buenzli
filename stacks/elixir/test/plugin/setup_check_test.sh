@@ -31,6 +31,11 @@ json_ok() {
 SAFE='change nothing and run nothing'
 payload() { printf '{"hook_event_name":"SessionStart","cwd":"%s"}' "$1"; }
 new() { rm -rf "$work/p"; mkdir -p "$work/p"; }
+generated_rules() {
+  mkdir -p "$1/.claude/rules"
+  printf '{}\n' > "$1/.claude/rules/glob-table.json"
+  printf '%s\n' '<!-- GENERATED v1 by mix guardrails.rules_sync; fixture' '  house - digest.md' '-->' '1. Example. (SEC-01)' > "$1/.claude/rules/digest.md"
+}
 
 # no mix.exs: silent
 new; run "$work/p" "$(payload "$work/p")"
@@ -63,13 +68,39 @@ case $ctx in *buenzli-elixir:adopt*) ok ;; *) bad "dep without glob-table: names
 case $ctx in *"$SAFE"*"unless the user asks"*) ok ;; *) bad "dep without glob-table: change nothing unless the user asks" ;; esac
 case $ctx in *"Run mix"* | *"comes first"*) bad "dep without glob-table: no imperative" ;; *) ok ;; esac
 
+# A core-only registry does not prove Elixir generation.
+mkdir -p "$work/p/.claude/rules"
+printf '{"core-testing.md":["test/**"]}\n' > "$work/p/.claude/rules/glob-table.json"
+run "$work/p" "$(payload "$work/p")"
+json_ok && case $ctx in *guardrails.rules_sync*) ok ;; *) bad "core-only registry: rules_sync suggestion" ;; esac ||
+  bad "core-only registry: valid JSON"
+
+# Only a real, supported generator header proves Elixir generation.
+printf '%s\n' '# An example' '\`\`\`' '<!-- GENERATED v1 by mix guardrails.rules_sync; example' '-->' '\`\`\`' > "$work/p/.claude/rules/testing.md"
+run "$work/p" "$(payload "$work/p")"
+json_ok && ok || bad "header in an example: must still suggest generation"
+printf '%s\n' '<!-- GENERATED v99 by mix guardrails.rules_sync; future version' '-->' > "$work/p/.claude/rules/testing.md"
+run "$work/p" "$(payload "$work/p")"
+json_ok && ok || bad "unknown header version: must still suggest generation"
+rm "$work/p/.claude/rules/testing.md"
+printf '%s\n' '---' 'paths:' '  - "lib/**"' '---' '<!-- GENERATED v1 by mix guardrails.rules_sync; fixture' '  house - scope.md' '-->' > "$work/p/.claude/rules/scoped-application.md"
+printf '{"scoped-application.md":["lib/**"]}\n' > "$work/p/.claude/rules/glob-table.json"
+run "$work/p" "$(payload "$work/p")"
+[ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "custom generated rule name with leading frontmatter: silent"
+rm "$work/p/.claude/rules/scoped-application.md"
+
 # full setup: silent
-mkdir -p "$work/p/.claude/rules"; echo '{}' >"$work/p/.claude/rules/glob-table.json"
+generated_rules "$work/p"
 run "$work/p" "$(payload "$work/p")"
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "full setup: silent"
+rm "$work/p/.claude/rules/glob-table.json"
+run "$work/p" "$(payload "$work/p")"
+json_ok && case $ctx in *guardrails.rules_sync*) ok ;; *) bad "partial generation: rules_sync suggestion" ;; esac ||
+  bad "partial generation: valid JSON"
+generated_rules "$work/p"
 
 # opt-outs
-rm "$work/p/.claude/rules/glob-table.json"
+rm "$work/p/.claude/rules/glob-table.json" "$work/p/.claude/rules/digest.md"
 run "$work/p" "$(payload "$work/p")" BUENZLI_SETUP_CHECK=off
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "env opt-out (half-done): silent"
 printf 'defmodule MyApp.MixProject do\nend\n' >"$work/p/mix.exs"
@@ -89,7 +120,7 @@ printf 'defmodule Web.MixProject do\nend\n' >"$work/p/apps/core/mix.exs"
 printf 'defmodule Web.MixProject do\n  defp deps, do: [{:phoenix_guardrails, git: "x"}]\nend\n' >"$work/p/apps/web/mix.exs"
 run "$work/p" "$(payload "$work/p")"
 json_ok && case $ctx in *glob-table*) ok ;; *) bad "umbrella apps/*/mix.exs dep: rules_sync message" ;; esac || bad "umbrella apps/*/mix.exs dep: valid JSON"
-mkdir -p "$work/p/.claude/rules"; echo '{}' >"$work/p/.claude/rules/glob-table.json"
+generated_rules "$work/p"
 run "$work/p" "$(payload "$work/p")"
 [ -z "$out" ] && ok || bad "umbrella apps/*/mix.exs dep + glob-table: silent"
 # session in an app of the umbrella: the root decides
@@ -104,7 +135,7 @@ run "$work/p/docs" "$(payload "$work/p/docs")"
 new; git init -q "$work/p"; mkdir -p "$work/p/apps/web/.claude"
 printf 'defmodule U.MixProject do\n  def project, do: [apps_path: "apps", deps: [{:phoenix_guardrails, git: "x"}]]\nend\n' >"$work/p/mix.exs"
 printf 'defmodule Web.MixProject do\nend\n' >"$work/p/apps/web/mix.exs"
-mkdir -p "$work/p/.claude/rules"; echo '{}' >"$work/p/.claude/rules/glob-table.json"
+generated_rules "$work/p"
 run "$work/p/apps/web" "$(payload "$work/p/apps/web")"
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "umbrella app cwd, root dep + root glob-table: silent"
 rm "$work/p/.claude/rules/glob-table.json"
@@ -157,6 +188,7 @@ mkdir -p "$work/p/.claude/rules"; echo '# mine' >"$work/p/.claude/rules/my-own.m
 run "$work/p" "$(payload "$work/p")"
 json_ok && ok || bad "unrelated .md only: message"
 # hand-copied rules (no glob-table.json): silent, without the dependency
+rm -f "$work/p/.claude/rules/glob-table.json"
 printf '1. Web code. (SEC-01)\n' >"$work/p/.claude/rules/digest.md"
 run "$work/p" "$(payload "$work/p")"
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "hand copy without dep: silent"
@@ -171,7 +203,7 @@ printf 'defmodule MyApp.MixProject do\nend\n' >"$work/p/mix.exs"
 new; mkdir -p "$work/p/apps/web/lib"
 printf 'defmodule U.MixProject do\n  def project, do: [apps_path: "apps"]\nend\n' >"$work/p/mix.exs"
 printf 'defmodule Web.MixProject do\nend\n' >"$work/p/apps/web/mix.exs"
-mkdir -p "$work/p/.claude/rules"; echo '{}' >"$work/p/.claude/rules/glob-table.json"
+generated_rules "$work/p"
 printf 'defmodule U.MixProject do\n  def project, do: [apps_path: "apps", deps: [{:phoenix_guardrails, git: "x"}]]\nend\n' >"$work/p/mix.exs"
 run "$work/p/apps/web/lib" "$(payload "$work/p/apps/web/lib")"
 [ "$rc" = 0 ] && [ -z "$out" ] && ok || bad "umbrella without git, app subfolder: silent when set up at the root"
@@ -241,7 +273,7 @@ json_ok && ok || bad "jq-less branch: valid JSON"
 
 # the embedded rule names equal the file names in stacks/elixir/rules and modules
 repo=$(cd "$here/../../../.." && pwd)
-embedded=$(sed -n 's/^for n in \(.*\) ; do$/\1/p' "$hook" | tr ' ' '\n' | sort)
+embedded=$(sed -n 's/^[[:space:]]*for n in \(.*\) ; do$/\1/p' "$hook" | tr ' ' '\n' | sort)
 actual=$( (ls "$repo/stacks/elixir/rules" "$repo/stacks/elixir/modules") | grep '\.md$' | grep -v '^README.md$' | sort -u)
 [ -n "$embedded" ] && [ "$embedded" = "$actual" ] && ok || bad "embedded rule names equal stacks/elixir/rules and modules"
 [ -x "$hook" ] && ok || bad "hook has the exec bit"

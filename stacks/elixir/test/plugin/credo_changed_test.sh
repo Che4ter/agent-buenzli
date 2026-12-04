@@ -41,6 +41,23 @@ CREDO
 target="$proj/lib/hook_fixture.ex"
 cp "$fixtures/good.ex.fixture" "$target"
 
+# The hook runs Mix through Mise when Mise is installed and skips when Mise cannot
+# resolve Mix. A temp project has no Mise config: then setup and hook both use the
+# Mix of the path without Mise (as on a machine without Mise).
+if command -v mise >/dev/null 2>&1 && ! (cd "$proj" && mise which mix >/dev/null 2>&1); then
+  plain=
+  old_ifs=$IFS; IFS=:
+  for dir in $PATH; do
+    [ -x "$dir/mise" ] && continue
+    case "$dir" in */mise/shims) continue ;; esac
+    plain=${plain:+$plain:}$dir
+  done
+  IFS=$old_ifs
+  PATH=$plain
+  export PATH
+  command -v mix >/dev/null 2>&1 || { echo "FAIL setup: Mise cannot resolve mix in the fixture and no plain mix is on the path"; exit 1; }
+fi
+
 # Fetch and compile once up front, so the hook's own budget is spent on Credo only.
 if ! (cd "$proj" && mix deps.get >/dev/null 2>&1 && mix compile >/dev/null 2>&1); then
   echo "FAIL setup: mix deps.get/compile in the fixture project failed"

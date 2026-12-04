@@ -1,0 +1,56 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/hooks/codex_hook.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking B\u00fcnzli setup"
+          }
+        ],
+        "matcher": "startup|clear"
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/hooks/codex_hook.py\"",
+            "timeout": 10,
+            "statusMessage": "Loading B\u00fcnzli rules for the subagent",
+            "additionalContextLimit": 16000
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/hooks/codex_hook.py\"",
+            "timeout": 90,
+            "statusMessage": "Checking edited Elixir lines"
+          }
+        ],
+        "matcher": "^(apply_patch|Bash|exec_command)$"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|exec_command)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$PLUGIN_ROOT/hooks/codex_hook.py\"",
+            "timeout": 10,
+            "statusMessage": "Recording Elixir files before shell command"
+          }
+        ]
+      }
+    ]
+  }
+}

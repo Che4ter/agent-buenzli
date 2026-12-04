@@ -9,7 +9,7 @@ The steps are the "Adopt" section of `stacks/elixir/README.md` in the agent-buen
 
 ## 0. Confirm first
 
-Tell the user everything the later steps change and wait for a yes: `mix.exs` and `mix.lock`, the config files (`config/.credo.exs`, `config/guardrails_baseline.exs`), the generated `.claude/rules/` (and the hand-copied core rules), CI, a scratch clone of the playbook outside the project (step 6), the plugin install (marketplace add, `claude plugin install` with its scope, and the keys `enabledPlugins` and `extraKnownMarketplaces` in `.claude/settings.json`, step 7) and any commits. Each commit and the plugin install are done only after the user says yes to that one. Work on a branch. Do not touch anything on a no; offer to silence the session check instead (`BUENZLI_SETUP_CHECK=off`, or an empty file `.claude/buenzli-setup-check-off`). Resume at the first step whose output is missing when the project is half-way: the dependency is in `mix.exs` (step 1), `config/.credo.exs` exists (step 2), `config/guardrails_baseline.exs` exists (step 3), the `rules:` key is in `mix.exs` (step 4), `.claude/rules/glob-table.json` exists (step 5). The session check only knows about the dependency and the glob table.
+Tell the user everything the later steps change and wait for a yes: `mix.exs` and `mix.lock`, the config files (`config/.credo.exs`, `config/guardrails_baseline.exs`), the generated `.claude/rules/` (and the hand-copied core rules), CI, a scratch clone of the playbook outside the project (step 6), the setup for the current host (step 7, including plugin scope and any settings edits) and any commits. Each commit and the plugin install are done only after the user says yes to that one. Work on a branch. Do not touch anything on a no; offer to silence the session check instead (`BUENZLI_SETUP_CHECK=off`, or an empty file `.claude/buenzli-setup-check-off`). Resume at the first step whose output is missing when the project is half-way: the dependency is in `mix.exs` (step 1), `config/.credo.exs` exists (step 2), `config/guardrails_baseline.exs` exists (step 3), the `rules:` key is in `mix.exs` (step 4), the configured Elixir rule files have a `GENERATED v1 by mix guardrails.rules_sync` header and `.claude/rules/glob-table.json` exists (step 5). Core rule generation can also create this table. Check the Elixir files themselves before skipping step 5.
 
 ## 1. Dependency
 
@@ -57,7 +57,9 @@ It writes `.claude/rules/*.md` and `glob-table.json`; propose the commit to the 
 
 ## 7. Plugins
 
-Install `buenzli-core` and `buenzli-elixir` when they are missing, after asking the user (scope and the `.claude/settings.json` edit included). The commands, from the [root README install section](https://github.com/Che4ter/agent-buenzli#install):
+For Codex adoption, use the [Codex packaging and hook setup](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/codex/README.md). Start Codex in the target worktree and review its hook trust prompts.
+
+In Claude Code, follow the steps below. Install `buenzli-core` and `buenzli-elixir` when they are missing, after asking the user (scope and the `.claude/settings.json` edit included). The commands, from the [root README install section](https://github.com/Che4ter/agent-buenzli#install):
 
 ```sh
 claude plugin marketplace add Che4ter/agent-buenzli
@@ -76,4 +78,4 @@ mix test
 
 Credo stays silent on a configured module or function name that matches nothing, so check each name copied into `config/.credo.exs` and the `rules:` globs yourself: grep the project for the module (for example `grep -rn 'defmodule MyModule' lib`) and for each glob that it matches files.
 
-Until `MyApp`/`my_app` is replaced in `config/.credo.exs`, "still the placeholder" issues are expected; they name the param to set. Then ask the user to start a fresh session, edit one file per layer, and check with the `instructions-log` hook of `buenzli-core` (step 7) that each layer's rule files loaded. The session check stays silent once the dependency and `.claude/rules/glob-table.json` exist.
+Until `MyApp`/`my_app` is replaced in `config/.credo.exs`, "still the placeholder" issues are expected; they name the param to set. In Claude Code, start a fresh session and use the `instructions-log` hook (step 7) to confirm delivery of the rule files for each layer. In Codex, confirm subagent digest delivery in the instruction log and have the agent read the matching path-scoped rule files explicitly. For generated Elixir rules, the setup check expects the dependency, generated files and `.claude/rules/glob-table.json`.

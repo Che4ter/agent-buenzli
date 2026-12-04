@@ -1,0 +1,7 @@
+{
+  "name": "buenzli-elixir",
+  "version": "0.3.0",
+  "description": "B\u00fcnzli guidance for Elixir, Phoenix, LiveView, Ecto and OTP.",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json"
+}

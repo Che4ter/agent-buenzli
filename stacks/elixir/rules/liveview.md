@@ -39,7 +39,7 @@ paths:
 ## Templates
 
 - **LV-18** `:key` on every `:for` whose items change (plain lists included); it works on tags and components, and does not compile on a slot. HEEx syntax: `{@x}` in text and attributes, `:for`/`:if` attributes, `<%!-- --%>` comments. *(check: ForWithoutKey, ratchet)*
-- **LV-19** Function components declare `attr`/`slot` with `default:` for optional attrs; never `Map.get(assigns, :x, default)` or `assigns[:x]`. *(check: ComponentWithoutAttrs, ratchet)*
+- **LV-19** Function components declare attrs and slots, with `default:` on optional component attrs; never `Map.get(assigns, :x, default)` or `assigns[:x]`. *(check: ComponentWithoutAttrs, ratchet)*
 - **LV-40** DOM ids are built from the row's unique key (`"entry-#{entry.id}"`), never from a hash of its content (`:erlang.phash2/1`) or another value that can collide. *prevents* two elements with one id, which breaks patches, streams and hooks. *(planned check: HashedDomId)*
 
 ## Forms and writes
@@ -66,7 +66,7 @@ paths:
 - **LV-28** For client-owned attributes (`<dialog open>`, `<details open>`) use `JS.ignore_attributes/2` from `phx-mounted`, not a hook.
 - **LV-29** A hook element has a stable, unique, server-rendered `id` (the compiler requires one). A colocated hook is `<script :type={Phoenix.LiveView.ColocatedHook} name=".Name">` with `phx-hook=".Name"`; a hook used by several components lives in the shared hooks directory. Release build order: CFG-14. The JS-* rules apply to a colocated hook's script too: Read `.claude/rules/assets-js.md` before writing or changing one (it loads by path only on `assets/js/**`).
 - **LV-30** Namespace `push_event/3` names per element (`"thing:#{id}:scroll"`): every hook listening for a name receives it.
-- **LV-35** `phx-remove` runs only on the element LiveView removes directly, never on a descendant of a removed ancestor (backdrop, wrapping form, LiveComponent root): put `phx-remove` on the outermost element the server removes when the component owns it; otherwise run close-time cleanup such as `JS.pop_focus()` on every cancel path (close button, Escape, click-away, Cancel buttons) through one shared helper, and end a server-side close with a pushed event the client handles. *prevents* a focus stack that grows with every open. *(review: does every way out of the modal run the cleanup, or does it rely on `phx-remove` on a nested node?)*
+- **LV-35** `phx-remove` runs only on the element LiveView removes directly, never on a descendant of a removed ancestor (backdrop, wrapping form, LiveComponent root): put `phx-remove` on the outermost element the server removes when the component owns it; otherwise run close-time cleanup such as `JS.pop_focus()` on every cancel path (close button, Escape, click-away, Cancel buttons) through one shared helper, and run server-close cleanup exactly once. For the default after-patch pushed event, handle it on a parent or window listener that survives the removal. On LiveView versions that support it, use `push_event/4` with `dispatch: :before` when the modal itself owns the handler. *prevents* a focus stack that grows with every open. *(review: does every way out of the modal run the cleanup, or does it rely on `phx-remove` on a nested node?)*
 - **LV-38** `(policy)` A component `attr` that enables an action (renders a control whose event only some views handle) defaults to `false`; each view that handles the event opts in. *prevents* a crash (`FunctionClauseError`, or `UndefinedFunctionError` when the view has no `handle_event/3`) when the control is used in a view without the handler. *(review: does a capability attr default to `true`?)*
 - **LV-32** The view keeps derived values, never the event log or a copy of a message: messages are copied into the process, so a retained payload grows the heap. *(test: a socket-size budget helper)*
 
@@ -76,7 +76,7 @@ Walk it before every commit for each changed LiveView, LiveComponent or componen
 
 Mount and params
 - [ ] Every assign the template reads is set in `mount/3` or `handle_params/3`; URL state lives in `handle_params/3` (LV-01, LV-26).
-- [ ] Subscriptions and timers only when `connected?(socket)`, in mount (or `handle_params` when the topic depends on the URL) (PUB-02).
+- [ ] Subscriptions and timers run only when connected. Subscribe once per topic in mount or behind a guard in `handle_params/3` when the topic depends on the URL (PUB-02).
 - [ ] Slow or optional data uses `assign_async`/`start_async`/`stream_async`, capturing plain values, never the socket (LV-03).
 - [ ] A LiveComponent's `update/2` only assigns; loads go to `assign_new` or the parent. *(check: NoContextReadInUpdate)*
 
@@ -94,7 +94,7 @@ Streams
 
 Templates
 - [ ] `render/1` and function components only format assigns: no context calls, folds or clock reads (LV-06). *(checks: NoWorkInRender, NoContextCallInComponent)*
-- [ ] Function components declare `attr`/`slot` with `default:` (LV-19); a changing `:for` has `:key` (LV-18).
+- [ ] Function components declare attrs and slots, with defaults on optional component attrs (LV-19). Changing tag and component comprehensions have `:key`. Slot comprehensions have no `:key` support (LV-18).
 - [ ] Named attrs only: no `{assigns}`, `streams={@streams}`, closures or template locals (LV-07, LV-09). *(check: NoFunctionInAssigns)*
 - [ ] Shared house components are reused; no copied markup.
 

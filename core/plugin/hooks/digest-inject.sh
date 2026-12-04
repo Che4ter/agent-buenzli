@@ -1,8 +1,8 @@
 #!/bin/sh
 # SubagentStart hook: injects the rule digests as additionalContext, so a subagent
 # has them even when .claude/rules files of a worktree do not load. The rules folder
-# is, in order: the folder of $GUARDRAILS_DIGEST (that file only), <hook cwd>/.claude/rules,
-# <git toplevel of the cwd>/.claude/rules, and last, only when none of these has a
+# is, in order: $GUARDRAILS_DIGEST (that file only), the nearest .claude/rules
+# from the hook cwd up to its Git worktree root, and last, only when none has a
 # digest, the folder of the newest .worktrees/*/.claude/rules (or the older
 # .claude/worktrees/*/.claude/rules) under the cwd. The digests of the chosen folder
 # are digest.md and every *-digest.md (stack digests), sorted by name. The cwd falls
@@ -20,18 +20,25 @@ files=""
 if [ -n "${GUARDRAILS_DIGEST:-}" ]; then
   [ -f "$GUARDRAILS_DIGEST" ] && files=$GUARDRAILS_DIGEST
 else
+  cwd=$(cd "$cwd" 2>/dev/null && pwd -P) || exit 0
   dir=""
-  if has_digest "$cwd/.claude/rules"; then
-    dir="$cwd/.claude/rules"
-  else
-    top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)
-    if [ -n "$top" ] && has_digest "$top/.claude/rules"; then
-      dir="$top/.claude/rules"
-    else
-      newest=$(ls -td "$cwd"/.worktrees/*/.claude/rules "$cwd"/.claude/worktrees/*/.claude/rules 2>/dev/null |
-        while read -r d; do has_digest "$d" && { echo "$d"; break; }; done)
-      [ -n "$newest" ] && dir=$newest
+  top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)
+  candidate=$cwd
+  while :; do
+    if has_digest "$candidate/.claude/rules"; then
+      dir="$candidate/.claude/rules"
+      break
     fi
+    [ -z "$top" ] && break
+    [ "$candidate" = "$top" ] && break
+    parent=$(dirname "$candidate")
+    [ "$parent" = "$candidate" ] && break
+    candidate=$parent
+  done
+  if [ -z "$dir" ]; then
+    newest=$(ls -td "$cwd"/.worktrees/*/.claude/rules "$cwd"/.claude/worktrees/*/.claude/rules 2>/dev/null |
+      while IFS= read -r d; do has_digest "$d" && { echo "$d"; break; }; done)
+    [ -n "$newest" ] && dir=$newest
   fi
   if [ -n "$dir" ]; then
     for f in "$dir"/digest.md "$dir"/*-digest.md; do

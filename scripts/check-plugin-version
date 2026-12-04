@@ -13,6 +13,12 @@ yet passes while other plugins have tags (its first release is tagged from the
 committed version). A clone with no `*--v*` tag at all is refused (exit 2: tags not
 fetched?) unless `--first-release` says that is the very first release.
 
+A companion package of a plugin (another host's package of the same plugin, e.g.
+`stacks/elixir/codex/plugin.json` next to the Claude Code plugin `stacks/elixir/plugin`)
+is a `plugin.json` in a sibling folder of the plugin dir with the same `name`. It
+carries the plugin's version (one version and one tag per plugin): a different
+version fails, and its folder counts as part of the plugin's changed set.
+
 Usage: scripts/check-plugin-version [--first-release] <public-clone>
 Exit 0 ok, 1 missing bump, 2 usage or git error (not a repo, no tags at all).
 Prints only plugin names, versions and counts.
@@ -37,13 +43,24 @@ def git(root, *args, env=None):
     return r.stdout.strip()
 
 
-def changed_files(root, tag, src):
-    """Files under src that differ from the tag's tree, working tree and untracked files included."""
+def changed_files(root, tag, srcs):
+    """Files under srcs that differ from the tag's tree, working tree and untracked files included."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
-        git(root, "add", "-A", "--", src, env=env)
-        out = git(root, "diff", "--cached", "--name-only", tag, "--", src, env=env)
+        git(root, "add", "-A", "--", *srcs, env=env)
+        out = git(root, "diff", "--cached", "--name-only", tag, "--", *srcs, env=env)
     return [f for f in out.splitlines() if f]
+
+
+def companions(root, name, src):
+    """Sibling folders of src holding a plugin.json for the same plugin name."""
+    found = []
+    parent = (root / src).parent
+    for manifest in sorted(parent.glob("*/plugin.json")):
+        folder = manifest.parent.relative_to(root).as_posix()
+        if folder != src and json.loads(manifest.read_text()).get("name") == name:
+            found.append(folder)
+    return found
 
 
 def main():
@@ -77,13 +94,23 @@ def check(root, market):
             print(f"FAIL {name}: no version in {manifest}")
             failed = True
             continue
+        others = companions(root, name, src)
+        mismatched = False
+        for folder in others:
+            other = json.loads((root / folder / "plugin.json").read_text()).get("version")
+            if other != version:
+                print(f"FAIL {name}: {folder}/plugin.json has version {other}, the plugin {version}")
+                mismatched = True
+        if mismatched:
+            failed = True
+            continue
         tags = git(root, "tag", "--list", f"{name}--v*", "--sort=-v:refname")
         tag = tags.splitlines()[0] if tags else None
         if tag is None:
             print(f"ok   {name} {version}: no tag yet")
             continue
         old_version = json.loads(git(root, "show", f"{tag}:{manifest}")).get("version")
-        files = changed_files(root, tag, src)
+        files = changed_files(root, tag, [src, *others])
         if files and version == old_version:
             print(f"FAIL {name}: {len(files)} file(s) changed since {tag}, version still {version}")
             failed = True

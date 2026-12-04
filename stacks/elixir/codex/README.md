@@ -1,0 +1,15 @@
+# Bünzli for Codex
+
+Run `stacks/elixir/codex/build <plugin-directory>` from the playbook checkout to assemble a Codex package. The directory must be new, empty or an earlier build: a rebuild replaces `.codex-plugin/`, `hooks/` and `skills/`, and any other content is refused. Point a local Codex marketplace entry at the resulting directory and install it. Review and trust the package hooks in Codex after installation or an upgrade.
+
+Start Codex in the target worktree to load its pinned digest for every subagent. If the session starts outside that worktree, pass an explicit path when launching Codex:
+
+```sh
+GUARDRAILS_PROJECT_ROOT=/path/to/worktree codex
+```
+
+Set this per session when running across different projects. Shell edit checks use the shell tool's `workdir` first, then `GUARDRAILS_PROJECT_ROOT`, then the session's working directory. The configured worktree also bounds patch checks, while Codex's tool working directory still resolves relative patch paths. Subagent starts log the event, effective project root and digest paths or a `no_digest` outcome via `GUARDRAILS_INSTRUCTIONS_LOG`. Elixir worktrees without a pinned digest get the bundled digest, including Mix apps nested below the Git root. If no digest can be loaded, the subagent receives a short message explaining how to select the intended worktree. Set `GUARDRAILS_DIGEST` to override digest selection for the session. The subagent context is sent inline up to `additionalContextLimit` in `hooks.json` (16000, Codex counts it in approximate tokens; above it Codex writes the text to disk and sends a preview), which leaves room for project digests well above the bundled one; the test keeps the bundled digest with its preamble below half the limit, counted in bytes.
+
+The shell hooks snapshot Git-visible Elixir changes before a tool call and check newly dirty or modified files afterward with the same changed-line Credo checker as `apply_patch`. The check covers one worktree per call. If tools overlap in the same worktree, a snapshot can include edits from another tool call. Files changed outside it, committed before the command returns, or written after the tool result can escape immediate checks. A blocking Credo issue fails an `apply_patch` call (exit 2, the feedback replaces the tool result). After a shell command the same issues arrive as additional context and the hook exits 0, because a PostToolUse block would replace the command's own output (test results, compiler errors). Set `CREDO_HOOK_LOG` to a local log path to distinguish successful checks from skips, timeouts and failures; the adapter's own lines carry `"hook": "codex"` and name the reason for a skip (no Git worktree, no `PLUGIN_DATA`, no `tool_use_id`, no snapshot for the call, a failed or timed-out `git status`) and unreadable checker output. A malformed payload or any other hook error exits 0 and is logged. Run full Credo in the project's precommit command.
+
+Test the adapter with `sh stacks/elixir/test/plugin/codex_hooks_test.sh`.

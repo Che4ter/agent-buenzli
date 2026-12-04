@@ -6,13 +6,16 @@ Advisory by default (hookSpecificOutput.additionalContext, exit 0). Blocking (ex
 stderr) only for the near-certain checks in BLOCKING. Fails open on any error, a busy
 lock or the time budget. Never runs for anything but .ex/.exs files.
 
-Env: CREDO_HOOK_BUDGET (seconds, default 60), CREDO_HOOK_LOG (append timings,
-run-without-report and crashes as JSON lines).
+Env: CREDO_HOOK_BUDGET (seconds, default 60), CREDO_HOOK_LOG (append check
+outcomes, the runner and timings as JSON lines), CREDO_HOOK_LOG_STDERR=1 (also log
+the last 500 characters of a failed run's stderr; off by default because it holds
+compiler output).
 """
 import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -36,11 +39,8 @@ def changed_lines(payload, path, root):
     """Set of changed line numbers, or None for 'all lines'."""
     tool = payload.get("tool_name", "")
     tin = payload.get("tool_input") or {}
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        return set()
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
     if tool in ("Edit", "MultiEdit"):
         news = [tin.get("new_string", "")] if tool == "Edit" else [e.get("new_string", "") for e in tin.get("edits", [])]
         lines = set()
@@ -79,10 +79,30 @@ def changed_lines(payload, path, root):
     return lines
 
 
-def run_credo(root, rel, budget):
-    cmd = ["mix", "credo", "--strict", "--format", "json", "--mute-exit-status", rel]
-    if subprocess.run(["which", "mise"], capture_output=True).returncode == 0:
-        cmd = ["mise", "exec", "--"] + cmd
+class NoRunner(Exception):
+    """Mise is installed but cannot resolve Mix for the project."""
+
+
+def mix_runner(root):
+    """(name, argv prefix) for Mix: through Mise when it is installed, plain `mix` only
+    without Mise. A Mise that cannot resolve Mix (untrusted config, cold start past the
+    timeout, no tool configured) raises NoRunner: a system Elixir from the path could
+    compile into the project's _build."""
+    mise = shutil.which("mise")
+    if not mise:
+        return "mix", ["mix"]
+    try:
+        lookup = subprocess.run([mise, "which", "mix"], cwd=root, capture_output=True,
+                                timeout=2, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise NoRunner(type(error).__name__) from error
+    if lookup.returncode != 0:
+        raise NoRunner(f"exit {lookup.returncode}")
+    return "mise", [mise, "exec", "--", "mix"]
+
+
+def run_credo(root, rel, budget, prefix=("mix",), runner="mix"):
+    cmd = list(prefix) + ["credo", "--strict", "--format", "json", "--mute-exit-status", rel]
     # No scheduler busy-wait: a short-lived BEAM otherwise burns ~60 s of CPU across
     # all cores per run on a machine shared with a running workflow.
     env = dict(os.environ, ERL_FLAGS=(os.environ.get("ERL_FLAGS", "") + " +sbwt none +sbwtdcpu none +sbwtdio none").strip())
@@ -102,9 +122,14 @@ def run_credo(root, rel, budget):
             pass
         raise
     issues = parse_issues(out)
-    if issues is None:
-        log_event({"file": rel, "error": "no credo json", "exit": proc.returncode, "stderr": err[-500:]})
-        return []
+    if issues is None or proc.returncode != 0:
+        event = {"file": rel, "outcome": "error", "runner": runner,
+                 "error": "no credo json" if issues is None else "credo exited nonzero",
+                 "exit": proc.returncode, "stderr_bytes": len(err.encode())}
+        if os.environ.get("CREDO_HOOK_LOG_STDERR") == "1":
+            event["stderr"] = err[-500:]
+        log_event(event)
+        return None
     return issues
 
 
@@ -154,9 +179,17 @@ def main():
         return 0
     root = find_root(path)
     if not root:
+        log_event({"file": os.path.basename(path), "outcome": "skipped", "reason": "no Mix root"})
         return 0
     rel = os.path.relpath(os.path.abspath(path), root)
-    lines = changed_lines(payload, path, root)
+    try:
+        lines = changed_lines(payload, path, root)
+    except (OSError, UnicodeError) as error:
+        log_event({"file": rel, "outcome": "error", "error": type(error).__name__})
+        return 0
+    if lines is not None and not lines:
+        log_event({"file": rel, "outcome": "skipped", "reason": "no changed lines"})
+        return 0
     budget = int(os.environ.get("CREDO_HOOK_BUDGET", "60"))
 
     os.makedirs(os.path.join(root, "_build"), exist_ok=True)
@@ -168,12 +201,31 @@ def main():
                 break
             except BlockingIOError:
                 if time.time() > deadline:
-                    return 0  # another edit's check is running: skip, the gate catches it
+                    log_event({"file": rel, "outcome": "skipped", "reason": "lock busy"})
+                    return 0
                 time.sleep(0.2)
-        issues = run_credo(root, rel, budget)
+        try:
+            runner, prefix = mix_runner(root)
+        except NoRunner as error:
+            log_event({"file": rel, "outcome": "skipped", "reason": "mise cannot resolve mix",
+                       "error": str(error)})
+            return 0
+        try:
+            issues = run_credo(root, rel, budget, prefix, runner)
+        except subprocess.TimeoutExpired:
+            log_event({"file": rel, "outcome": "timeout", "runner": runner,
+                       "seconds": round(time.time() - t0, 2)})
+            return 0
+        except OSError as error:
+            log_event({"file": rel, "outcome": "error", "runner": runner,
+                       "error": type(error).__name__})
+            return 0
 
+    if issues is None:
+        return 0
     mine = [i for i in issues if lines is None or i.get("line_no") in lines]
-    log_event({"file": rel, "seconds": round(time.time() - t0, 2), "issues": len(mine)})
+    log_event({"file": rel, "outcome": "checked", "runner": runner, "seconds": round(time.time() - t0, 2),
+               "issues": len(mine)})
     if not mine:
         return 0
 
@@ -191,5 +243,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as e:  # fail open: a broken hook never blocks an edit, but leaves a trace
-        log_event({"error": type(e).__name__, "detail": str(e)[:300]})
+        log_event({"outcome": "error", "error": type(e).__name__})
         sys.exit(0)

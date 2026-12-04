@@ -52,6 +52,26 @@ run && bad "staged edit without bump fails" || ok "staged edit without bump fail
 git -C "$r" reset -q --hard
 run && ok "clean tree passes again" || bad "clean tree passes again"
 
+# (e) a companion package (sibling folder, same plugin name) shares the version
+mkdir -p "$r/codex"
+companion() { echo "{\"name\":\"pl\",\"version\":\"$1\"}" >"$r/codex/plugin.json"; }
+companion 0.1.0
+run && bad "companion with another version fails" || ok "companion with another version fails"
+grep -q "codex/plugin.json has version 0.1.0" "$tmp/out" && ok "names the companion" || bad "names the companion"
+companion 0.1.1; commit companion
+run && bad "new companion without bump fails" || ok "new companion without bump fails"
+manifest 0.1.2; companion 0.1.2; commit "bump both"
+run && ok "companion and plugin bumped together pass" || bad "companion and plugin bumped together pass"
+git -C "$r" tag pl--v0.1.2
+echo hook >"$r/codex/hook.py"
+run && bad "companion change without bump fails" || ok "companion change without bump fails"
+rm "$r/codex/hook.py"
+echo '{"name":"other","version":"9.9.9"}' >"$r/unrelated.json"
+mkdir -p "$r/other" && echo '{"name":"other","version":"9.9.9"}' >"$r/other/plugin.json"
+run && ok "a sibling manifest of another plugin is not a companion" || bad "a sibling manifest of another plugin is not a companion"
+rm -r "$r/other" "$r/unrelated.json"
+run && ok "clean tree with companion passes" || bad "clean tree with companion passes"
+
 # (d) git errors and usage are exit 2, never a pass
 # the plugin folders exist, so git is what fails, not a missing manifest
 mkdir -p "$tmp/plain"

@@ -2,6 +2,10 @@
 
 Changes to `core/rules/` (ids, texts, globs) and to other core contracts. Newest first.
 
+## 0.2.1 — nearest worktree digest (2026-12-04)
+
+- Plugin `buenzli-core` 0.1.1 finds the nearest digest between the subagent's working directory and its Git worktree root. Nested projects receive their own digest when the root also has rules.
+
 ## 0.2.0 — release script, core rules for Elixir, process lessons (2026-12-01)
 
 Plugin `buenzli-core` is unchanged and stays 0.1.0 (nothing under `core/plugin/` changed).

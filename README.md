@@ -1,4 +1,4 @@
-> **Status (2026-12-01):** current, 0.3.0 (buenzli-elixir 0.2.1, buenzli-core 0.1.0).
+> **Status (2026-12-04):** current, 0.3.1 (buenzli-elixir 0.3.0, buenzli-core 0.1.1).
 
 # agent-buenzli
 

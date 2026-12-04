@@ -2,6 +2,24 @@
 
 Every new or tightened check with its expected baseline effect, and every marker-grammar change with its migration script. A number not yet measured on a project is added when it is.
 
+## 0.3.1 — Codex package, Codex and Credo hook fixes (2026-12-04)
+
+### Plugin version
+
+- Plugin `buenzli-elixir` is version 0.3.0 (minor: a new Codex package of the plugin with its own hooks and skill, plus the fixes listed under Plugin below). The Claude Code plugin (`stacks/elixir/plugin/.claude-plugin/plugin.json`) and the Codex package (`stacks/elixir/codex/plugin.json`) carry one version and share the tag `buenzli-elixir--v0.3.0`; `scripts/check-plugin-version` fails when the two differ and counts `stacks/elixir/codex/` as part of the plugin. The package `@version` follows this heading and is 0.3.1 (patch: rule text only, no check changes). `buenzli-core` is 0.1.1 (`core/CHANGELOG.md`).
+
+### Rules
+
+- LiveView and digest guidance preserves subscription guards, component-attribute and slot distinctions, the growing-list scope and the fallible-context return shapes. The modal rule explains pushed-event timing. No new ids.
+
+### Plugin
+
+- New: the Codex package, sources in `stacks/elixir/codex/` (outside the Claude Code plugin folder, so it stays out of the Claude Code plugin cache), assembled by `stacks/elixir/codex/build <dir>` (a rebuild replaces the generated folders and refuses a directory with other content). SessionStart runs the setup check. SubagentStart loads the nearest project digest, the bundled digest for an Elixir project without one (Mix apps nested below the Git root included), or a message on how to select the worktree (`GUARDRAILS_PROJECT_ROOT`, `GUARDRAILS_DIGEST`), and logs the delivery via `GUARDRAILS_INSTRUCTIONS_LOG`, even when that logger fails; `additionalContextLimit` is 16000 so project digests stay inline. PostToolUse runs the changed-line Credo checker on files an `apply_patch` touched (blocking issues exit 2) and on Elixir files a shell command newly dirtied or modified (Git snapshot before and after the call; root: the tool's `workdir`, then `GUARDRAILS_PROJECT_ROOT`, then the cwd; blocking issues arrive as additional context with exit 0, because a PostToolUse block would replace the command's output). Skips and errors go to `CREDO_HOOK_LOG`; any hook error exits 0. Skill `buenzli-phoenix`. Test: `stacks/elixir/test/plugin/codex_hooks_test.sh`.
+- `credo_changed.py`: `CREDO_HOOK_LOG` records an explicit outcome (`checked`, `skipped`, `timeout` or `error`) and the runner; failed or incomplete runs no longer look like zero-issue checks. A failed run logs its exit code and stderr size, and `CREDO_HOOK_LOG_STDERR=1` adds the stderr tail (compiler output stays out by default). With Mise installed, Credo runs through `mise exec`, and a Mise that cannot resolve Mix within 2 s skips the check (`mise cannot resolve mix`) instead of compiling with a system Elixir; plain `mix` from the path only without Mise.
+- `setup-check.sh` distinguishes generated Elixir rules (the `mix guardrails.rules_sync` header) from a core-only glob table, and a generated file no longer counts as a hand copy.
+- Skills: the LiveView skill's YAML is corrected and it surfaces the existing real-browser test requirement; the `adopt` skill covers Codex adoption and host-specific verification.
+- Baseline effect: none.
+
 ## 0.3.0 — new browser and clickable-row rules, core rules via fetch-rules, setup-check fixes (2026-12-01)
 
 ### Plugin version

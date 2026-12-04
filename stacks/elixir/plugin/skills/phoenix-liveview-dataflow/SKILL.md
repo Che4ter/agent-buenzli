@@ -1,6 +1,9 @@
 ---
 name: phoenix-liveview-dataflow
-description: Use when writing or reviewing Phoenix LiveView modules, LiveComponents, function components or forms: the data-flow digest (broadcast not poll, bounded broadcast handlers, no reads in render, streams without rows in assigns, one write per event, changeset forms) with the Credo check behind each rule where one exists, and the self-review checklist.
+description: >-
+  Use when writing or reviewing Phoenix LiveView modules, LiveComponents, function components or forms.
+  Covers broadcast data flow, bounded handlers, render purity, streams, event writes, changeset forms,
+  and the self-review checklist.
 ---
 
 # Phoenix LiveView data flow
@@ -11,7 +14,7 @@ Each rule names the check that enforces it, where one exists in the `:phoenix_gu
 - A broadcast handler does bounded work per burst and coalesces bursts (PUB-06); whether it may read follows the project's pubsub module: with `pubsub-payload` it does no read and applies the payload (PAY-04; NoReadInBroadcastHandler), with `pubsub-ping-reread` it re-reads the changed rows through the context with its own scope (PING-01; a query-count test per ping).
 - `render/1` and function components only format assigns: no context calls, folds or clock reads (LV-06; NoWorkInRender, NoContextCallInComponent).
 - Growing lists are streams. Keep ids/counts/versions, never the rows (LV-11; StreamRowsInAssigns). Re-insert the one changed row; `reset: true` only when filter, screen or selection changes (LV-12; StreamResetPlacement, `PhoenixGuardrails.LiveAssert` stream-diff test).
-- A changing `:for` gets `:key` (LV-18; ForWithoutKey, ratchet `for_without_key`); components declare attr/slot (LV-19; ComponentWithoutAttrs, ratchet); pass named attrs, never `{assigns}`, `@streams`, closures or template locals (LV-07; NoFunctionInAssigns, NoAssignsAsValue).
+- Changing tag and component comprehensions get `:key` (LV-18; ForWithoutKey, ratchet `for_without_key`). Slot comprehensions have no `:key` support. Components declare attrs and slots, with defaults on optional component attrs (LV-19; ComponentWithoutAttrs, ratchet); pass named attrs, never `{assigns}`, `@streams`, closures or template locals (LV-07; NoFunctionInAssigns, NoAssignsAsValue).
 - Forms: `to_form(changeset)` + `<.form id phx-change>` + `<.input field>`; the changeset is the only validator; on `{:error, %Ecto.Changeset{}}` assign `to_form(cs, action: :validate)` (LV-20, LV-21; SwallowedChangesetError, ratchet `raw_form_tags`). Details: `.claude/rules/liveview.md`, "Forms and writes".
 - One user action = one context write in one `Repo.transact/2` (LV-31, FP-10; OneWritePerEvent). `with`: happy path only, no catch-all else on a write (FP-03; CatchAllElse, NoCatchAllWithElse).
 - Normalise (trim, blank -> nil) in the changeset, never in a view (ECTO-02; ForbiddenLocalHelper, ratchet `blank_to_nil_defs`).
@@ -32,7 +35,7 @@ Walk it before every commit for each changed LiveView, LiveComponent or componen
 
 Mount and params
 - [ ] Every assign the template reads is set in `mount/3` or `handle_params/3`; URL state lives in `handle_params/3`.
-- [ ] Subscriptions and timers only inside `if connected?(socket)`, in mount (or `handle_params` when the topic depends on the URL).
+- [ ] Subscriptions and timers run only when connected. Subscribe once per topic in mount or behind a guard in `handle_params/3` when the topic depends on the URL (PUB-02).
 - [ ] Slow or optional data uses `assign_async`/`start_async`/`stream_async`, capturing plain values, never the socket.
 - [ ] A LiveComponent's `update/2` only assigns; loads go to `assign_new` or the parent (NoContextReadInUpdate).
 
@@ -51,10 +54,12 @@ Streams
 
 Templates
 - [ ] `render/1` and function components only format assigns: no context calls, folds or clock reads (NoWorkInRender, NoContextCallInComponent).
-- [ ] Function components declare `attr`/`slot` with `default:` (ComponentWithoutAttrs).
-- [ ] A changing `:for` has `:key` (ForWithoutKey).
+- [ ] Function components declare attrs and slots. Optional component attrs declare their defaults (LV-19; ComponentWithoutAttrs).
+- [ ] Changing tag and component comprehensions have `:key`. Slot comprehensions have no `:key` support (LV-18; ForWithoutKey).
 - [ ] Named attrs only: no `{assigns}`, `streams={@streams}`, closures or template locals (template_assigns_test, NoFunctionInAssigns).
 - [ ] The project's shared components are reused, no copied markup.
+- [ ] Browser-owned open state stays with the browser across patches (LV-28). Modal cleanup restores focus for every close path (LV-35).
+- [ ] Real browser input covers behavior that depends on timing, click count, focus or selection (TEST-26, JS-14).
 
 Events and writes
 - [ ] One write call per user action, into one context function in one `Repo.transact/2` (OneWritePerEvent).

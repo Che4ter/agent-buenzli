@@ -7,6 +7,12 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 fail=0
 for f in "$here"/../../plugin/skills/*/SKILL.md; do
+  # A colon followed by space cannot occur unquoted in a YAML plain scalar.
+  description=$(sed -n 's/^description: //p' "$f" | head -1)
+  case "$description" in
+    \"*|\'*|'>-'|'>'|'|-'|'|') ;;
+    *': '*) echo "FAIL $f: quote or fold the YAML description"; fail=1 ;;
+  esac
   bad=$(grep -oE '\b[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+' "$f" | sort -u |
     grep -vE '^(MyApp|MyAppWeb|PhoenixGuardrails|Phoenix|Ecto|Exception|Process|Repo|Task|GenServer|Logger)(\.|$)')
   [ -z "$bad" ] || { echo "FAIL $f: module names outside the allow-list: $bad"; fail=1; }
