@@ -2,6 +2,10 @@
 
 Changes to `core/rules/` (ids, texts, globs) and to other core contracts. Newest first.
 
+## Unreleased
+
+- The shared plan workflow checks architecture boundaries before cross-screen or cross-role changes. The stack skill provides the pre-flight.
+
 ## 0.2.1 — nearest worktree digest (2026-12-04)
 
 - Plugin `buenzli-core` 0.1.1 finds the nearest digest between the subagent's working directory and its Git worktree root. Nested projects receive their own digest when the root also has rules.

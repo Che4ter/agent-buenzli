@@ -55,6 +55,31 @@ assert entries[0]["outcome"] == "no_digest"
 assert entries[1]["project_root"] == str(linked)
 assert entries[1]["outcome"] == "delivered"
 
+# SessionStart delivers the same pinned rules alongside the adoption advisory.
+session = json.loads(invoke("SessionStart").stdout)["hookSpecificOutput"]
+assert session["hookEventName"] == "SessionStart"
+assert "linked-worktree-sentinel" in session["additionalContext"]
+assert "adopt" in session["additionalContext"]
+
+# A broken setup checker cannot suppress a valid project digest.
+setup_hook = hooks / "setup-check.sh"
+original_setup = setup_hook.read_text()
+setup_hook.write_text("printf 'invalid setup response'")
+context = json.loads(invoke("SessionStart").stdout)["hookSpecificOutput"]["additionalContext"]
+assert "linked-worktree-sentinel" in context
+setup_hook.write_text(original_setup)
+
+# An actual worktree in the lifecycle payload wins over the configured fallback.
+primary = fixture / "primary"
+(primary / ".claude/rules").mkdir(parents=True)
+(primary / ".claude/rules/digest.md").write_text("primary-worktree-sentinel")
+for event in ("SessionStart", "SubagentStart"):
+    context = json.loads(invoke(event, cwd=str(primary)).stdout)
+    context = context["hookSpecificOutput"]["additionalContext"]
+    assert "primary-worktree-sentinel" in context
+    assert "linked-worktree-sentinel" not in context
+(primary / ".claude/rules/digest.md").unlink()
+
 # A Mix app can live below the Git root, with no project digest.
 nested = fixture / "primary/apps/example"
 (nested / "lib").mkdir(parents=True)

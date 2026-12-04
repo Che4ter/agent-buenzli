@@ -53,6 +53,20 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValueTest do
     check("<p>x</p>", "    _ = due_at(assigns)") |> refute_issues()
   end
 
+  test "a local template call that passes the whole assigns is flagged" do
+    check("<div>{panel(assigns)}</div>") |> assert_issue()
+    check("{panel(\n  assigns\n)}") |> assert_issue()
+  end
+
+  test "an explicit component input or a template call with a derived value is allowed" do
+    check("<.panel status={@status} />{format(@status)}") |> refute_issues()
+  end
+
+  test "a direct template call can be marked with a reason" do
+    check("<%!-- assigns-value-ok: legacy adapter contract --%>\n{panel(assigns)}")
+    |> refute_issues()
+  end
+
   test "a component call comp(assigns) in a function body is not flagged" do
     check("<p>x</p>", "    comp(assigns)") |> refute_issues()
   end

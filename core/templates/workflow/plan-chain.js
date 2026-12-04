@@ -486,7 +486,7 @@ Check the decision records first; a finding a record covers is reported only if 
   phase('Plan')
   const LANES_TEXT = `For every task return kind ("feature", "fix" or "mechanical": one stated pattern, no judgement), files (every path or glob it creates or changes, tests and docs included; a shared file makes it run alone; [] only if unbounded) and after (the task numbers whose commits it really needs).`
   let planned = await call(`${CTX}
-${override(plan)}Write (or, if ${PLAN_FILE} is committed, re-read and return) the implementation plan for this plan only, following core/process/working-with-agents.md section 3: each task with its estimated changed lines (split above ~600), model, review focus, exact files, interfaces and test names; anchors are names, not line numbers.
+${override(plan)}Write (or, if ${PLAN_FILE} is committed, re-read and return) the implementation plan for this plan only, following core/process/working-with-agents.md section 3: each task with its estimated changed lines (split above ~600), model, review focus, exact files, interfaces and test names; anchors are names, not line numbers. Apply the stack plan pre-flight in section 3 when the change crosses screens or roles.
 First tasks: every open ${BUGS} entry owned by ${plan.id} or an earlier plan. Last task: the docs this plan changes.
 Mark hard=true only for deep-reasoning tasks (migrations, concurrency, payload contracts, security surfaces). A task that adds a check also fixes the existing code that check flags, or comes before the code it guards.
 ${LANES_TEXT}
@@ -509,7 +509,7 @@ Commit the plan file ("${plan.id}: plan"). Return plan_file, plan_blob (git -C $
     for (let round = 1; round <= 3; round++) {
       rounds = round
       const reviewPrompt = `${CTX}
-${last ? `DELTA re-review: check only that each finding below is fixed and the revision broke nothing.\n${fmt(last)}\n` : ''}Independently review ${PLAN_FILE} (do not edit it) against the spec, the decisions and the current code: missing items, wrong names or signatures, wrong order, steps that decide nothing, tasks over ~600 changed lines, anything that fails the gate at merge, and the rubric. A files list that misses a file, an after list that misses a dependency, and kind=mechanical on a task that needs judgement are important findings.
+${last ? `DELTA re-review: check only that each finding below is fixed and the revision broke nothing.\n${fmt(last)}\n` : ''}Independently review ${PLAN_FILE} (do not edit it) against the spec, the decisions and the current code: missing items, wrong names or signatures, wrong order, steps that decide nothing, tasks over ~600 changed lines, anything that fails the gate at merge, and the rubric. Verify the cross-screen or cross-role boundary decision when the pre-flight applies. A files list that misses a file, an after list that misses a dependency, and kind=mechanical on a task that needs judgement are important findings.
 ${taskTable(planned)}
 ${QUALITY}
 verdict fail on any critical or important finding.`

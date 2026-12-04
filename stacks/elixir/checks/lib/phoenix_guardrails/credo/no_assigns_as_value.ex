@@ -9,6 +9,8 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValue do
       change tracking: the value is a new map whenever any assign changes, so the component
       re-renders on every change of its parent. Pass named attrs.
 
+      A direct template call such as `{panel(assigns)}` bypasses the named attribute contract.
+
       Scans `~H` sigils of `.ex` files and `.heex` files, any tag. Elixir code outside `~H`
       is not scanned: `comp(assigns)` in a function body hands the caller's assigns,
       `__changed__` included, to another function component, which keeps change tracking.
@@ -25,6 +27,8 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValue do
 
   @assigns_value ~r/\A\{\s*(?:assigns|Map\.(?:take|drop|merge|put|new|delete|reject|filter|update)\(\s*assigns\b.*)\s*\}\z/s
 
+  @template_call ~r/\{\s*[a-z_][\w]*[!?]?\s*\(\s*assigns\s*\)\s*\}/
+
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
     issue_meta = IssueMeta.for(source_file, params)
@@ -32,15 +36,21 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValue do
 
     source_file
     |> Common.heex_texts()
-    |> Enum.flat_map(fn {first, text} -> values(first, text) end)
+    |> Enum.flat_map(fn {first, text} -> values(first, text) ++ calls(first, text) end)
     |> Enum.reject(fn {line, _expr} ->
       Common.marked_between?(lines, line, line, ["assigns-value"])
     end)
     |> Enum.map(fn {line, expr} ->
-      message = "attribute value #{expr} hands the whole assigns to a component: pass named attrs"
+      message = "template expression #{expr} passes the whole assigns: use named attrs"
       Common.issue(issue_meta, __MODULE__, message, line, "assigns-value")
     end)
     |> Common.finish(__MODULE__, source_file, issue_meta)
+  end
+
+  defp calls(first, text) do
+    for [{index, length}] <- Regex.scan(@template_call, text, return: :index) do
+      {Heex.heex_line_at(first, text, index), binary_part(text, index, length)}
+    end
   end
 
   # `{line, expression}` per `name={...}` attribute value that is the whole assigns.

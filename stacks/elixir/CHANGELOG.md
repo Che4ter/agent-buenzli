@@ -2,6 +2,12 @@
 
 Every new or tightened check with its expected baseline effect, and every marker-grammar change with its migration script. A number not yet measured on a project is added when it is.
 
+## Plugin 0.3.3 — shared LiveView planning and worktree rules (2026-12-04)
+
+- Claude Code and Codex use the same LiveView pre-flight for cross-screen or cross-role changes and trace a concrete write and retry in review.
+- The Codex adapter delivers the project digest to the main session and subagents. A lifecycle event inside a Git worktree uses its own rules; an explicitly configured root remains a fallback for launches outside Git.
+- `NoAssignsAsValue` also flags direct local HEEx calls such as `{panel(assigns)}`. Existing attribute checks and markers carry over. Baseline effect: newly detected calls only; downstream counts are unmeasured.
+
 ## 0.3.1 — Codex package, Codex and Credo hook fixes (2026-12-04)
 
 ### Plugin version

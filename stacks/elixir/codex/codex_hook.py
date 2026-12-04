@@ -67,7 +67,7 @@ def digest_paths(cwd, root):
     return []
 
 
-def inject(payload, cwd):
+def rule_context(payload, cwd):
     root = git_root(cwd) or cwd
     paths = digest_paths(cwd, root)
     context = ["Read the project's AGENTS.md and matching path-scoped rules before editing. "
@@ -93,13 +93,17 @@ def inject(payload, cwd):
         pass
 
     if not loaded:
+        if payload["hook_event_name"] == "SessionStart" and not (
+            os.environ.get("GUARDRAILS_PROJECT_ROOT") or os.environ.get("GUARDRAILS_DIGEST")
+        ):
+            return ""
         guidance = (
             "Check that GUARDRAILS_DIGEST names a readable file, or unset it to use project discovery."
             if os.environ.get("GUARDRAILS_DIGEST")
             else "Start Codex in the intended worktree or set GUARDRAILS_PROJECT_ROOT for the session."
         )
         context.append("Bünzli did not load a rule digest. " + guidance)
-    emit("SubagentStart", "\n\n".join(context))
+    return "\n\n".join(context)
 
 
 def check_patch(payload, cwd, root):
@@ -239,6 +243,20 @@ def shell_edits(payload, cwd, before):
     )
 
 
+def setup_context(payload, project):
+    try:
+        setup = subprocess.run(
+            ["sh", str(HOOKS / "setup-check.sh")], cwd=project,
+            input=json.dumps({**payload, "cwd": str(project)}),
+            text=True, capture_output=True, timeout=8, check=False,
+        )
+        if setup.stdout.strip():
+            return json.loads(setup.stdout)["hookSpecificOutput"]["additionalContext"]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    return ""
+
+
 def main():
     payload = json.load(sys.stdin)
     if not isinstance(payload, dict):
@@ -250,14 +268,17 @@ def main():
     project = Path(configured).expanduser().resolve() if configured else cwd
     if not project.is_dir():
         project = cwd
-    if event == "SubagentStart":
-        inject(payload, project)
-    elif event == "SessionStart":
-        setup = subprocess.run(["sh", str(HOOKS / "setup-check.sh")], cwd=project,
-                               input=json.dumps({**payload, "cwd": str(project)}), text=True, capture_output=True,
-                               timeout=8, check=False)
-        if setup.stdout:
-            print(setup.stdout, end="")
+    if event in ("SessionStart", "SubagentStart"):
+        # The active worktree is authoritative. An explicit root is a fallback
+        # for sessions launched outside a repository.
+        if git_root(cwd):
+            project = cwd
+        context = rule_context(payload, project)
+        if event == "SessionStart":
+            advisory = setup_context(payload, project)
+            context = "\n\n".join(filter(None, (context, advisory)))
+        if context:
+            emit(event, context)
     elif payload.get("tool_name") in ("Bash", "exec_command"):
         # Precedence: the tool's workdir, then GUARDRAILS_PROJECT_ROOT, then the cwd.
         workdir = tool_args(payload).get("workdir")

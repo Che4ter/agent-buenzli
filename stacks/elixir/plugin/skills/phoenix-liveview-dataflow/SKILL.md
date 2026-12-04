@@ -29,6 +29,12 @@ Each rule names the check that enforces it, where one exists in the `:phoenix_gu
 - Before commit: `mix credo --strict <changed files>` is clean, and for every changed LiveView or component the checklist below (and in `.claude/rules/liveview.md`) holds.
 - A marker (`# <kind>-ok: <reason>`) needs a real reason; a bare marker does not exempt. Existing sites sit in the baseline `config/guardrails_baseline.exs`; a count there only falls (`mix guardrails.credo_baseline`).
 
+## Plan pre-flight for changes across screens or roles
+
+Open the closest project reference module before writing the plan. In the affected task, record which LiveView owns the route and events for each role, where actor checks happen, which context owns reads and writes, and which named inputs shared components receive. Follow the reference for the same responsibility and give a reason for any different boundary. The plan reviewer verifies those choices against the code before implementation.
+
+At review, trace one changed interaction from its event through authorization and persistence to the visible update, including any broadcast. If persistence can succeed before an error reaches the caller, trace what the retry does with the same request ID. Use the project's query-count helper for a path whose work may grow per row.
+
 ## LiveView self-review checklist
 
 Walk it before every commit for each changed LiveView, LiveComponent or component module, and as the reviewer's worksheet. Adapted from the j-morgan6 LiveView checklist (MIT; attribution: <https://github.com/Che4ter/agent-buenzli/blob/main/THIRD-PARTY-NOTICES.md>). A line with a check is enforced where the project enabled it; the others are review-only.

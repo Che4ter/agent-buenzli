@@ -87,6 +87,7 @@ reasoning below.
 | **Every acceptance signal has a code-quality counterpart** checked as mechanically (parity or a visual match alone rewards the look, not the code behind it) | see [checks](checks.md) |
 | **Estimate from the latest measured gate and run**, not from a guess; a plan's first estimate ran about 2x short on review-heavy work (on the order of ten minutes per web task, a few per mechanical task, plus an hour or two for gate, parity and final review) and a gate estimate ran several times long | estimates drive scheduling and limit spacing |
 | **Last task updates the docs**: decision records, roadmap status, ideas, status lines of plan and spec | docs drift otherwise |
+| **Cross-screen or cross-role changes name their boundaries and reference module** | check runtime ownership, permissions and shared inputs before implementation; for LiveView use the `phoenix-liveview-dataflow` plan pre-flight |
 | **Plan review** on the strongest model before execution; findings go to a file, a fresh agent applies them | plan review fails round 1 almost every time; it is cheap compared with a wrong task |
 
 The writer reads narrowly: headings by grep, then only the sections it needs.
