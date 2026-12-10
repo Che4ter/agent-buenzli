@@ -63,15 +63,19 @@ def grep(flag, pattern, extra=()):
     return proc.stdout
 
 
+def held():
+    # the held-back folders (scripts/held_back.py: only while the pin is the placeholder) are byte copies
+    # of an older public tree, which may still carry the old names
+    return held_back.exclude_pathspecs(held_back.held_back_folders(ROOT))
+
+
 def test_no_old_names_i6():
-    assert grep("-E", OLD_NAMES) == ""
+    assert grep("-E", OLD_NAMES, held()) == ""
 
 
 def test_no_old_names_extended():
-    assert grep("-P", EXTENDED) == ""
+    assert grep("-P", EXTENDED, held()) == ""
 
 
 def test_no_retired_plugin_names():
-    # the held-back 0.4 folders (scripts/held_back.py: only while the pin is the placeholder) are 0.4 trees
-    held = held_back.exclude_pathspecs(held_back.held_back_folders(ROOT))
-    assert grep("-P", OLD_PLUGINS, [*PLUGIN_EXCLUDES, *held]) == ""
+    assert grep("-P", OLD_PLUGINS, [*PLUGIN_EXCLUDES, *held()]) == ""

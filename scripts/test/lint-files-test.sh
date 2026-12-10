@@ -88,4 +88,18 @@ rc=$?
 if [ "$rc" -eq 2 ] && [ -z "$got" ]; then ok "a failing git ls-files exits 2 with no list"; else bad "corrupt index: rc $rc, list: $got"; fi
 cp "$tmp/index.keep" .git/index
 
+# the kept old plugin folders (placeholder pin, catalogue without agent-buenzli; scripts/held_back.py) are not
+# linted: they are byte copies of an older public tree; with a real pin they are listed again
+mkdir -p .claude-plugin harnesses old-plugin/hooks
+printf '{ "name": "m", "plugins": [ { "name": "old", "source": "./old-plugin" } ] }\n' >.claude-plugin/marketplace.json
+printf '{ "sha": "%s" }\n' 0000000000000000000000000000000000000000 >harnesses/install-source.json
+mk old-plugin/hooks/run.sh '#!/bin/sh'
+mk old-plugin-sibling.sh '#!/bin/sh'
+git add -A
+got=$("$here/lint-files" sh)
+if ! printf '%s\n' "$got" | grep -q '^old-plugin/' && printf '%s\n' "$got" | grep -q '^old-plugin-sibling.sh$'; then ok "kept old plugin folders are left out, a sibling name is not"; else bad "held-back sh list: $got"; fi
+printf '{ "sha": "%s" }\n' 1111111111111111111111111111111111111111 >harnesses/install-source.json
+got=$("$here/lint-files" sh)
+if printf '%s\n' "$got" | grep -q '^old-plugin/hooks/run.sh$'; then ok "with a real pin the old folder is listed"; else bad "real pin sh list: $got"; fi
+
 exit $fail

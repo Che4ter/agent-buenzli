@@ -5,7 +5,8 @@
 # repo that holds the current folder, so an untracked file is never listed. Left out: .superpowers/, any
 # file under a fixtures/ or testdata/ folder (fixtures hold defects on purpose), and every file under a path
 # prefix listed in the optional file .lint-files-exclude at the repo root (one prefix per line, # comments and
-# blank lines ignored; a private workspace keeps its own folders there, the file is not exported).
+# blank lines ignored; a private workspace keeps its own folders there, the file is not exported), and the kept
+# old plugin folders of scripts/held_back.py (only while the install-source pin is the placeholder).
 # A file with an extension goes by the extension (.py, .ps1 .psm1 .psd1, .go); a .sh file and an
 # extensionless file go by the shebang of the first line (a .sh file without a shebang counts as sh).
 set -eu
@@ -82,6 +83,13 @@ if [ -f .lint-files-exclude ]; then
     prefixes=$prefixes$prefix$nl
   done <.lint-files-exclude
 fi
+# The kept old plugin folders: while the install-source pin is the placeholder, the export keeps the public
+# clone's old catalogue and copies its plugin folders byte for byte (scripts/held_back.py names them); they are
+# an older tree, not linted here. A failing lookup fails closed (exit 2, no list).
+held=$(python3 -I -B "$(dirname "$0")/held_back.py" "$root") || exit 2
+for folder in $held; do
+  prefixes=$prefixes$folder/$nl
+done
 excluded() {
   rest=$prefixes
   while [ -n "$rest" ]; do

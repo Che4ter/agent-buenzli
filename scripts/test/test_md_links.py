@@ -1,7 +1,8 @@
 """Markdown link checks: relative links and GitHub blob links must name existing paths.
 
-Scope: tracked *.md outside evidence/, core/templates/ (their links target the consumer repo)
-and fixtures. Fenced code blocks are skipped. Stdlib only. The link pattern and the resolver are
+Scope: tracked *.md outside evidence/, core/templates/ (their links target the consumer repo),
+fixtures and the kept old plugin folders of `scripts/held_back.py` (only while the install-source pin
+is the placeholder: byte copies of an older public tree). Fenced code blocks are skipped. Stdlib only. The link pattern and the resolver are
 the export scan's (`scripts/denylist-scan`: LINK, dead_link) and the fence tracker is the export
 strip's (`scripts/export-stage`: fence_step), so this test and the export agree on what a broken
 link is.
@@ -14,6 +15,7 @@ import re
 import subprocess
 import sys
 
+import held_back
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -58,10 +60,11 @@ def read(root, path):
 
 
 def broken_relative_links(root, files):
+    held = held_back.held_back_folders(root)
     """Return "file:line: target" for each relative link whose path does not exist."""
     broken = []
     for path in files:
-        if not path.endswith(".md") or not in_scope(path):
+        if not path.endswith(".md") or not in_scope(path) or held_back.inside(path, held):
             continue
         full = os.path.join(os.path.abspath(root), path)
         for n, line in lines_outside_fences(read(root, path)):
@@ -72,11 +75,12 @@ def broken_relative_links(root, files):
 
 
 def broken_blob_links(root, files):
+    held = held_back.held_back_folders(root)
     """Return "file:line: path" for each repo blob link naming an untracked path (directories too)."""
     known = set(files)
     broken = []
     for path in files:
-        if not in_scope(path) or path.startswith("evidence/"):
+        if not in_scope(path) or path.startswith("evidence/") or held_back.inside(path, held):
             continue
         full = os.path.join(root, path)
         if not os.path.isfile(full):
@@ -115,6 +119,37 @@ def test_tree_relative_links_resolve():
 
 def test_tree_github_blob_links_resolve():
     assert broken_blob_links(REPO, tracked(REPO)) == []
+
+
+def held_back_root(tmp_path, sha):
+    """A throwaway repo whose catalogue keeps an old plugin folder (`old/`) with a dead link, and a doc with one."""
+    root = tmp_path / ("held-" + sha[:1])
+    (root / ".claude-plugin").mkdir(parents=True)
+    (root / "harnesses").mkdir()
+    (root / "old").mkdir()
+    (root / "docs").mkdir()
+    (root / ".claude-plugin" / "marketplace.json").write_text(
+        '{ "name": "m", "plugins": [ { "name": "old", "source": "./old" } ] }\n'
+    )
+    (root / "harnesses" / "install-source.json").write_text('{ "sha": "' + sha + '" }\n')
+    (root / "old" / "README.md").write_text("[gone](../codex/README.md)\n")
+    (root / "docs" / "a.md").write_text("[gone](missing.md)\n")
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    return str(root)
+
+
+def test_kept_old_plugin_folders_are_out_of_scope(tmp_path):
+    root = held_back_root(tmp_path, "0" * 40)
+    assert broken_relative_links(root, tracked(root)) == ["docs/a.md:1: missing.md"]
+
+
+def test_with_a_real_pin_the_old_folder_is_checked(tmp_path):
+    root = held_back_root(tmp_path, "1" * 40)
+    assert broken_relative_links(root, tracked(root)) == [
+        "docs/a.md:1: missing.md",
+        "old/README.md:1: ../codex/README.md",
+    ]
 
 
 def test_hit_broken_relative_link_reported(tmp_path):

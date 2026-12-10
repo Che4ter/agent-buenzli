@@ -330,6 +330,9 @@ func TestCompareRepoPrecedenceWithoutCheckout(t *testing.T) {
 	if r := report(t, root); r.Repo != repo || r.Ref != "v1" || r.Checkout != "" {
 		t.Errorf("toml: repo %q ref %q checkout %q", r.Repo, r.Ref, r.Checkout)
 	}
+	// a relative --repo from the working folder: on Windows the package folder and the temp folder may sit on
+	// different drives, where no relative path exists, so the test works from a temp folder
+	t.Chdir(t.TempDir())
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

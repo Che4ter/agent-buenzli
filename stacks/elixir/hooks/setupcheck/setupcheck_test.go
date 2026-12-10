@@ -256,12 +256,15 @@ func TestUnreadableRuleFilesAreNotAHandCopy(t *testing.T) {
 	_, p := home(t)
 	write(t, filepath.Join(p, "mix.exs"), plain)
 	write(t, filepath.Join(p, ".claude", "rules", "notes.md"), strings.Repeat("own notes\n", setup.MaxFileBytes/10+10))
-	locked := filepath.Join(p, ".claude", "rules", "private")
-	write(t, filepath.Join(locked, "x.md"), "- **SEC-01** Web code.\n")
-	if err := os.Chmod(locked, 0); err != nil {
-		t.Fatal(err)
+	// chmod 0 makes a folder unreadable only off Windows (there it sets the read-only flag of files)
+	if runtime.GOOS != "windows" {
+		locked := filepath.Join(p, ".claude", "rules", "private")
+		write(t, filepath.Join(locked, "x.md"), "- **SEC-01** Web code.\n")
+		if err := os.Chmod(locked, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 	if handCopy(setup.Probe{}, p) {
 		t.Fatal("an unreadable or oversized own file is not a hand copy")
 	}
