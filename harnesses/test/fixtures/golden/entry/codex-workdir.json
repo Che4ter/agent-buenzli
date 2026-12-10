@@ -1,0 +1,124 @@
+{
+  "name": "codex-workdir",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_workdir_read_when_present"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "steps": [
+    {
+      "mkdir": "apps/web"
+    },
+    {
+      "write": "apps/file.txt",
+      "text": "x"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_workdir.json",
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@/apps/web",
+          "start": "@PROJECT@/apps/web",
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_workdir.json",
+      "payload_set": {
+        "tool_input.workdir": "apps/web"
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@/apps/web",
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_input.workdir": "@PROJECT@/apps/web"
+      },
+      "expect": {
+        "record": {
+          "kind": "pre_shell",
+          "cwd": "@PROJECT@/apps/web"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_workdir.json",
+      "payload_set": {
+        "tool_input.workdir": "apps/none"
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_workdir.json",
+      "payload_set": {
+        "tool_input.workdir": "apps/file.txt"
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_workdir.json",
+      "payload_set": {
+        "tool_input.workdir": 7
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_workdir.json",
+      "payload_set": {
+        "tool_input.workdir": null
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_workdir.json",
+      "payload_set": {
+        "tool_input.workdir": ""
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@"
+        }
+      }
+    }
+  ]
+}

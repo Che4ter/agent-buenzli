@@ -1,0 +1,74 @@
+{
+  "name": "stat-error-counts-absent",
+  "dispatch": "stacks-two.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/sub"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "core text"
+        },
+        "log": [
+          {
+            "outcome": "error",
+            "reason": "stack detection",
+            "stack": "elixir"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "mkdir": "@PROJECT@/sub"
+        },
+        {
+          "write": "@PROJECT@/sub/mix.exs",
+          "text": "defmodule DemoApp.MixProject do\nend\n"
+        },
+        {
+          "chmod": "@PROJECT@/sub",
+          "mode": "0000"
+        }
+      ]
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/sub"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "core text\n\nelixir text"
+        },
+        "log_absent": [
+          {
+            "reason": "stack detection"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "chmod": "@PROJECT@/sub",
+          "mode": "0755"
+        }
+      ]
+    }
+  ]
+}

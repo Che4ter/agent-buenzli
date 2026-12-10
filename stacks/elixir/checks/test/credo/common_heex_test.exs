@@ -1,8 +1,8 @@
-defmodule PhoenixGuardrails.Credo.CommonHeexTest do
+defmodule Buenzli.Credo.CommonHeexTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.Credo.Common
-  alias PhoenixGuardrails.Credo.Common.Heex
+  alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Heex
 
   defp texts(code, file \\ "lib/x.ex"),
     do: code |> Credo.SourceFile.parse(file) |> Common.heex_texts()

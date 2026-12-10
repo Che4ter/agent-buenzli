@@ -1,0 +1,51 @@
+{
+  "name": "claude-subagent-start",
+  "project": "digest",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain claude subagent_start\n",
+            "\npayload\n",
+            "\nproject\n",
+            "\nstacks\n",
+            "\nhooks",
+            "digest (core.digest, stack core)",
+            "bundled_digest (core.digest_bundled",
+            "\noutput budget\n"
+          ],
+          "contains": [
+            "digest (core.digest, stack core)",
+            "project digest: @PROJECT@/.claude/rules/digest.md",
+            "decision: send the project digest",
+            "bundled_digest (core.digest_bundled"
+          ],
+          "not_contains": [
+            "setup_check"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "instructions_log": []
+      }
+    }
+  ]
+}

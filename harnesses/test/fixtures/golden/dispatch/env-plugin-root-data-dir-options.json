@@ -1,0 +1,75 @@
+{
+  "name": "env-plugin-root-data-dir-options",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_env_carries_hooks_dir_data_dir_and_options"
+  ],
+  "project": "edit",
+  "dispatch": "env-options.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "k1k1"
+        },
+        "record": {
+          "plugin_root": "@HOOKS@",
+          "data_dir": "@DATA@",
+          "kind": "post_edit"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "env": {
+        "PLUGIN_DATA": null,
+        "CLAUDE_PLUGIN_DATA": "@DATA@"
+      },
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "k1k1"
+        },
+        "record": {
+          "plugin_root": "@HOOKS@",
+          "data_dir": "@DATA@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "env": {
+        "CLAUDE_PLUGIN_DATA": null
+      },
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "k1k1"
+        },
+        "record": {
+          "plugin_root": "@HOOKS@",
+          "data_dir": null
+        }
+      }
+    }
+  ]
+}

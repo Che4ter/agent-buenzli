@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoStatePeekTest do
+defmodule Buenzli.Credo.NoStatePeekTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoStatePeek
+  alias Buenzli.Credo.NoStatePeek
 
   defp check(code), do: code |> to_source_file() |> run_check(NoStatePeek)
 
@@ -156,5 +156,148 @@ defmodule PhoenixGuardrails.Credo.NoStatePeekTest do
     """
     |> check()
     |> assert_issue(fn issue -> assert issue.line_no == 6 end)
+  end
+
+  describe "follow_helpers (default on)" do
+    defp follow(code, on? \\ true),
+      do: code |> to_source_file() |> run_check(NoStatePeek, follow_helpers: on?)
+
+    @helper_code """
+    defmodule SampleTest do
+      defp state_of(pid), do: :sys.get_state(pid)
+
+      test "x", %{pid: pid} do
+        assert state_of(pid).events == []
+      end
+    end
+    """
+
+    test "default params: a get_state helper call is reported" do
+      @helper_code
+      |> to_source_file()
+      |> run_check(NoStatePeek)
+      |> assert_issue(fn issue -> assert issue.line_no == 5 end)
+    end
+
+    test "follow_helpers: false does not follow a get_state helper" do
+      @helper_code
+      |> follow(false)
+      |> refute_issues()
+    end
+
+    test "follow_helpers reports the call of a get_state helper" do
+      @helper_code
+      |> follow()
+      |> assert_issue(fn issue -> assert issue.line_no == 5 end)
+    end
+
+    test "follow_helpers reports a helper whose result is bound and read" do
+      """
+      defmodule SampleTest do
+        defp state_of(pid) do
+          flush()
+          :sys.get_state(pid)
+        end
+
+        test "x", %{pid: pid} do
+          state = state_of(pid)
+          assert state.events == []
+        end
+      end
+      """
+      |> follow()
+      |> assert_issue(fn issue -> assert issue.line_no == 9 end)
+    end
+
+    test "a helper whose get_state is not the last expression is not followed" do
+      """
+      defmodule SampleTest do
+        defp barrier(pid) do
+          :sys.get_state(pid)
+          :ok
+        end
+
+        test "x", %{pid: pid} do
+          assert barrier(pid) == :ok
+          assert barrier(pid).events == []
+        end
+      end
+      """
+      |> follow()
+      |> refute_issues()
+    end
+
+    test "a call of a different arity is not followed" do
+      """
+      defmodule SampleTest do
+        defp state_of(pid), do: :sys.get_state(pid)
+
+        test "x", %{pid: pid} do
+          assert state_of(pid, 1).events == []
+        end
+      end
+      """
+      |> follow()
+      |> refute_issues()
+    end
+
+    test "state-peek-ok on the call line silences a followed call" do
+      """
+      defmodule SampleTest do
+        defp state_of(pid), do: :sys.get_state(pid)
+
+        test "x", %{pid: pid} do
+          # state-peek-ok: socket size budget
+          assert state_of(pid).events == []
+        end
+      end
+      """
+      |> follow()
+      |> refute_issues()
+    end
+
+    test "state-peek-ok on the helper silences its callers" do
+      """
+      defmodule SampleTest do
+        # state-peek-ok: one audited accessor
+        defp state_of(pid), do: :sys.get_state(pid)
+
+        test "x", %{pid: pid} do
+          assert state_of(pid).events == []
+        end
+      end
+      """
+      |> follow()
+      |> refute_issues()
+    end
+
+    test "the helper definition is reported as before" do
+      """
+      defmodule SampleTest do
+        defp events(pid), do: :sys.get_state(pid).events
+      end
+      """
+      |> follow()
+      |> assert_issue()
+    end
+  end
+
+  test "a helper marked with a marker alias covers its callers" do
+    src = ~S"""
+    defmodule ATest do
+      use ExUnit.Case
+      # internal: the helper test reads the count
+      defp state(pid), do: :sys.get_state(pid)
+
+      test "x" do
+        assert state(self()).count == 1
+      end
+    end
+    """
+
+    assert [] ==
+             src
+             |> to_source_file("test/a_test.exs")
+             |> run_check(NoStatePeek, marker_aliases: ["internal"])
   end
 end

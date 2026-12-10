@@ -1,0 +1,108 @@
+{
+  "name": "hook-gets-the-files-the-call-changed",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_shell_hook_gets_the_files_the_call_changed"
+  ],
+  "dispatch": "shell-hooks.json",
+  "steps": [
+    {
+      "write": "a.ex",
+      "text": "a\n"
+    },
+    {
+      "write": "b.exs",
+      "text": "b\n"
+    },
+    {
+      "write": "c.go",
+      "text": "c\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "steps": [
+        {
+          "write": "a.ex",
+          "text": "a changed\n"
+        },
+        {
+          "write": "new.exs",
+          "text": "new\n"
+        },
+        {
+          "write": "c.go",
+          "text": "c changed\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "a.ex: 1",
+            "new.exs: whole file",
+            "c.go: 1",
+            "plain:"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "plain:"
+          ],
+          "not_contains": [
+            "a.ex",
+            "new.exs",
+            "c.go"
+          ]
+        }
+      }
+    }
+  ]
+}

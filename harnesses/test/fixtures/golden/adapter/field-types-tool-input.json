@@ -1,0 +1,269 @@
+{
+  "name": "field-types-tool-input",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_edit_multiedit_write_mapped",
+    "harnesses/codex/test/test_codex_facts.py::test_apply_patch_command_field_read"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input": "a string"
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "Write"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input": [
+          "x"
+        ]
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "Write"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input": null
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "Write"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input": 5
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "Write"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.content": 5
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_input": "a string"
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "kind": "post_shell",
+          "cwd": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_input": null
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "kind": "post_shell",
+          "cwd": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input": "a string"
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "kind": "post_edit",
+          "edits": []
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input": [
+          "x"
+        ]
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "kind": "post_edit",
+          "edits": []
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input": null
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "kind": "post_edit",
+          "edits": []
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_input": "a string"
+      },
+      "expect": {
+        "record": {
+          "kind": "post_shell",
+          "cwd": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_input": null
+      },
+      "expect": {
+        "record": {
+          "kind": "post_shell",
+          "cwd": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_name": 5
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": 5
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_unset": [
+        "tool_name"
+      ],
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": null
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "tool_name": 5
+      },
+      "expect": {
+        "record": {
+          "kind": "session_start"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,162 @@
+{
+  "name": "context-events-emit-hook-specific-output",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_context_events_emit_hook_specific_output",
+    "harnesses/claude/test/test_claude_facts.py::test_subagent_start_context_shape",
+    "harnesses/codex/test/test_codex_facts.py::test_stdout_is_one_json_object_or_empty"
+  ],
+  "project": "edit",
+  "dispatch": "two-contexts.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "one\n\ntwo"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SubagentStart",
+          "equals": "one\n\ntwo"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PreToolUse",
+          "equals": "one\n\ntwo"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "one\n\ntwo"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "one\n\ntwo"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "one\n\ntwo"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SubagentStart",
+          "equals": "one\n\ntwo"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PreToolUse",
+          "equals": "one\n\ntwo"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "one\n\ntwo"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "one\n\ntwo"
+        }
+      }
+    }
+  ]
+}

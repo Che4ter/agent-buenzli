@@ -1,10 +1,10 @@
-# Guardrail checks (the :phoenix_guardrails dependency). Credo reads ./config/.credo.exs
+# Guardrail checks (the :buenzli_elixir dependency). Credo reads ./config/.credo.exs
 # after ./.credo.exs and appends `checks.extra` to the enabled checks, so .credo.exs
 # stays untouched: copy this file to config/.credo.exs and replace `MyApp`/`my_app`.
 # Every check is hard (it fails `mix credo --strict`); existing sites are held by the
-# per-file ratchet config/guardrails_baseline.exs (`mix guardrails.credo_baseline`).
+# per-file ratchet config/buenzli_baseline.exs (`mix buenzli.credo_baseline`).
 # Scopes are explicit; a check runs only on the files listed here.
-g = PhoenixGuardrails.Credo
+g = Buenzli.Credo
 web = "lib/my_app_web/"
 
 # Everything that names the app. A check whose app-specific param is still at its `MyApp`
@@ -18,7 +18,7 @@ clock = "MyApp.TimeSource.utc_now"
 # same literal as their param default (Credo needs it at compile time; a test pins the
 # agreement). Extend it here when the project has more verbs.
 writes =
-  ~w(create update delete put set insert save reorder pick leave mark copy duplicate move add remove replace attach apply reply resolve reopen open close start end fire send schedule register deliver request join submit approve reject revoke rename merge issue ask)
+  ~w(create update delete put set insert save reorder leave mark copy duplicate move add remove replace attach apply reply reopen close start end fire send schedule register deliver request join submit approve reject revoke rename merge issue ask accept dismiss find_or_create get_or_create)
 
 # Pure, cheap formatters, predicates and constants (no Repo, no process calls, no fold
 # over content) that templates and components may call. Name-shaped formatters and
@@ -43,7 +43,7 @@ update_pure =
 # that still holds `MyApp` reports once per file in scope, on line 1): one row per rule id and path scope (the check's default table
 # is empty). `calls` are patterns after alias resolution; `marker` names the reasoned
 # `# <marker>: <reason>` that exempts a site. Every id is a rule of stacks/elixir; drop a row
-# the project does not follow. Hits go through the per-file baseline (`GUARDRAILS_BASELINE`).
+# the project does not follow. Hits go through the per-file baseline (`BUENZLI_BASELINE`).
 forbidden_calls = [
   # ECTO-11: a new transaction is `Repo.transact/2`. A pipe that starts at `Ecto.Multi` and ends
   # in `Repo.transaction()` is exempt (`skip_pipe_from`).
@@ -211,6 +211,9 @@ unsafe_categories = [
     calls: [
       "String.to_atom",
       "List.to_atom",
+      # Elixir 1.21+: the explicit names of the two above
+      "String.to_unsafe_atom",
+      "List.to_unsafe_atom",
       ":erlang.binary_to_atom",
       ":erlang.list_to_atom",
       "Module.concat"
@@ -220,19 +223,48 @@ unsafe_categories = [
   %{
     name: "eval",
     id: "UNSAFE-07",
-    calls: ["Code.eval_*", "Code.compile_string", "EEx.eval_*", ":file.eval", ":file.script"],
+    calls: [
+      "Code.eval_*",
+      "Code.compile_string",
+      "Code.compile_quoted",
+      "Code.string_to_quoted*",
+      "EEx.eval_*",
+      ":file.eval",
+      ":file.script"
+    ],
     except: ["lib/mix/"]
   },
   %{
     name: "cmd",
     id: "UNSAFE-09",
-    calls: ["System.cmd", "System.shell", "MuonTrap.cmd", "Port.open", ":os.cmd"]
+    calls: ["System.cmd", "System.shell", "MuonTrap.cmd", "Port.open", ":os.cmd", ":erlang.open_port"]
   },
   %{
     name: "regex",
     id: "UNSAFE-15",
     calls: ["Regex.compile", "Regex.compile!"],
     non_literal_arg: 0
+  },
+  # `~r` with interpolation compiles the interpolated text as a pattern
+  %{name: "regex", id: "UNSAFE-15", locals: ["sigil_r"], non_literal_arg: 0},
+  # whole modules, except compression and zlib cleanup (not decompression)
+  %{
+    name: "decompression",
+    id: "UNSAFE-17",
+    calls: [":zstd.*", ":zip.*", ":zlib.*", ":erl_tar.*"],
+    except_calls: [
+      ":zstd.compress*",
+      ":zip.create",
+      ":zip.zip",
+      ":zlib.gzip",
+      ":zlib.compress",
+      ":zlib.zip",
+      ":zlib.deflate*",
+      ":zlib.inflateEnd",
+      ":zlib.close",
+      ":erl_tar.create",
+      ":erl_tar.add"
+    ]
   }
 ]
 
@@ -273,6 +305,10 @@ sobelow_categories = %{
                "MyApp.*.fetch_*",
                "MyApp.*.list_*"
              ],
+             # remote_depth: how many module hops to follow into your own modules (any file of
+             # the same Credo run, also outside `files:`). The default 0 follows none (this file
+             # only); raise it only after measuring its precision on your project.
+             remote_depth: 0,
              files: %{included: [web]}
            ]},
           {Module.concat(g, NoWorkInRender),
@@ -320,8 +356,12 @@ sobelow_categories = %{
           {Module.concat(g, SwallowedChangesetError),
            [context_prefix: ctx, write_prefixes: writes, files: %{included: [web]}]},
           {Module.concat(g, NoCatchAllWithElse), [files: %{included: ["lib/"]}]},
-          {Module.concat(g, CatchAllElse), [files: %{included: ["lib/"]}]},
+          # FP-03: only a `with` whose head writes (`scope: :any` reports every `with`);
+          # `write_calls: [{MyApp.Repo, :insert}]` adds writes outside the context layer
+          {Module.concat(g, CatchAllElse),
+           [context_prefix: ctx, write_prefixes: writes, files: %{included: ["lib/"]}]},
           {Module.concat(g, CatchAllRescue), [files: %{included: ["lib/"]}]},
+          # safe_reason_calls: modules whose {:error, reason} carries no row data (default ["File"])
           {Module.concat(g, NoRawErrorInLogger), [files: %{included: ["lib/"]}]},
           {Module.concat(g, NoRawErrorNearLogger),
            [
@@ -353,6 +393,10 @@ sobelow_categories = %{
            [
              categories: unsafe_categories,
              sobelow: sobelow_categories,
+             # Detectors: shapes a call table cannot express, each reported in the
+             # UNSAFE-02 category of its name. The default runs the measured ones;
+             # `:timing` and `:path` are opt-in (below the bar, unmeasured):
+             # detectors: [:weak_hash, :ssrf, :redirect, :html, :timing, :path],
              files: %{included: ["lib/", "test/support/"]}
            ]},
           {Module.concat(g, NoIoInInit),
@@ -367,12 +411,14 @@ sobelow_categories = %{
              ],
              files: %{included: ["lib/"]}
            ]},
-          {Module.concat(g, GenServerCallInOwner), [files: %{included: ["lib/"]}]},
+          {Module.concat(g, GenServerCallInOwner),
+           [files: %{included: ["lib/"]}, server_uses: [GenServer, Phoenix.Channel]]},
           # security: the on_mount modules of LiveViews that low-trust visitors reach
           # (invite links, public pages); each must re-check the actor per event.
           {Module.concat(g, LowTrustEventGate), [files: %{included: [web <> "guest_auth.ex"]}]},
           {Module.concat(g, ControllerParamGuards),
            [router: web <> "router.ex", files: %{included: [web <> "controllers/"]}]},
+          # advisory: below the 80% bar in project B (37%); see the README Precision table.
           {Module.concat(g, UnboundedIdParse),
            [helper: "MyAppWeb.Params.parse_positive/1", files: %{included: [web]}]},
           {Module.concat(g, NoTokenInLog), [files: %{included: ["lib/"]}]},
@@ -397,8 +443,12 @@ sobelow_categories = %{
                  {"MyAppWeb.PubSubTopic", "MyAppWeb.PubSubTopic.schedule_reload/1"},
                trim_blank: {nil, "update_change/3 in the changeset"}
              ],
+             # where the opt-in `shapes:` are read (SizeGuard's web_path)
+             web_path: web,
              files: %{included: ["lib/"]}
            ]},
+          # Credo's own LeakyEnvironment and UnsafeToAtom are recommended but advisory (the
+          # README's precision table): add them scoped to lib/, excluding lib/mix/, if wanted.
           # tests
           {Module.concat(g, NoProcessSleep),
            [

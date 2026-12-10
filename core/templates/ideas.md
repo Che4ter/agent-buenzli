@@ -1,4 +1,4 @@
-> **Status (2026-11-29):** current — draft v0.1, template. In the copy, delete this line; the next line becomes the status line.
+> **Status (2026-12-09):** current — docs format 1, template. In the copy, delete this line; the next line becomes the status line.
 
 > **Status (YYYY-MM-DD):** current — the owner's long-term ideas, not yet placed on the roadmap. Grows; nothing here is lost to history.
 

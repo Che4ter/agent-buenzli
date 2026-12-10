@@ -1,0 +1,48 @@
+{
+  "name": "newest-worktree-without-digest-skipped",
+  "from": [
+    "core/test/hooks/test_digest.py::test_newest_worktree_without_digest_skipped"
+  ],
+  "dispatch": "digest.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": ".worktrees/older/.claude/rules/digest.md",
+      "text": "OLDER DIGEST\n"
+    },
+    {
+      "write": ".worktrees/middle/.claude/rules/digest.md",
+      "text": "MIDDLE DIGEST\n"
+    },
+    {
+      "write": ".worktrees/newest/.claude/rules/other.md",
+      "text": "not a digest\n"
+    },
+    {
+      "touch": ".worktrees/older/.claude/rules",
+      "mtime": 978307200
+    },
+    {
+      "touch": ".worktrees/middle/.claude/rules",
+      "mtime": 994000000
+    },
+    {
+      "touch": ".worktrees/newest/.claude/rules",
+      "mtime": 1009843200
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.worktrees/middle/.claude/rules/digest.md), binding:\nMIDDLE DIGEST"
+        }
+      }
+    }
+  ]
+}

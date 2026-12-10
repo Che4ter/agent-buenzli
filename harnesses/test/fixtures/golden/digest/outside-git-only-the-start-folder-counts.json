@@ -1,0 +1,35 @@
+{
+  "name": "outside-git-only-the-start-folder-counts",
+  "from": [
+    "core/test/hooks/test_digest.py::test_subdirectory_cwd_uses_toplevel_digest"
+  ],
+  "dispatch": "digest.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "PARENT\n"
+    },
+    {
+      "mkdir": "child"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/child"
+      },
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "outcome": "no_digest"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+{
+  "name": "unicode-space-paths",
+  "from": [
+    "harnesses/test/test_conformance.py::test_session_start_same",
+    "harnesses/test/test_conformance.py::test_post_edit_move_to_uses_destination"
+  ],
+  "project": "edit",
+  "project_dir": "demo app ä",
+  "plugin_dir": "plug in ä",
+  "dispatch": "record.json",
+  "steps": [
+    {
+      "mkdir": "sub dir ä"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "plugin_root": "@HOOKS@",
+          "data_dir": "@DATA@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ],
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": [
+                ":new"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "sub dir ä/a b.ex"
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/sub dir ä/a b.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/demo app ä.ex\n+x\n*** Update File: lib/old ä.ex\n*** Move to: lib/ö moved.ex\n@@\n-a\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo app ä.ex",
+              "new_texts": null
+            },
+            {
+              "path": "@PROJECT@/lib/ö moved.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_workdir.json",
+      "payload_set": {
+        "tool_input.workdir": "sub dir ä"
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@/sub dir ä",
+          "start": "@PROJECT@/sub dir ä",
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@",
+          "root": "@PROJECT@",
+          "plugin_root": "@HOOKS@"
+        }
+      }
+    }
+  ]
+}

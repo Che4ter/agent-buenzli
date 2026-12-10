@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoRawErrorNearLoggerTest do
+defmodule Buenzli.Credo.NoRawErrorNearLoggerTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoRawErrorNearLogger
+  alias Buenzli.Credo.NoRawErrorNearLogger
 
   defp check(code), do: code |> to_source_file() |> run_check(NoRawErrorNearLogger)
 

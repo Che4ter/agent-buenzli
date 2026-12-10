@@ -1,0 +1,7 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "ln", "call": "test.lines", "events": ["post_shell"], "shell": true, "suffixes": [".ex", ".exs"], "options": {}},
+    {"name": "blk", "call": "test.block", "events": ["post_shell"], "shell": true, "suffixes": [".ex"], "options": {"text": "shell feedback"}}
+  ]
+}

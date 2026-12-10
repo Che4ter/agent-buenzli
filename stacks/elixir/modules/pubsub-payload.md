@@ -11,4 +11,4 @@ paths:
 - **PAY-01** A topic's audience is its authorization unit: the payload holds only what every subscriber of that topic may see; data for a narrower audience goes on a narrower topic.
 - **PAY-02** The payload is small and derived: ids, versions and the changed fields; never a struct with associations, secrets or a whole list.
 - **PAY-03** Full state is loaded in `mount/3`/`handle_params/3`; a handler applies the delta with bounded work. A version or sequence number in the payload lets it drop stale or out-of-order messages; on a gap it reloads once.
-- **PAY-04** A broadcast handler does no database read: it applies the payload, and reloads only on a version gap (PAY-03). In the ping-reread module the re-read is required instead (PING-01). *(check: NoReadInBroadcastHandler)*
+- **PAY-04** A broadcast handler does no database read: it applies the payload, and reloads only on a version gap (PAY-03). In the ping-reread module the re-read is required instead (PING-01). *(check: NoReadInBroadcastHandler; review: follow each call from the handler into the project's other modules)*

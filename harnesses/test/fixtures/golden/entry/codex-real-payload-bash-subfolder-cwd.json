@@ -1,0 +1,25 @@
+{
+  "name": "codex-real-payload-bash-subfolder-cwd",
+  "project": "edit",
+  "dispatch": "record.json",
+  "steps": [
+    {
+      "mkdir": "apps/web"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_subfolder_cwd.json",
+      "expect": {
+        "record": {
+          "kind": "post_shell",
+          "cwd": "@PROJECT@/apps/web",
+          "start": "@PROJECT@/apps/web",
+          "root": "@PROJECT@"
+        }
+      }
+    }
+  ]
+}

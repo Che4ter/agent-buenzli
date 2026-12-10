@@ -1,0 +1,23 @@
+{
+  "plugin": "golden",
+  "harness": "codex",
+  "context_limits": {
+    "session_start": 0,
+    "pre_shell": 1000
+  },
+  "hooks": [
+    {
+      "name": "ctx",
+      "call": "test.context",
+      "events": [
+        "session_start",
+        "subagent_start",
+        "pre_shell"
+      ],
+      "options": {
+        "text": "x",
+        "repeat": 100000
+      }
+    }
+  ]
+}

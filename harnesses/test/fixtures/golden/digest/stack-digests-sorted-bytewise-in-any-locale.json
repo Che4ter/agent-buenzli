@@ -1,0 +1,54 @@
+{
+  "name": "stack-digests-sorted-bytewise-in-any-locale",
+  "from": [
+    "core/test/hooks/test_digest.py::test_stack_digests_sorted_bytewise_in_any_locale"
+  ],
+  "dispatch": "digest.json",
+  "steps": [
+    {
+      "write": ".claude/rules/a-digest.md",
+      "text": "LOWER\n"
+    },
+    {
+      "write": ".claude/rules/B-digest.md",
+      "text": "UPPER\n"
+    },
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "CORE\n"
+    },
+    {
+      "write": ".claude/rules/zz-digest.md",
+      "text": "ZZ\n"
+    },
+    {
+      "write": ".claude/rules/testing.md",
+      "text": "NOT A DIGEST\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/B-digest.md), binding:\nUPPER\n\nProject rule digest (@PROJECT@/.claude/rules/a-digest.md), binding:\nLOWER\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\nCORE\n\nProject rule digest (@PROJECT@/.claude/rules/zz-digest.md), binding:\nZZ"
+        },
+        "instructions_log": [
+          {
+            "outcome": "delivered",
+            "delivered_digest_paths": [
+              "@PROJECT@/.claude/rules/B-digest.md",
+              "@PROJECT@/.claude/rules/a-digest.md",
+              "@PROJECT@/.claude/rules/digest.md",
+              "@PROJECT@/.claude/rules/zz-digest.md"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

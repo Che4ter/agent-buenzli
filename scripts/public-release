@@ -5,12 +5,29 @@
 # public clone.
 #
 # Usage:
-#   scripts/public-release [--dry-run] [--no-fetch] [--first-release]
+#   scripts/public-release [--dry-run] [--no-fetch]
 #                          [--commit REV] [--message TEXT] PUBLIC_CLONE
 #
 # Steps, each checked; the first failure names its step and stops:
 #   1. preconditions: this checkout has no tracked change (the export reads
-#      HEAD) and HEAD equals REV when --commit is given; the public clone is a
+#      HEAD) and HEAD equals REV when --commit is given. Then the stamp:
+#      scripts/check-plugin-version --stamp on this checkout writes VERSION into
+#      every plugin.json and @version and checks every version source; when it
+#      leaves a changed file the run exits 1 naming the files ("commit the
+#      stamp, then rerun"), before anything is staged or logged (it never
+#      commits here). --dry-run runs the check without --stamp and reports what
+#      the stamp would change (exit 1), writing nothing. The stamp also holds the
+#      root SHA256SUMS: scripts/build-binaries builds the six binaries into a temp
+#      folder; when SHA256SUMS differs from that build (or is missing) the run
+#      writes it and exits 1 ("commit the stamp, then rerun"); --dry-run reports
+#      the difference and writes nothing; untracked Go files (*.go anywhere,
+#      go.mod, go.sum) are refused first, since the build would read them (a
+#      go.work is not read: scripts/build-binary sets GOWORK=off). While .claude-plugin/marketplace.json
+#      carries the all-zero placeholder pin, step 2 keeps the public clone's own
+#      catalogue (HEAD) and the local plugin folders it names in the export instead
+#      (exit 2 when the clone has none), and the exported README says agent-buenzli
+#      is not installable yet:
+#      the new catalogue goes public with the pin export after publish. The public clone is a
 #      repository top level whose .git is its own folder (not a worktree,
 #      submodule or separate git dir), on a branch, with no change, untracked
 #      or ignored file. Then `git fetch --prune --no-tags <remote>` (only
@@ -22,54 +39,63 @@
 #      every tag points at a commit; the branch's upstream is an ancestor of
 #      HEAD. Without a remote-tracking ref for the branch after a failed fetch
 #      or with --no-fetch, a real run refuses: it cannot tell what is pushed.
+#      Unless BUENZLI_EXPORT_LOG overrides it, the export log is this
+#      checkout's own export/exports.log: it must have no change (else exit 2),
+#      and the rows of the old per-machine log are merged into it first.
 #   2. scripts/export-stage into the emptied clone (it scans the copy with
 #      scripts/denylist-scan --export before copying, and logs the tree)
+#      Then, with the log at its default path: one commit of export/exports.log
+#      alone in this checkout ("export log: <short source sha>"; --dry-run
+#      commits nothing and says so). A later failure keeps that commit.
 #   3. `git add -A` and one commit under the public identity (author and
 #      committer; no signing, no hooks); none when the tree is unchanged; the
 #      committed tree must be a logged tree
 #   4. scripts/denylist-scan --public-repo on the clone
-#   5. scripts/check-plugin-version (--first-release passed through)
-#   6. for every plugin of .claude-plugin/marketplace.json whose plugin.json
-#      version has no `<plugin>--v<version>` tag yet: `claude plugin tag
-#      --dry-run`, then an annotated tag on HEAD under the public identity
+#   5. scripts/check-plugin-version --release on the clone (every version
+#      source equals VERSION, no "(unreleased)" heading)
+#   6. one release tag v<VERSION> (VERSION read from the clone): when the clone
+#      has none yet, an annotated tag on HEAD under the public identity (the
+#      remote having it while the clone does not is refused); an existing one
+#      is reported: on the remote, the remote lacks it, or not checked (a tag
+#      that differs from the remote's is refused). Old <plugin>--v* tags are
+#      neither required nor deleted.
 #   7. scripts/denylist-scan --public-repo again (it also scans tags)
 #   8. print the upstream it compared against, the review command and the push
-#      commands (branch when ahead, every current plugin tag the remote lacks),
+#      commands (branch when ahead, the release tag when the remote lacks it),
 #      and stop. It never pushes.
 #
 # A failure after the fetch puts the clone back where it started (reset to its
 # old HEAD, unpushed commits kept; tags of this run deleted); the export log
-# keeps its row, which is harmless (core/process/public-release.md section 4).
-# A run with nothing new (same tree, every version tagged and on the remote,
+# keeps its row (and its commit), which is harmless (core/process/public-release.md section 4).
+# A run with nothing new (same tree, the version tagged and on the remote,
 # branch not ahead) makes no commit and no tag and exits 0. A clone with no
 # remote is allowed: no fetch, and the push lines are left out with a note.
 #
 # --dry-run runs every step on a copy of the clone (cp -a; the fetch goes into
 # the copy) with a copy of the export log, prints what the run would commit,
-# tag and push, and removes the copy: the public clone and the export log stay
-# unchanged.
+# tag and push, and removes the copy: this checkout, the public clone and the
+# export log stay unchanged.
 #
 # Environment: BUENZLI_PUBLIC_IDENTITY (default
 # ~/.config/agent-buenzli/public-identity: line 1 name, line 2 e-mail),
-# BUENZLI_EXPORT_LOG (default ~/.config/agent-buenzli/exports.log),
-# BUENZLI_CLAUDE (the claude command, default `claude`), and the variables of
-# the scripts it runs.
-# Exit 0 done or nothing to do, 1 hits or a missing version bump (the failing
-# tool's status), 2 refusal or setup error.
+# BUENZLI_EXPORT_LOG (default export/exports.log of this checkout; a path
+# elsewhere is used as given and never committed), and the
+# variables of the scripts it runs.
+# Exit 0 done or nothing to do, 1 hits, a version mismatch or a stamp to commit
+# (the failing tool's status), 2 refusal or setup error.
 set -eu
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_COMMON_DIR
 GIT_TERMINAL_PROMPT=0
 export GIT_TERMINAL_PROMPT
 
 prog=public-release
-usage() { echo "usage: scripts/public-release [--dry-run] [--no-fetch] [--first-release] [--commit REV] [--message TEXT] PUBLIC_CLONE" >&2; exit 2; }
+usage() { echo "usage: scripts/public-release [--dry-run] [--no-fetch] [--commit REV] [--message TEXT] PUBLIC_CLONE" >&2; exit 2; }
 
-dry=0 fetch=1 first="" want_rev="" msg="export $(date -u +%F)" pub_arg=""
+dry=0 fetch=1 want_rev="" msg="export $(date -u +%F)" pub_arg=""
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run) dry=1 ;;
     --no-fetch) fetch=0 ;;
-    --first-release) first=--first-release ;;
     --commit) [ $# -ge 2 ] || usage; want_rev=$2; shift ;;
     --message) [ $# -ge 2 ] || usage; msg=$2; shift ;;
     --*) usage ;;
@@ -80,10 +106,21 @@ done
 [ -n "$pub_arg" ] || usage
 [ -n "$msg" ] || usage
 
-touched=0 old_head="" branch="" created_tags="" work="" pub=""
+touched=0 old_head="" branch="" created_tags="" work="" pub="" logsnap="" log_was_there=0
+
+# The repo log back to its bytes before this run touched it (merge or row),
+# until the log commit is made.
+restore_log() {
+  [ -n "$logsnap" ] || return 0
+  # a failed commit may leave the file staged: unstage it, or the next run is refused for it
+  git -C "$root" reset -q -- export/exports.log >/dev/null 2>&1 || true
+  if [ "$log_was_there" = 1 ]; then cp "$logsnap" "$own_log" 2>/dev/null || true; else rm -f "$own_log"; fi
+  logsnap=""
+}
 
 # Put the clone back where it started; only after the fetch touched it.
 restore() {
+  restore_log
   [ "$touched" = 1 ] || return 0
   touched=0
   for t in $created_tags; do git -C "$pub" tag -d "$t" >/dev/null 2>&1 || true; done
@@ -116,6 +153,7 @@ run() {
 # q WORD: WORD quoted for a shell command line
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
+# shellcheck disable=SC2329 # reason: called by the EXIT trap below, which shellcheck does not follow
 cleanup() { [ -z "$work" ] || rm -rf "$work"; }
 trap cleanup EXIT
 trap 'fail 2 interrupted "signal received"' INT TERM HUP
@@ -123,8 +161,10 @@ trap 'fail 2 interrupted "signal received"' INT TERM HUP
 here=$(cd "$(dirname "$0")" && pwd) || fail 2 setup "cannot find the scripts folder"
 root=$(git -C "$here" rev-parse --show-toplevel) || fail 2 setup "not in a git checkout"
 ident=${BUENZLI_PUBLIC_IDENTITY:-$HOME/.config/agent-buenzli/public-identity}
-log_file=${BUENZLI_EXPORT_LOG:-$HOME/.config/agent-buenzli/exports.log}
-claude=${BUENZLI_CLAUDE:-claude}
+own_log=$root/export/exports.log
+log_file=${BUENZLI_EXPORT_LOG:-$own_log}
+repo_log=0
+[ "$log_file" != "$own_log" ] || repo_log=1
 work=$(mktemp -d) || fail 2 setup "mktemp failed"
 
 # --- 1. preconditions ------------------------------------------------------
@@ -133,9 +173,12 @@ pname=$(sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' "$ident") || fail 2 i
 pemail=$(sed -n '2{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' "$ident") || fail 2 identity "cannot read the public-identity file"
 [ -n "$pname" ] && [ -n "$pemail" ] || fail 2 identity "the public-identity file needs two lines: name, e-mail"
 
-command -v "$claude" >/dev/null 2>&1 || fail 2 setup "the claude command is not found (needed for claude plugin tag --dry-run)"
 command -v python3 >/dev/null 2>&1 || fail 2 setup "python3 is not found"
 
+if [ "$repo_log" = 1 ] && [ "$dry" = 0 ]; then
+  logdirty=$(git -C "$root" status --porcelain -- export/exports.log) || fail 2 export-log "git status failed"
+  [ -z "$logdirty" ] || fail 2 export-log "export log: uncommitted changes in export/exports.log; commit or restore it first"
+fi
 dirty=$(git -C "$root" status --porcelain --untracked-files=no) || fail 2 private "git status failed"
 [ -z "$dirty" ] || fail 2 private "this checkout has uncommitted changes; commit first (the export reads HEAD)"
 src_sha=$(git -C "$root" rev-parse HEAD) || fail 2 private "no HEAD"
@@ -143,6 +186,47 @@ if [ -n "$want_rev" ]; then
   want_sha=$(git -C "$root" rev-parse -q --verify "$want_rev^{commit}") || fail 2 private "--commit $want_rev is not a commit here"
   [ "$want_sha" = "$src_sha" ] || fail 2 private "HEAD is not --commit $want_rev; check out the commit to release"
 fi
+
+# The stamp (D-2): VERSION into every plugin.json and @version, in this
+# checkout, before anything is staged or logged. The run never commits here.
+if [ "$dry" = 1 ]; then
+  rc=0
+  out=$("$here/check-plugin-version" "$root" 2>&1) || rc=$?
+  if [ "$rc" != 0 ]; then
+    printf '%s\n%s\n' "$prog: dry run: the stamp would change, or stop on:" "$out" >&2
+    fail "$rc" "check-plugin-version" "exit $rc; a real run stamps the manifests and @version and stops (commit the stamp, then rerun); nothing was written"
+  fi
+else
+  rc=0
+  out=$("$here/check-plugin-version" --stamp "$root" 2>&1) || rc=$?
+  # NUL-separated names: unquoted, whatever characters a path holds
+  git -C "$root" diff --name-only -z HEAD > "$work/stamped.z" || fail 2 private "git diff failed"
+  stamped=$(tr '\0' ' ' < "$work/stamped.z")
+  [ -z "$out" ] || printf '%s\n' "$out" >&2
+  if [ -n "$stamped" ]; then
+    fail 1 "check-plugin-version --stamp" "stamped ${stamped% }; commit the stamp, then rerun"
+  fi
+  [ "$rc" = 0 ] || fail "$rc" "check-plugin-version --stamp" "exit $rc; stopped"
+fi
+
+# The binaries the tag will build (ADR 0007): SHA256SUMS at the repo root is part of the stamp. The release
+# workflow rebuilds the six binaries and compares them with this committed file.
+# The build reads the working tree: an untracked Go file or module file would be in SHA256SUMS but not in the export.
+untracked_go=$(git -C "$root" ls-files --others --exclude-standard -z -- '*.go' go.mod go.sum | tr '\0' ' ') || fail 2 private "git ls-files failed"
+[ -z "$untracked_go" ] || fail 2 "SHA256SUMS" "untracked Go source or module files would be built into SHA256SUMS but are not exported: ${untracked_go% }; commit or remove them"
+rc=0
+"$here/build-binaries" "$work/binaries" >"$work/build-binaries.log" 2>&1 || rc=$?
+if [ "$rc" != 0 ]; then cat "$work/build-binaries.log" >&2; fail 2 build-binaries "exit $rc; the six binaries did not build"; fi
+[ -f "$work/binaries/SHA256SUMS" ] || fail 2 build-binaries "no SHA256SUMS was written"
+if [ ! -f "$root/SHA256SUMS" ] || ! cmp -s "$work/binaries/SHA256SUMS" "$root/SHA256SUMS"; then
+  if [ "$dry" = 1 ]; then
+    fail 1 "SHA256SUMS" "dry run: SHA256SUMS differs from a fresh build (or is missing); a real run writes it and stops (commit the stamp, then rerun); nothing was written"
+  fi
+  cp "$work/binaries/SHA256SUMS" "$root/SHA256SUMS" || fail 2 "SHA256SUMS" "cannot write SHA256SUMS"
+  fail 1 "SHA256SUMS" "stamped SHA256SUMS; commit the stamp, then rerun"
+fi
+# an untracked file is not exported (the allow-list selects tracked files): it must be committed
+git -C "$root" ls-files --error-unmatch -- SHA256SUMS >/dev/null 2>&1 || fail 1 "SHA256SUMS" "SHA256SUMS is not committed; commit it, then rerun"
 
 [ -d "$pub_arg" ] || fail 2 clone "$pub_arg is not a folder"
 real_pub=$(cd "$pub_arg" && pwd -P) || fail 2 clone "cannot enter $pub_arg"
@@ -162,6 +246,17 @@ if [ "$dry" = 1 ]; then
   pub=$work/clone
 else
   pub=$real_pub
+fi
+# The old per-machine log's rows join the repo log before the history check
+# (the clone may hold a tree only another machine logged). A dry run merges
+# into its copy of the log, never the repo log.
+if [ "$repo_log" = 1 ] && [ "$dry" = 1 ]; then
+  run "export-stage --merge-old-log" "$here/export-stage" --merge-old-log "$log_file"
+fi
+if [ "$repo_log" = 1 ] && [ "$dry" = 0 ]; then
+  if [ -f "$own_log" ]; then cp "$own_log" "$work/log.orig" || fail 2 export-log "cannot save export/exports.log"; log_was_there=1; fi
+  logsnap=$work/log.orig
+  run "export-stage --merge-old-log" "$here/export-stage" --merge-old-log
 fi
 BUENZLI_EXPORT_LOG=$log_file
 export BUENZLI_EXPORT_LOG
@@ -236,7 +331,8 @@ if [ -n "$bad" ]; then
     git -C "$pub" for-each-ref --contains "$b" --format='%(refname)' || fail 2 history "git for-each-ref failed"
   done > "$work/bad-refs"
   advice=""
-  for ref in $(sort -u "$work/bad-refs"); do
+  sort -u "$work/bad-refs" >"$work/bad-refs.sorted" || fail 2 history "sort failed"
+  while IFS= read -r ref; do
     case $ref in
       "refs/heads/$branch")
         a="$ref: a commit on the checked-out branch is not an export (a hand commit?). Save it (git branch or git format-patch), port it into the private repo, then reset $branch to the last export commit" ;;
@@ -255,7 +351,7 @@ if [ -n "$bad" ]; then
     esac
     advice="$advice
   $a"
-  done
+  done <"$work/bad-refs.sorted"
   fail 2 history "$(printf '%s\n' "$bad" | wc -l | tr -d ' ') commit(s) hold a tree no export produced, e.g. $(printf %.12s "$c"). Reached from:$advice"
 fi
 
@@ -277,9 +373,24 @@ touched=1
 find "$pub" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} + || fail 2 export "cannot empty the clone"
 run "export-stage" "$here/export-stage" "$pub"
 
+# The log row is in the repo log: commit that file alone (the repo's own
+# identity and hooks). From here on a failure keeps the commit.
+if [ "$repo_log" = 1 ] && [ "$dry" = 0 ]; then
+  if [ -n "$(git -C "$root" status --porcelain -- export/exports.log)" ]; then
+    if ! git -C "$root" add -- export/exports.log \
+      || ! git -C "$root" commit -q -m "export log: $(printf %.12s "$src_sha")" -- export/exports.log; then
+      fail 2 export-log "cannot commit export/exports.log"
+    fi
+  else
+    echo "$prog: export log: row already recorded"
+  fi
+  logsnap=""
+fi
+
 # --- 3. commit ---------------------------------------------------------------
 nosign=""
 if git tag -h 2>&1 | grep -q -e '--\[no-\]sign' -e '--no-sign'; then nosign=--no-sign; fi
+# shellcheck disable=SC2329 # reason: called through run ("run commit pubgit ..."), which shellcheck does not follow
 pubgit() {
   GIT_AUTHOR_NAME=$pname GIT_AUTHOR_EMAIL=$pemail GIT_COMMITTER_NAME=$pname GIT_COMMITTER_EMAIL=$pemail \
     git -C "$pub" -c user.name="$pname" -c user.email="$pemail" -c core.hooksPath=/dev/null \
@@ -301,58 +412,36 @@ fi
 # --- 4. history scan ----------------------------------------------------------
 run "denylist-scan --public-repo" "$here/denylist-scan" --public-repo "$pub"
 
-# --- 5. plugin versions ------------------------------------------------------
-run "check-plugin-version" "$here/check-plugin-version" $first "$pub"
+# --- 5. version check (the clone) -------------------------------------------
+run "check-plugin-version" "$here/check-plugin-version" --release "$pub"
 
-# --- 6. tags -------------------------------------------------------------------
-plugins=$(python3 - "$pub" <<'PY'
-import json, os, re, sys
-root = sys.argv[1]
-with open(os.path.join(root, ".claude-plugin", "marketplace.json"), encoding="utf-8") as f:
-    market = json.load(f)
-for p in market["plugins"]:
-    name, src = p["name"], p["source"].removeprefix("./").rstrip("/")
-    with open(os.path.join(root, src, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
-        ver = json.load(f).get("version", "")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or not re.fullmatch(r"[\w./-]+", src) \
-            or ".." in src.split("/") or not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", ver):
-        sys.exit(f"plugin entry {name!r}: name, source or version malformed")
-    print(name, src, ver)
-PY
-) || fail 2 tags "cannot read the plugins of .claude-plugin/marketplace.json"
+# --- 6. the release tag -------------------------------------------------------
 [ -n "$old_head" ] || [ "$committed" = 1 ] || fail 2 tags "nothing to tag: the clone has no commit"
+version=""
+IFS= read -r version < "$pub/VERSION" || [ -n "$version" ] || fail 2 tags "cannot read VERSION in the clone"
+printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' || fail 2 tags "VERSION in the clone is not X.Y.Z[-pre]"
+tag="v$version"
 tag_report="" push_tags=""
-while read -r name src ver; do
-  [ -n "$name" ] || continue
-  tag="$name--v$ver"
-  remote_sha=""
-  [ "$tags_known" = 0 ] || remote_sha=$(printf '%s\n' "$remote_tags" | awk -v t="$tag" '$1 == t { print $2 }')
-  if local_sha=$(git -C "$pub" rev-parse -q --verify "refs/tags/$tag"); then
-    if [ "$tags_known" = 0 ]; then
-      tag_report="$tag_report
-  $tag has a local tag; on the remote: not checked"
-    elif [ -z "$remote_sha" ]; then
-      tag_report="$tag_report
-  $tag: the remote lacks it (never pushed, or deleted there; a withdrawn version needs a version bump, not a re-push)"
-      push_tags="$push_tags $tag"
-    elif [ "$remote_sha" = "$local_sha" ]; then
-      tag_report="$tag_report
-  $tag is on the remote"
-    else
-      fail 2 tags "$tag differs between the clone and the remote; fetch the remote's tag and check"
-    fi
-    continue
+remote_sha=""
+[ "$tags_known" = 0 ] || remote_sha=$(printf '%s\n' "$remote_tags" | awk -v t="$tag" '$1 == t { print $2 }')
+if local_sha=$(git -C "$pub" rev-parse -q --verify "refs/tags/$tag"); then
+  if [ "$tags_known" = 0 ]; then
+    tag_report="release tag $tag has a local tag; on the remote: not checked"
+  elif [ -z "$remote_sha" ]; then
+    tag_report="release tag $tag: the remote lacks it (never pushed, or deleted there; a withdrawn version needs a version bump, not a re-push)"
+    push_tags=$tag
+  elif [ "$remote_sha" = "$local_sha" ]; then
+    tag_report="release tag $tag is on the remote"
+  else
+    fail 2 tags "release tag $tag differs between the clone and the remote; fetch the remote's tag and check"
   fi
-  [ -z "$remote_sha" ] || fail 2 tags "the remote has $tag but the clone does not: git fetch --tags $remote first"
-  out=$("$claude" plugin tag "$pub/$src" --dry-run </dev/null 2>&1) || { printf '%s\n' "$out" >&2; fail 2 "claude plugin tag --dry-run" "$name $ver refused"; }
-  run "tag $tag" pubgit tag -a $nosign "$tag" -m "$name $ver"
-  created_tags="$created_tags $tag"
-  push_tags="$push_tags $tag"
-  tag_report="$tag_report
-  $tag created now"
-done <<EOF
-$plugins
-EOF
+else
+  [ -z "$remote_sha" ] || fail 2 tags "the remote has release tag $tag but the clone does not: git fetch --tags $remote first"
+  run "tag $tag" pubgit tag -a $nosign "$tag" -m "release $tag"
+  created_tags=$tag
+  push_tags=$tag
+  tag_report="release tag $tag created now"
+fi
 
 # --- 7. history scan again, with the tags -------------------------------------
 [ -z "$created_tags" ] || run "denylist-scan --public-repo (tags)" "$here/denylist-scan" --public-repo "$pub"
@@ -373,7 +462,7 @@ elif [ -n "$upstream" ]; then
 else
   echo "$prog: $remote has no branch $branch yet ($fetch_note)"
 fi
-[ -z "$tag_report" ] || echo "$prog: plugin tags:$tag_report"
+echo "$prog: $tag_report"
 
 review="git -C $qp show --stat HEAD"
 [ -z "$upstream" ] || review="git -C $qp diff --stat $remote/$branch HEAD"
@@ -395,7 +484,8 @@ if [ "$dry" = 1 ]; then
   else
     echo "$prog: dry run: no commit (the tree equals HEAD)"
   fi
-  echo "$prog: dry run: would tag:${created_tags:- nothing}"
+  [ "$repo_log" = 0 ] || echo "$prog: dry run: would commit export/exports.log (1 new row)"
+  echo "$prog: dry run: would tag: ${created_tags:-nothing}"
   [ -z "$push_lines" ] || printf '%s\n%s\n' "$prog: dry run: the push commands would be:" "$push_lines"
   [ "$push_unknown" = 0 ] || echo "$prog: dry run: push state unknown: $unknown_at"
   echo "$prog: dry run: every check passed; the public clone and the export log are unchanged"
@@ -404,16 +494,16 @@ fi
 
 if [ "$committed" = 0 ] && [ -z "$created_tags" ] && [ -z "$push_lines" ]; then
   if [ "$push_unknown" = 1 ]; then
-    echo "$prog: nothing to release: the clone already holds this export and every plugin version has its tag; push state unknown: $unknown_at"
+    echo "$prog: nothing to release: the clone already holds this export and its release tag; push state unknown: $unknown_at"
   else
-    echo "$prog: nothing to release: the clone already holds this export, every plugin version has its tag and nothing is waiting to be pushed"
+    echo "$prog: nothing to release: the clone already holds this export, its release tag and nothing is waiting to be pushed"
   fi
   exit 0
 fi
 [ "$push_unknown" = 0 ] || echo "$prog: push state unknown: $unknown_at"
 echo "$prog: ready; nothing has been pushed"
 [ "$committed" = 0 ] || echo "  committed: $(git -C "$pub" log -1 --format='%h %s')"
-[ -z "$created_tags" ] || echo "  tagged:   $created_tags"
+[ -z "$created_tags" ] || echo "  tagged:    $created_tags"
 echo "review (owner):"
 echo "  $review"
 if [ -n "$push_lines" ]; then

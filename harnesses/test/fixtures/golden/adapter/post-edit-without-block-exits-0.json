@@ -1,0 +1,133 @@
+{
+  "name": "post-edit-without-block-exits-0",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_post_edit_block_exit_2_stderr",
+    "harnesses/codex/test/test_codex_facts.py::test_post_edit_block_exit_2_stderr",
+    "harnesses/codex/test/test_codex_facts.py::test_stdout_is_one_json_object_or_empty"
+  ],
+  "project": "edit",
+  "dispatch": "all.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "instructions_loaded",
+      "payload_file": "claude/instructions_loaded.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    }
+  ]
+}

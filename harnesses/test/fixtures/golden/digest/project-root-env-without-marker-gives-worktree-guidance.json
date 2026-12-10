@@ -1,0 +1,33 @@
+{
+  "name": "project-root-env-without-marker-gives-worktree-guidance",
+  "from": [
+    "core/test/hooks/test_digest.py::test_project_root_env_only_outside_git"
+  ],
+  "dispatch": "digest.json",
+  "project_git": false,
+  "steps": [
+    {
+      "mkdir": "@HOME@/empty"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@HOME@/empty"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/missing"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nBünzli did not load a rule digest. Start Claude Code in the intended worktree (BUENZLI_PROJECT_ROOT applies only outside any Git repository), or set BUENZLI_DIGEST for the session."
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Builds the host-platform plugin folders with the binary, for tests and local installs:
+#   scripts/build-local <out>
+# writes the one plugin per harness with its local catalogue: <out>/claude/agent-buenzli/ and
+# <out>/claude/.claude-plugin/marketplace.json (harnesses/claude/build; `claude plugin marketplace add
+# <out>/claude`), <out>/codex/agent-buenzli/ and <out>/codex/.agents/plugins/marketplace.json
+# (harnesses/codex/build; `codex plugin marketplace add <out>/codex`), each plugin with
+# bin/buenzli-<goos>-<goarch>[.exe] next to the launcher bin/buenzli. The binary is built with the global flags
+# (CGO_ENABLED=0 -trimpath -buildvcs=false, version from VERSION, no commit sha). Needs `go` (the
+# toolchain of .tool-versions; GOTOOLCHAIN=local) and python3 (the builds). <out>/claude and
+# <out>/codex must be new, empty or an earlier build. Exit 2 with a message when `go` is missing.
+# BUENZLI_BIN (an executable built for the host with the global flags, as scripts/check does once) is
+# used instead of building; then `go` is not needed.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+[ "$#" -eq 1 ] && [ -n "$1" ] || { echo "usage: scripts/build-local <out>" >&2; exit 2; }
+if [ -z "${BUENZLI_BIN:-}" ]; then
+  command -v go >/dev/null 2>&1 || { echo "build-local: go not found on PATH (the toolchain of .tool-versions is required)" >&2; exit 2; }
+elif [ ! -x "$BUENZLI_BIN" ]; then
+  echo "build-local: BUENZLI_BIN is not an executable file: $BUENZLI_BIN" >&2; exit 2
+fi
+command -v python3 >/dev/null 2>&1 || { echo "build-local: python3 not found on PATH (the Codex build needs it)" >&2; exit 2; }
+export GOTOOLCHAIN=local
+mkdir -p "$1" || exit 2
+out=$(cd "$1" && pwd)
+if [ -n "${BUENZLI_BIN:-}" ]; then
+  # the host platform in Go's names, without `go`
+  case "$(uname -s)" in Linux) goos=linux ;; Darwin) goos=darwin ;; MINGW*|MSYS*|CYGWIN*) goos=windows ;; *) echo "build-local: unsupported OS" >&2; exit 2 ;; esac
+  case "$(uname -m)" in x86_64|amd64) goarch=amd64 ;; aarch64|arm64) goarch=arm64 ;; *) echo "build-local: unsupported architecture" >&2; exit 2 ;; esac
+else
+  goos=$(go env GOOS) && goarch=$(go env GOARCH) || exit 2
+fi
+ext=
+[ "$goos" = windows ] && ext=.exe
+name="buenzli-$goos-$goarch$ext"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/build-local.XXXXXX") || exit 2
+trap 'rm -rf "$tmp"' EXIT
+if [ -n "${BUENZLI_BIN:-}" ]; then
+  cp "$BUENZLI_BIN" "$tmp/$name" || exit 1
+else
+  "$root/scripts/build-binary" "$tmp/$name" || { echo "build-local: go build failed" >&2; exit 1; }
+fi
+
+# The Claude Code tree and the Codex package, each with its catalogue (the builders refuse a folder
+# that holds anything but an earlier build).
+"$root/harnesses/claude/build" "$out/claude" || exit 1
+"$root/harnesses/codex/build" "$out/codex" || exit 1
+for plugin_dir in "$out"/claude/agent-buenzli "$out"/codex/agent-buenzli; do
+  [ -d "$plugin_dir/bin" ] || continue
+  cp "$tmp/$name" "$plugin_dir/bin/$name" && chmod 755 "$plugin_dir/bin/$name" || exit 1
+done
+echo "build-local: $name in $out/claude and $out/codex"

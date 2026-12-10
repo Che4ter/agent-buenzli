@@ -1,0 +1,100 @@
+{
+  "name": "umbrella-without-git",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_umbrella_without_git"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/apps/web/lib"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/apps/web/lib/.keep",
+          "text": ""
+        },
+        {
+          "write": "@PROJECT@/apps/web/mix.exs",
+          "text": "defmodule Web.MixProject do\nend\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/glob-table.json",
+          "text": "{}\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/digest.md",
+          "text": "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n  house - digest.md\n-->\n1. Example. (SEC-01)\n"
+        },
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule U.MixProject do\n  def project, do: [apps_path: \"apps\", deps: [{:buenzli_elixir, git: \"x\"}]]\nend\n"
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/apps/web"
+      },
+      "steps": [
+        {
+          "remove": "@PROJECT@/.claude/rules/glob-table.json"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "The generated Elixir rules or .claude/rules/glob-table.json are missing",
+            "mix buenzli.rules_sync",
+            "setup decline elixir.rules --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "buenzli.toml, so no modules"
+          ]
+        }
+      }
+    }
+  ]
+}

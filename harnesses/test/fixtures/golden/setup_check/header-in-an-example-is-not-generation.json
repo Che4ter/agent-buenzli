@@ -1,0 +1,61 @@
+{
+  "name": "header-in-an-example-is-not-generation",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_header_in_an_example_is_not_generation"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/glob-table.json",
+          "text": "{}\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/testing.md",
+          "text": "# An example\n```\n<!-- GENERATED v1 by mix buenzli.rules_sync; example\n-->\n```\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "The generated Elixir rules or .claude/rules/glob-table.json are missing",
+            "mix buenzli.rules_sync",
+            "setup decline elixir.rules --root"
+          ],
+          "not_contains": [
+            "buenzli.toml, so no modules"
+          ]
+        }
+      }
+    }
+  ]
+}

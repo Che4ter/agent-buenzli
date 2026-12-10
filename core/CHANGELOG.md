@@ -1,6 +1,12 @@
 # core changelog
 
+> Frozen at 0.4.0: new entries go to the root [CHANGELOG.md](../CHANGELOG.md); the 0.5.0 section below only points there.
+
 Changes to `core/rules/` (ids, texts, globs) and to other core contracts. Newest first.
+
+## 0.5.0 (unreleased)
+
+The hooks and `fetch-rules` are the Go binary `buenzli`; the Python hooks, `core/scripts/fetch-rules`, the Python floor and `scripts/migrate-0.4.0` are removed (contracts: hook commands, `stack.toml` call values, `fetch-rules`, output budget, logged `error` names). The entry is in the root [CHANGELOG.md](../CHANGELOG.md) ("Next release: 0.5.0").
 
 ## 0.2.3 — stack-neutral plan pre-flight, companion build inputs, locale-independent digest order (2026-12-04)
 

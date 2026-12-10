@@ -1,0 +1,174 @@
+{
+  "plugin": "golden",
+  "harness": "codex",
+  "context_limits": {
+    "session_start": 1000
+  },
+  "hooks": [
+    {
+      "name": "bundled_digest",
+      "call": "core.digest_bundled",
+      "events": [
+        "session_start"
+      ],
+      "sources": [
+        "startup",
+        "clear",
+        "compact"
+      ],
+      "options": {
+        "file": "elixir-digest.md",
+        "marker": "mix.exs"
+      }
+    },
+    {
+      "name": "setup_check",
+      "call": "core.setup_check",
+      "stack": "core",
+      "events": [
+        "session_start"
+      ],
+      "sources": [
+        "startup",
+        "clear"
+      ],
+      "guidance": true,
+      "options": {
+        "setup_items": [
+          {
+            "id": "test.i01",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 01 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i02",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 02 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i03",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 03 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i04",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 04 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i05",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 05 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i06",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 06 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i07",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 07 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i08",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 08 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i09",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 09 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i10",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 10 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i11",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 11 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          },
+          {
+            "id": "test.i12",
+            "stack": "core",
+            "detect": "test.missing",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Test item 12 is missing.",
+            "fix": "Install it with {buenzli} version.",
+            "options": {}
+          }
+        ]
+      }
+    }
+  ]
+}

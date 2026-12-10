@@ -1,0 +1,50 @@
+{
+  "name": "history-spec-skipped",
+  "dispatch": "spec-phase.json",
+  "steps": [
+    {
+      "write": ".claude/rules/core-spec.md",
+      "text": "generated"
+    },
+    {
+      "write": "docs/specs/a.md",
+      "text": "> **Status (2026-01-01):** history — shipped in v0.4.0\nSpec review: approved\n\n# Reading room hours\n\nNothing about screens.\n"
+    },
+    {
+      "write": "docs/specs/b.md",
+      "text": "﻿> **Status (2026-01-01, v0.4.0):** history — superseded by c.md\r\nSpec review: approved\r\n\r\n# Loan counter\r\n\r\nNothing about screens.\r\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/specs/a.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "docs/specs/a.md: note: skipped: history spec"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Update File: docs/specs/b.md\n@@\n-a\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "docs/specs/b.md: note: skipped: history spec"
+        }
+      }
+    }
+  ]
+}

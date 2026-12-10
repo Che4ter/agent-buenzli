@@ -1,0 +1,7 @@
+{
+  "plugin": "golden",
+  "harness": "claude",
+  "hooks": [
+    {"name": "a", "call": "test.context", "events": ["post_edit"], "options": {"text": "claude tree"}}
+  ]
+}

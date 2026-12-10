@@ -1,0 +1,55 @@
+{
+  "name": "claude-session-start",
+  "project": "digest",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain claude session_start\n",
+            "\npayload\n",
+            "\nproject\n",
+            "\nstacks\n",
+            "\nhooks",
+            "setup_check (core.setup_check",
+            "bundled_digest (core.digest_bundled",
+            "\noutput budget\n"
+          ],
+          "contains": [
+            "root: @PROJECT@ (git worktree of the start folder)",
+            "elixir: present (mix.exs at @PROJECT@;",
+            "setup_check (core.setup_check, stack core)",
+            "bundled_digest (core.digest_bundled, stack elixir)",
+            "decision: skip, the project has its own digest",
+            "elixir.package: missing",
+            "elixir.config: not run (requires elixir.package)",
+            "limit: 10000 characters (UTF-16 code units)"
+          ],
+          "not_contains": [
+            "digest_session"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "instructions_log": []
+      }
+    }
+  ]
+}

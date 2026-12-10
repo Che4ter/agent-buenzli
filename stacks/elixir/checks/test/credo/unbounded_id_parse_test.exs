@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.UnboundedIdParseTest do
+defmodule Buenzli.Credo.UnboundedIdParseTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.UnboundedIdParse
+  alias Buenzli.Credo.UnboundedIdParse
 
   defp check(code), do: code |> to_source_file() |> run_check(UnboundedIdParse)
 

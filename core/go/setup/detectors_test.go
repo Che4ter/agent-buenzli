@@ -1,0 +1,1447 @@
+package setup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/docs"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
+	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
+)
+
+func put(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func probe(root string, opts map[string]any) Probe {
+	return Probe{Harness: "claude", Start: root, Top: root, Options: opts}
+}
+
+func run(t *testing.T, d Detector, p Probe) Result {
+	t.Helper()
+	res, err := d(context.Background(), p)
+	if err != nil {
+		t.Fatalf("detector failed: %v", err)
+	}
+	return res
+}
+
+func jsonString(s string) string { return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"` }
+
+func TestSuperpowersUnknownStateSilent(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	p := probe(t.TempDir(), nil)
+	p.PluginRoot = t.TempDir()
+	if run(t, detectSuperpowers, p).Missing {
+		t.Fatal("no entry for the running plugin: state is not this session's, must be silent")
+	}
+}
+
+func TestSuperpowersMissing(t *testing.T) {
+	cfg := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	root := t.TempDir()
+	state := `{"version":2,"plugins":{"agent-buenzli@m":[{"scope":"user","installPath":` + jsonString(root) + `}]}}`
+	put(t, filepath.Join(cfg, "plugins", "installed_plugins.json"), state)
+	p := probe(t.TempDir(), nil)
+	p.PluginRoot = root
+	if !run(t, detectSuperpowers, p).Missing {
+		t.Fatal("known state without superpowers must be missing")
+	}
+	state = `{"version":2,"plugins":{"agent-buenzli@m":[{"scope":"user","installPath":` + jsonString(root) + `}],"superpowers@claude-plugins-official":[{"scope":"user","installPath":"/x"}]}}`
+	put(t, filepath.Join(cfg, "plugins", "installed_plugins.json"), state)
+	if run(t, detectSuperpowers, p).Missing {
+		t.Fatal("superpowers installed")
+	}
+}
+
+func TestRtkOnPath(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if !run(t, detectRtk, Probe{}).Missing {
+		t.Fatal("no rtk on PATH must be missing")
+	}
+	name := "rtk"
+	if runtimeGOOS == "windows" {
+		name = "rtk.exe"
+	}
+	put(t, filepath.Join(bin, name), "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if run(t, detectRtk, Probe{}).Missing {
+		t.Fatal("rtk on PATH")
+	}
+}
+
+const enabled = `{"other":1,"enabledPlugins":{"agent-buenzli@agent-buenzli":true}}`
+
+func TestTeamSettings(t *testing.T) {
+	root := t.TempDir()
+	p := probe(root, nil)
+	if run(t, detectTeamSettings, p).Missing {
+		t.Fatal("no stack and no buenzli.toml: not a plugin project")
+	}
+	p.Stacks = []string{"elixir"}
+	if !run(t, detectTeamSettings, p).Missing {
+		t.Fatal("stack present, no settings.json: missing")
+	}
+	put(t, filepath.Join(root, ".claude", "settings.json"), enabled)
+	if run(t, detectTeamSettings, p).Missing {
+		t.Fatal("enabled")
+	}
+	put(t, filepath.Join(root, ".claude", "settings.json"), `{"enabledPlugins":{"agent-buenzli@agent-buenzli":false}}`)
+	if !run(t, detectTeamSettings, p).Missing {
+		t.Fatal("false is not enabled")
+	}
+	p.Top = ""
+	if run(t, detectTeamSettings, p).Missing {
+		t.Fatal("no Git root: silent")
+	}
+}
+
+func TestTeamSettingsByConfigFile(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"go\"]\n")
+	if !run(t, detectTeamSettings, probe(root, nil)).Missing {
+		t.Fatal("buenzli.toml without settings.json: missing")
+	}
+}
+
+func TestTeamSettingsUnreadableJSONSkipped(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, ".claude", "settings.json"), `{"enabledPlugins": `)
+	p := probe(root, nil)
+	p.Stacks = []string{"elixir"}
+	if _, err := detectTeamSettings(context.Background(), p); err == nil {
+		t.Fatal("unreadable JSON must fail open as an error, not as missing")
+	}
+}
+
+func TestRuleHeaderV2Missing(t *testing.T) {
+	root := t.TempDir()
+	rules := filepath.Join(root, ".claude", "rules")
+	put(t, filepath.Join(rules, "a.md"), "<!-- GENERATED v1 by core/scripts/fetch-rules; x\n-->\n")
+	put(t, filepath.Join(rules, "own.md"), "# mine\n")
+	if run(t, detectRuleHeader, probe(root, nil)).Missing {
+		t.Fatal("v1 is read")
+	}
+	put(t, filepath.Join(rules, "b.md"), "---\npaths:\n  - \"x\"\n---\n<!-- GENERATED v2 by mix buenzli.rules_sync; x\n-->\n")
+	if !run(t, detectRuleHeader, probe(root, nil)).Missing {
+		t.Fatal("v2 after frontmatter is unknown: missing")
+	}
+}
+
+func TestRuleHeaderInTextIsNotAHeader(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, ".claude", "rules", "a.md"), "text\n<!-- GENERATED v9 by x\n")
+	if run(t, detectRuleHeader, probe(root, nil)).Missing {
+		t.Fatal("a comment after text is not a header")
+	}
+}
+
+func TestRulesRef(t *testing.T) {
+	cases := []struct {
+		ref     string
+		missing bool
+		problem string
+	}{
+		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.4 to 0.5"},
+		{"v0.5.0-rc.2", false, ""},
+		{"v0.4.0", false, ""},
+		{"v0.6.0", true, "newer than this plugin supports"},
+		{"0123456789abcdef0123456789abcdef01234567", false, ""},
+		{"main", false, ""},
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		put(t, filepath.Join(root, "buenzli.toml"), "ref = \""+c.ref+"\"\nstacks = [\"go\"]\n")
+		res := run(t, detectRulesRef, probe(root, map[string]any{"update_claude": "UPDATE CLAUDE"}))
+		if res.Missing != c.missing || (c.missing && !strings.Contains(res.Vars["problem"], c.problem)) {
+			t.Errorf("%s: %+v", c.ref, res)
+		}
+	}
+}
+
+func TestRulesRefNewerNeedsUpdateOption(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"v0.9.0\"\n")
+	if _, err := detectRulesRef(context.Background(), probe(root, nil)); err == nil {
+		t.Fatal("no update text in options: error, not a guess")
+	}
+	res := run(t, detectRulesRef, probe(root, map[string]any{"update_claude": "UPDATE CLAUDE"}))
+	if res.Vars["fix"] != "UPDATE CLAUDE" {
+		t.Fatalf("fix comes from the option: %+v", res.Vars)
+	}
+}
+
+func TestTeamSettingsBrokenConfigStillCounts(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\n")
+	if !run(t, detectTeamSettings, probe(root, nil)).Missing {
+		t.Fatal("buenzli.toml exists (even unparsable): the gate holds, settings.json missing")
+	}
+}
+
+func TestSkipLineCarriesItemID(t *testing.T) {
+	path := logTo(t)
+	root := t.TempDir()
+	put(t, filepath.Join(root, ".github", "workflows", "big.yml"), strings.Repeat("x", MaxFileBytes+1))
+	p := probe(root, ciOpts)
+	p.ItemID = "core.ci"
+	run(t, detectCICommand, p)
+	if !strings.Contains(readLog(t, path), `"item":"core.ci"`) {
+		t.Fatalf("log: %s", readLog(t, path))
+	}
+}
+
+func TestRulesRefShaSilent(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"0123456789abcdef0123456789abcdef01234567\"\n")
+	if run(t, detectRulesRef, probe(root, nil)).Missing {
+		t.Fatal("a sha is unknown: silent")
+	}
+}
+
+func TestRulesRefVarsCarryBuiltins(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"v0.3.0\"\n")
+	d := func(c context.Context, p Probe) (Result, error) { return detectRulesRef(c, p) }
+	detectors(t, map[string]Detector{"core.rules_ref": d})
+	opts := items(it("core.rules_ref", "core.rules_ref", map[string]any{
+		"message": "{problem}", "fix": "{fix}", "options": map[string]any{"vars": []any{"problem", "fix"}}}))
+	out := text(t, Handle(context.Background(), event(root), env(opts, "")))
+	if !strings.Contains(out, "run '/p/bin/buenzli' fetch-rules --root "+quotedRoot(root)) {
+		t.Fatalf("fix var must expand {buenzli} and {root}:\n%s", out)
+	}
+}
+
+func TestCoreRulesSkipsElixirConfig(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"elixir\"]\n")
+	if run(t, detectRules, probe(root, nil)).Missing {
+		t.Fatal("Elixir config: the Mix package delivers")
+	}
+}
+
+func TestCoreRules(t *testing.T) {
+	root := t.TempDir()
+	if run(t, detectRules, probe(root, nil)).Missing {
+		t.Fatal("no buenzli.toml: silent")
+	}
+	put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"go\"]\n")
+	if !run(t, detectRules, probe(root, nil)).Missing {
+		t.Fatal("config without rules: missing")
+	}
+	rules := filepath.Join(root, ".claude", "rules")
+	put(t, filepath.Join(rules, "go-a.md"), "<!-- GENERATED v1 by core/scripts/fetch-rules; x\n-->\n")
+	if !run(t, detectRules, probe(root, nil)).Missing {
+		t.Fatal("no glob-table.json: missing")
+	}
+	put(t, filepath.Join(rules, "glob-table.json"), "{}")
+	if run(t, detectRules, probe(root, nil)).Missing {
+		t.Fatal("present")
+	}
+}
+
+func TestCoreRulesBrokenConfigSkipped(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\n")
+	if _, err := detectRules(context.Background(), probe(root, nil)); err == nil {
+		t.Fatal("a config that does not parse is an error (skipped), not missing")
+	}
+}
+
+var ciOpts = map[string]any{"pattern": "fetch-rules --check"}
+
+func TestCIPatternInCommentIgnored(t *testing.T) {
+	root := t.TempDir()
+	wf := filepath.Join(root, ".github", "workflows", "ci.yml")
+	put(t, wf, "jobs:\n  # run: buenzli fetch-rules --check\n    #fetch-rules --check\n")
+	if !run(t, detectCICommand, probe(root, ciOpts)).Missing {
+		t.Fatal("pattern only in comments: missing")
+	}
+	put(t, wf, "steps:\n      - run: buenzli fetch-rules --check\n")
+	if run(t, detectCICommand, probe(root, ciOpts)).Missing {
+		t.Fatal("pattern on a command line")
+	}
+}
+
+func TestCIWorkflowsAtGitRootItemBelow(t *testing.T) {
+	top := t.TempDir()
+	below := filepath.Join(top, "backend")
+	put(t, filepath.Join(top, ".github", "workflows", "ci.yaml"), "run: mix buenzli.rules_sync --check\n")
+	p := Probe{Harness: "claude", Start: below, Top: top, StackRoots: map[string]string{"elixir": below},
+		Options: map[string]any{"pattern": "buenzli.rules_sync --check", "stack": "elixir"}}
+	if run(t, detectCICommand, p).Missing {
+		t.Fatal("workflow at the Git root holds the pattern")
+	}
+	p.Options = map[string]any{"pattern": "nothing like it", "stack": "elixir"}
+	res := run(t, detectCICommand, p)
+	if !res.Missing || res.Root != below {
+		t.Fatalf("missing at the stack root: %+v", res)
+	}
+	put(t, filepath.Join(below, "Makefile"), "ci:\n\tmix nothing like it\n")
+	p.Options = map[string]any{"pattern": "nothing like it", "stack": "elixir", "extra_files": []any{"Makefile"}}
+	if run(t, detectCICommand, p).Missing {
+		t.Fatal("extra file relative to the item root holds the pattern")
+	}
+}
+
+func TestCIOversizeFileSkipped(t *testing.T) {
+	root := t.TempDir()
+	logTo(t)
+	big := filepath.Join(root, ".github", "workflows", "big.yml")
+	put(t, big, strings.Repeat("x", MaxFileBytes+1)+"\nrun: fetch-rules --check\n")
+	if run(t, detectCICommand, probe(root, ciOpts)).Missing {
+		t.Fatal("only an unread file: no guess, not missing")
+	}
+	put(t, filepath.Join(root, ".github", "workflows", "ok.yml"), "run: fetch-rules --check\n")
+	if run(t, detectCICommand, probe(root, ciOpts)).Missing {
+		t.Fatal("pattern in the readable file")
+	}
+	put(t, filepath.Join(root, ".github", "workflows", "ok.yml"), "run: other\n")
+	if run(t, detectCICommand, probe(root, ciOpts)).Missing {
+		t.Fatal("unread file next to a readable one without a match: still no guess")
+	}
+}
+
+func TestCINoWorkflowsSilent(t *testing.T) {
+	if run(t, detectCICommand, probe(t.TempDir(), ciOpts)).Missing {
+		t.Fatal("no workflows: silent")
+	}
+}
+
+func TestCIConfigGate(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, ".github", "workflows", "ci.yml"), "run: other\n")
+	opts := map[string]any{"pattern": "fetch-rules --check", "config_gate": true}
+	if run(t, detectCICommand, probe(root, opts)).Missing {
+		t.Fatal("no buenzli.toml: gated off")
+	}
+	put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"elixir\"]\n")
+	if run(t, detectCICommand, probe(root, opts)).Missing {
+		t.Fatal("Elixir config: gated off")
+	}
+	put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"go\"]\n")
+	if !run(t, detectCICommand, probe(root, opts)).Missing {
+		t.Fatal("go config without the CI line: missing")
+	}
+}
+
+func TestCIManyFilesNoGuess(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < MaxFiles+1; i++ {
+		put(t, filepath.Join(root, ".github", "workflows", strings.Repeat("a", 1)+string(rune('a'+i%26))+strings.Repeat("b", i/26)+".yml"), "run: other\n")
+	}
+	if run(t, detectCICommand, probe(root, ciOpts)).Missing {
+		t.Fatal("more files than the cap: not read in full, no guess")
+	}
+}
+
+func TestNoGitNoStackRootIsNoProject(t *testing.T) {
+	home := t.TempDir()
+	put(t, filepath.Join(home, ".claude", "rules", "x.md"), "<!-- GENERATED v2 by x; y\n-->\n")
+	put(t, filepath.Join(home, "buenzli.toml"), "ref = \"v0.1.0\"\nstacks = [\"go\"]\n")
+	put(t, filepath.Join(home, ".github", "workflows", "ci.yml"), "run: echo\n")
+	p := Probe{Harness: "claude", Start: home}
+	for name, d := range map[string]Detector{"header": detectRuleHeader, "ref": detectRulesRef, "rules": detectRules} {
+		if res := run(t, d, p); res.Missing || res.Root != "" {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+	p.Options = ciOpts
+	if res := run(t, detectCICommand, p); res.Missing || res.Root != "" {
+		t.Errorf("ci: %+v", res)
+	}
+}
+
+func TestMixRootBelowGitRoot(t *testing.T) {
+	top := t.TempDir()
+	backend := filepath.Join(top, "backend")
+	put(t, filepath.Join(backend, ".claude", "rules", "x.md"), "<!-- GENERATED v2 by mix buenzli.rules_sync; y\n-->\n")
+	p := Probe{Harness: "claude", Start: backend, Top: top, StackRoots: map[string]string{"elixir": backend}}
+	if res := run(t, detectRuleHeader, p); !res.Missing || res.Root != backend {
+		t.Fatalf("header at the Mix root: %+v", res)
+	}
+	put(t, filepath.Join(backend, "buenzli.toml"), "ref = \"v0.1.0\"\n")
+	p.Options = map[string]any{"update_claude": "claude plugin update x"}
+	if res := run(t, detectRulesRef, p); !res.Missing || res.Root != backend {
+		t.Fatalf("ref at the Mix root: %+v", res)
+	}
+	// a Mix root that is the Git root is looked at once
+	p.Top = backend
+	if got := projectRoots(p); len(got) != 1 {
+		t.Fatalf("roots: %v", got)
+	}
+}
+
+func TestHasCommandTokensInOrder(t *testing.T) {
+	cases := []struct {
+		text, pattern string
+		want          bool
+	}{
+		{"run: buenzli fetch-rules --root . --check\n", "fetch-rules --check", true},
+		{"run: mix buenzli.rules_sync --check\n", "buenzli.rules_sync --check", true},
+		{"run: mix buenzli.rules_sync --force --check\n", "buenzli.rules_sync --check", true},
+		{"run: buenzli fetch-rules --root .\n", "fetch-rules --check", false},
+		{"run: buenzli --check fetch-rules\n", "fetch-rules --check", false},
+		{"  # buenzli fetch-rules --root . --check\n", "fetch-rules --check", false},
+		{"run: buenzli fetch-rules\n  --check\n", "fetch-rules --check", false},
+		{"run: buenzli fetch-rules --root . && mix format --check-formatted\n", "fetch-rules --check", false},
+		{"run: buenzli fetch-rules --checksum x\n", "fetch-rules --check", false},
+		{"run: buenzli fetch-rules --root . && buenzli fetch-rules --check\n", "fetch-rules --check", true},
+		{"run: echo buenzli fetch-rules --check\n", "fetch-rules --check", false},
+		{"      - run: FOO=1 mix buenzli.rules_sync --check\n", "buenzli.rules_sync --check", true},
+		{"  aliases: [precommit: [\"buenzli.rules_sync --check\"]]\n", "buenzli.rules_sync --check", true},
+	}
+	for _, c := range cases {
+		if got := hasCommand(c.text, c.pattern); got != c.want {
+			t.Errorf("%q vs %q: %v", c.text, c.pattern, got)
+		}
+	}
+}
+
+// gitRepo makes a Git repository with the given files added to the index.
+func gitRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, text := range files {
+		put(t, filepath.Join(root, filepath.FromSlash(rel)), text)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	return root
+}
+
+const specPath = "docs/superpowers/specs/a.md"
+
+func TestCommandPresentFetchRulesContinuation(t *testing.T) {
+	for text, want := range map[string]bool{
+		"run: buenzli fetch-rules --root . \\\n  --check\n": true,
+		"run: echo \"a | buenzli fetch-rules --check\"\n":   false,
+		"run: buenzli fetch-rules --check; echo ok\n":       true,
+		"run: echo \"x\" | buenzli fetch-rules --check\n":   true,
+	} {
+		if got := hasCommand(text, "fetch-rules --check"); got != want {
+			t.Errorf("%q: got %v", text, got)
+		}
+	}
+}
+
+func TestCommandPresent(t *testing.T) {
+	two := [][]string{{"spec-check", "--staged"}, {"buenzli.spec_check", "--staged"}}
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"#!/bin/sh\nbuenzli spec-check --staged || exit 1\n", true},
+		{"mix buenzli.spec_check --staged || exit 1\n", true},
+		{"(cd 'backend' && mix buenzli.spec_check --staged) || exit 1\n", true},
+		{"exec buenzli spec-check --root . --staged\n", true},
+		{"# buenzli spec-check --staged\n", false},
+		{"buenzli spec-checker --staged\n", false},
+		{"echo spec-check --staged\n", false},
+		{"echo buenzli spec-check --staged\n", false},
+		{"buenzli spec-check\n", false},
+		{"printf 'x'; buenzli spec-check --staged\n", true},
+		{"buenzli spec-check \\\n  --staged\n", true},
+		{"buenzli spec-check \\\r\n  --staged\n", true},
+		{"echo \"a | buenzli spec-check --staged\"\n", false},
+		{"echo 'a; buenzli spec-check --staged'\n", false},
+		{"run: buenzli spec-check --staged; echo ok\n", true},
+		{"echo ok && buenzli spec-check --staged\n", true},
+		{"run: \"echo checking && buenzli spec-check --staged\"\n", true},
+		{"  - 'echo checking && buenzli spec-check --staged'\n", true},
+		{"  - run: 'echo checking && buenzli spec-check --staged'\n", true},
+		{"run: \"echo 'a && buenzli spec-check --staged'\"\n", false},
+	}
+	for _, c := range cases {
+		got := false
+		for _, toks := range two {
+			got = got || commandPresent(c.text, toks)
+		}
+		if got != c.want {
+			t.Errorf("%q: got %v", c.text, got)
+		}
+	}
+}
+
+func TestSpecGateOffered(t *testing.T) {
+	root := gitRepo(t, map[string]string{specPath: "# s\n"})
+	res := run(t, detectSpecGate, probe(root, nil))
+	if !res.Missing || res.Root != root || res.Vars["command"] != "buenzli spec-check --staged || exit 1" {
+		t.Fatalf("specs and no hook: %+v", res)
+	}
+	if want := shellQuoteForTest(filepath.Join(root, ".git", "hooks", "pre-commit")); res.Vars["hook"] != want {
+		t.Fatalf("hook var %q, want %q", res.Vars["hook"], want)
+	}
+	put(t, filepath.Join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho other\n")
+	if !run(t, detectSpecGate, probe(root, nil)).Missing {
+		t.Fatal("a hook without the gate: missing")
+	}
+}
+
+func TestSpecGatePresent(t *testing.T) {
+	root := gitRepo(t, map[string]string{specPath: "# s\n"})
+	hook := filepath.Join(root, ".git", "hooks", "pre-commit")
+	for _, line := range []string{"buenzli spec-check --staged", "mix buenzli.spec_check --staged"} {
+		put(t, hook, "#!/bin/sh\n"+line+"\n")
+		if run(t, detectSpecGate, probe(root, nil)).Missing {
+			t.Fatalf("hook with %q: present", line)
+		}
+	}
+}
+
+func TestSpecGateElixirCommand(t *testing.T) {
+	root := gitRepo(t, map[string]string{specPath: "# s\n"})
+	p := probe(root, nil)
+	p.Stacks = []string{"elixir"}
+	res := run(t, detectSpecGate, p)
+	if !res.Missing || res.Vars["command"] != "mix buenzli.spec_check --staged || exit 1" {
+		t.Fatalf("elixir: %+v", res)
+	}
+}
+
+func shellQuoteForTest(p string) string {
+	return newShell(runtimeGOOS, "claude").quote(p)
+}
+
+func TestSpecGateHookInLinkedWorktreeAndHooksPath(t *testing.T) {
+	root := gitRepo(t, map[string]string{specPath: "# s\n"})
+	hooks := filepath.Join(root, "myhooks")
+	cmd := exec.Command("git", "config", "core.hooksPath", hooks)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	res := run(t, detectSpecGate, probe(root, nil))
+	if want := shellQuoteForTest(filepath.Join(hooks, "pre-commit")); res.Vars["hook"] != want {
+		t.Fatalf("hooksPath: hook var %q, want %q", res.Vars["hook"], want)
+	}
+	put(t, filepath.Join(hooks, "pre-commit"), "buenzli spec-check --staged || exit 1\n")
+	if run(t, detectSpecGate, probe(root, nil)).Missing {
+		t.Fatal("gate under core.hooksPath")
+	}
+}
+
+func TestSpecGateMonorepoElixirSubfolder(t *testing.T) {
+	root := gitRepo(t, map[string]string{
+		"backend/specs/a.md":   "# s\n",
+		"backend/buenzli.toml": "[spec]\nspecs = [\"specs/*.md\"]\n",
+		"backend/mix.exs":      "x\n",
+	})
+	p := probe(root, nil)
+	p.Stacks = []string{"elixir"}
+	p.StackRoots = map[string]string{"elixir": filepath.Join(root, "backend")}
+	res := run(t, detectSpecGate, p)
+	want := "(cd 'backend' && mix buenzli.spec_check --staged) || exit 1"
+	if !res.Missing || res.Vars["command"] != want || res.Root != root {
+		t.Fatalf("monorepo: %+v, want command %q", res, want)
+	}
+	// the globs come from the Mix root's buenzli.toml: without that [spec] the file is no spec
+	put(t, filepath.Join(root, "backend", "buenzli.toml"), "stacks = [\"elixir\"]\n")
+	if run(t, detectSpecGate, p).Missing {
+		t.Fatal("default globs do not match backend/specs/a.md")
+	}
+}
+
+func TestSpecGateNoSpecsSilent(t *testing.T) {
+	root := gitRepo(t, map[string]string{"README.md": "x\n", "specs/a.md": "x\n"})
+	if run(t, detectSpecGate, probe(root, nil)).Missing {
+		t.Fatal("no file matches the spec globs: silent")
+	}
+	if run(t, detectSpecGate, Probe{Harness: "claude", Start: t.TempDir()}).Missing {
+		t.Fatal("no Git: silent")
+	}
+}
+
+func TestSpecGateCustomGlobs(t *testing.T) {
+	root := gitRepo(t, map[string]string{"specs/a.md": "x\n", "buenzli.toml": "[spec]\nspecs = [\"specs/*.md\"]\n"})
+	if !run(t, detectSpecGate, probe(root, nil)).Missing {
+		t.Fatal("[spec] globs widen the match")
+	}
+}
+
+func TestSpecGateUnreadableHookSkipped(t *testing.T) {
+	root := gitRepo(t, map[string]string{specPath: "# s\n"})
+	put(t, filepath.Join(root, ".git", "hooks", "pre-commit", "x"), "") // a folder, not a file
+	if _, err := detectSpecGate(context.Background(), probe(root, nil)); err == nil {
+		t.Fatal("an unreadable hook is an error (skipped), not missing")
+	}
+}
+
+// twoRoots is a Git root and a Mix root below it, each with a generated rule file of version v.
+func twoRoots(t *testing.T, header string) (Probe, string, string) {
+	t.Helper()
+	top := t.TempDir()
+	backend := filepath.Join(top, "backend")
+	put(t, filepath.Join(top, ".claude", "rules", "a.md"), header)
+	put(t, filepath.Join(backend, ".claude", "rules", "a.md"), header)
+	p := Probe{Harness: "claude", Start: backend, Top: top, ItemID: "core.rule_header",
+		StackRoots: map[string]string{"elixir": backend}}
+	return p, top, backend
+}
+
+func declineOnly(roots ...string) func(id, root string) bool {
+	return func(_, root string) bool { return slices.Contains(roots, root) }
+}
+
+func TestRuleHeaderSecondRootAfterDecline(t *testing.T) {
+	p, top, backend := twoRoots(t, "<!-- GENERATED v7 by x; y\n-->\n")
+	if res := run(t, detectRuleHeader, p); !res.Missing || res.Root != top {
+		t.Fatalf("nothing declined: %+v", res)
+	}
+	p.Declined = declineOnly(top)
+	if res := run(t, detectRuleHeader, p); !res.Missing || res.Root != backend {
+		t.Fatalf("Git root declined: %+v", res)
+	}
+	p.Declined = declineOnly(top, backend)
+	if res := run(t, detectRuleHeader, p); !res.Missing || res.Root != top {
+		t.Fatalf("all declined: the first root, declined by the handler: %+v", res)
+	}
+}
+
+func TestRulesRefSecondRootAfterDecline(t *testing.T) {
+	p, top, backend := twoRoots(t, "")
+	put(t, filepath.Join(top, "buenzli.toml"), "ref = \"v0.1.0\"\n")
+	put(t, filepath.Join(backend, "buenzli.toml"), "ref = \"v0.1.0\"\n")
+	p.ItemID = "core.rules_ref"
+	p.Options = map[string]any{"update_claude": "claude plugin update x"}
+	p.Declined = declineOnly(top)
+	if res := run(t, detectRulesRef, p); !res.Missing || res.Root != backend {
+		t.Fatalf("Git root declined: %+v", res)
+	}
+	p.Declined = declineOnly(top, backend)
+	if res := run(t, detectRulesRef, p); !res.Missing || res.Root != top {
+		t.Fatalf("all declined: %+v", res)
+	}
+}
+
+func TestRuleHeaderOverflowIsUnknown(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, ".claude", "rules", "a.md"), "<!-- GENERATED v99999999999999999999 by x; y\n-->\n")
+	if !run(t, detectRuleHeader, probe(root, nil)).Missing {
+		t.Fatal("a version too large for an int is an unknown header version, not a skipped file")
+	}
+}
+
+func TestAnySpecTrackedLinkedWorktree(t *testing.T) {
+	root := gitRepo(t, map[string]string{"README.md": "x\n"})
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git(root, "commit", "-q", "-m", "init")
+	wt := filepath.Join(t.TempDir(), "wt")
+	git(root, "worktree", "add", "-q", wt)
+	put(t, filepath.Join(wt, "sub", specPath), "# s\n")
+	git(wt, "add", "-A")
+	// The subfolder as top is what makes the GIT_DIR handling observable: with GIT_DIR kept, git
+	// would take that subfolder as the worktree top. Production passes the toplevel.
+	// a hook of a linked worktree runs with an absolute GIT_DIR and no GIT_WORK_TREE
+	adminDir := strings.TrimSpace(func() string {
+		cmd := exec.Command("git", "rev-parse", "--absolute-git-dir")
+		cmd.Dir = wt
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}())
+	t.Setenv("GIT_DIR", adminDir)
+	g, err := speccheck.LoadGlobs(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := anySpecTracked(context.Background(), filepath.Join(wt, "sub"), g, ".")
+	if err != nil || !found {
+		t.Fatalf("found %v, err %v", found, err)
+	}
+}
+
+func TestAnySpecTrackedTimeoutKeepsArrivedMatch(t *testing.T) {
+	old := specGateTimeout
+	specGateTimeout = 500 * time.Millisecond
+	defer func() { specGateTimeout = old }()
+	root := gitRepo(t, map[string]string{"README.md": "x\n"})
+	g, err := speccheck.LoadGlobs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakegit.Install(t, fakegit.Rule{Sub: "ls-files", Print: specPath + "\x00docs/other", Sleep: 30 * time.Second})
+	found, err := anySpecTracked(context.Background(), root, g, ".")
+	if err != nil || !found {
+		t.Fatalf("a spec path arrived before the timeout: found %v, err %v", found, err)
+	}
+	fakegit.Install(t, fakegit.Rule{Sub: "ls-files", Print: "README.md\x00docs/superpowers/sp", Sleep: 30 * time.Second})
+	found, err = anySpecTracked(context.Background(), root, g, ".")
+	if found || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("no match, the cut path is not read: found %v, err %v", found, err)
+	}
+}
+
+func TestSpecGateHookPathWithBracesPrintsLiterally(t *testing.T) {
+	root := gitRepo(t, map[string]string{specPath: "# s\n"})
+	hooks := filepath.Join(root, "my{{x}}hooks{y}}")
+	cmd := exec.Command("git", "config", "core.hooksPath", hooks)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	res := run(t, detectSpecGate, probe(root, nil))
+	if !res.Missing {
+		t.Fatalf("specs and no hook: %+v", res)
+	}
+	e := evaluated{it: item{Options: map[string]any{"vars": []any{"command", "hook"}}}, res: res}
+	want := shellQuoteForTest(filepath.Join(hooks, "pre-commit"))
+	if got := expand("{hook}", e, "/bin/b", root); got != want {
+		t.Errorf("printed hook %q, want the literal path %q", got, want)
+	}
+}
+
+// Task P6b-1 7: core.config, core.docs, core.spec_format.
+
+const cfg05 = "repo = \"https://example.invalid/r.git\"\nref = \"v0.5.0\"\nstacks = []\n"
+
+// docsTree writes a docs tree of the given style ("own" or "close") under root.
+func docsTree(t *testing.T, root, style string) {
+	t.Helper()
+	status := "> **Status (2026-01-01):** current — written for the test\n\n# Doc\n"
+	record := "---\nstatus: accepted\ndate: 2026-01-01\n---\n\n# Record\n"
+	if style == "own" {
+		record = "# Record\n\nStatus: accepted\n"
+	}
+	put(t, filepath.Join(root, "docs", "README.md"), status)
+	put(t, filepath.Join(root, "docs", "guide.md"), status)
+	put(t, filepath.Join(root, "docs", "decisions", "0001-one-store.md"), record)
+}
+
+func TestConfigMissing(t *testing.T) {
+	root := t.TempDir()
+	res := run(t, detectConfig, probe(root, nil))
+	if !res.Missing || res.Root != root {
+		t.Fatalf("Git root without buenzli.toml: %+v", res)
+	}
+	put(t, filepath.Join(root, "buenzli.toml"), "stacks = []\n")
+	if run(t, detectConfig, probe(root, nil)).Missing {
+		t.Fatal("buenzli.toml present: not missing")
+	}
+	if res := run(t, detectConfig, Probe{Start: t.TempDir()}); res.Missing || res.Root != "" {
+		t.Fatalf("no Git: no project, silent: %+v", res)
+	}
+	bare := t.TempDir()
+	p := probe(bare, nil)
+	p.StackRoots = map[string]string{"elixir": bare}
+	if run(t, detectConfig, p).Missing {
+		t.Fatal("the Git root is the Elixir root: elixir.config offers it, core.config is silent")
+	}
+	p.StackRoots = map[string]string{"elixir": filepath.Join(bare, "backend")}
+	if res := run(t, detectConfig, p); !res.Missing || res.Root != bare {
+		t.Fatalf("Elixir root below the Git root: the Git root is offered: %+v", res)
+	}
+}
+
+func unregisterPinnedVersion(stack string) {
+	pinnedMu.Lock()
+	defer pinnedMu.Unlock()
+	delete(pinnedReaders, stack)
+}
+
+func TestDocsVersionGate(t *testing.T) {
+	t.Cleanup(func() { unregisterPinnedVersion("gatetest") })
+	RegisterPinnedVersion("gatetest", func(root string) (string, error) {
+		data, err := os.ReadFile(filepath.Join(root, "PIN"))
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return strings.TrimSpace(string(data)), err
+	})
+	cases := []struct {
+		config, pin string
+		want        bool
+	}{
+		{cfg05, "", true},
+		{strings.Replace(cfg05, "v0.5.0", "v0.5.0-rc.1", 1), "", true},
+		{strings.Replace(cfg05, "v0.5.0", "v1.0.0", 1), "", true},
+		{strings.Replace(cfg05, "v0.5.0", "v0.4.0", 1), "", false},
+		{strings.Replace(cfg05, "v0.5.0", "main", 1), "", false},
+		{"stacks = [\"gatetest\"]\n", "0.5.1", true},
+		{"stacks = [\"gatetest\"]\n", "0.4.2", false},
+		{"stacks = [\"gatetest\"]\n", "", false},
+		{"stacks = [\"other\"]\n", "", false},
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		put(t, filepath.Join(root, "buenzli.toml"), c.config)
+		if c.pin != "" {
+			put(t, filepath.Join(root, "PIN"), c.pin)
+		}
+		if got := run(t, detectDocs, probe(root, nil)).Missing; got != c.want {
+			t.Errorf("docs: config %q pin %q: missing %v, want %v", c.config, c.pin, got, c.want)
+		}
+		put(t, filepath.Join(root, specPath), "# open spec\n")
+		if got := run(t, detectSpecFormat, gitProbe(t, root)).Missing; got != c.want {
+			t.Errorf("spec_format: config %q pin %q: missing %v, want %v", c.config, c.pin, got, c.want)
+		}
+	}
+	if res := run(t, detectDocs, probe(t.TempDir(), nil)); res.Missing {
+		t.Fatal("no buenzli.toml: nowhere to record the answer, silent")
+	}
+	if res := run(t, detectDocs, Probe{Start: t.TempDir()}); res.Missing {
+		t.Fatal("no Git root: silent")
+	}
+}
+
+// gitProbe makes root a Git repository (nothing committed) and returns its probe.
+func gitProbe(t *testing.T, root string) Probe {
+	t.Helper()
+	cmd := exec.Command("git", "init", "-q")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	return probe(root, nil)
+}
+
+func TestDocsDetectorVariants(t *testing.T) {
+	offer := func(root string) Result {
+		t.Helper()
+		res := run(t, detectDocs, probe(root, nil))
+		if res.Missing && (res.Root != root || res.Vars["format"] != "1") {
+			t.Fatalf("root %q vars %+v", res.Root, res.Vars)
+		}
+		return res
+	}
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05)
+	if res := offer(root); !res.Missing || !strings.Contains(res.Vars["offer"], "no docs in the agent-buenzli docs format yet") {
+		t.Errorf("no docs: start offer, got %+v", res)
+	}
+	docsTree(t, root, "own")
+	if res := offer(root); !res.Missing || !strings.Contains(res.Vars["offer"], "its own structure") {
+		t.Errorf("own structure: migration offer, got %+v", res)
+	}
+	docsTree(t, root, "close")
+	if res := offer(root); !res.Missing || !strings.Contains(res.Vars["offer"], "close to the agent-buenzli docs format") {
+		t.Errorf("close: narrow offer, got %+v", res)
+	}
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n[docs]\nchoice = \"own\"\n")
+	if res := offer(root); !res.Missing || !strings.Contains(res.Vars["offer"], "without a format version") ||
+		!strings.Contains(res.Vars["offer"], "version 1: decision record numbers") {
+		t.Errorf("choice without format (older): bump offer, got %+v", res)
+	}
+	for _, rec := range []string{"choice = \"own\"\nformat = 1\n", "choice = \"playbook\"\nformat = 1\n", "choice = \"own\"\nformat = 7\n"} {
+		put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n[docs]\n"+rec)
+		if res := offer(root); res.Missing {
+			t.Errorf("recorded %q: silent, got %+v", rec, res)
+		}
+	}
+	if got := bumpText("docs", 1, 3, map[int]string{2: "two", 3: "three"}); !strings.Contains(got, "version 1;") ||
+		!strings.Contains(got, "version 2: two; version 3: three") {
+		t.Errorf("bump text %q", got)
+	}
+}
+
+func TestSpecFormatHistoryOnly(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05)
+	put(t, filepath.Join(root, "docs", "specs", "old.md"), "> **Status (2026-01-01):** history — shipped in abc1234\n\n# Old\n")
+	put(t, filepath.Join(root, "docs", "specs", "gone.md"), "\xef\xbb\xbf> **Status (2026-01-01):** history — superseded by docs/specs/old.md\r\n")
+	put(t, filepath.Join(root, "docs", "notes.md"), "# not a spec\n")
+	p := gitProbe(t, root)
+	if res := run(t, detectSpecFormat, p); res.Missing {
+		t.Fatalf("only history specs: silent, got %+v", res)
+	}
+	put(t, filepath.Join(root, "docs", "specs", "new.md"), "# New, no status line\n")
+	res := run(t, detectSpecFormat, p)
+	if !res.Missing || res.Root != root || res.Vars["format"] != "1" || !strings.Contains(res.Vars["offer"], "spec-upgrade skill") {
+		t.Fatalf("an untracked spec without status: offered, got %+v", res)
+	}
+	put(t, filepath.Join(root, "docs", "specs", "new.md"), "> **Status (2026-01-01):** current — parked\n")
+	if !run(t, detectSpecFormat, p).Missing {
+		t.Fatal("a current spec with an unknown state: offered")
+	}
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n[spec]\nchoice = \"own\"\nformat = 1\n")
+	if run(t, detectSpecFormat, p).Missing {
+		t.Fatal("answer recorded for the current format: silent")
+	}
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n[spec]\nchoice = \"own\"\n")
+	if res := run(t, detectSpecFormat, p); !res.Missing || !strings.Contains(res.Vars["offer"], "without a format version") {
+		t.Fatalf("choice without format: bump offer, got %+v", res)
+	}
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n[spec]\nspecs = [\"design/*.md\"]\n")
+	if run(t, detectSpecFormat, p).Missing {
+		t.Fatal("custom globs match no open spec: silent")
+	}
+	if err := os.Remove(filepath.Join(root, "docs", "specs", "new.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "outside.md"), filepath.Join(root, "docs", "specs", "link.md")); err == nil {
+		put(t, filepath.Join(root, "buenzli.toml"), cfg05)
+		if run(t, detectSpecFormat, p).Missing {
+			t.Fatal("a symlinked spec is not read")
+		}
+	}
+}
+
+func TestDocsInvalidChoiceErrors(t *testing.T) {
+	for _, table := range []string{"docs", "spec"} {
+		for _, bad := range []string{"choice = \"mine\"\n", "format = 0\n", "format = \"1\"\n", "choice = \"own\"\nformat = -1\n"} {
+			root := t.TempDir()
+			put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n["+table+"]\n"+bad)
+			put(t, filepath.Join(root, specPath), "# open\n")
+			p := gitProbe(t, root)
+			for name, d := range map[string]Detector{"docs": detectDocs, "spec_format": detectSpecFormat} {
+				res, err := d(context.Background(), p)
+				if err == nil || res.Missing {
+					t.Errorf("%s with [%s] %q: want an error (item skipped), got %+v, %v", name, table, bad, res, err)
+				}
+			}
+		}
+	}
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"v0.4.0\"\nstacks = []\n[docs]\nchoice = \"mine\"\n")
+	if res, err := detectDocs(context.Background(), probe(root, nil)); err != nil || res.Missing {
+		t.Fatalf("a 0.4 pin is silent before the answer is read: %+v, %v", res, err)
+	}
+}
+
+// TestDocsSetupItemFailsOpen: through the hook, an invalid [docs] choice skips the item with one
+// log line and the other items still answer.
+func TestDocsSetupItemFailsOpen(t *testing.T) {
+	RegisterCore()
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n[docs]\nchoice = \"mine\"\n")
+	items := []item{
+		{ID: "core.config", Stack: "core", Detect: "core.config", Scope: "project", Message: "m"},
+		{ID: "core.docs", Stack: "core", Detect: "core.docs", Scope: "project", Message: "{offer}", Requires: []string{"core.config"}},
+	}
+	got := evaluate(context.Background(), event(root), env(nil, ""), items)
+	if got[0].status != stPresent || got[1].status != stSkipped {
+		t.Fatalf("statuses %q %q, want present and skipped", got[0].status, got[1].status)
+	}
+}
+
+func TestDocsDetectorWithinDeadlineOverCaps(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05)
+	big := strings.Repeat("x", MaxFileBytes+10)
+	for i := 0; i < MaxFiles+50; i++ {
+		put(t, filepath.Join(root, "docs", "many", "doc"+strconv.Itoa(i)+".md"), "# doc\n")
+		put(t, filepath.Join(root, "docs", "specs", "s"+strconv.Itoa(i)+".md"), "> **Status (2026-01-01):** history — shipped in abc\n")
+	}
+	put(t, filepath.Join(root, "docs", "huge.md"), big)
+	put(t, filepath.Join(root, "docs", "specs", "zz-open.md"), "# open, beyond the cap\n")
+	p := gitProbe(t, root)
+	start := time.Now()
+	res := run(t, detectDocs, p)
+	if !res.Missing || !strings.Contains(res.Vars["offer"], "own structure") {
+		t.Errorf("a large docs tree still answers: %+v", res)
+	}
+	if res := run(t, detectSpecFormat, p); res.Missing {
+		t.Errorf("the open spec lies beyond MaxFiles specs: not read, never a guess: %+v", res)
+	}
+	if elapsed := time.Since(start); elapsed > Deadline {
+		t.Errorf("detectors took %v, over the shared deadline %v", elapsed, Deadline)
+	}
+}
+
+// coreItems is one item per core detector, as core/stack.toml declares them (no requires).
+func coreItems() []item {
+	var out []item
+	for _, d := range []string{"core.superpowers", "core.rtk", "core.team_settings", "core.rule_header", "core.rules_ref",
+		"core.rules", "core.ci_command", "core.spec_gate", "core.config", "core.docs", "core.spec_format"} {
+		out = append(out, item{ID: d, Stack: "core", Detect: d, Scope: "project", Message: "m {offer}", Options: map[string]any{}})
+	}
+	return out
+}
+
+// TestSetupReadsConfigOnce: a full run with every core item reads each root's buenzli.toml once,
+// through the one seam, and hands the parse to every detector of that root.
+func TestSetupReadsConfigOnce(t *testing.T) {
+	RegisterCore()
+	var mu sync.Mutex
+	reads := map[string]int{}
+	old := readFile
+	readFile = func(path string) ([]byte, error) {
+		if filepath.Base(path) == configName {
+			mu.Lock()
+			reads[filepath.Dir(path)]++
+			mu.Unlock()
+		}
+		return old(path)
+	}
+	t.Cleanup(func() { readFile = old })
+	root := t.TempDir()
+	sub := filepath.Join(root, "backend")
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n[spec]\nspecs = [\"docs/specs/*.md\"]\n")
+	put(t, filepath.Join(sub, "buenzli.toml"), cfg05)
+	put(t, filepath.Join(root, "docs", "specs", "a.md"), "# open\n")
+	gitProbe(t, root)
+	e := env(nil, "")
+	e.Stacks = []string{"elixir"}
+	e.StackRoots = map[string]string{"elixir": sub}
+	evaluate(context.Background(), event(root), e, coreItems())
+	for _, r := range []string{root, sub} {
+		if reads[r] != 1 {
+			t.Errorf("%s: buenzli.toml read %d times, want 1 (all reads: %v)", r, reads[r], reads)
+		}
+	}
+}
+
+// TestSetupFormatWithoutChoiceFailsOpen: `format` without `choice` (a config error for fetch-rules)
+// skips the offer item with one log line; the run goes on.
+func TestSetupFormatWithoutChoiceFailsOpen(t *testing.T) {
+	RegisterCore()
+	for _, table := range []string{"docs", "spec"} {
+		path := logTo(t)
+		root := t.TempDir()
+		put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n["+table+"]\nformat = 1\n")
+		put(t, filepath.Join(root, specPath), "# open\n")
+		gitProbe(t, root)
+		id := map[string]string{"docs": "core.docs", "spec": "core.spec_format"}[table]
+		items := []item{
+			{ID: "core.config", Stack: "core", Detect: "core.config", Scope: "project", Message: "m"},
+			{ID: id, Stack: "core", Detect: id, Scope: "project", Message: "{offer}", Requires: []string{"core.config"}},
+		}
+		got := evaluate(context.Background(), event(root), env(nil, ""), items)
+		if got[0].status != stPresent || got[1].status != stSkipped {
+			t.Fatalf("[%s]: statuses %q %q, want present and skipped", table, got[0].status, got[1].status)
+		}
+		if n := strings.Count(readLog(t, path), `"item":"`+id+`"`); n != 1 {
+			t.Errorf("[%s]: %d log lines for %s, want 1: %s", table, n, id, readLog(t, path))
+		}
+	}
+}
+
+// TestSpecGateFormatWithoutChoiceSkipped: `[spec] format` without `choice` skips core.spec_gate
+// too, with one log line (it reads the [spec] globs from the same table; N1), while a tracked spec
+// and no pre-commit hook would offer it otherwise.
+func TestSpecGateFormatWithoutChoiceSkipped(t *testing.T) {
+	RegisterCore()
+	path := logTo(t)
+	root := t.TempDir()
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n[spec]\nformat = 1\n")
+	put(t, filepath.Join(root, specPath), "# open\n")
+	gitProbe(t, root)
+	it := item{ID: "core.spec_gate", Stack: "core", Detect: "core.spec_gate", Scope: "project", Message: "m"}
+	got := evaluate(context.Background(), event(root), env(nil, ""), []item{it})
+	if got[0].status != stSkipped {
+		t.Fatalf("status %q, want skipped", got[0].status)
+	}
+	if n := strings.Count(readLog(t, path), `"item":"core.spec_gate"`); n != 1 {
+		t.Errorf("%d log lines for core.spec_gate, want 1: %s", n, readLog(t, path))
+	}
+	put(t, filepath.Join(root, "buenzli.toml"), cfg05+"\n[spec]\nchoice = \"own\"\nformat = 1\n")
+	if got := evaluate(context.Background(), event(root), env(nil, ""), []item{it}); got[0].status == stSkipped {
+		t.Fatalf("with a choice the gate is detected, not skipped")
+	}
+}
+
+// TestDocsAndSpecChangesCoverEveryFormat: a format version without an entry is never offered as a
+// bump, so every version 1..current needs its line.
+func TestDocsAndSpecChangesCoverEveryFormat(t *testing.T) {
+	for v := 1; v <= docs.DocsFormat; v++ {
+		if strings.TrimSpace(docsChanges[v]) == "" {
+			t.Errorf("docsChanges has no entry for format %d", v)
+		}
+	}
+	for v := 1; v <= docs.SpecFormat; v++ {
+		if strings.TrimSpace(specChanges[v]) == "" {
+			t.Errorf("specChanges has no entry for format %d", v)
+		}
+	}
+}
+
+// TestSpecGateBracedRelPrintsLiterally: a Mix root below the Git root whose folder name holds braces
+// gives a command with the braces doubled (escapeBraces), and the rendered text shows the folder
+// literally.
+func TestSpecGateBracedRelPrintsLiterally(t *testing.T) {
+	root := gitRepo(t, map[string]string{
+		"back{end}/specs/a.md":   "# s\n",
+		"back{end}/buenzli.toml": "[spec]\nspecs = [\"specs/*.md\"]\n",
+		"back{end}/mix.exs":      "x\n",
+	})
+	p := probe(root, nil)
+	p.Stacks = []string{"elixir"}
+	p.StackRoots = map[string]string{"elixir": filepath.Join(root, "back{end}")}
+	res := run(t, detectSpecGate, p)
+	want := "(cd 'back{{end}}' && mix buenzli.spec_check --staged) || exit 1"
+	if !res.Missing || res.Vars["command"] != want {
+		t.Fatalf("braced rel: %+v, want command %q", res, want)
+	}
+	e := evaluated{it: item{Options: map[string]any{"vars": []any{"command", "hook"}}}, res: res}
+	lit := "(cd 'back{end}' && mix buenzli.spec_check --staged) || exit 1"
+	if got := expand("{command}", e, "/bin/b", root); got != lit {
+		t.Errorf("printed command %q, want %q", got, lit)
+	}
+}
+
+// globSyntaxRoot is a project root whose name a glob reads as syntax (GO-1); `*` and `?` are not
+// valid in a Windows file name.
+func globSyntaxRoot(t *testing.T) string {
+	name := "app[1]*?"
+	if runtime.GOOS == "windows" {
+		name = "app[1]"
+	}
+	root := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// TestRootWithGlobSyntax: a root holding `[`, `*` or `?` lists its rule files and workflows like any
+// other (GO-1: the root went into a glob pattern and matched nothing).
+func TestRootWithGlobSyntax(t *testing.T) {
+	root := globSyntaxRoot(t)
+	rules := filepath.Join(root, ".claude", "rules")
+	put(t, filepath.Join(rules, "b.md"), "---\npaths:\n  - \"x\"\n---\n<!-- GENERATED v2 by mix buenzli.rules_sync; x\n-->\n")
+	if !run(t, detectRuleHeader, probe(root, nil)).Missing {
+		t.Fatal("the v2 header under a glob-syntax root is read")
+	}
+	if got := generatedHeaders(probe(root, nil), root); !slices.Equal(got, []int{2}) {
+		t.Fatalf("generatedHeaders = %v", got)
+	}
+	put(t, filepath.Join(root, ".github", "workflows", "ci.yaml"), "steps:\n      - run: buenzli fetch-rules --check\n")
+	if run(t, detectCICommand, probe(root, ciOpts)).Missing {
+		t.Fatal("the workflow under a glob-syntax root holds the pattern")
+	}
+}
+
+// TestHeaderLineAfterCRLFFrontMatter: the generated header after a CRLF front matter is read
+// (GO-10: headerLine knew LF front matter only, like no other reader of the same file).
+func TestHeaderLineAfterCRLFFrontMatter(t *testing.T) {
+	text := "---\r\npaths:\r\n  - \"x\"\r\n---\r\n<!-- GENERATED v2 by mix buenzli.rules_sync; x\r\n-->\r\n"
+	if got := headerLine(text); got != "<!-- GENERATED v2 by mix buenzli.rules_sync; x" {
+		t.Fatalf("headerLine = %q", got)
+	}
+	if got := headerLine("---\npaths: x\n<!-- GENERATED v2 by y; z\n"); got != "" {
+		t.Fatalf("an opener without a closer: %q", got)
+	}
+}
+
+func TestHandCopyDetector(t *testing.T) {
+	rulesOf := func(root string) string { return filepath.Join(root, ".claude", "rules") }
+	hp := func(root string) Probe {
+		p := probe(root, nil)
+		p.ItemID = "core.hand_copy"
+		return p
+	}
+
+	t.Run("header-less file with a registered rule line", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, filepath.Join(rulesOf(root), "android-testing.md"), "# Testing\n\n- **KTTEST-01** x\n")
+		res := run(t, detectHandCopy, hp(root))
+		if !res.Missing || res.Root != root || res.Vars["files"] != "android-testing.md" {
+			t.Fatalf("hand copy: %+v", res)
+		}
+	})
+
+	t.Run("generated header is not a hand copy", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, filepath.Join(rulesOf(root), "android-testing.md"), "<!-- GENERATED v1 by core/scripts/fetch-rules; x\n-->\n- **KTTEST-01** x\n")
+		put(t, filepath.Join(rulesOf(root), "core-input.md"), "---\npaths:\n  - \"x\"\n---\n<!-- GENERATED v7 by mix buenzli.rules_sync; x\n-->\n- **INPUT-01** x\n")
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("generated files (any version): %+v", res)
+		}
+	})
+
+	t.Run("an older generator's unversioned header is not a hand copy", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, filepath.Join(rulesOf(root), "ecto.md"), "---\npaths:\n  - \"lib/**\"\n---\n<!-- GENERATED by `mix demo.rules`; fixture\n-->\n- **ECTO-01** x\n")
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("older generator's output: %+v", res)
+		}
+		if scan := HandCopies(root); len(scan.Files) != 0 {
+			t.Fatalf("HandCopies: %+v", scan.Files)
+		}
+	})
+
+	t.Run("prose citing an id is not a hand copy", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, filepath.Join(rulesOf(root), "own.md"), "# ours\nsee ECTO-11 and (SEC-01)\n")
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("prose: %+v", res)
+		}
+	})
+
+	t.Run("unregistered prefix is an own rule", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, filepath.Join(rulesOf(root), "own.md"), "- **APP-01** x\n")
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("own rule: %+v", res)
+		}
+	})
+
+	t.Run("at most MaxFiles files are read", func(t *testing.T) {
+		root := t.TempDir()
+		for i := 0; i <= MaxFiles; i++ {
+			text := "# own\n"
+			if i == MaxFiles {
+				text = "- **SEC-01** x\n" // the 201st file in name order: never read
+			}
+			put(t, filepath.Join(rulesOf(root), "r"+strconv.Itoa(1000+i)+".md"), text)
+		}
+		var reads int
+		var mu sync.Mutex
+		orig := readCapped
+		readCapped = func(path string, limit int64) ([]byte, error) {
+			mu.Lock()
+			reads++
+			mu.Unlock()
+			return orig(path, limit)
+		}
+		t.Cleanup(func() { readCapped = orig })
+		log := logTo(t)
+		res, err := detectHandCopy(context.Background(), hp(root))
+		if err != nil || res.Missing {
+			t.Fatalf("over the cap: %+v %v", res, err)
+		}
+		if reads > MaxFiles {
+			t.Fatalf("read %d files, cap %d", reads, MaxFiles)
+		}
+		if !strings.Contains(readLog(t, log), "more than 200 rule files") {
+			t.Fatalf("the cap is logged: %q", readLog(t, log))
+		}
+	})
+
+	t.Run("unreadable file is skipped with one log line", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs POSIX permissions and a non-root user")
+		}
+		root := t.TempDir()
+		bad := filepath.Join(rulesOf(root), "a.md")
+		put(t, bad, "- **SEC-01** x\n")
+		if err := os.Chmod(bad, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(bad, 0o644) })
+		put(t, filepath.Join(rulesOf(root), "b.md"), "- **TEST-01** x\n")
+		log := logTo(t)
+		res := run(t, detectHandCopy, hp(root))
+		if !res.Missing || res.Vars["files"] != "b.md" {
+			t.Fatalf("the readable file still counts: %+v", res)
+		}
+		text := readLog(t, log)
+		if n := strings.Count(text, "\n"); n != 1 || !strings.Contains(text, `"skipped"`) || !strings.Contains(text, "a.md") {
+			t.Fatalf("one skip line naming the file, got %d: %q", n, text)
+		}
+	})
+
+	t.Run("file over MaxFileBytes is skipped with one log line", func(t *testing.T) {
+		root := t.TempDir()
+		big := "- **SEC-01** x\n" + strings.Repeat("y", MaxFileBytes)
+		put(t, filepath.Join(rulesOf(root), "big.md"), big)
+		log := logTo(t)
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("over the cap: %+v", res)
+		}
+		text := readLog(t, log)
+		if n := strings.Count(text, "\n"); n != 1 || !strings.Contains(text, `"skipped"`) || !strings.Contains(text, "big.md") {
+			t.Fatalf("one skip line naming the file, got %d: %q", n, text)
+		}
+	})
+
+	t.Run("file over MaxFileBytes with a generated header is no hand copy and no log line", func(t *testing.T) {
+		root := t.TempDir()
+		big := "<!-- GENERATED v1 by core/scripts/fetch-rules; x\n-->\n- **SEC-01** x\n" + strings.Repeat("y", MaxFileBytes)
+		put(t, filepath.Join(rulesOf(root), "big.md"), big)
+		log := logTo(t)
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("generated: %+v", res)
+		}
+		if text := readLog(t, log); text != "" {
+			t.Fatalf("a generated file is not skipped as unreadable: %q", text)
+		}
+		if scan := HandCopies(root); len(scan.Files) != 0 {
+			t.Fatalf("HandCopies lists it: %+v", scan.Files)
+		}
+	})
+
+	t.Run("HandCopies keeps the bytes and the errors", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, filepath.Join(rulesOf(root), "a.md"), "- **SEC-01** x\n")
+		put(t, filepath.Join(rulesOf(root), "big.md"), "- **SEC-01** x\n"+strings.Repeat("y", MaxFileBytes))
+		scan := HandCopies(root)
+		if len(scan.Files) != 2 || string(scan.Files[0].Data) != "- **SEC-01** x\n" || scan.Files[1].Err == nil || scan.Files[1].Data != nil || scan.DirErr != nil || scan.Truncated {
+			t.Fatalf("scan %+v", scan)
+		}
+	})
+
+	t.Run("a symlinked rules folder is followed", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks need privileges on Windows")
+		}
+		root := t.TempDir()
+		dir := filepath.Join(t.TempDir(), "rules")
+		put(t, filepath.Join(dir, "a.md"), "- **SEC-01** x\n")
+		if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(dir, rulesOf(root)); err != nil {
+			t.Fatal(err)
+		}
+		if res := run(t, detectHandCopy, hp(root)); !res.Missing || res.Vars["files"] != "a.md" {
+			t.Fatalf("the folder link is followed like the other rule-folder readers: %+v", res)
+		}
+	})
+
+	t.Run("a hand copy in a subfolder is found by its path under the rules folder", func(t *testing.T) {
+		// Claude Code reads .claude/rules recursively (code.claude.com/docs/en/memory, read 2026-12-10)
+		root := t.TempDir()
+		put(t, filepath.Join(rulesOf(root), "playbook", "ecto.md"), "- **ECTO-01** x\n")
+		put(t, filepath.Join(rulesOf(root), "own", "notes.md"), "see ECTO-01\n")
+		res := run(t, detectHandCopy, hp(root))
+		if !res.Missing || res.Vars["files"] != "playbook/ecto.md" {
+			t.Fatalf("subfolder hand copy: %+v", res)
+		}
+	})
+
+	t.Run("a symlinked subfolder is not walked", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks need privileges on Windows")
+		}
+		root := t.TempDir()
+		dir := filepath.Join(t.TempDir(), "shared")
+		put(t, filepath.Join(dir, "a.md"), "- **SEC-01** x\n")
+		if err := os.MkdirAll(rulesOf(root), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(dir, filepath.Join(rulesOf(root), "shared")); err != nil {
+			t.Fatal(err)
+		}
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("a linked folder is not read, like a linked file: %+v", res)
+		}
+	})
+
+	t.Run("the file cap counts subfolders too", func(t *testing.T) {
+		root := t.TempDir()
+		for i := 0; i <= MaxFiles; i++ {
+			put(t, filepath.Join(rulesOf(root), "sub", fmt.Sprintf("f%04d.md", i)), "- **SEC-01** x\n")
+		}
+		if scan := HandCopies(root); !scan.Truncated || len(scan.Files) != MaxFiles {
+			t.Fatalf("cap: truncated %v, %d files", scan.Truncated, len(scan.Files))
+		}
+	})
+
+	t.Run("symlink is not read", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks need privileges on Windows")
+		}
+		root := t.TempDir()
+		target := filepath.Join(t.TempDir(), "elsewhere.md")
+		put(t, target, "- **SEC-01** x\n")
+		if err := os.MkdirAll(rulesOf(root), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(rulesOf(root), "link.md")); err != nil {
+			t.Fatal(err)
+		}
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("symlink: %+v", res)
+		}
+	})
+
+	t.Run("names sorted, at most five", func(t *testing.T) {
+		root := t.TempDir()
+		for _, n := range []string{"g", "b", "a", "f", "c", "e", "d"} {
+			put(t, filepath.Join(rulesOf(root), n+".md"), "- **SEC-01** x\n")
+		}
+		put(t, filepath.Join(rulesOf(root), "own.md"), "# ours\n")
+		res := run(t, detectHandCopy, hp(root))
+		if want := "a.md, b.md, c.md, d.md, e.md and 2 more"; res.Vars["files"] != want {
+			t.Fatalf("files %q, want %q", res.Vars["files"], want)
+		}
+	})
+
+	t.Run("braces in a name stay literal", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, filepath.Join(rulesOf(root), "{root}.md"), "- **SEC-01** x\n")
+		if res := run(t, detectHandCopy, hp(root)); res.Vars["files"] != "{{root}}.md" {
+			t.Fatalf("files %q", res.Vars["files"])
+		}
+	})
+
+	t.Run("declined root is not listed", func(t *testing.T) {
+		p, top, backend := twoRoots(t, "- **SEC-01** x\n")
+		p.ItemID = "core.hand_copy"
+		if res := run(t, detectHandCopy, p); !res.Missing || res.Root != top {
+			t.Fatalf("nothing declined: %+v", res)
+		}
+		p.Declined = declineOnly(top)
+		if res := run(t, detectHandCopy, p); !res.Missing || res.Root != backend {
+			t.Fatalf("Git root declined: %+v", res)
+		}
+		put(t, filepath.Join(backend, ".claude", "rules", "a.md"), "# own\n")
+		if res := run(t, detectHandCopy, p); !res.Missing || res.Root != top {
+			t.Fatalf("only the declined root holds a copy: its finding, which the handler marks declined: %+v", res)
+		}
+	})
+
+	t.Run("no rules folder", func(t *testing.T) {
+		root := t.TempDir()
+		log := logTo(t)
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("no folder: %+v", res)
+		}
+		if text := readLog(t, log); text != "" {
+			t.Fatalf("a missing folder is no error: %q", text)
+		}
+	})
+
+	// A managed root (buenzli.toml and a generated rule file) has answered: what is left there
+	// header-less (an edited item kept as an own rule, a kept retired line) is deliberate.
+	t.Run("a managed root is not offered", func(t *testing.T) {
+		gen := "<!-- GENERATED v1 by core/scripts/fetch-rules; x\n-->\n- **KTTEST-01** x\n"
+		kept := "# ours\n\n- **KTTEST-02** our own text\n"
+		root := t.TempDir()
+		put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"android\"]\n")
+		put(t, filepath.Join(rulesOf(root), "android-testing.md"), gen)
+		put(t, filepath.Join(rulesOf(root), "project-android-testing.md"), kept)
+		if res := run(t, detectHandCopy, hp(root)); res.Missing {
+			t.Fatalf("managed root: %+v", res)
+		}
+		noToml := t.TempDir()
+		put(t, filepath.Join(rulesOf(noToml), "android-testing.md"), gen)
+		put(t, filepath.Join(rulesOf(noToml), "project-android-testing.md"), kept)
+		if res := run(t, detectHandCopy, hp(noToml)); !res.Missing {
+			t.Fatalf("a generated file without buenzli.toml is no managed root: %+v", res)
+		}
+		noGen := t.TempDir()
+		put(t, filepath.Join(noGen, "buenzli.toml"), "stacks = [\"android\"]\n")
+		put(t, filepath.Join(rulesOf(noGen), "project-android-testing.md"), kept)
+		if res := run(t, detectHandCopy, hp(noGen)); !res.Missing {
+			t.Fatalf("buenzli.toml without a generated file is no managed root: %+v", res)
+		}
+	})
+}

@@ -1,0 +1,164 @@
+{
+  "name": "codex-apply-patch-command-field",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_apply_patch_command_field_read",
+    "harnesses/test/test_conformance.py::test_post_edit_move_to_uses_destination",
+    "harnesses/test/test_conformance.py::test_post_edit_write_vs_apply_patch_same"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "record": {
+          "kind": "post_edit",
+          "harness": "codex",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "session_id": "thr_123",
+          "tool_use_id": "call_patch1",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/new.ex\n+x\n*** Update File: lib/old.ex\n*** Move to: lib/moved.ex\n@@\n-a\n+b\n*** Delete File: lib/gone.ex\n*** End Patch\n"
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/new.ex",
+              "new_texts": null
+            },
+            {
+              "path": "@PROJECT@/lib/moved.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Update File: lib/one.ex\n@@\n-a\n+b\n*** Add File: @PROJECT@/lib/one.ex\n+c\n*** End Patch\n"
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/one.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Update File: lib/demo_app/old.ex\n*** Move to: lib/demo_app/a.ex\n@@\n-  def a, do: :one\n+  def a, do: :other\n*** End Patch\n"
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\r\n*** Update File: lib/crlf.ex\r\n*** Move to: lib/crlf2.ex\r\n@@\r\n-a\r\n+b\r\n*** End Patch\r\n"
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/crlf2.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "x *** Add File: lib/inline.ex\n*** Delete File: lib/gone.ex\n"
+      },
+      "expect": {
+        "record": {
+          "edits": []
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input": {
+          "patch": "*** Begin Patch\n*** Add File: lib/new.ex\n+x\n*** Update File: lib/old.ex\n*** Move to: lib/moved.ex\n@@\n-a\n+b\n*** Delete File: lib/gone.ex\n*** End Patch\n"
+        }
+      },
+      "expect": {
+        "record": {
+          "edits": []
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": 5
+      },
+      "expect": {
+        "record": {
+          "edits": []
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": ""
+      },
+      "expect": {
+        "record": {
+          "edits": []
+        }
+      }
+    }
+  ]
+}

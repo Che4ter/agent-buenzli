@@ -1,0 +1,6 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "pr", "call": "core.path_rules", "events": ["post_edit"], "options": {}}
+  ]
+}

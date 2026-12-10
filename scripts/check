@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Runs every "How to test" suite of CLAUDE.md (the public CI jobs plus the local checks) and ends with
+# two fixed lines: "CHECK: <N> passed, <F> failed" and "CHECK finished in <S>s". Exit 0 only if F = 0.
+# Every change that adds, moves or removes a test suite updates SUITES here and CLAUDE.md "How to test".
+# Private-only suites (denylist scan of the tree, export stage scan) run only where evidence/ exists.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root" || exit 2
+start=$(date +%s)
+pass=0; fail=0; failed=()
+
+# Python test dependencies live in a repo-local venv (git-ignored), from a pinned requirements file.
+# A failed bootstrap counts as a failed suite (never only a message). The stamp .venv/.requirements.sha256 holds the
+# sha256 of the requirements file last installed; pip runs again whenever it is missing or differs (a changed pin
+# reaches an existing venv), and it is written only after an install succeeds (a failed one fails the next run too).
+bootstrap_failed=0
+if [ -f requirements-dev.txt ]; then
+  stamp=.venv/.requirements.sha256
+  # sha256sum (GNU coreutils), else shasum -a 256 (macOS), as setup/install.sh hashes
+  if command -v sha256sum >/dev/null 2>&1; then sha_cmd=(sha256sum); else sha_cmd=(shasum -a 256); fi
+  if req_sha=$("${sha_cmd[@]}" <requirements-dev.txt); then
+    req_sha=${req_sha%% *}
+    if [ ! -x .venv/bin/python ] || [ "$(cat "$stamp" 2>/dev/null)" != "$req_sha" ]; then
+      rm -f "$stamp"
+      if { [ -x .venv/bin/python ] || python3 -m venv .venv; } && .venv/bin/pip install -q -r requirements-dev.txt; then
+        printf '%s\n' "$req_sha" >"$stamp" || bootstrap_failed=1
+      else
+        bootstrap_failed=1
+      fi
+    fi
+  else
+    echo "check: cannot hash requirements-dev.txt with ${sha_cmd[*]}"
+    bootstrap_failed=1
+  fi
+  if [ "$bootstrap_failed" -eq 1 ]; then echo "check: venv bootstrap failed"; fi
+fi
+
+# Every Go suite runs with the local toolchain only (.tool-versions); a missing `go` fails the suites.
+export GOTOOLCHAIN=local
+SUITES=(
+  "elixir: mix test|cd stacks/elixir/checks && mix deps.get >/dev/null && mix test --warnings-as-errors"
+  "elixir: format|cd stacks/elixir/checks && mix format --check-formatted"
+  "elixir: compile|cd stacks/elixir/checks && mix compile --warnings-as-errors"
+  "elixir: credo|cd stacks/elixir/checks && mix credo --strict"
+  "plugin: credo_changed fixture|bash stacks/elixir/test/hooks/credo_changed_test.sh"
+  "plugin: build-local and launcher|bash scripts/test/build-local-test.sh"
+  "plugin: skill names|bash stacks/elixir/test/skills/skill_names_test.sh"
+  "scripts: fetch-rules|bash scripts/test/fetch-rules-test.sh"
+  "scripts: build and verify binaries|bash scripts/test/build-binaries-test.sh"
+  "scripts: check-rule-lines|bash scripts/test/check-rule-lines-test.sh"
+  "scripts: next-rule-id|bash scripts/test/next-rule-id-test.sh"
+  "scripts: lint-files|bash scripts/test/lint-files-test.sh"
+  "version: consistency|scripts/check-plugin-version"
+  "claude: plugin validate|{ command -v claude >/dev/null || { echo 'claude CLI not on PATH (required for the gate)'; exit 1; }; } && t=\$(mktemp -d) && scripts/build-local \$t/built >/dev/null && claude plugin validate --strict \$t/built/claude && claude plugin validate --strict .; rc=\$?; rm -rf \$t; [ \$rc -eq 0 ]"
+  "plugin: install from build-local|bash scripts/test/plugin-install-test.sh"
+  "scripts: check venv bootstrap|bash scripts/test/check-venv-bootstrap-test.sh"
+  "scripts: workflow template|bash scripts/test/workflow-template-test.sh"
+  "scripts: denylist-scan tests|bash scripts/test/denylist-scan-test.sh"
+  "scripts: export-stage|bash scripts/test/export-stage-test.sh"
+  "scripts: public-release|bash scripts/test/public-release-test.sh"
+  "setup: install.sh|bash scripts/test/install-sh-test.sh"
+  "setup: install.ps1|if command -v pwsh >/dev/null 2>&1; then pwsh -File scripts/test/install-ps1-test.ps1; else echo 'SKIP: pwsh not installed (CI runs it)'; fi"
+  # PSScriptAnalyzer at the pin of harnesses/toolchains.txt (saved into a temp module folder by scripts/lint-powershell.ps1;
+  # settings harnesses/PSScriptAnalyzerSettings.psd1) on scripts/lint-files powershell; any record, a failing or an empty
+  # list fails the suite. Without pwsh it is SKIP, like setup: install.ps1 (CI runs it on ubuntu-24.04 and windows-latest).
+  "powershell: PSScriptAnalyzer|if command -v pwsh >/dev/null 2>&1; then files=\$(scripts/lint-files powershell) && [ -n \"\$files\" ] && printf '%s\\n' \"\$files\" | xargs -d '\\n' pwsh -NoProfile -File scripts/lint-powershell.ps1; else echo 'SKIP: pwsh not installed (CI runs it)'; fi"
+  "scripts: release zip and workflow|.venv/bin/python -m pytest -q scripts/test/test_build_release_zip.py scripts/test/test_release_workflow.py"
+  "scripts: publish-install-source|.venv/bin/python -m pytest -q scripts/test/test_publish_install_source.py scripts/test/test_sha256sums_cases.py"
+  "tree: rule lines|scripts/check-rule-lines"
+  # gofmt's exit code counts too (a missing gofmt, or a file it cannot parse, prints nothing on stdout), and so does
+  # an empty or failing scripts/lint-files go (no pipe hides the lister's exit code); GNU `xargs -d`, like python: ruff
+  "go: gofmt|files=\$(scripts/lint-files go) && [ -n \"\$files\" ] && out=\$(printf '%s\\n' \"\$files\" | xargs -d '\\n' gofmt -l) && printf '%s' \"\$out\" && [ -z \"\$out\" ]"
+  "go: vet|go vet ./..."
+  "go: vet other targets|GOOS=windows go vet ./... && GOOS=darwin go vet ./..."
+  "go: staticcheck|go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."
+  # golang.org/x/vuln at the pin of scripts/test/test_toolchain_pins.py (GOVULNCHECK); a reachable vulnerability fails
+  # the suite, and so does a missing network (the vulnerability database is online only): intended, never a skip.
+  "go: govulncheck|go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./..."
+  # includes the golden cases (harnesses/golden/)
+  "go: test|CGO_ENABLED=1 go test -race ./..."
+  # the repo's own docs/ in docs format 1 (the binary of the build prelude)
+  "docs: check|\"\$BUENZLI_BIN\" docs check --root ."
+  # The pinned shellcheck image (config .shellcheckrc) on scripts/lint-files sh with -s sh and bash with -s bash; a failing
+  # or empty list fails the suite. label=disable instead of a :Z mount: the tree keeps its SELinux labels.
+  "shell: shellcheck|{ command -v podman >/dev/null || { echo 'podman not on PATH (required for the gate)'; exit 1; }; } && image=\$(awk '\$1 == \"shellcheck\" {print \$2 \"@\" \$3}' harnesses/toolchains.txt) && [ -n \"\$image\" ] && sh_files=\$(scripts/lint-files sh) && [ -n \"\$sh_files\" ] && bash_files=\$(scripts/lint-files bash) && [ -n \"\$bash_files\" ] && printf '%s\\n' \"\$sh_files\" | xargs -d '\\n' podman run --rm --security-opt label=disable -v \"\$PWD:/mnt:ro\" -w /mnt \"\$image\" -s sh && printf '%s\\n' \"\$bash_files\" | xargs -d '\\n' podman run --rm --security-opt label=disable -v \"\$PWD:/mnt:ro\" -w /mnt \"\$image\" -s bash"
+  "ci: actionlint|{ command -v podman >/dev/null || { echo 'podman not on PATH (required for the gate)'; exit 1; }; } && image=\$(awk '\$1 == \"actionlint\" {print \$2 \"@\" \$3}' harnesses/toolchains.txt) && podman run --rm -v \"\$PWD/.github/workflows:/w:ro,Z\" \"\$image\" -color=false /w/ci.yml /w/release.yml"
+)
+[ -d evidence ] && SUITES+=("tree: denylist scan|out=\$(scripts/denylist-scan --tree) && [ -z \"\$out\" ]")
+# Stages the export into a temp folder (its own log file, never the repo's) and needs exit 0. export-stage
+# refuses selected files that differ from HEAD with exit 2: that refusal fails this suite too (commit first).
+[ -d evidence ] && SUITES+=("export: stage scan|t=\$(mktemp -d) && BUENZLI_EXPORT_LOG=\$t/log scripts/export-stage \$t/pub; rc=\$?; rm -rf \$t; [ \$rc -eq 0 ]")
+# No existence condition: a missing venv fails the suite instead of dropping it.
+[ "$bootstrap_failed" -eq 1 ] && SUITES+=("python: venv bootstrap|exit 1")
+[ -f requirements-dev.txt ] && SUITES+=("python: pytest|.venv/bin/python -m pytest -q")
+# Lint and format check of the files of scripts/lint-files python (config ruff.toml), and the advisory check of
+# the pinned Python dependencies (needs the network). A failing or empty lister fails the suite (no pipe hides
+# its exit code, and ruff never runs on the bare cwd); `xargs -d` is GNU: the gate and CI's job run on Linux.
+[ -f requirements-dev.txt ] && SUITES+=("python: ruff|files=\$(scripts/lint-files python) && [ -n \"\$files\" ] && printf '%s\\n' \"\$files\" | xargs -d '\\n' .venv/bin/ruff check && printf '%s\\n' \"\$files\" | xargs -d '\\n' .venv/bin/ruff format --check")
+[ -f requirements-dev.txt ] && SUITES+=("python: pip-audit|.venv/bin/pip-audit -r requirements-dev.txt --strict")
+
+log=$(mktemp -d)
+# The temp folder (the built binary and every suite's log) is removed when every suite passed; after a failure it
+# stays, since the FAIL lines name logs in it (said once, before the two final CHECK lines). The trap only removes.
+cleanup() {
+  if [ "$fail" -eq 0 ]; then rm -rf "$log"; fi
+}
+trap cleanup EXIT
+# Build prelude: the binary is built once with the global build flags (no commit sha) into the
+# check's temp folder; later suites find it in BUENZLI_BIN. A failed build counts as one failed suite.
+if scripts/build-binary "$log/buenzli" >"$log/go_build.log" 2>&1; then
+  export BUENZLI_BIN="$log/buenzli"
+  # The Elixir suites run this dev build, which no release SHA256SUMS names: the one local place that says so.
+  export BUENZLI_BIN_UNVERIFIED=1
+else
+  SUITES+=("go: build|cat \"$log/go_build.log\"; exit 1")
+fi
+for entry in "${SUITES[@]}"; do
+  name=${entry%%|*}; cmd=${entry#*|}
+  f="$log/$(echo "$name" | tr -c 'a-zA-Z0-9' '_').log"
+  if (cd "$root" && bash -c "$cmd") >"$f" 2>&1; then
+    pass=$((pass+1)); echo "ok   $name"
+  else
+    fail=$((fail+1)); failed+=("$name"); echo "FAIL $name (log: $f)"; tail -n 15 "$f" | sed 's/^/     /'
+  fi
+done
+if [ "$fail" -ne 0 ]; then echo "CHECK logs kept in $log"; fi
+echo "CHECK: $pass passed, $fail failed"
+echo "CHECK finished in $(( $(date +%s) - start ))s"
+[ "$fail" -eq 0 ]

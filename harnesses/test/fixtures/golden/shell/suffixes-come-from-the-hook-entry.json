@@ -1,0 +1,86 @@
+{
+  "name": "suffixes-come-from-the-hook-entry",
+  "from": [
+    "core/test/hooks/test_shell.py::test_suffixes_come_from_the_hook_entry"
+  ],
+  "dispatch": "shell-lines-md.json",
+  "steps": [
+    {
+      "write": "lib/clean.ex",
+      "text": "clean\n"
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty\n"
+    },
+    {
+      "write": "README.md",
+      "text": "readme\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty before the call\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "steps": [
+        {
+          "write": "README.md",
+          "text": "changed\n"
+        },
+        {
+          "write": "lib/clean.ex",
+          "text": "changed\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "README.md: 1"
+          ],
+          "not_contains": [
+            "lib/clean.ex"
+          ]
+        }
+      }
+    }
+  ]
+}

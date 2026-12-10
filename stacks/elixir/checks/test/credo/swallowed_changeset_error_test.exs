@@ -1,8 +1,8 @@
-defmodule PhoenixGuardrails.Credo.SwallowedChangesetErrorTest do
+defmodule Buenzli.Credo.SwallowedChangesetErrorTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.OneWritePerEvent
-  alias PhoenixGuardrails.Credo.SwallowedChangesetError
+  alias Buenzli.Credo.OneWritePerEvent
+  alias Buenzli.Credo.SwallowedChangesetError
 
   defp check(code),
     do: code |> to_source_file() |> run_check(SwallowedChangesetError, placeholders: :allow)
@@ -336,5 +336,56 @@ defmodule PhoenixGuardrails.Credo.SwallowedChangesetErrorTest do
   test "the write prefix defaults of the checks agree" do
     assert SwallowedChangesetError.param_defaults()[:write_prefixes] ==
              OneWritePerEvent.param_defaults()[:write_prefixes]
+  end
+
+  describe "stale_calls (opt-in)" do
+    @stale """
+    defmodule Sample do
+      alias MyApp.Projects
+
+      def mount(_, _, socket), do: {:ok, assign(socket, :form, to_form(%{}))}
+
+      def handle_event("save", params, socket) do
+        case Projects.update_item(socket.assigns.item, params) do
+          {:ok, _} -> {:noreply, socket}
+          {:error, %Ecto.Changeset{} = cs} -> {:noreply, assign(socket, :form, to_form(cs))}
+        end
+      end
+
+      def handle_event("save_wrapped", params, socket) do
+        case Stale.to_not_found(Projects.update_item(socket.assigns.item, params)) do
+          {:ok, _} -> {:noreply, socket}
+          {:error, %Ecto.Changeset{} = cs} -> {:noreply, assign(socket, :form, to_form(cs))}
+          {:error, :not_found} -> {:noreply, socket}
+        end
+      end
+
+      def handle_event("save_marked", params, socket) do
+        # stale-ok: an item is never deleted while its editor is open
+        case Projects.update_item(socket.assigns.item, params) do
+          {:ok, _} -> {:noreply, socket}
+          {:error, %Ecto.Changeset{} = cs} -> {:noreply, assign(socket, :form, to_form(cs))}
+        end
+      end
+    end
+    """
+
+    test "is off by default" do
+      @stale |> check() |> refute_issues()
+    end
+
+    test "flags a changeset clause on a stale-prone write that is not wrapped" do
+      @stale
+      |> to_source_file()
+      |> run_check(SwallowedChangesetError,
+        placeholders: :allow,
+        stale_calls: [{MyApp.Projects, :update_item}],
+        stale_wrapper: "Stale.to_not_found/1"
+      )
+      |> assert_issue(fn issue ->
+        assert issue.line_no == 7
+        assert issue.message =~ "Stale.to_not_found/1"
+      end)
+    end
   end
 end

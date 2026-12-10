@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.HeexAttrsTest do
+defmodule Buenzli.Credo.HeexAttrsTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.Credo.Common.Heex
+  alias Buenzli.Credo.Common.Heex
 
   test "blanks quoted and braced values up to the closing >, keeping offsets and newlines" do
     text = ~s|<div class="a b" title={"x" <> y}\n style="z">rest|

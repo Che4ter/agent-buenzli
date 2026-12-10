@@ -1,0 +1,140 @@
+{
+  "name": "claude-session-start-sources",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_subagent_start_context_shape"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "record": {
+          "source": "startup"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "resume"
+      },
+      "expect": {
+        "record": {
+          "source": "resume"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "clear"
+      },
+      "expect": {
+        "record": {
+          "source": "clear"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "compact"
+      },
+      "expect": {
+        "record": {
+          "source": "compact"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "fork"
+      },
+      "expect": {
+        "record": {
+          "source": "fork"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "weird"
+      },
+      "expect": {
+        "record": {
+          "source": "weird"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": 5
+      },
+      "expect": {
+        "record": {
+          "source": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": ""
+      },
+      "expect": {
+        "record": {
+          "source": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_unset": [
+        "source"
+      ],
+      "expect": {
+        "record": {
+          "source": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "record": {
+          "source": null
+        }
+      }
+    }
+  ]
+}

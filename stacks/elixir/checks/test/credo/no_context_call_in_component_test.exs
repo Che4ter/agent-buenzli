@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoContextCallInComponentTest do
+defmodule Buenzli.Credo.NoContextCallInComponentTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoContextCallInComponent
+  alias Buenzli.Credo.NoContextCallInComponent
 
   defp check(code, params \\ []),
     do:
@@ -61,7 +61,7 @@ defmodule PhoenixGuardrails.Credo.NoContextCallInComponentTest do
 
     code
     |> to_source_file()
-    |> run_check(PhoenixGuardrails.Credo.NoWorkInRender, placeholders: :allow)
+    |> run_check(Buenzli.Credo.NoWorkInRender, placeholders: :allow)
     |> assert_issue(fn issue -> assert issue.line_no == 5 end)
   end
 

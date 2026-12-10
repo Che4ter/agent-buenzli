@@ -1,0 +1,6 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "fr", "call": "elixir.flow_reminder", "events": ["post_edit"]}
+  ]
+}

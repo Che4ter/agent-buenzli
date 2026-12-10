@@ -1,0 +1,41 @@
+{
+  "name": "post-edit-with-an-old-plugin-is-silent",
+  "project": "edit",
+  "dispatch": "oldplugins.json",
+  "steps": [
+    {
+      "write": "@HOME@/.claude/plugins/installed_plugins.json",
+      "text": "{\"version\": 2, \"plugins\": {\"buenzli-core@m\": [{\"scope\": \"user\"}]}}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "files": {
+          "@RECORD@": "absent"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "files": {
+          "@RECORD@": "absent"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "name": "requires-chain",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\nend\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/digest.md",
+      "text": "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n-->\n1. Example. (SEC-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.3.1\", depth: 1]},\n}\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: mix test\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "This Elixir project has not adopted :buenzli_elixir",
+            "setup decline elixir.package --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "setup decline elixir.config",
+            "setup decline elixir.rules",
+            "setup decline elixir.ci",
+            "setup decline elixir.version"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,164 @@
+{
+  "name": "rule-header-second-root",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/backend/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\ndefp aliases, do: [precommit: [\"buenzli.rules_sync --check\"]]\n"
+    },
+    {
+      "write": "@PROJECT@/backend/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/digest.md",
+      "text": "<!-- GENERATED v7 by mix buenzli.rules_sync; fixture\n-->\n1. Example. (SEC-01)\n"
+    },
+    {
+      "write": "@PROJECT@/backend/.claude/rules/digest.md",
+      "text": "<!-- GENERATED v7 by mix buenzli.rules_sync; fixture\n-->\n1. Example. (SEC-01)\n"
+    },
+    {
+      "write": "@PROJECT@/backend/.claude/rules/liveview.md",
+      "text": "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n-->\n1. Example. (SEC-01)\n"
+    },
+    {
+      "write": "@PROJECT@/backend/.claude/rules/glob-table.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "@PROJECT@/backend/lib"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "jobs:\n  test:\n    steps:\n      - run: mix buenzli.rules_sync --check\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            "header version this plugin does not read",
+            "setup decline core.rule_header --root '@PROJECT@' ",
+            "setup decline core.config --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "core.rule_header --root '@PROJECT@/backend'"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "core.rule_header",
+        "--root",
+        "@PROJECT@",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined core.rule_header for @PROJECT@\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            "header version this plugin does not read",
+            "setup decline core.rule_header --root '@PROJECT@/backend'",
+            "setup decline core.config --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "core.rule_header --root '@PROJECT@' "
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "core.rule_header",
+        "--root",
+        "@PROJECT@/backend",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined core.rule_header for @PROJECT@/backend\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "setup decline core.config --root @PROJECT_Q@"
+          ]
+        }
+      }
+    }
+  ]
+}

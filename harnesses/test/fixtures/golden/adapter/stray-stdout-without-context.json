@@ -1,0 +1,95 @@
+{
+  "name": "stray-stdout-without-context",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_stdout_carries_only_the_response_when_a_hook_prints",
+    "harnesses/codex/test/test_codex_facts.py::test_stdout_carries_only_the_response_when_a_hook_prints"
+  ],
+  "project": "edit",
+  "dispatch": "print.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "contains": [
+            "stray",
+            "from a child"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "contains": [
+            "stray",
+            "from a child"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "contains": [
+            "stray",
+            "from a child"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "contains": [
+            "stray",
+            "from a child"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "contains": [
+            "stray",
+            "from a child"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "contains": [
+            "stray",
+            "from a child"
+          ]
+        }
+      }
+    }
+  ]
+}

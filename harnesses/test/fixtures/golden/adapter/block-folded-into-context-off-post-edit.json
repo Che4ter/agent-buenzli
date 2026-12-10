@@ -1,0 +1,160 @@
+{
+  "name": "block-folded-into-context-off-post-edit",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_post_shell_block_folded_into_context_exit_0"
+  ],
+  "project": "edit",
+  "dispatch": "block-context.json",
+  "options": {
+    "blk": {
+      "text": "blocked"
+    },
+    "ctx": {
+      "text": "advice"
+    }
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "blocked\n\nadvice"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SubagentStart",
+          "equals": "blocked\n\nadvice"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PreToolUse",
+          "equals": "blocked\n\nadvice"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "blocked\n\nadvice"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "blocked\n\nadvice"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SubagentStart",
+          "equals": "blocked\n\nadvice"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PreToolUse",
+          "equals": "blocked\n\nadvice"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "blocked\n\nadvice"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 2,
+        "stderr": {
+          "equals": "blocked\n\nadvice\n"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "exit": 2,
+        "stderr": {
+          "equals": "blocked\n\nadvice\n"
+        }
+      }
+    }
+  ]
+}

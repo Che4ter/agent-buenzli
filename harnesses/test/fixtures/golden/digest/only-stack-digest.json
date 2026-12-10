@@ -1,0 +1,27 @@
+{
+  "name": "only-stack-digest",
+  "from": [
+    "core/test/hooks/test_digest.py::test_only_stack_digest"
+  ],
+  "dispatch": "digest.json",
+  "steps": [
+    {
+      "write": ".claude/rules/android-digest.md",
+      "text": "ONLY ANDROID\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/android-digest.md), binding:\nONLY ANDROID"
+        }
+      }
+    }
+  ]
+}

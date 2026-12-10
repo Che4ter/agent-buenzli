@@ -1,0 +1,78 @@
+{
+  "name": "broken-input-exits-zero",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_broken_input_exits_zero"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_raw": "",
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_is_response": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_raw": "not json",
+      "expect": {
+        "exit": 0,
+        "stdout_is_response": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_raw": "{\"cwd\":",
+      "expect": {
+        "exit": 0,
+        "stdout_is_response": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_raw": "{\"cwd\":\"/nonexistent/dir/x\"}",
+      "expect": {
+        "exit": 0,
+        "stdout_is_response": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_raw": "{\"cwd\":42}",
+      "expect": {
+        "exit": 0,
+        "stdout_is_response": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_raw": "[]",
+      "expect": {
+        "exit": 0,
+        "stdout_is_response": true
+      }
+    }
+  ]
+}

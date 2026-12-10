@@ -1,0 +1,120 @@
+{
+  "name": "outside-a-project-machine-items-only",
+  "dispatch": "setup-core.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "options": {
+    "setup_check": {
+      "setup_items": [
+        {
+          "id": "test.a",
+          "stack": "core",
+          "detect": "test.missing",
+          "scope": "project",
+          "optional": false,
+          "requires": [],
+          "message": "Test item A is missing.",
+          "fix": "Fix A.",
+          "options": {}
+        },
+        {
+          "id": "test.b",
+          "stack": "core",
+          "detect": "test.missing",
+          "scope": "machine",
+          "optional": false,
+          "requires": [],
+          "message": "Test item B (machine) is missing.",
+          "fix": "Install B.",
+          "options": {}
+        },
+        {
+          "id": "test.opt",
+          "stack": "core",
+          "detect": "test.missing",
+          "scope": "machine",
+          "optional": true,
+          "requires": [],
+          "message": "Test item OPT is a nice to have.",
+          "fix": "Install OPT.",
+          "options": {}
+        }
+      ]
+    }
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": null,
+      "payload_set": null,
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@HOME@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli setup check for @HOME@: 1 missing, 1 optional. Ask the user before each item that changes something (one yes per item, or one yes for all if the user offers it). On a no, change nothing and run the item's decline command, so the check stops listing it (it writes the plugin's data folder, so the shell may ask for permission). Items that need a restart apply from the next session.\n1. Test item B (machine) is missing. Fix: Install B. Decline: @LAUNCHER_Q@ setup decline test.b --data-dir @DATA_Q@\nOptional:\n- Test item OPT is a nice to have. Fix: Install OPT. Decline: @LAUNCHER_Q@ setup decline test.opt --data-dir @DATA_Q@\nSilence this check: BUENZLI_SETUP_CHECK=off, or an empty file .claude/buenzli-setup-check-off.",
+          "not_contains": [
+            "test.a",
+            "--root"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "test.b",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined test.b"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "test.opt",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined test.opt"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": null,
+      "payload_set": null,
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@HOME@"
+      },
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+# Container tools of the local gate: `<name> <image>:<tag> <digest>`, one per line; a tool is run as `<image>:<tag>@<digest>`
+# (the two parts stay apart here so the export scan does not read `tag@sha256` as an ssh user@host).
+# actionlint v1.7.12 is the latest stable release (https://github.com/rhysd/actionlint/releases, read 2026-12-08);
+# the digest is the multi-arch index digest the registry returned for the tag on 2026-12-08
+# (Docker-Content-Digest of https://registry-1.docker.io/v2/rhysd/actionlint/manifests/1.7.12).
+actionlint docker.io/rhysd/actionlint:1.7.12 sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+# shellcheck v0.12.0 is the latest stable release (https://github.com/koalaman/shellcheck/releases, read 2026-12-10);
+# the digest is the multi-arch index digest the registry returned for the tag on 2026-12-10
+# (Docker-Content-Digest of https://registry-1.docker.io/v2/koalaman/shellcheck/manifests/v0.12.0).
+shellcheck docker.io/koalaman/shellcheck:v0.12.0 sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
+# PSScriptAnalyzer `<name> <version>` (no image): 1.25.0 is the latest stable, not a prerelease
+# (https://www.powershellgallery.com/packages/PSScriptAnalyzer, read 2026-12-10); scripts/lint-powershell.ps1 saves it
+# with `Save-PSResource -Version` (else `Save-Module -RequiredVersion`) into a temp folder put first on `PSModulePath`.
+psscriptanalyzer 1.25.0

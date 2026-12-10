@@ -1,0 +1,55 @@
+{
+  "name": "bom-payload",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_malformed_payload_exit_0_logged"
+  ],
+  "project": "edit",
+  "dispatch": "all.json",
+  "options": {
+    "ctx": {
+      "text": "never"
+    }
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_hex": "efbbbf7b7d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "session_start"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_hex": "efbbbf7b7d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "session_start"
+          }
+        ]
+      }
+    }
+  ]
+}

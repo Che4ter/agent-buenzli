@@ -1,0 +1,53 @@
+{
+  "name": "one-blocking-and-one-advisory-file-give-both-kinds",
+  "from": [
+    "stacks/elixir/test/hooks/test_credo_changed.py::test_one_blocking_and_one_advisory_file_give_both_kinds"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\ncase \"$*\" in\n  *a.ex) echo '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.NoSystemClock\",\"line_no\":2,\"message\":\"clock\"}]}' ;;\n  *) echo '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":1,\"message\":\"style\"}]}' ;;\nesac\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+    },
+    {
+      "write": "lib/demo_app/b.ex",
+      "text": "defmodule B do\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Update File: lib/demo_app/a.ex\n@@\n-x\n+y\n*** Update File: lib/demo_app/b.ex\n@@\n-x\n+y\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 2,
+        "stderr": {
+          "contains": [
+            "a.ex:2: [NoSystemClock] clock",
+            "b.ex:1: [Other] style"
+          ]
+        }
+      }
+    }
+  ]
+}

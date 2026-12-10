@@ -1,0 +1,250 @@
+{
+  "name": "field-types-edits",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_edit_multiedit_write_mapped"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_set": {
+        "tool_input.edits": "a string"
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_set": {
+        "tool_input.edits": 5
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_set": {
+        "tool_input.edits": null
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_set": {
+        "tool_input.edits": {
+          "new_string": "x"
+        }
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_set": {
+        "tool_input.edits": true
+      },
+      "expect": {
+        "exit": 0,
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_set": {
+        "tool_input.edits": [
+          null,
+          5,
+          "x"
+        ]
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_set": {
+        "tool_input.edits": [
+          {
+            "new_string": null
+          },
+          {
+            "new_string": 3
+          }
+        ]
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": null
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": [
+          ":x"
+        ]
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": {
+          "a": 1
+        }
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": 1.5
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": ":ä €"
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": [
+                ":ä €"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

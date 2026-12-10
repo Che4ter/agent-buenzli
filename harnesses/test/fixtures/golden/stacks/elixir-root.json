@@ -1,0 +1,32 @@
+{
+  "name": "elixir-root",
+  "dispatch": "stacks-two.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "core text\n\nelixir text"
+        }
+      }
+    }
+  ]
+}

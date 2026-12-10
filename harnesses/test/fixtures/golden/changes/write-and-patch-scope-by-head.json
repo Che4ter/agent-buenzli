@@ -1,0 +1,40 @@
+{
+  "name": "write-and-patch-scope-by-head",
+  "from": [
+    "harnesses/test/test_conformance.py::test_post_edit_write_vs_apply_patch_same"
+  ],
+  "project": "edit",
+  "dispatch": "lines.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "lib/demo_app/a.ex: 2,3"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "lib/demo_app/a.ex: 2,3"
+        }
+      }
+    }
+  ],
+  "steps": [
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+    }
+  ]
+}

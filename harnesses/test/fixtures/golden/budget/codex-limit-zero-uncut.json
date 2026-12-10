@@ -1,0 +1,53 @@
+{
+  "name": "codex-limit-zero-uncut",
+  "dispatch": "budget-codex-limits.json",
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "length_bytes": 100000,
+          "not_contains": [
+            "buenzli: output cut"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "length_max_bytes": 10000,
+          "length_min_bytes": 9000,
+          "contains": [
+            "[buenzli: output cut to the Codex limit of 10000 bytes]"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PreToolUse",
+          "length_max_bytes": 4000,
+          "length_min_bytes": 3900,
+          "contains": [
+            "[buenzli: output cut to the Codex limit of 4000 bytes]"
+          ]
+        }
+      }
+    }
+  ]
+}

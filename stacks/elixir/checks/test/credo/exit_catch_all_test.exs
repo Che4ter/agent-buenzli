@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.ExitCatchAllTest do
+defmodule Buenzli.Credo.ExitCatchAllTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.ExitCatchAll
+  alias Buenzli.Credo.ExitCatchAll
 
   defp check(code), do: code |> to_source_file() |> run_check(ExitCatchAll)
 

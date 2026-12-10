@@ -1,0 +1,360 @@
+package speccheck
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/stacks"
+)
+
+type fakeResolver struct{}
+
+func (fakeResolver) Names(span string) []Name {
+	if strings.HasPrefix(span, "Mod.") {
+		return []Name{{Text: span, Kind: "module"}}
+	}
+	return nil
+}
+
+func (fakeResolver) Resolve(_ context.Context, _ string, n Name) (bool, error) {
+	return n.Text == "Mod.Real", nil
+}
+
+func put(t *testing.T, root, rel, content string) {
+	t.Helper()
+	p := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setup(t *testing.T) {
+	t.Helper()
+	ResetResolversForTest(t)
+	stacks.Register("fake.always", func(start, _ string) (string, error) { return start, nil })
+	stacks.Register("fake.never", func(_, _ string) (string, error) { return "", nil })
+	RegisterResolver("fake", "fake.always", fakeResolver{})
+}
+
+func run(args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := Main(args, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func TestExitCodes(t *testing.T) {
+	setup(t)
+	root := t.TempDir()
+	put(t, root, "docs/specs/ok.md", "Screens, actors and data flow: not applicable: a refactor\n")
+	put(t, root, "docs/specs/bad.md", "# no section\n")
+	if code, out, errs := run("--root", root, "docs/specs/ok.md"); code != 0 || out != "" || errs != "" {
+		t.Fatalf("clean: %d %q %q", code, out, errs)
+	}
+	if code, _, _ := run("--root", root, "docs/specs/ok.md", "docs/specs/bad.md"); code != 1 {
+		t.Fatalf("finding: %d", code)
+	}
+	for _, args := range [][]string{{}, {"--root"}, {"--bogus", "x.md"}, {"--root", root}} {
+		if code, _, errs := run(args...); code != 2 || !strings.Contains(errs, "usage") {
+			t.Fatalf("%v: %d %q", args, code, errs)
+		}
+	}
+	if code, _, _ := run("--root", filepath.Join(root, "nope"), "x.md"); code != 2 {
+		t.Fatalf("missing root must be a usage error: %d", code)
+	}
+}
+
+func TestOutputFormat(t *testing.T) {
+	setup(t)
+	root := t.TempDir()
+	put(t, root, "docs/specs/s.md", "## Screens, actors and data flow\n\n"+header+sep+
+		"| Reserve | `Mod.Real` | r | a | `Mod.Gone`, `Mod.Soon` (new) | y | z | none |\n")
+	code, out, _ := run("--root", root, "docs/specs/s.md")
+	want := "docs/specs/s.md:5: SPEC-02: `Mod.Gone` (flow \"Reserve\") is not found in the code; mark a new name `(new)`\n"
+	if code != 1 || out != want {
+		t.Fatalf("code %d, out %q, want %q", code, out, want)
+	}
+	// an explicit spec that does not exist is a usage error
+	code, out, errs := run("--root", root, "docs/specs/none.md")
+	if code != 2 || out != "" || !strings.Contains(errs, "no such spec: docs/specs/none.md") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	// the library call (the hook path) reports a note instead
+	_, notes, _ := CheckSpec(context.Background(), root, "docs/specs/none.md", []Stack{{Name: "fake"}})
+	if len(notes) != 1 || notes[0].Text != "not checked: cannot read the file" {
+		t.Fatalf("%v", notes)
+	}
+	// no resolver for the stacks present
+	RegisterResolver("fake", "fake.never", fakeResolver{})
+	code, out, _ = run("--root", root, "docs/specs/s.md")
+	if code != 0 || out != "docs/specs/s.md: note: SPEC-02 not checked: no resolver for the stacks present\n" {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
+func TestRootDefaultGitRoot(t *testing.T) {
+	setup(t)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hermeticGit(t)
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	put(t, root, "docs/specs/bad.md", "# no section\n")
+	t.Chdir(filepath.Join(root, "docs"))
+	code, out, _ := run("specs/bad.md")
+	if code != 1 || !strings.HasPrefix(out, "docs/specs/bad.md:1: SPEC-01: ") {
+		t.Fatalf("%d %q", code, out)
+	}
+	// without Git the working folder is the root
+	plain := t.TempDir()
+	put(t, plain, "bad.md", "# no section\n")
+	t.Chdir(plain)
+	code, out, _ = run("bad.md")
+	if code != 1 || !strings.HasPrefix(out, "bad.md:1: SPEC-01: ") {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
+func TestHooklogSkippedLine(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "log.jsonl")
+	t.Setenv("BUENZLI_CREDO_LOG", log)
+	root := t.TempDir()
+	put(t, root, "docs/x.md", "x")
+	_, notes, err := CheckSpec(context.Background(), root, "docs", []Stack{{Name: "fake"}}) // a folder: unreadable as a file
+	if err != nil || len(notes) != 1 {
+		t.Fatalf("%v %v", notes, err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(data), &rec); err != nil {
+		t.Fatalf("%v: %s", err, data)
+	}
+	if rec["event"] != "spec_phase" || rec["outcome"] != "skipped" || rec["file"] != "docs" || !strings.HasPrefix(rec["error"].(string), "*") {
+		t.Fatalf("%v", rec)
+	}
+}
+
+func TestCheckSpecTooLarge(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "big.md", strings.Repeat("a", MaxFileBytes+1))
+	fs, _, err := CheckSpec(context.Background(), root, "big.md", nil)
+	if err != nil || len(fs) != 1 || fs[0].Text != "too large to check" {
+		t.Fatalf("%v %v", fs, err)
+	}
+}
+
+func TestRepeatedPlanRefusedInEveryForm(t *testing.T) {
+	setup(t)
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"--root", root, "--plan", "x.md", "--plan", "y.md"},
+		{"--root", root, "--plan=x.md", "--plan=y.md"},
+		{"--root", root, "--plan", "x.md", "--plan=y.md"},
+		{"--root", root, "--plan=x.md", "--plan", "y.md"},
+	} {
+		if code, _, errs := run(args...); code != 2 || !strings.Contains(errs, "--plan takes one plan") {
+			t.Fatalf("%v: %d %q", args, code, errs)
+		}
+	}
+}
+
+func TestModesUsageErrors(t *testing.T) {
+	setup(t)
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"--root", root, "--plan"},
+		{"--root", root, "--plan", "p.md", "extra.md"},
+		{"--root", root, "--staged", "x.md"},
+		{"--root", root, "--staged", "--plan", "p.md"},
+	} {
+		if code, _, errs := run(args...); code != 2 || !strings.Contains(errs, "usage: buenzli spec-check") {
+			t.Fatalf("%v: %d %q", args, code, errs)
+		}
+	}
+	if code, _, errs := run("--root", root, "--plan", "missing.md"); code != 2 || !strings.Contains(errs, "no such plan: missing.md") {
+		t.Fatalf("%d %q", code, errs)
+	}
+}
+
+func TestPlanCLI(t *testing.T) {
+	setup(t)
+	root := t.TempDir()
+	put(t, root, "docs/specs/a.md", planSpec)
+	put(t, root, "docs/plans/p.md", planDoc("### Task 1: A\n\nFlow: Librarian lists loans (trace: T; query-count: C)\n"))
+	code, out, _ := run("--root", root, "--plan", "docs/plans/p.md")
+	if code != 1 || !strings.HasPrefix(out, "docs/plans/p.md:") || !strings.Contains(out, ": SPEC-08: ") {
+		t.Fatalf("%d %q", code, out)
+	}
+	put(t, root, "docs/plans/p.md", planDoc(goodTasks))
+	if code, out, _ := run("--root", root, "--plan", "docs/plans/p.md"); code != 0 || out != "" {
+		t.Fatalf("%d %q", code, out)
+	}
+	put(t, root, "docs/plans/q.md", "# no spec line\n")
+	if code, out, _ := run("--root", root, "--plan", "docs/plans/q.md"); code != 0 || !strings.HasPrefix(out, "docs/plans/q.md: note: ") {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
+func TestStagedCLI(t *testing.T) {
+	setup(t)
+	root := repo(t)
+	put(t, root, "docs/specs/a.md", okSpec)
+	put(t, root, "lib/x.ex", "x\n")
+	git(t, root, "add", ".")
+	code, out, _ := run("--root", root, "--staged")
+	if code != 1 || !strings.Contains(out, "docs/specs/a.md:1: SPEC-09: ") || !strings.Contains(out, "lib/x.ex") {
+		t.Fatalf("%d %q", code, out)
+	}
+	git(t, root, "rm", "-q", "--cached", "lib/x.ex")
+	if code, out, _ := run("--root", root, "--staged"); code != 0 || out != "" {
+		t.Fatalf("%d %q", code, out)
+	}
+	put(t, root, "buenzli.toml", "[spec]\nspecs = []\n")
+	if code, _, errs := run("--root", root, "--staged"); code != 2 || !strings.Contains(errs, "buenzli.toml") {
+		t.Fatalf("bad config: %d %q", code, errs)
+	}
+	put(t, root, "buenzli.toml", "[spec]\nformat = 1\n")
+	if code, _, errs := run("--root", root, "--staged"); code != 2 || !strings.Contains(errs, "[spec] choice") {
+		t.Fatalf("format without choice: %d %q", code, errs)
+	}
+	if code, _, _ := run("--root", t.TempDir(), "--staged"); code != 2 {
+		t.Fatalf("not a repository must be exit 2, got %d", code)
+	}
+}
+
+// A Mix root in a subfolder of the Git root, the command run from there without --root: the
+// working folder is a detection start (the spec lives elsewhere in the repository).
+func TestWorkingFolderIsDetectionStart(t *testing.T) {
+	root := repo(t)
+	stacks.Register("fake.mixfile", func(start, _ string) (string, error) {
+		if _, err := os.Stat(filepath.Join(start, "mix.exs")); err == nil {
+			return start, nil
+		}
+		return "", nil
+	})
+	RegisterResolver("fake", "fake.mixfile", fakeResolver{})
+	put(t, root, "backend/mix.exs", "x\n")
+	put(t, root, "docs/specs/a.md", "## Screens, actors and data flow\n\n"+
+		"| Flow | Screen (new/existing) | Route, access scope | Actor, where checked | Reads from | Writes through, dedupe key | Updated by (topic, message) | Reference module, difference |\n"+
+		"|---|---|---|---|---|---|---|---|\n"+
+		"| f | `Mod.Gone` | r | a | x | x | x | x |\n")
+	t.Chdir(filepath.Join(root, "backend"))
+	code, out, _ := run("../docs/specs/a.md")
+	if code != 1 || !strings.Contains(out, "SPEC-02") || !strings.Contains(out, "Mod.Gone") {
+		t.Fatalf("resolver did not run from the working folder: %d %q", code, out)
+	}
+}
+
+func TestStagedCLIFromSubfolderCwd(t *testing.T) {
+	setup(t)
+	top := repo(t)
+	put(t, top, "docs/specs/a.md", okSpec)
+	put(t, top, "backend/lib/x.ex", "x\n")
+	git(t, top, "add", ".")
+	t.Chdir(filepath.Join(top, "backend"))
+	code, out, _ := run("--root", filepath.Join(top, "backend"), "--staged")
+	if code != 1 || !strings.Contains(out, "docs/specs/a.md:1: SPEC-09: ") || !strings.Contains(out, "backend/lib/x.ex") {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
+type rootRecorder struct {
+	fakeResolver
+	roots *[]string
+}
+
+func (r rootRecorder) Resolve(ctx context.Context, root string, n Name) (bool, error) {
+	*r.roots = append(*r.roots, root)
+	return r.fakeResolver.Resolve(ctx, root, n)
+}
+
+const monorepoSpec = "## Screens, actors and data flow\n\n" + header + sep +
+	"| Reserve | `Mod.Gone` | r | a | y | y | z | none |\n"
+
+func registerMixfile(t *testing.T, res Resolver) {
+	t.Helper()
+	setup(t)
+	stacks.Register("fake.mixfile", func(start, _ string) (string, error) {
+		if _, err := os.Stat(filepath.Join(start, "mix.exs")); err == nil {
+			return start, nil
+		}
+		return "", nil
+	})
+	ResetResolversForTest(t)
+	RegisterResolver("fake", "fake.mixfile", res)
+}
+
+func TestCLIMonorepoSpecAtTopMixBelow(t *testing.T) {
+	var roots []string
+	registerMixfile(t, rootRecorder{roots: &roots})
+	top := t.TempDir()
+	put(t, top, "backend/mix.exs", "x\n")
+	put(t, top, "docs/specs/s.md", monorepoSpec)
+	t.Chdir(top)
+	code, out, _ := run("--root", top, "docs/specs/s.md")
+	if code != 1 || !strings.Contains(out, "SPEC-02") || strings.Contains(out, "not checked") {
+		t.Fatalf("SPEC-02 runs against backend/: %d %q", code, out)
+	}
+	if len(roots) == 0 || roots[0] != filepath.Join(top, "backend") {
+		t.Fatalf("resolver root: %v", roots)
+	}
+}
+
+func TestCLIMonorepoTwoSameStackChildrenAreAmbiguous(t *testing.T) {
+	var roots []string
+	registerMixfile(t, rootRecorder{roots: &roots})
+	top := t.TempDir()
+	put(t, top, "admin/mix.exs", "x\n")
+	put(t, top, "backend/mix.exs", "x\n")
+	put(t, top, "docs/specs/s.md", monorepoSpec)
+	t.Chdir(top)
+	code, out, _ := run("--root", top, "docs/specs/s.md")
+	if code != 0 || out != "docs/specs/s.md: note: SPEC-02 not checked: no resolver for the stacks present\n" || len(roots) != 0 {
+		t.Fatalf("ambiguous roots are a note: %d %q %v", code, out, roots)
+	}
+}
+
+func TestDetectStacksDepthOneSkipList(t *testing.T) {
+	registerMixfile(t, fakeResolver{})
+	top := t.TempDir()
+	for _, d := range []string{"deps", "_build", "node_modules", ".hidden"} {
+		put(t, top, d+"/mix.exs", "x\n")
+	}
+	put(t, top, "file.txt", "x\n")
+	if got := detectStacks([]string{top}, top); len(got) != 0 {
+		t.Fatalf("skipped folders found a stack: %v", got)
+	}
+	put(t, top, "app/mix.exs", "x\n")
+	if got := detectStacks([]string{top}, top); len(got) != 1 || got[0].Root != filepath.Join(top, "app") {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestDetectStacksStartWinsOverChildren(t *testing.T) {
+	registerMixfile(t, fakeResolver{})
+	top := t.TempDir()
+	put(t, top, "mix.exs", "x\n")
+	put(t, top, "admin/mix.exs", "x\n")
+	put(t, top, "backend/mix.exs", "x\n")
+	got := detectStacks([]string{top}, top)
+	if len(got) != 1 || got[0].Root != top {
+		t.Fatalf("a start that finds a stack skips the child pass: %v", got)
+	}
+}

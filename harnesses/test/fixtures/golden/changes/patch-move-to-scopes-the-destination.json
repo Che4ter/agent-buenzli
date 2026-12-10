@@ -1,0 +1,31 @@
+{
+  "name": "patch-move-to-scopes-the-destination",
+  "from": [
+    "harnesses/test/test_conformance.py::test_post_edit_move_to_uses_destination"
+  ],
+  "project": "edit",
+  "dispatch": "lines.json",
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Update File: lib/demo_app/old.ex\n*** Move to: lib/demo_app/a.ex\n@@\n-  def a, do: :one\n+  def a, do: :other\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "lib/demo_app/a.ex: 2,3"
+        }
+      }
+    }
+  ],
+  "steps": [
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+    }
+  ]
+}

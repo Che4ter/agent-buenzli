@@ -7,6 +7,7 @@
 WRITE    core
 TIME     core
 INPUT    core
+SPEC     core
 
 # elixir (existing prefixes, kept as they are, gaps included)
 LV       elixir

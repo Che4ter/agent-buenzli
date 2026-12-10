@@ -1,0 +1,67 @@
+{
+  "name": "spec-clean",
+  "dispatch": "spec-phase.json",
+  "steps": [
+    {
+      "write": ".claude/rules/core-spec.md",
+      "text": "generated"
+    },
+    {
+      "write": "docs/specs/a.md",
+      "text": "Screens, actors and data flow: not applicable: a refactor of the loan counter\n"
+    },
+    {
+      "write": "docs/specs/b.md",
+      "text": "# Guest reservations\n\n## Screens, actors and data flow\n\n| Flow | Screen (new/existing) | Route, access scope | Actor, where checked | Reads from | Writes through, dedupe key | Updated by (topic, message) | Reference module, difference |\n|---|---|---|---|---|---|---|---|\n| Guest reserves a book | `GuestReservationScreen` (new) | /guest/reservations | invited guest | desk list | reservation form | none | none |\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/specs/a.md"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": {
+          "empty": true
+        },
+        "project_unchanged": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/specs/b.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "docs/specs/b.md: note: SPEC-02 not checked: no resolver for the stacks present"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/specs/b.md"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": {
+          "empty": true
+        },
+        "project_unchanged": true
+      }
+    }
+  ]
+}

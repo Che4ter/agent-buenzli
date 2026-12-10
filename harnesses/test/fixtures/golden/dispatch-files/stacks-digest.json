@@ -1,0 +1,44 @@
+{
+  "plugin": "golden",
+  "stacks": [
+    {
+      "name": "elixir",
+      "detect": "elixir.mix_root",
+      "markers": [
+        "mix.exs"
+      ]
+    }
+  ],
+  "hooks": [
+    {
+      "name": "digest",
+      "call": "core.digest",
+      "stack": "core",
+      "events": [
+        "session_start",
+        "subagent_start"
+      ],
+      "options": {
+        "bundle_markers": [
+          "mix.exs"
+        ],
+        "bundle_stacks": [
+          "elixir"
+        ]
+      }
+    },
+    {
+      "name": "bundled_digest",
+      "call": "core.digest_bundled",
+      "stack": "elixir",
+      "events": [
+        "session_start",
+        "subagent_start"
+      ],
+      "options": {
+        "file": "elixir-digest.md",
+        "marker": "mix.exs"
+      }
+    }
+  ]
+}

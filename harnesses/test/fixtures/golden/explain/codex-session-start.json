@@ -1,0 +1,50 @@
+{
+  "name": "codex-session-start",
+  "project": "digest",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain codex session_start\n",
+            "\npayload\n",
+            "\nproject\n",
+            "\nstacks\n",
+            "\nhooks",
+            "setup_check (core.setup_check",
+            "digest_session (core.digest",
+            "bundled_digest (core.digest_bundled",
+            "\noutput budget\n"
+          ],
+          "contains": [
+            "digest_session (core.digest, stack core)",
+            "project digest: @PROJECT@/.claude/rules/digest.md",
+            "decision: send the project digest",
+            "limit: 10000 bytes (UTF-8, 2500 tokens x 4)"
+          ],
+          "not_contains": []
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "instructions_log": []
+      }
+    }
+  ]
+}

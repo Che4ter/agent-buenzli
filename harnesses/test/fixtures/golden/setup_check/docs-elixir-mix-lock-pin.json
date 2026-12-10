@@ -1,0 +1,91 @@
+{
+  "name": "docs-elixir-mix-lock-pin",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://github.com/Che4ter/agent-buenzli.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.5.0\"]},\n}\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "otp_app = \"demo_app\"\nstacks  = [\"elixir\"]\n\n[elixir]\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/digest.md",
+      "text": "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n-->\n1. Example. (SEC-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "no docs in the agent-buenzli docs format yet",
+            "@LAUNCHER_Q@ setup decline core.docs --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "core.config",
+            "elixir.config",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.lock",
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://github.com/Che4ter/agent-buenzli.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.4.0\"]},\n}\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    }
+  ]
+}

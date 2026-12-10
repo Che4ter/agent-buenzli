@@ -1,0 +1,57 @@
+{
+  "name": "hidden-file-is-no-digest",
+  "from": [
+    "core/test/hooks/test_digest.py::test_hidden_file_is_no_digest"
+  ],
+  "dispatch": "digest.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": ".claude/rules/.old-digest.md",
+      "text": "HIDDEN\n"
+    },
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "VISIBLE\n"
+    },
+    {
+      "symlink": ".claude/rules/gone-digest.md",
+      "to": "@PROJECT@/missing.md"
+    },
+    {
+      "write": "hidden-only/.claude/rules/.digest.md",
+      "text": "HIDDEN\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\nVISIBLE"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/hidden-only"
+      },
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "outcome": "no_digest",
+            "delivered_digest_paths": []
+          }
+        ]
+      }
+    }
+  ]
+}

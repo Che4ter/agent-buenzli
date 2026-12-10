@@ -1,0 +1,53 @@
+{
+  "name": "stray-mix-exs-in-home-is-ignored",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_stray_mix_exs_in_home_is_ignored"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@PROJECT@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/notes/sub"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule Stray.MixProject do\nend\n"
+        },
+        {
+          "mkdir": "@PROJECT@/notes/sub"
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

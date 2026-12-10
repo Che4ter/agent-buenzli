@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.InfinityNeedsReasonTest do
+defmodule Buenzli.Credo.InfinityNeedsReasonTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.InfinityNeedsReason
+  alias Buenzli.Credo.InfinityNeedsReason
 
   defp run(source, params \\ []) do
     source |> to_source_file() |> run_check(InfinityNeedsReason, params)
@@ -198,5 +198,45 @@ defmodule PhoenixGuardrails.Credo.InfinityNeedsReasonTest do
                def call(pid), do: GenServer.call(pid, State.new(A, B), :infinity)
              end
              """)
+  end
+
+  describe "stop and the Erlang call" do
+    test "GenServer.stop/3, Supervisor.stop/3 and :gen_server.call/3 with :infinity are flagged" do
+      """
+      defmodule Sample do
+        def a(pid), do: GenServer.stop(pid, :normal, :infinity)
+        def b(sup), do: Supervisor.stop(sup, :normal, :infinity)
+        def c(pid), do: :gen_server.call(pid, :ping, :infinity)
+        def d(pid), do: GenServer.stop(pid, :normal, 5_000)
+        def e(pid), do: :gen_server.call(pid, :infinity)
+      end
+      """
+      |> to_source_file()
+      |> run_check(InfinityNeedsReason)
+      |> assert_issues(fn issues ->
+        assert issues |> Enum.map(& &1.line_no) |> Enum.sort() == [2, 3, 4]
+      end)
+    end
+  end
+
+  describe "timeout_keyword (opt-in)" do
+    @code """
+    defmodule Sample do
+      def a, do: Repo.transaction(fn -> :ok end, timeout: :infinity)
+      def b(s), do: Task.async_stream(s, &work/1, timeout: :infinity)
+      def c, do: Repo.transaction(fn -> :ok end, timeout: 15_000)
+    end
+    """
+
+    test "is off by default" do
+      @code |> to_source_file() |> run_check(InfinityNeedsReason) |> refute_issues()
+    end
+
+    test "flags a `timeout: :infinity` keyword of any call but Task.async_stream" do
+      @code
+      |> to_source_file()
+      |> run_check(InfinityNeedsReason, timeout_keyword: true)
+      |> assert_issue(fn issue -> assert issue.line_no == 2 end)
+    end
   end
 end

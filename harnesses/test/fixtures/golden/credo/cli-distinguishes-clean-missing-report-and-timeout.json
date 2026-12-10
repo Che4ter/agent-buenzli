@@ -1,0 +1,119 @@
+{
+  "name": "cli-distinguishes-clean-missing-report-and-timeout",
+  "from": [
+    "stacks/elixir/test/hooks/test_credo_changed.py::test_cli_distinguishes_clean_missing_report_and_timeout"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "project_git": false,
+  "env": {
+    "BUENZLI_CREDO_BUDGET": "1"
+  },
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mise",
+      "script": "#!/bin/sh\n[ \"$1\" = ls ] && echo '[{\"version\":\"1.19\"}]' && exit 0\n[ \"$1\" = which ] && exit 0\nshift 2\nexec \"$@\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "steps": [
+        {
+          "bin": "mix",
+          "script": "#!/bin/sh\necho '{\"issues\":[]}'\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "outcome": "checked",
+            "runner": "mise",
+            "issues": 0
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "steps": [
+        {
+          "bin": "mix",
+          "script": "#!/bin/sh\necho \"private compiler output\" >&2; exit 1\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "outcome": "error",
+            "runner": "mise",
+            "error": "no credo json",
+            "exit": 1
+          }
+        ],
+        "log_absent": [
+          {
+            "stderr": "private compiler output\n"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "steps": [
+        {
+          "bin": "mix",
+          "script": "#!/bin/sh\nsleep 10\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "outcome": "timeout",
+            "runner": "mise"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "steps": [
+        {
+          "remove": "lib/demo_app/a.ex"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "outcome": "error",
+            "error": "FileNotFoundError"
+          }
+        ]
+      }
+    }
+  ]
+}

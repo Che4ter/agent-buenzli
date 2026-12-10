@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.OwnRescuesTest do
+defmodule Buenzli.OwnRescuesTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.Credo.CatchAllRescue
+  alias Buenzli.Credo.CatchAllRescue
 
   @lib Path.expand("../../lib", __DIR__)
 

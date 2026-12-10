@@ -1,0 +1,99 @@
+{
+  "name": "project-digest-both-harnesses",
+  "from": [
+    "harnesses/test/test_conformance.py::test_session_start_same",
+    "harnesses/test/test_conformance.py::test_subagent_start_digest_same"
+  ],
+  "project": "digest",
+  "dispatch": "digest.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\n# Demo project digest\n\n- Rule one of the demo project digest (written for the conformance test)."
+        },
+        "instructions_log": [
+          {
+            "outcome": "delivered",
+            "harness": "claude",
+            "event": "session_start",
+            "delivered_digest_paths": [
+              "@PROJECT@/.claude/rules/digest.md"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\n# Demo project digest\n\n- Rule one of the demo project digest (written for the conformance test)."
+        },
+        "instructions_log": [
+          {
+            "outcome": "delivered",
+            "harness": "claude",
+            "event": "subagent_start",
+            "delivered_digest_paths": [
+              "@PROJECT@/.claude/rules/digest.md"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\n# Demo project digest\n\n- Rule one of the demo project digest (written for the conformance test)."
+        },
+        "instructions_log": [
+          {
+            "outcome": "delivered",
+            "harness": "codex",
+            "event": "session_start",
+            "delivered_digest_paths": [
+              "@PROJECT@/.claude/rules/digest.md"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\n# Demo project digest\n\n- Rule one of the demo project digest (written for the conformance test)."
+        },
+        "instructions_log": [
+          {
+            "outcome": "delivered",
+            "harness": "codex",
+            "event": "subagent_start",
+            "delivered_digest_paths": [
+              "@PROJECT@/.claude/rules/digest.md"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

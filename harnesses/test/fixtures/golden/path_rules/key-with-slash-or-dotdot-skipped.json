@@ -1,0 +1,59 @@
+{
+  "name": "key-with-slash-or-dotdot-skipped",
+  "from": [
+    "core/test/hooks/test_path_rules.py::test_key_with_slash_or_dotdot_skipped"
+  ],
+  "dispatch": "path-rules.json",
+  "steps": [
+    {
+      "write": "secret.md",
+      "text": "SECRET"
+    },
+    {
+      "write": ".claude/rules/glob-table.json",
+      "text": "{\"../../secret.md\": [\"**\"], \"sub/x.md\": [\"**\"], \".hidden.md\": [\"**\"], \"notes.txt\": [\"**\"], \"a..md\": [\"**\"], \"ok.md\": [\"**\"], \"bad-globs.md\": \"lib/**\"}"
+    },
+    {
+      "write": ".claude/rules/ok.md",
+      "text": "OK RULE"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/a.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/ok.md) for a file you edited, binding:\nOK RULE"
+        },
+        "log": [
+          {
+            "hook": "path_rules",
+            "outcome": "skipped_keys",
+            "keys": [
+              "../../secret.md",
+              "sub/x.md",
+              ".hidden.md",
+              "notes.txt",
+              "a..md",
+              "bad-globs.md"
+            ]
+          },
+          {
+            "hook": "path_rules",
+            "outcome": "sent",
+            "sent": [
+              "ok.md"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

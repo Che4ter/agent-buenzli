@@ -1,0 +1,86 @@
+{
+  "name": "git-missing-no-root-skipped",
+  "from": [
+    "core/test/hooks/test_shell.py::test_git_missing_skipped"
+  ],
+  "dispatch": "shell-lines.json",
+  "steps": [
+    {
+      "write": "lib/clean.ex",
+      "text": "clean\n"
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty\n"
+    },
+    {
+      "write": "README.md",
+      "text": "readme\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty before the call\n"
+    },
+    {
+      "path_only": []
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "shell",
+            "outcome": "skipped",
+            "reason": "shell check without Git worktree"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "shell",
+            "outcome": "skipped",
+            "reason": "shell check without Git worktree"
+          }
+        ]
+      }
+    }
+  ]
+}

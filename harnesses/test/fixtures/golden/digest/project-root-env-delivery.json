@@ -1,0 +1,136 @@
+{
+  "name": "project-root-env-delivery",
+  "from": [
+    "core/test/hooks/test_digest.py::test_project_root_env_only_outside_git"
+  ],
+  "dispatch": "digest.json",
+  "steps": [
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "PRIMARY\n"
+    },
+    {
+      "mkdir": "lib"
+    },
+    {
+      "write": "@HOME@/linked/.claude/rules/digest.md",
+      "text": "CONFIGURED ROOT\n"
+    },
+    {
+      "mkdir": "@HOME@/outside"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@HOME@/outside"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/linked"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOME@/linked/.claude/rules/digest.md), binding:\nCONFIGURED ROOT"
+        },
+        "instructions_log": [
+          {
+            "event": "subagent_start",
+            "harness": "claude",
+            "outcome": "delivered",
+            "session_id": "abc123",
+            "agent_id": "agent-abc123",
+            "agent_type": "Explore",
+            "cwd": "@HOME@/outside",
+            "project_root": "@HOME@/linked",
+            "delivered_digest_paths": [
+              "@HOME@/linked/.claude/rules/digest.md"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "payload_set": {
+        "cwd": "@HOME@/outside"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/linked"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOME@/linked/.claude/rules/digest.md), binding:\nCONFIGURED ROOT"
+        },
+        "instructions_log": [
+          {
+            "event": "subagent_start",
+            "harness": "codex",
+            "outcome": "delivered",
+            "session_id": "thr_123",
+            "project_root": "@HOME@/linked"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/linked"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\nPRIMARY"
+        },
+        "instructions_log": [
+          {
+            "project_root": "@PROJECT@",
+            "cwd": "@PROJECT@"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/lib"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/linked"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\nPRIMARY"
+        },
+        "instructions_log": [
+          {
+            "project_root": "@PROJECT@",
+            "cwd": "@PROJECT@/lib"
+          }
+        ]
+      }
+    }
+  ]
+}

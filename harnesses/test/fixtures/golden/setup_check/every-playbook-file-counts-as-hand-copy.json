@@ -1,0 +1,920 @@
+{
+  "name": "every-playbook-file-counts-as-hand-copy",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_every_playbook_file_counts_as_hand_copy"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/accessibility.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (accessibility.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/assets-js.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (assets-js.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/choosing-the-tool.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (choosing-the-tool.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/digest.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (digest.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/ecto.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (ecto.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/elixir.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (elixir.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/failure-paths.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (failure-paths.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/gen-auth-exceptions.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (gen-auth-exceptions.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/i18n.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (i18n.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/liveview.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (liveview.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/migrations.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (migrations.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/oban.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (oban.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/otp.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (otp.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/pubsub.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (pubsub.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/pubsub-payload.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (pubsub-payload.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/pubsub-ping-reread.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (pubsub-ping-reread.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/security-config.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (security-config.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/security.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (security.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/security-web.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (security-web.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/testing.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (testing.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/unsafe-apis.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (unsafe-apis.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "remove": "@PROJECT@/.claude/rules"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/writing-better-phoenix-code.md",
+          "text": "- **SEC-01** Stub rule.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (writing-better-phoenix-code.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    }
+  ]
+}

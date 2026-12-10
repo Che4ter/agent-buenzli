@@ -1,0 +1,51 @@
+{
+  "name": "core-silent-where-bundle-marker",
+  "from": [
+    "core/test/hooks/test_digest.py::test_core_silent_where_bundle_marker"
+  ],
+  "dispatch": "digest.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "mkdir": "@HOME@/empty"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "outcome": "no_digest"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@HOME@/empty"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "outcome": "no_digest"
+          }
+        ]
+      }
+    }
+  ]
+}

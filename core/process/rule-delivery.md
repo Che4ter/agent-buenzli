@@ -1,4 +1,4 @@
-> **Status (2026-12-01):** current — draft v0.1, from a transcript audit and a harness probe (Claude Code 2.1, November 2026).
+> **Status (2026-12-05):** current — draft v0.1, from a transcript audit and a harness probe (Claude Code 2.1, November 2026).
 
 # Rule delivery
 
@@ -8,7 +8,7 @@ transcripts found that most agents editing the UI layer never read the rule text
 their skill linked to, and in another run no agent had the worktree's current
 CLAUDE.md.
 
-Claude Code docs: memory and rules https://code.claude.com/docs/en/memory,
+Codex docs: hooks https://learn.chatgpt.com/docs/hooks. Claude Code docs: memory and rules https://code.claude.com/docs/en/memory,
 skills https://code.claude.com/docs/en/skills, subagents
 https://code.claude.com/docs/en/sub-agents, hooks
 https://code.claude.com/docs/en/hooks, plugins
@@ -129,8 +129,8 @@ Record the ratio in the run metrics.
 ## 5. Contracts for generated rules
 
 A stack's rules reach a project as copies in `.claude/rules/`, written by a
-generator: `mix guardrails.rules_sync` (Elixir, in the `:phoenix_guardrails`
-package) or `core/scripts/fetch-rules` (every other stack, and the core rules of an Elixir project). Tools in the
+generator: `mix buenzli.rules_sync` (Elixir, in the `:buenzli_elixir`
+package) or `buenzli fetch-rules` (the Go binary; every other stack, and the core rules of an Elixir project). Tools in the
 consuming project parse the output (a rule-reminder hook, a transcript audit, a
 drift test), so three things are contracts: the generated header, the
 `glob-table.json` schema and the output file names. Changing one is a breaking
@@ -140,16 +140,79 @@ generators and ends with the contracts: [Using the generators](#using-the-genera
 then [the generated header](#generated-header-version-1), [`glob-table.json`](#glob-tablejson)
 and [the output names](#output-names).
 
+### Delivery per harness
+
+A rule reaches an agent through three channels: the **always-on digest** (the short list of binding
+rules, every session and every subagent), the **path-matched rule** (the full rule file when the agent
+touches a matching path, selected through `glob-table.json`) and the **changed-line check feedback**
+(a stack check such as Credo on the lines an edit changed, as `additionalContext` or a blocking
+result). The two harnesses deliver them differently; the hooks are one Go binary (`buenzli`,
+`core/go/`) behind the launcher `bin/buenzli`, with a payload mapper per harness.
+
+| Channel | Claude Code | Codex |
+|---|---|---|
+| Digest, session | Claude Code loads `.claude/rules/` itself at session start (CLAUDE.md memory); a hook adds nothing, except the bundled digest of a stack when the project has none | `SessionStart` hook (`startup`, `clear`, `compact`) sends `digest.md` and `*-digest.md` as `additionalContext`, limit 16,000 (approximate tokens) |
+| Digest, subagent | `SubagentStart` hook sends the same digest (the built-in Explore and Plan agents load no CLAUDE.md) | `SubagentStart` hook, same text |
+| Path rule | Claude Code loads a rule file with `paths:` frontmatter when an agent reads or edits a matching file, also in subagents | `PostToolUse` on `apply_patch`: `path_rules` matches the patched file against `glob-table.json` and sends the whole rule files, sorted by name, each once per session (state in `PLUGIN_DATA`), up to 24,000 characters (the rest is named), limit 8,000 (approximate tokens) per handler |
+| Check feedback | `PostToolUse` on `Edit`, `Write`, `MultiEdit` and on `Bash` (a `PreToolUse` hook snapshots the dirty files before the shell call) | `PostToolUse` on `apply_patch` and on `Bash`/`exec_command` (the same snapshot on `PreToolUse`) |
+
+Each harness-event registration below comes from the `stack.toml` of the plugin; a test
+(`harnesses/test/test_delivery_table.py`) fails when this table and the `stack.toml` files differ.
+The neutral event is the name the hooks see; the native event is what the harness calls it.
+
+| Harness | Neutral event | Hook | Native event |
+|---|---|---|---|
+| claude | `session_start` | `setup_check` | `SessionStart` |
+| claude | `session_start` | `bundled_digest` | `SessionStart` |
+| claude | `subagent_start` | `digest` | `SubagentStart` |
+| claude | `subagent_start` | `bundled_digest` | `SubagentStart` |
+| claude | `instructions_loaded` | `instlog` | `InstructionsLoaded` |
+| claude | `post_edit` | `spec_phase` | `PostToolUse` |
+| claude | `pre_shell` | `credo_changed` | `PreToolUse` |
+| claude | `post_edit` | `credo_changed` | `PostToolUse` |
+| claude | `post_shell` | `credo_changed` | `PostToolUse` |
+| claude | `post_edit` | `flow_reminder` | `PostToolUse` |
+| codex | `session_start` | `digest_session` | `SessionStart` |
+| codex | `session_start` | `setup_check` | `SessionStart` |
+| codex | `session_start` | `bundled_digest` | `SessionStart` |
+| codex | `subagent_start` | `digest` | `SubagentStart` |
+| codex | `subagent_start` | `bundled_digest` | `SubagentStart` |
+| codex | `post_edit` | `path_rules` | `PostToolUse` |
+| codex | `post_edit` | `spec_phase` | `PostToolUse` |
+| codex | `pre_shell` | `credo_changed` | `PreToolUse` |
+| codex | `post_edit` | `credo_changed` | `PostToolUse` |
+| codex | `post_shell` | `credo_changed` | `PostToolUse` |
+| codex | `post_edit` | `flow_reminder` | `PostToolUse` |
+
+Limits. Claude Code caps each `additionalContext` string at 10,000 characters (a longer one is saved
+to a file and replaced by its path and a 2,000-character preview; no setting raises it,
+https://code.claude.com/docs/en/hooks, read 2026-12-05), so a digest stays under it. Codex sets the
+limit per command handler with `additionalContextLimit` (default about 2,500 tokens; a positive
+integer replaces it, `0` passes the full text, https://learn.chatgpt.com/docs/hooks, read
+2026-12-05); the build writes it from `context_limit` in `stack.toml`.
+The path-rule budget is in characters (`budget_chars`, 24,000), the Codex limit in approximate
+tokens (`context_limit`, 8,000): the budget stays at or below three characters per token of the limit,
+so the rules and the trailing "Read .claude/rules/<name>" lines are not cut (a test pins the bound).
+Written limits (`context_limit`, one line per hook): `digest_session` 16000, `digest` 16000, `path_rules` 8000, `spec_phase` 8000, `bundled_digest` 16000, `setup_check` 16000, `flow_reminder` 4000.
+
+Bundled fallback. A project without a digest file in `.claude/rules/` gets the digest a stack bundles
+(Elixir: `rules/digest.md`, when `mix.exs` is found), in both harnesses, with one preamble. The core
+hook stays silent then, so two installed packages send one digest.
+
+Skill fallback. The Codex skill keeps one sentence that tells the agent to read the matching rule
+files before editing. It stays until the path-rule injection is checked on a real Codex install
+(OWNER-QUESTIONS.md 37); until then no delivery is claimed beyond what the docs state.
+
 ### Using the generators
 
-| | `mix guardrails.rules_sync` | `core/scripts/fetch-rules` |
+| | `mix buenzli.rules_sync` | `buenzli fetch-rules` |
 |---|---|---|
-| For | Elixir (stack rules) | every other stack, and the core rules of an Elixir project (Python >= 3.11.4, standard library) |
-| Config | `rules:` in `mix.exs` | `.claude/buenzli.toml` |
-| Playbook | the `:phoenix_guardrails` dependency's checkout (`deps/phoenix_guardrails` unless `deps_path:` or `MIX_DEPS_PATH` moves it; the task walks up from the package directory `stacks/elixir/checks` to the checkout root), a sparse git dependency (`stacks/elixir/`); a path dependency is refused, it has no commit | `repo` + `ref` fetched into `${XDG_CACHE_HOME:-~/.cache}/agent-buenzli/<sha>/`, or `BUENZLI_CHECKOUT=<dir>` (see below) |
+| For | Elixir (stack rules); it also runs `fetch-rules` in Elixir mode for the core rules and any other listed stack (needs the `buenzli` binary: the package downloads and checks it, or `BUENZLI_BIN` names one) | every other stack, and the validator of `buenzli.toml` for both generators (one Go binary, no other runtime) |
+| Config | `buenzli.toml` at the project root (the `[elixir]` table and `[[elixir.files]]`) | the same file (everything but `[elixir]`) |
+| Playbook | the `:buenzli_elixir` dependency's checkout (`deps/buenzli_elixir` unless `deps_path:` or `MIX_DEPS_PATH` moves it; the task walks up from the package directory `stacks/elixir/checks` to the checkout root), a full git checkout (`subdir: "stacks/elixir/checks"`, no `sparse:`), so the dependency holds `core/` too; a path dependency is refused, it has no commit | `repo` + `ref` fetched into `${XDG_CACHE_HOME:-~/.cache}/agent-buenzli/<sha>/`, or `BUENZLI_CHECKOUT=<dir>` (see below) |
 | Globs | per file in the config (`paths:`) | the source's own, replaced per file by `[overrides."<name>"] paths = [...]`; core rules from the per-stack table of `core/rules/README.md` |
 | Text | upstream usage rules, then playbook rules or modules, then `rules/house/<file>` | the playbook file's text, under a frontmatter rewritten to its `paths:` only |
-| Exit status | 0 ok; 1 drift (`--check` only); 2 every other failure (usage, config, a malformed `rules:` shape or an unknown per-file key, missing source, unknown header version; `Mix.raise` with `exit_status: 2`) | the same: 0, 1 drift (`--check` only), 2 config, fetch or usage error |
+| Exit status | 0 ok; 1 drift (`--check` only); 2 every other failure (usage, config, a malformed `buenzli.toml` or an unknown per-file key, a `rules:` key left in `mix.exs`, missing source, unknown header version; `Mix.raise` with `exit_status: 2`) | the same: 0, 1 drift (`--check` only), 2 config, fetch or usage error |
 | Stale files | a write deletes files whose header names this generator and that the config no longer produces, and logs each | the same (each deletion on stderr) |
 
 `--check` reports every file that is **missing**, **changed** (differs from what
@@ -157,29 +220,55 @@ a fresh run would write) or **extra** (carries this generator's header but is no
 longer configured) and exits non-zero; run it in CI. Hand-written files without a
 header are ignored.
 
-**Elixir how-to.** In `mix.exs` of the project:
+`buenzli fetch-rules --init [--root ROOT] [--stack NAME]...` writes a first `buenzli.toml` for any project.
+It lists the stacks it finds at the root (each stack registers a contributor; today `elixir`, present at a
+Mix root, `otp_app` from the first `app:` of its `mix.exs`, an umbrella is refused), then each `--stack NAME`
+(`^[a-z0-9_-]+$`; a name already found is listed once). With no Elixir part the file starts with `repo` (the
+public playbook) and `ref = "v<version of the binary>"`, so a project with no stack gets the core-only file
+`stacks = []`. It validates the text with the config parser, creates the file exclusively (never overwrites:
+an existing file, a bad name or an invalid composed file is reported, nothing is written, exit status 2) and
+takes no other option. The setup check tells the agent to run it when a project has no `buenzli.toml`.
 
-```elixir
-rules: [
-  files: [
-    {"digest.md", sources: ["stacks/elixir/rules/digest.md"], paths: []},
-    {"liveview.md",
-     sources: ["phoenix:liveview", "stacks/elixir/rules/liveview.md"],
-     paths: ["lib/my_app_web/**", "test/my_app_web/**"]},
-    {"oban.md", sources: ["stacks/elixir/modules/oban.md"], paths: [:oban_workers]}
-  ]
-]
+**Elixir how-to.** Create `buenzli.toml` at the project root (a complete example with every rule
+file and module: `stacks/elixir/checks/buenzli.toml.example`):
+
+```toml
+stacks  = ["elixir"]
+otp_app = "my_app"                  # the core rules' globs use it; required with "elixir" and core = true
+
+[elixir]                            # optional keys: house_dir, edits_file
+
+[[elixir.files]]
+name    = "digest.md"
+sources = ["stacks/elixir/rules/digest.md"]
+
+[[elixir.files]]
+name    = "liveview.md"
+sources = ["phoenix:liveview", "stacks/elixir/rules/liveview.md"]
+paths   = ["lib/my_app_web/**", "test/my_app_web/**"]
+
+[[elixir.files]]
+name    = "oban.md"
+sources = ["stacks/elixir/modules/oban.md"]
+paths   = [":oban_workers"]
 ```
 
-then `mix guardrails.rules_sync` (write) and `mix guardrails.rules_sync --check`
-(CI). Optional keys: `playbook:` (default: the dependency's checkout root),
-`house_dir:` (`rules/house`; inside the project, an outside path is a config error), `edits_file:` (`rules/upstream_edits.exs`, drops or
-replaces upstream text), `out_dir:` (`.claude/rules`; inside the project, never through a symlink). A source is
+then `mix buenzli.rules_sync` (write) and `mix buenzli.rules_sync --check`
+(CI). Optional `[elixir]` keys: `house_dir` (`rules/house`; inside the
+project, an outside path is a config error) and `edits_file`
+(`rules/upstream_edits.exs`, drops or replaces upstream text). Per file:
+`name`, `sources` (non-empty), `paths` (default `[]`), `house`. The playbook is always the
+dependency's checkout and the output is always `.claude/rules`, so the
+Mix-only keys `playbook:` and `out_dir:` are gone. A source is
 `"<package>:<name>"` (the upstream `deps/<package>/usage-rules/<name>.md`) or a
 path in the playbook; the short forms `rules/x.md` and `modules/x.md` also work.
-Details: `PhoenixGuardrails.RulesSync` and `stacks/elixir/checks/GENERATORS.md`.
+`:oban_workers` is the only `paths` shorthand. A `rules:` key left in `mix.exs`
+is refused (exit 2) with a pointer to the 0.4.0 entry of the repo's `CHANGELOG.md` (the migration script of that release);
+so is `.claude/buenzli.toml`. `fetch-rules` is the only TOML reader: the mix task
+runs it with `--elixir-config` and takes the validated Elixir part as JSON.
+Details: `Buenzli.RulesSync` and `stacks/elixir/checks/GENERATORS.md`.
 
-**Other stacks how-to.** Create `.claude/buenzli.toml`:
+**Other stacks how-to.** Create `buenzli.toml` at the project root:
 
 ```toml
 repo   = "https://github.com/Che4ter/agent-buenzli.git"   # or a local path of a playbook checkout
@@ -195,53 +284,79 @@ paths = ["app/src/test/**"]                     # replaces the globs; [] = alway
 # skip = true                                   # leaves the file out
 ```
 
-then `core/scripts/fetch-rules` (write) and `core/scripts/fetch-rules --check`
-(CI). The script fetches only `core/` and `stacks/<stack>/` of the sha. Run it
-from the playbook checkout or a copy as `<playbook>/core/scripts/fetch-rules --root <project>`
+then `buenzli fetch-rules` (write) and `buenzli fetch-rules --check`
+(CI). It fetches only `core/` and `stacks/<stack>/` of the sha. Run it
+with a `buenzli` binary (built from `core/go/cmd/buenzli`, see `scripts/build-local`) as `buenzli fetch-rules --root <project>`
 (`--root` defaults to the current directory). Module names (and stack names and
 override keys) must match `[a-z0-9_-]+` (override keys `<name>.md`); `repo` and
 `ref` must not start with `-`; a relative local `repo` path is resolved against
-`--root`. Python >= 3.11.4 (the tar extraction filter; an older interpreter exits 2 with a message). Exit
-codes: 0 ok, 1 drift, 2 config, fetch or usage error. `stacks = ["elixir"]` is
-refused with a pointer to the mix task and to `core_stack` (below). Core rules need a row for the stack in
+`--root`. No other runtime is needed (the 0.4.0 script needed Python >= 3.11.4). Exit
+codes: 0 ok, 1 drift, 2 config, fetch or usage error. A plain run with
+`stacks = ["elixir"]` is refused with a pointer to the mix task. Core rules need a row for the stack in
 the table of `core/rules/README.md` ("Globs per stack"); without one the script
 stops and names the gap (set `core = false` or add the row). Unknown top-level
 keys and a non-boolean `core` are refused (exit 2), as is an output file that is a
-symlink or a path that resolves outside the root. A fetched copy in `<cache>/agent-buenzli/<sha>/` is trusted only with its
+symlink or a path that resolves outside the root (also with `--check`). A fetched copy in `<cache>/agent-buenzli/<sha>/` is trusted only with its
 stamp in `.stamps/` (the tree sha of the folder, re-checked on every run).
 
-**Core rules for Elixir (core-only mode).** The Elixir dependency is a sparse
-checkout of `stacks/elixir`, which does not hold `core/`, so
-`mix guardrails.rules_sync` does not deliver `core/rules/`. An Elixir project
-takes them from `fetch-rules` in core-only mode; the sparse dependency stays as
-it is, and both generators cover the project under the same header and table
-contract. Config:
+**The `[spec]` table (spec phase).** An optional table in the same `buenzli.toml` sets where
+`buenzli spec-check` and the spec hook look. The spec phase reads it with `fetchrules.LoadSpec`: the
+same reader, the same table validator as `fetch-rules`, but nothing else is required, so a project
+with specs and no rule config can hold a `buenzli.toml` of only `[spec]`, and a refusal that concerns
+the rule files (a stack, a module name, a stale `.claude/buenzli.toml`) never reaches it. `LoadSpec`
+still refuses an unparsable file and an unknown top-level key (the same message as `fetch-rules`),
+and `fetch-rules` itself accepts `spec` as a top-level key and validates the table the same way.
+Keys, each a non-empty list of non-empty strings, each optional (an absent key keeps its default); an
+unknown key is refused like the other tables (exit 2, `[spec]: unknown key(s) ...; allowed:
+gate_allow, plans, specs`), and so is a `spec` that is not a table:
 
 ```toml
-repo       = "<the playbook, as for the dependency>"
-ref        = "<the same 40-character sha or tag>"
-stacks     = []
-core_stack = "elixir"
-otp_app    = "my_app"        # the OTP app name; replaces my_app in the stack's globs
+[spec]
+specs      = ["docs/**/specs/*.md"]                          # which files are specs (default)
+plans      = ["docs/**/plans/*.md"]                          # which files are plans (default)
+gate_allow = ["docs/**", "test/fixtures/**", "**/testdata/**"]  # what a spec commit may carry (default)
 ```
 
-then `fetch-rules` (and `--check` in CI), run from a playbook clone at the pinned
-sha; the commands, the files to commit and the Python requirement are in
-`core/rules/README.md`, "Elixir: the playbook clone and the command". It fetches only `core/` (no `stacks/`), writes `core-*.md` (names
-prefixed `core-` as everywhere, see Output names) with the globs of the Elixir
-row of "Globs per stack" in `core/rules/README.md`, `my_app` replaced by `otp_app`,
-under the same header v1 (sources `agent-buenzli <sha> core/rules/<file>`), and
-`[overrides."core-<x>.md"]` still replaces a file's globs. Rules of this mode:
+Globs use the one matcher of `core/go/globs`. The table never reaches `--elixir-config` or any
+generated file. A missing file or table means the defaults; an invalid `[spec]` is exit 2 for the
+CLI and a logged skip for the hook (`core/hooks/README.md`, "Spec checker").
 
-- `core_stack` is allowed only with `stacks = []` and `core` true (an absent
-  `core` counts as true); `stacks = []` without `core_stack` is the usual
-  "non-empty list" error. `core_stack` must be `elixir` (the one stack whose own
-  rules another generator delivers; any other value exits 2 naming it, other
-  stacks go in `stacks`). `otp_app` is required with `core_stack` and refused without
-  it (`[a-z][a-z0-9_]*`). `[modules]` is refused (no listed stack). A playbook
-  without the Elixir row in the globs table exits 2 naming the gap.
-  `stacks = ["elixir"]` stays refused, with a pointer to the mix task and to
-  `core_stack`. Unknown keys stay refused.
+**The `[docs]` table and the choice keys (docs and spec offers).** `buenzli.toml` also takes
+`[docs]` with `choice` (`"own"` or `"playbook"`) and `format` (a positive integer, the docs format
+the answer was given for), and `[spec]` takes the same two keys next to its globs. Both are
+optional; `choice` alone is an answer without a format version, while `format` without `choice`
+records no answer and is refused. An invalid value (`choice = "mine"`, `format = 0`, `format = "1"`,
+`format` without `choice`) or an unknown `[docs]` key is exit 2 naming the table and key.
+`fetchrules.ParseConfig` reads the file once and checks its top-level keys once; `ParsedConfig.Choices`
+(the one reader of the two answers; an absent file or table is zero) and `LoadSpec` read through it. A
+0.4 reader refuses the answer keys, so an offer is made only when the Git-root config pins 0.5 or
+newer. The answer is written by the agent, not the binary.
+
+**Core-only projects.** `stacks = []` is valid (with `repo` and `ref`): the project gets the core
+rules only, with the globs of the row `None` of "Globs per stack" in `core/rules/README.md`; a core
+file whose `None` cell is `—` is not written (no error). With a non-empty `stacks` nothing changes.
+A project adds a stack to the list when that stack exists.
+
+**Several roots.** One `buenzli.toml` per stack root as before, plus one at the Git root: the Git-root
+file holds the core rules, the stacks at the root (or `stacks = []`) and the `[docs]` and `[spec]`
+answers; a stack below the root keeps its own file, carries no `[docs]` and never asks. Each root
+generates its own `.claude/rules/` with the core rules.
+
+**Elixir mode (the core rules of an Elixir project).** There is no separate step:
+Elixir mode: `mix buenzli.rules_sync` runs `fetch-rules --checkout <dependency dir> --sha <mix.lock sha>
+[--check]`. The checkout must be a clean git work tree whose HEAD is that full 40-character sha (only
+`core/rules` and the other listed stacks' folders are checked; `stacks/elixir` is the mix task's and never
+read). It reads the checkout only, ignoring `BUENZLI_CHECKOUT` and the cache, and the header stamps the
+checkout's HEAD sha. The two flags go together, need `"elixir"` in `stacks`, and cannot be combined with
+`--elixir-config`.
+Where both generators write into one project:
+
+- Each generator stamps its own `by` token: Elixir files `mix buenzli.rules_sync`,
+  core and other-stack files `core/scripts/fetch-rules` (the token kept from 0.4.0, written by `buenzli fetch-rules`), also for an Elixir
+  project's core files (readers never key on the token). A file stamped with the
+  generator name of releases before 0.4.0 (the old package's `rules_sync` task) counts as
+  the Elixir generator's own: a write overwrites or prunes it, its table entry
+  goes with it, and `--check` reports it as changed or extra.
 - `glob-table.json` is one shared file; no schema change was needed. Each
   generator rewrites only its own entries and keeps the entries of files whose
   header names another generator (see `glob-table.json` below), so
@@ -252,10 +367,20 @@ under the same header v1 (sources `agent-buenzli <sha> core/rules/<file>`), and
   file, in every mode, unless `[overrides."core-<x>.md"] paths` supplies its
   globs. A target file whose header names another generator is refused (exit 2),
   also with `--check`.
+  A generator never writes over a file without its GENERATED header either: a
+  hand-written file (no header: also an empty, non-UTF-8 or over-cap one) at a name
+  it would write is refused (exit 2, nothing written), also with `--check`. A
+  non-UTF-8 file that carries the generator's own header is its generated file with
+  a damaged body: drift, not hand-written. A file whose first line after the
+  frontmatter opens an unversioned `<!-- GENERATED by ` header is an older
+  generator's output (a project's own pre-playbook generator): it is refused the
+  same way, and the message says to remove that generator and delete its files
+  instead of naming the rules-migrate skill; `core.hand_copy` does not count it as
+  a hand copy.
 - Umbrellas: the Elixir row names one app's `lib/<otp_app>/**`. An umbrella sets
   `[overrides."core-<x>.md"] paths` per file (for example
-  `apps/<app>/lib/<app>/**`; example in `core/rules/README.md`); with `apps_path`
-  in `mix.exs` and no override, the script warns on stderr (not an error).
+  `apps/<app>/lib/<app>/**`; example in `core/rules/README.md`); with `apps_path:`
+  as code in `mix.exs` and no override, the script warns on stderr (not an error).
 - `--check` and the exit codes (0, 1 drift, 2 error), the stale-file pruning and
   the symlink and root checks are the same as in the multi-stack mode; a file the
   mix task wrote is neither compared nor pruned.
@@ -279,6 +404,14 @@ and `stacks/<stack>/modules/` (the folders the script reads) have no uncommitted
 ignored files other than `__pycache__` (`git status --porcelain --ignored`): the header stamps a sha, and the text must be that
 commit's.
 
+### CI and machines without the plugin
+
+Every gate (`mix buenzli.rules_sync --check`, `buenzli fetch-rules --check`) runs the binary the project pinned, never one the plugin carries. The trust anchor is the `SHA256SUMS` at the root of the tagged commit; the grammar is in `core/process/public-release.md`, "Release assets and SHA256SUMS".
+
+- **Mix package:** `Buenzli.Binary.resolve/3` takes `BUENZLI_BIN` (an absolute path, checked against `SHA256SUMS` unless `BUENZLI_BIN_UNVERIFIED` is exactly `1`; an unverified run prints one warning), else a re-checked cache in `_build/<env>/buenzli/<version>/`, else a download from `https://github.com/<owner>/<repo>/releases/download/v<version>/<asset>`. Owner and repo come from the `:buenzli_elixir` git URL in `mix.lock`. Hosts allowed: `github.com` and `release-assets.githubusercontent.com`. `HTTPS_PROXY` and `NO_PROXY` are honoured (not `ALL_PROXY`; no proxy credentials, no `https://` proxy URL; a proxy URL without a port means 80, where curl uses 1080; a `NO_PROXY` CIDR entry such as `192.0.2.0/24` is dropped with one log line, so that traffic goes through the proxy). Downloads inside one Mix run share a lock around the HTTP profile start; waiting for it is bounded (half the download timeout, 30 s by default) and ends in exit 2 with `another download in this Mix run holds the download lock`. Separate Mix processes do not share that lock; they are safe through the temp file and the rename. A `:buenzli_elixir` pin that is not the tag `v<version>` still gets the `v<version>` release binary, which may lag the checkout, and the task prints one warning line per run. A failure is one line naming the cause and `BUENZLI_BIN`, exit 2, nothing written. Limits: the file is opened again after the check, so a build folder shared by projects with different `SHA256SUMS` can race; a close-delimited error page without a length is not size-bounded (see the module docs of `Buenzli.Binary` and `Buenzli.Binary.Download`).
+- **Other stacks:** the composite action `setup/action.yml` (`uses: Che4ter/agent-buenzli/setup@<40-hex sha> # v<version>`; inputs `version`, `verify-attestation`, `repository`, `token`; output `path`), or `setup/install.sh` and `setup/install.ps1`. They read `SHA256SUMS` of the tag, check the sum, and check the attestation with `gh` when it is logged in (required in the action unless `verify-attestation` is `"false"`). Exit codes: 0, 1 verification failed, 2 usage or download. `install.ps1` calls no .NET method, so it runs under Constrained Language Mode; Windows PowerShell 5.1 downloads with `%SystemRoot%\System32\curl.exe` (CLM forbids enabling TLS 1.2 there; without that file it exits 2 naming TLS 1.2), PowerShell 7 with `Invoke-WebRequest`. The standalone scripts without `--sums`/`-Sums` fetch `SHA256SUMS` from the tag on `raw.githubusercontent.com`, the same origin as the asset, so without an attestation the sum gives integrity, not provenance; the action and `--sums` use the pinned checkout.
+- **CI setup item:** a project that adds the setup step to its workflow uses the action for non-Elixir stacks and nothing for Elixir. The setup check offers it (done in P4: the item `core.ci` for the other stacks and `elixir.ci` for Elixir, each listed only after the rules item is done).
+
 ### Generated header (version 1)
 
 A generated file is: the optional YAML frontmatter (`paths:` globs only; a file
@@ -290,9 +423,9 @@ line, then the rule text.
 paths:
   - "lib/my_app_web/**"
 ---
-<!-- GENERATED v1 by mix guardrails.rules_sync; do not edit. Edit the playbook or rules/house/. Sources, in order:
+<!-- GENERATED v1 by mix buenzli.rules_sync; do not edit. Edit the playbook or rules/house/. Sources, in order:
   phoenix 1.8.1 usage-rules/liveview.md
-  phoenix_guardrails 0123456789abcdef0123456789abcdef01234567 stacks/elixir/rules/liveview.md
+  buenzli_elixir 0123456789abcdef0123456789abcdef01234567 stacks/elixir/rules/liveview.md
   house - rules/house/liveview.md
 -->
 ```
@@ -310,7 +443,8 @@ Grammar:
   `paths`.
 - Its first line starts exactly `<!-- GENERATED v<N> by <generator>;`.
   `<N>` is the format version (now `1`); `<generator>` is
-  `mix guardrails.rules_sync` or `core/scripts/fetch-rules`; the rest of the line
+  `mix buenzli.rules_sync` or `core/scripts/fetch-rules` (the token names the generator, not a
+  path; `buenzli fetch-rules` writes it unchanged so generated bytes stay equal); the rest of the line
   is free text for humans.
 - Then one **source line** per source, in the order the text was concatenated:
   two spaces, then `<repo> <version> <path>`, three fields separated by single
@@ -340,10 +474,10 @@ Value: the list of `paths:` globs of that file, as in its frontmatter. Files
 without `paths` have no entry. Key order and glob order are not part of the
 contract (compare as JSON), but each generator is deterministic:
 
-- `mix guardrails.rules_sync`: keys in the order of `files:` in `mix.exs`; globs in
-  the order of that file's `paths:` (`:oban_workers` expands to the matching files,
+- `mix buenzli.rules_sync`: keys in the order of `[[elixir.files]]` in `buenzli.toml`; globs in
+  the order of that file's `paths` (`:oban_workers` expands to the matching files,
   sorted).
-- `core/scripts/fetch-rules`: keys in this order: the core rules (sorted by
+- `buenzli fetch-rules` (token `core/scripts/fetch-rules`): keys in this order: the core rules (sorted by
   name), then for each stack in the order of `stacks`, its `rules/` (sorted by
   name) and then its `[modules]` (in the order listed in the config). Globs: for a core rule,
   the union of the stack rows of the "Globs per stack" table in the order of

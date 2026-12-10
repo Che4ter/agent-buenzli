@@ -1,0 +1,303 @@
+{
+  "name": "claude-edit-multiedit-write-mapped",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_edit_multiedit_write_mapped",
+    "harnesses/test/test_conformance.py::test_claude_edit_scopes_by_new_text"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "expect": {
+        "record": {
+          "kind": "post_edit",
+          "harness": "claude",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "session_id": "abc123",
+          "tool_use_id": "toolu_edit1",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": [
+                ":new"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "expect": {
+        "record": {
+          "kind": "post_edit",
+          "harness": "claude",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "tool_use_id": "toolu_multi1",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": [
+                ":new",
+                ":b"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "record": {
+          "kind": "post_edit",
+          "harness": "claude",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "tool_use_id": "toolu_write1",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_unset": [
+        "tool_input.edits"
+      ],
+      "payload_set": {
+        "tool_input.file_path": "lib/demo_app/a.ex"
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_set": {
+        "tool_input.edits": [
+          {
+            "new_string": 1
+          },
+          "x",
+          {
+            "old_string": "a"
+          },
+          {
+            "new_string": "ok"
+          }
+        ]
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": [
+                "ok"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_multiedit.json",
+      "payload_set": {
+        "tool_input.edits": []
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": ""
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": [
+                ""
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": 5
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "version": "<any>",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "Bash"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_unset": [
+        "tool_input.file_path"
+      ],
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "Edit"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.file_path": 7
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "Edit"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.file_path": ""
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "Edit"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_shell",
+            "tool_name": "Edit"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_name": "NotebookEdit"
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "NotebookEdit"
+          }
+        ],
+        "record": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "name": "core-without-bundle-markers-gives-worktree-guidance",
+  "from": [
+    "core/test/hooks/test_digest.py::test_core_silent_where_bundle_marker"
+  ],
+  "dispatch": "digest.json",
+  "options": {
+    "digest": {
+      "bundle_markers": []
+    }
+  },
+  "project_git": false,
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "mkdir": "@HOME@/empty"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "payload_set": {
+        "cwd": "@HOME@/empty"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nBünzli did not load a rule digest. Start Codex in the intended worktree (BUENZLI_PROJECT_ROOT applies only outside any Git repository), or set BUENZLI_DIGEST for the session."
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@HOME@/empty"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nBünzli did not load a rule digest. Start Claude Code in the intended worktree (BUENZLI_PROJECT_ROOT applies only outside any Git repository), or set BUENZLI_DIGEST for the session."
+        }
+      }
+    }
+  ]
+}

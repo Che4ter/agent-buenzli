@@ -1,0 +1,34 @@
+{
+  "name": "hanging-git-at-session-start",
+  "project": "digest",
+  "dispatch": "digest.json",
+  "steps": [
+    {
+      "bin": "git",
+      "script": "#!/bin/sh\nexec sleep 30\n"
+    },
+    {
+      "path_only": [
+        "sh",
+        "sleep"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "elapsed_max_ms": 9000,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "Demo project digest"
+          ]
+        }
+      }
+    }
+  ]
+}

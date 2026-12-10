@@ -1,0 +1,77 @@
+{
+  "name": "bundled-nested-mix-app-below-git-root",
+  "from": [
+    "core/test/hooks/test_digest.py::test_bundled_nested_mix_app_below_git_root"
+  ],
+  "dispatch": "digest-bundled.json",
+  "bundle": {
+    "elixir-digest.md": "elixir-digest.md"
+  },
+  "steps": [
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "apps/example/mix.exs",
+      "text": ""
+    },
+    {
+      "mkdir": "apps/example/lib"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/apps/example/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        },
+        "instructions_log": [
+          {
+            "outcome": "bundled",
+            "harness": "claude",
+            "delivered_digest_paths": [
+              "@HOOKS@/elixir-digest.md"
+            ],
+            "project_root": "@PROJECT@"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/apps/example/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        },
+        "instructions_log": [
+          {
+            "outcome": "bundled",
+            "harness": "codex",
+            "delivered_digest_paths": [
+              "@HOOKS@/elixir-digest.md"
+            ],
+            "project_root": "@PROJECT@"
+          }
+        ]
+      }
+    }
+  ]
+}

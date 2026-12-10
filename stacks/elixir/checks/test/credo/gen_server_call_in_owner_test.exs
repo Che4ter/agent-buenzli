@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.GenServerCallInOwnerTest do
+defmodule Buenzli.Credo.GenServerCallInOwnerTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.GenServerCallInOwner
+  alias Buenzli.Credo.GenServerCallInOwner
 
   test "flags a call outside the owner" do
     """
@@ -75,5 +75,65 @@ defmodule PhoenixGuardrails.Credo.GenServerCallInOwnerTest do
     |> to_source_file()
     |> run_check(GenServerCallInOwner)
     |> assert_issue()
+  end
+
+  describe "server_uses" do
+    @wrapper """
+    defmodule Sample.Server do
+      use Sample.Wrapper
+      def ask(pid), do: GenServer.call(pid, :ask)
+    end
+    """
+
+    test "a wrapper listed in server_uses is an owner" do
+      @wrapper
+      |> to_source_file()
+      |> run_check(GenServerCallInOwner, server_uses: [GenServer, Sample.Wrapper])
+      |> refute_issues()
+    end
+
+    test "default: use GenServer only" do
+      @wrapper
+      |> to_source_file()
+      |> run_check(GenServerCallInOwner)
+      |> assert_issue()
+    end
+
+    test "default: a module with use Phoenix.Channel is an owner (a channel is a GenServer)" do
+      """
+      defmodule Sample.Channel do
+        use Phoenix.Channel, log_join: false
+        def ask(pid), do: GenServer.call(pid, :ask)
+        def handle_call(:ask, _from, socket), do: {:reply, :ok, socket}
+      end
+      """
+      |> to_source_file()
+      |> run_check(GenServerCallInOwner)
+      |> refute_issues()
+    end
+
+    test "use __MODULE__.Base neither crashes nor makes an owner" do
+      """
+      defmodule Sample.Server do
+        use __MODULE__.Base
+        def ask(pid), do: GenServer.call(pid, :ask)
+      end
+      """
+      |> to_source_file()
+      |> run_check(GenServerCallInOwner)
+      |> assert_issue()
+    end
+
+    test "an unlisted use with options still does not make an owner" do
+      """
+      defmodule Sample.Server do
+        use Sample.Other, name: :x
+        def ask(pid), do: GenServer.call(pid, :ask)
+      end
+      """
+      |> to_source_file()
+      |> run_check(GenServerCallInOwner, server_uses: [Sample.Wrapper])
+      |> assert_issue()
+    end
   end
 end

@@ -1,0 +1,124 @@
+#!/bin/sh
+# Fixture test of the built plugin folders' launcher bin/buenzli (scripts/build-local: the Claude Code
+# tree and the Codex package of agent-buenzli with the host binary) on post_edit, as the harnesses run
+# it: `bin/buenzli hook claude post_edit` on an Edit payload and `bin/buenzli hook codex post_edit` on an
+# apply_patch payload; both reach the one Credo checker (handler elixir.credo_changed). The CLI-level
+# proof that both harnesses reach the one checker. Runnable from anywhere in this repo:
+#   sh stacks/elixir/test/hooks/credo_changed_test.sh
+# BUENZLI_BIN (the binary scripts/check and CI build once) is used when set, else scripts/build-local
+# builds it (needs go).
+# It builds a throwaway mix project in a temp dir that depends on this repo's
+# checks package (stacks/elixir/checks, path dep) and enables one blocking check
+# (NoSystemClock). Then: a bad edit (a wall-clock read) exits 2 naming the check;
+# a good edit exits 0 silently; a non-Elixir file and a broken payload exit 0; the same bad and
+# good file named by an apply_patch payload exit 2 with the check on stderr and 0 silently.
+# Needs elixir/mix and python3; the first run fetches Credo from Hex.
+# BUENZLI_CREDO_TEST_KEEP=1 keeps the temp project and prints its path.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../../../.." && pwd)
+fixtures="$here/fixtures"
+checks=$(cd "$here/../../checks" && pwd)
+proj=$(mktemp -d "${TMPDIR:-/tmp}/credo-hook-test.XXXXXX")
+codex=$(mktemp -d "${TMPDIR:-/tmp}/credo-hook-codex.XXXXXX")
+trap 'rm -rf "$codex"' EXIT
+if [ "${BUENZLI_CREDO_TEST_KEEP:-}" = 1 ]; then echo "fixture project: $proj"; else trap 'rm -rf "$proj" "$codex"' EXIT; fi
+"$repo/scripts/build-local" "$codex/out" >"$codex/build.log" 2>&1 || { cat "$codex/build.log"; echo "FAIL build-local"; exit 1; }
+entry="$codex/out/claude/agent-buenzli/bin/buenzli"
+codex_bin="$codex/out/codex/agent-buenzli/bin/buenzli"
+fail=0
+
+mkdir -p "$proj/lib"
+cat > "$proj/mix.exs" <<MIX
+defmodule HookFixture.MixProject do
+  use Mix.Project
+
+  def project do
+    [app: :hook_fixture, version: "0.1.0", elixir: "~> 1.18",
+     deps: [{:buenzli_elixir, path: "$checks"}]]
+  end
+end
+MIX
+cat > "$proj/.credo.exs" <<'CREDO'
+%{
+  configs: [
+    %{
+      name: "default",
+      files: %{included: ["lib/"], excluded: []},
+      checks: %{enabled: [{Buenzli.Credo.NoSystemClock, []}]}
+    }
+  ]
+}
+CREDO
+target="$proj/lib/hook_fixture.ex"
+cp "$fixtures/good.ex.fixture" "$target"
+
+# The hook runs Mix through Mise when Mise is installed and skips when Mise cannot
+# resolve Mix. A temp project has no Mise config: then setup and hook both use the
+# Mix of the path without Mise (as on a machine without Mise).
+if command -v mise >/dev/null 2>&1 && ! (cd "$proj" && mise which mix >/dev/null 2>&1); then
+  plain=
+  old_ifs=$IFS; IFS=:
+  for dir in $PATH; do
+    [ -x "$dir/mise" ] && continue
+    case "$dir" in */mise/shims) continue ;; esac
+    plain=${plain:+$plain:}$dir
+  done
+  IFS=$old_ifs
+  PATH=$plain
+  export PATH
+  command -v mix >/dev/null 2>&1 || { echo "FAIL setup: Mise cannot resolve mix in the fixture and no plain mix is on the path"; exit 1; }
+fi
+
+# Fetch and compile once up front, so the hook's own budget is spent on Credo only.
+if ! (cd "$proj" && mix deps.get >/dev/null 2>&1 && mix compile >/dev/null 2>&1); then
+  echo "FAIL setup: mix deps.get/compile in the fixture project failed"
+  exit 1
+fi
+export BUENZLI_CREDO_BUDGET=300
+
+# A Claude Code PostToolUse Edit payload: edit_json <file> <new_string>
+edit_json() {
+  python3 -c 'import json, sys
+print(json.dumps({"session_id": "s1", "transcript_path": "/tmp/t.jsonl", "cwd": sys.argv[3],
+                  "hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_use_id": "t1",
+                  "tool_input": {"file_path": sys.argv[1], "old_string": "x",
+                                 "new_string": sys.argv[2]}}))' "$1" "$2" "$proj"
+}
+hook() { "$entry" hook claude post_edit; }
+
+cp "$fixtures/bad.ex.fixture" "$target"
+out=$(edit_json "$target" "$(sed -n 3p "$fixtures/bad.ex.fixture")" | hook 2>&1); code=$?
+if [ "$code" != 2 ] || ! echo "$out" | grep -q NoSystemClock; then echo "FAIL bad edit: exit $code: $out"; fail=1; fi
+
+cp "$fixtures/good.ex.fixture" "$target"
+out=$(edit_json "$target" "$(sed -n 3p "$fixtures/good.ex.fixture")" | hook 2>&1); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] || { echo "FAIL good edit: exit $code: $out"; fail=1; }
+
+out=$(edit_json "$proj/assets/x.js" a | hook 2>&1); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] || { echo "FAIL non-Elixir: exit $code: $out"; fail=1; }
+
+out=$(echo 'not json' | hook 2>&1); code=$?
+[ "$code" = 0 ] || { echo "FAIL broken payload: exit $code: $out"; fail=1; }
+
+# The Codex entry: an apply_patch payload naming the file. The fixture is no Git repository, so the
+# checker takes the whole file and the project root comes from BUENZLI_PROJECT_ROOT.
+patch_json() {
+  python3 -c 'import json, sys
+print(json.dumps({"session_id": "s2", "transcript_path": "/tmp/t.jsonl", "cwd": sys.argv[2],
+                  "hook_event_name": "PostToolUse", "tool_name": "apply_patch",
+                  "tool_use_id": "t2", "tool_input": {"command":
+                  "*** Begin Patch\n*** Update File: " + sys.argv[1] + "\n@@\n-x\n+y\n*** End Patch\n"}}))' "$1" "$proj"
+}
+codex_hook() { BUENZLI_PROJECT_ROOT="$proj" PLUGIN_DATA="$codex/data" "$codex_bin" hook codex post_edit; }
+
+cp "$fixtures/bad.ex.fixture" "$target"
+out=$(patch_json lib/hook_fixture.ex | codex_hook 2>&1); code=$?
+if [ "$code" != 2 ] || ! echo "$out" | grep -q NoSystemClock; then echo "FAIL codex bad patch: exit $code: $out"; fail=1; fi
+
+cp "$fixtures/good.ex.fixture" "$target"
+out=$(patch_json lib/hook_fixture.ex | codex_hook 2>&1); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] || { echo "FAIL codex good patch: exit $code: $out"; fail=1; }
+
+[ "$fail" = 0 ] && echo "credo_changed hook (bin/buenzli hook claude post_edit and hook codex post_edit): 6 cases passed"
+exit "$fail"

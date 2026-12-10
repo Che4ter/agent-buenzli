@@ -1,7 +1,7 @@
 # Third-party notices
 
 Some rule wording in this repository is adapted from community rule sets published under the
-MIT licence. The adapted text is in `stacks/elixir/rules/liveview.md` and the checklist of `stacks/elixir/plugin/skills/phoenix-liveview-dataflow/SKILL.md`; the sources and
+MIT licence. The adapted text is in `stacks/elixir/rules/liveview.md` and the checklist of `stacks/elixir/skills/phoenix-liveview-dataflow/SKILL.md`; the sources and
 their copyright lines are:
 
 - `elixir-phoenix-guide` skills by j-morgan6: Copyright (c) 2026 Joseph Morgan (function-component

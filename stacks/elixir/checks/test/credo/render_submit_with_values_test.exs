@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.RenderSubmitWithValuesTest do
+defmodule Buenzli.Credo.RenderSubmitWithValuesTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.RenderSubmitWithValues
+  alias Buenzli.Credo.RenderSubmitWithValues
 
   defp run(code) do
     """
@@ -18,8 +18,13 @@ defmodule PhoenixGuardrails.Credo.RenderSubmitWithValuesTest do
   end
 
   test "render_submit with a values map reports, citing TEST-16" do
-    [issue] = run("    view |> form(\"#f\") |> render_submit(%{\"name\" => \"x\"})")
+    [issue] = run(~S[    view |> form("#f") |> render_submit(%{"name" => "x"})])
     assert issue.message =~ "TEST-16"
+  end
+
+  test "the message names put_submitter/2 for a submitter value" do
+    [issue] = run(~S[    view |> form("#f") |> render_submit(%{"name" => "x"})])
+    assert issue.message =~ "put_submitter"
   end
 
   test "render_submit with a variable as values reports" do
@@ -27,7 +32,7 @@ defmodule PhoenixGuardrails.Credo.RenderSubmitWithValuesTest do
   end
 
   test "render_submit(view, event, values) reports with the event form's message" do
-    [issue] = run("    render_submit(view, \"save\", %{\"a\" => 1})")
+    [issue] = run(~S[    render_submit(view, "save", %{"a" => 1})])
     assert issue.message =~ "render_submit(view, event, values)"
   end
 
@@ -36,8 +41,45 @@ defmodule PhoenixGuardrails.Credo.RenderSubmitWithValuesTest do
   end
 
   test "render_submit/1 on a form element, and render_change with values, pass" do
-    assert [] == run("    view |> form(\"#f\", name: \"x\") |> render_submit()")
+    assert [] == run(~S[    view |> form("#f", name: "x") |> render_submit()])
     assert [] == run("    render_change(form_el, %{a: 1})")
+  end
+
+  describe "the raw-event marker" do
+    test "a reasoned marker above the call exempts it" do
+      assert [] =
+               run("""
+                   # raw-event-ok: hostile payload, a map where the input sends a string
+                   render_submit(view, "save", %{"a" => %{"b" => 1}})
+               """)
+    end
+
+    test "a trailing marker on the call exempts it" do
+      assert [] =
+               run(
+                 ~S[    render_submit(form_el, attrs) # raw-event-ok: hidden input form/3 refuses]
+               )
+    end
+
+    test "a marker without a reason does not exempt" do
+      assert [_] =
+               run("""
+                   # raw-event-ok:
+                   render_submit(view, "save", %{"a" => 1})
+               """)
+    end
+
+    test "a marker covers only its own site" do
+      assert [issue] =
+               run("""
+                   # raw-event-ok: the form is not in the markup when sign-in by email is off
+                   render_submit(view, "save", %{"a" => 1})
+
+                   render_submit(view, "save", %{"b" => 2})
+               """)
+
+      assert issue.line_no == 8
+    end
   end
 
   test "each site reports" do

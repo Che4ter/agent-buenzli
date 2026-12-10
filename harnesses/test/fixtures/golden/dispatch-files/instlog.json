@@ -1,0 +1,6 @@
+{
+  "plugin": "agent-buenzli",
+  "hooks": [
+    {"name": "instlog", "call": "core.instlog", "events": ["instructions_loaded"]}
+  ]
+}

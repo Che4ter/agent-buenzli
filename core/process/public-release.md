@@ -97,9 +97,19 @@ run `scripts/export-stage --update-manifest`, read the added and removed paths,
 commit `export/manifest.txt`.
 
 Export log: each run appends the date, the source commit and the public tree
-hash (the tree the clone's own `git add -A` makes) to
-`~/.config/agent-buenzli/exports.log`, a file outside every repo, next to the
-public-identity file (`BUENZLI_EXPORT_LOG` overrides the path, for tests). A
+hash (the tree the clone's own `git add -A` makes) to `export/exports.log` in
+this private repo (`BUENZLI_EXPORT_LOG` overrides the path, for tests). The log
+is private: the allow-list cannot select it (exit 2). `scripts/public-release`
+commits it alone after each export (`export log: <short source sha>`) and refuses
+a run while it has uncommitted changes; a later failure keeps that commit. The
+rows of the old per-machine log (`~/.config/agent-buenzli/exports.log`) are
+merged in on every run without the override, each well-formed row once (whole-row
+equality), the old file never written; lines of it that are not rows are counted
+and reported. A dry run merges them into its copy of the log, so its history
+check sees the rows the real run would. A row is not repeated: a run whose
+public tree equals the last row's adds none, and `scripts/public-release`
+makes no log commit when the file did not change. A failed log commit leaves
+nothing staged. A
 clone with a commit passes only when its `HEAD^{tree}` equals some logged tree,
 so a row of a run that was never pushed does no harm, and a public commit not
 ported here yields a tree in no row: the run refuses (exit 2). A clone with a
@@ -109,17 +119,18 @@ holds only what an export of this repo produced, run
 without a commit (the first export) passes. A run whose copy or log write
 fails removes what it copied again.
 
+Agents never export by hand: the only way to the public repo is `scripts/public-release`, run by the owner.
+
 Run the export and the release with `scripts/public-release` on a clone of
 the public repo whose `.git` is its own folder (not a worktree, submodule or
 separate git dir); it fetches first and stops before the push:
 
 ```bash
 scripts/public-release --dry-run <public clone>   # every step on a copy; changes nothing
-scripts/public-release <public clone>             # commit and tags in the clone, then
+scripts/public-release <public clone>             # commit and tag in the clone, then
                                                   # prints the review and push commands
 ```
 
-`--first-release` for the very first release (nothing tagged yet, step 5),
 `--commit REV` to refuse a HEAD that is not the commit meant for release,
 `--message TEXT` for the commit message (default `export <date>`),
 `--no-fetch` to work offline (the upstream is then as of the last fetch, the
@@ -129,14 +140,22 @@ for its branch). A failed fetch refuses a real run ("rerun when it works, or
 pass --no-fetch"); a dry run warns and goes on.
 A clone with no remote is allowed: the push lines are left out with a note.
 Exit 0 done
-or nothing to do, 1 hits or a missing version bump, 2 refusal or setup error;
-each failure names its step. Its tests are `scripts/test/public-release-test.sh`.
+or nothing to do, 1 hits, a version mismatch or a stamp to commit, 2 refusal
+or setup error; each failure names its step. Its tests are `scripts/test/public-release-test.sh`.
 What it does, in order (the reference for a run by hand):
 
-1. Preconditions. This checkout has no tracked change; the public clone is on
+1. Preconditions. This checkout has no tracked change. Then the stamp:
+   `scripts/check-plugin-version --stamp` on this checkout writes `VERSION`
+   into every `plugin.json` and `@version` and checks every version source
+   (section 5). When the stamp changed a file, the run stops with exit 1,
+   naming the files: commit the stamp, then rerun. It never commits in this
+   repo, and it stops before anything is staged or logged, so the export tree
+   is always a committed tree. `--dry-run` runs the check without `--stamp`,
+   reports what the stamp would change and stops (exit 1) without writing.
+   The public clone is on
    a branch with no change, untracked or ignored file. Then
    `git fetch --prune --no-tags <remote>` (only remote-tracking refs change)
-   and `git ls-remote --tags <remote>` (the remote's tags; a current plugin
+   and `git ls-remote --tags <remote>` (the remote's tags; the current release
    tag only the remote has, or one whose object differs between clone and
    remote, is refused). The clone's own ssh settings apply; otherwise ssh runs
    in batch mode. Every commit any ref of the clone reaches
@@ -151,23 +170,25 @@ What it does, in order (the reference for a run by hand):
    The committed tree must be the logged one.
 4. `scripts/denylist-scan --public-repo <clone>`: fresh history, identities,
    tags and file contents of every commit; must print nothing.
-5. `scripts/check-plugin-version [--first-release] <clone>` (section 5).
-6. For each plugin whose `plugin.json` version has no `<plugin>--v<version>`
-   tag yet: `claude plugin tag <plugin dir> --dry-run`, then
-   `git tag -a <plugin>--v<semver> -m "<plugin> <semver>"` on `HEAD` under the
-   public identity. An unchanged version gets no tag.
+5. `scripts/check-plugin-version --release <clone>` (section 5).
+6. One release tag: when the clone has no `v<VERSION>` tag yet (`VERSION` read
+   from the clone, `X.Y.Z` or `X.Y.Z-<pre>`),
+   `git tag -a v<VERSION> -m "release v<VERSION>"` on `HEAD` under the public
+   identity. An unchanged version gets no tag. Older `<plugin>--v<semver>`
+   tags stay as history; the run neither requires nor deletes them.
 7. `scripts/denylist-scan --public-repo <clone>` again: it also scans tags.
 8. Print the upstream it compared against (its sha, and whether as of this
-   run's fetch or the last one), each plugin tag's state (created now; the
+   run's fetch or the last one), the release tag's state (created now; the
    remote lacks it, never pushed or deleted there, where a withdrawn version
    needs a version bump, not a re-push; on the remote; not checked), the review command
    (`git -C '<clone>' diff --stat <remote>/<branch> HEAD`, or
    `git -C '<clone>' show --stat HEAD` before the first push) and the push
-   commands: the branch when it is ahead of its upstream, then every current
-   plugin tag the remote lacks (`refs/tags/...`). The owner pushes by hand.
+   commands: the branch when it is ahead of its upstream, then the release
+   tag when the remote lacks it (`refs/tags/v<VERSION>`). The owner pushes by
+   hand.
 
 A failure after step 1 resets the clone to where it started (unpushed export
-commits stay) and deletes the tags of the run; the export log keeps the row, which does no harm. A run with
+commits stay) and deletes the tag of the run (never an older one); the export log keeps the row and its commit, which does no harm. A run with
 nothing new (and nothing waiting to be pushed) makes no commit and no tag and
 exits 0.
 
@@ -191,13 +212,14 @@ Rules the script encodes, from earlier runs:
   The script checks each step's status explicitly. An orphan checkout keeps
   the index, so emptying the clone with `git rm` fails; the script deletes the
   files and lets `git add -A` record the deletions.
-- **Tags carry the public identity.** `claude plugin tag` without `--dry-run`
-  records the local git identity as tagger; the script tags with `git tag -a`
-  under the public identity, and step 7 checks the tagger.
+- **Tags carry the public identity.** A tag made by hand (or by
+  `claude plugin tag`) records the local git identity as tagger; the script
+  tags with `git tag -a` under the public identity, and step 7 checks the
+  tagger.
 
 **A CI workflow that never ran is untested.** Before announcing a release with
 a new or changed workflow, run it once (a manual dispatch on a private mirror,
-or a private fork). Pin the runner image (`ubuntu-24.04`, not `ubuntu-latest`)
+or a private fork; `release.yml` through a release candidate, section 5). Pin the runner image (`ubuntu-24.04`, not `ubuntu-latest`)
 for every action that maps the image to prebuilt toolchains, and keep action
 pins current.
 
@@ -206,14 +228,60 @@ missing, the local list is short or fails the canary self-test, any path
 has a path component starting with `evidence` (any case), PATH does not exist or a folder below it
 cannot be read; symlinks (files and folders), unreadable files, `_build/`,
 `deps/`, `node_modules/` folders and any `.git` folder below the top of PATH
-are hits. Exit 0 clean, 1 hits, 2 setup error.
+are hits. While the pin is the placeholder, the old plugin folders export-stage keeps from the public clone (section 5, step 1; the list comes from `scripts/held_back.py`, which must sit next to the scan, else exit 2) are exempt from the dead-link rule only: they are byte copies of the public tree, whose links point into it. Exit 0 clean, 1 hits, 2 setup error.
 
 ## 5. Releases (plugin versions and tags)
 
-Versions live in three kinds of place, and two pairs must agree. A plugin's `version` in its `plugin.json` is its own semver and agrees with its tag (`<plugin>--v<version>`). The Elixir package's `@version` in `stacks/elixir/checks/mix.exs` equals the version of the newest heading of `stacks/elixir/CHANGELOG.md`. The headings of every CHANGELOG are versions (`0.1.0`), newest first; the marketplace entries carry no version. One CHANGELOG per stack: its newest heading is the stack's release version, and the package `@version` follows it. A plugin-only change (a hook or skill, no code in `checks/`) still gets a new heading under which the plugin change is listed, so it bumps the package `@version` too, with no code change; consumers pin a sha, so that bump is cosmetic. A plugin's own `version` is bumped by its own rule below and need not equal the heading. Tags exist only for plugins (below); stacks have no tag scheme yet.
+The repo has one release version: the single line of `VERSION` (`X.Y.Z`). It is equal in every `plugin.json` (Claude Code manifests and generated trees, the Codex package; found by file name, excluding `evidence/` and `fixtures/`), in `@version` of `stacks/elixir/checks/mix.exs`, in the newest release heading `## v<X.Y.Z> (<date>|unreleased)` of the root `CHANGELOG.md`, and in the README status line (`current: release v<X.Y.Z>`). A release changes `VERSION` and stamps the rest (`scripts/check-plugin-version --stamp`; it never edits the CHANGELOG or the README, whose lines a person writes). The per-stack CHANGELOGs are frozen; every entry goes to the root `CHANGELOG.md` under the release heading, in the subsection of its area. The marketplace entries carry no version.
 
-Each plugin carries its own semver `version` in its `plugin.json` (`buenzli-core`, `buenzli-elixir`; both start at 0.1.0). Consumers update a plugin only when its version changes, so a change under a plugin's folder needs a bump: patch for a fix, minor for a new hook or skill, major for a breaking change to a hook contract. A plugin packaged for another host (the Codex package `stacks/elixir/codex/plugin.json` of `buenzli-elixir`) is a companion: a `plugin.json` with the same `name` in a sibling folder of the plugin folder. It carries the plugin's version and shares its tag, and a change in its folder needs the same bump. A companion built from files outside its folder lists every build input in `package-sources.txt` in its folder (`<source> <destination>` per line, read by its build and by `scripts/check-plugin-version`), and a change to any listed source needs the same bump.
+Consumers update a plugin only when its version changes, and every plugin carries the release version, so a release bumps all of them together (major for a breaking change to a hook contract or a marker, minor for a new hook, skill or check, patch for a fix). The Codex package carries the same version in its `harnesses/codex/manifests/agent-buenzli/plugin.json`. Every build input of a plugin is declared in `core/stack.toml` or `stacks/<stack>/stack.toml` and read by `harnesses/build_lib.py`.
 
-Tag scheme: `<plugin>--v<semver>`, for example `buenzli-core--v0.1.0`. Check it with `claude plugin tag <plugin dir> --dry-run` (it checks that `plugin.json` and the marketplace entry agree), then create the annotated tag with `git tag -a` under the public identity (`claude plugin tag` without `--dry-run` would record the local git identity as tagger), in the public repo on the release commit, and push it by hand like every public push. `scripts/public-release` does both for every plugin whose version has no tag yet (section 4, step 6). Add a line to the plugin's CHANGELOG (`core/CHANGELOG.md`, `stacks/elixir/CHANGELOG.md`) under the version it ships.
+Tag scheme: one annotated tag `v<VERSION>` per release, for example `v0.4.0`, on the release commit of the public repo, under the public identity, pushed by hand like every public push; `scripts/public-release` creates it when the clone has none yet (section 4, step 6). Releases before 0.4.0 were tagged per plugin (`<plugin>--v<semver>`, for example a tag of one of the retired per-plugin names); those tags stay as history, and no new ones are made. The entry for the version goes in the root `CHANGELOG.md` under its release heading (the per-stack CHANGELOGs are frozen).
 
-`scripts/check-plugin-version` fails when files under a plugin folder changed since that plugin's last tag while `plugin.json` still has the tagged version. It runs after `scripts/export-stage` has filled the public clone and before every push (`scripts/public-release` step 5): the tags exist only there. The changed set is the plugin folder as it is on disk (modified, staged and untracked files) against the tag, built with a temporary index, so a fresh export with unchanged files passes and a new file counts. Exit 2 on a missing argument, a non-repository or any git error, and on a clone with no `*--v*` tag at all (tags not fetched): pass `--first-release` for the very first release, where nothing is tagged yet. Its tests are `scripts/test/check-plugin-version-test.sh`. Once any plugin has a tag, a plugin without one passes (first release of that plugin).
+`scripts/check-plugin-version [--stamp] [--release] [ROOT]` fails when any version source above differs from `VERSION` (exit 1, one line `<file>: <found> != <VERSION>` per mismatch; exit 2 on a missing `VERSION` or an unreadable or unparsable source; there is no tag diff). `--stamp` writes `VERSION` into every `plugin.json` and `@version`, then checks. `--release` also refuses an `(unreleased)` newest heading. `scripts/public-release` runs it with `--stamp` on the private checkout (step 1; a stamp that changes a file stops the run until it is committed) and with `--release` on the public clone (step 5) before every push. Its tests are `scripts/test/test_check_plugin_version.py`.
+
+### Release assets and SHA256SUMS
+
+One definition for every reader of the file (`scripts/verify-binaries`, `scripts/publish-install-source`, `scripts/build-release-zip`, the Mix package, `install.sh`, `install.ps1`); each reader cites this section.
+
+- **Asset names:** `buenzli-<goos>-<goarch>` for `linux` and `darwin`, `buenzli-windows-<goarch>.exe` for Windows, with `<goarch>` one of `amd64`, `arm64`. That makes six names: `buenzli-darwin-amd64`, `buenzli-darwin-arm64`, `buenzli-linux-amd64`, `buenzli-linux-arm64`, `buenzli-windows-amd64.exe`, `buenzli-windows-arm64.exe`. No other name is valid in `SHA256SUMS`.
+- **Line format:** the input format of `sha256sum --check` in GNU coreutils (`sha256sum(1)`): 64 lowercase hex digits, then two spaces (text mode) or a space and `*` (binary mode), then the asset name. Only `\n` ends a line (a form feed or U+2028 is not a line end, so a line holding one is an error). One trailing `\r` is stripped (CRLF files). The final newline is optional.
+- **Errors:** an empty line, a duplicate name, a name outside the asset grammar (a path, another arch, a Windows name without `.exe`) or any other shape is an error naming the line number (INPUT-02). No reader skips a line and none lets a later line win.
+- **NUL:** a NUL byte anywhere in the file refuses the whole file ("contains a NUL byte", no line number): a shell `read` would drop it and a PowerShell regex would see it as an ordinary character. Every reader refuses it.
+- **Two layers:** the grammar above is the parser; completeness is a rule of the caller. An empty file is valid grammar. `publish-install-source` and `verify-binaries` (full run) need all six assets; the Mix package and the install scripts need the host asset only.
+- **Cases:** `scripts/test/fixtures/sha256sums/cases.json` is the one case table every reader is tested against; the Python readers share one implementation, `build_lib.parse_sha256sums` (`scripts/test/test_sha256sums_cases.py`). `scripts/verify-binaries --parse-only --sums <file>` is the format check a user can run on a download.
+
+### The setup action and the live release checks
+
+`setup/action.yml` is exported with the tag like `install.sh`: a workflow pins `<owner>/<repo>/setup@<40-hex sha> # v<version>`, and the action reads `VERSION` and `SHA256SUMS` from its own checkout (the pinned commit is the trust anchor). The action reads the `github.action_repository` context (the env variable `GITHUB_ACTION_REPOSITORY` is empty inside a composite step and is not read); when that is empty it uses its `repository` input and otherwise fails with `setup: cannot tell the release repository; set the repository input`. CI proves the wiring on a fixture copy only (job `setup-scripts`).
+
+Items that only a published release can prove run on a **release candidate in the public repo** before the real version (owner decision 2026-12-09; no fork, no extra repo):
+
+1. Set `VERSION` to `<version>-rc.<n>` (for example `0.5.0-rc.1`), stamp and export as in steps 1 and 2 of the release order below, and push the tag `v<version>-rc.<n>`. `release.yml` runs unchanged (same repository, the trigger takes every `v*` tag) and drafts the release with binaries and attestations.
+2. `release.yml` marks the draft as **pre-release** itself (any tag with a `-`), so "Latest" stays on the last real version; the owner only publishes the draft.
+3. Skip steps 5 and 6 of the release order (install source and pin commit): plugin users see nothing of a release candidate.
+4. Run the checks below against the candidate; write down what `github.action_repository` gives the resolve step for the remote `uses:`; the GitHub release draft shows Pre-release.
+5. A failure is fixed on the private side and shipped as `rc.<n+1>`; a candidate's tag never moves. When a candidate passes, set `VERSION` to `<version>` and run the whole release order below.
+
+Checks, on the published candidate:
+
+1. A fixture Elixir project pinned to the candidate tag runs `mix buenzli.rules_sync --check` with no `BUENZLI_BIN` (source `:download`).
+2. A workflow uses `Che4ter/agent-buenzli/setup@<sha of the candidate tag>` with attestation on (`verify-attestation` left at `"true"`); run it with no `repository` input, it must pass.
+3. `install.sh` and `install.ps1` run with `--version <version>-rc.<n>` (`-Version` for PowerShell) and attestation required; `install.ps1` also runs under Constrained Language Mode on Windows PowerShell 5.1 (`$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'` first) and downloads the candidate through the system `curl.exe` (the fake-curl test covers the arguments, only this check covers the real download).
+
+Newest-tag pickers skip a candidate: the adopt skill filters tags with a `-`, and `scripts/check-plugin-version` accepts `X.Y.Z-rc.N` in `VERSION`, `@version`, the manifests, the CHANGELOG heading and the README status line.
+
+### Release order with the binaries
+
+A release ships six binaries (`scripts/build-binaries`), the plugin trees and the Go source. Two public repos take part: the source repo (this export, default branch `main`) and the separate install-source repo (`agent-buenzli-marketplace`, default branch `main`), which only `scripts/publish-install-source` writes and which holds no build of its own: its content is the release zip, unpacked. The order, with the owner's steps marked:
+
+1. **Stamp** (`scripts/public-release`, step 1): besides the version sources, the stamp holds the root `SHA256SUMS` (the digests of a fresh `scripts/build-binaries`). A stale or missing file is written and the run stops with exit 1: commit it (with `export/manifest.txt` if the allow-list changed), then rerun. `--dry-run` reports the difference and writes nothing. Untracked Go source or module files are refused first (the build would read them). While the catalogue to export (`.claude-plugin/marketplace.json`) still carries the all-zero placeholder pin, step 2 of the run keeps the public clone's own catalogue (`HEAD`) in the export instead, before the scan and before the log tree is computed, so the logged tree is the committed one; a clone without that file is refused. The local plugin folders that kept catalogue names (the two 0.4 plugin folders) are kept the same way, taken from the clone's `HEAD` (a missing folder refuses), because the export no longer holds them and the clone is emptied before the copy; and the exported README says at the top of its Install section that agent-buenzli is not installable yet. So public `main` stays installable for 0.4 users until the pin export, and the notice and the old folders go with it. The placeholder catalogue (with `renames`) never goes public: a 0.4 user's `marketplace update` would drop the old plugins with nothing installable behind them. The new catalogue goes public with the pin export of step 6.
+2. **Export and tag** (owner): `scripts/public-release <clone>` as in section 4, then the push commands it prints (branch, then the tag `v<VERSION>`).
+3. **Public CI drafts**: the pushed tag starts `.github/workflows/release.yml` in the public repo only. Job `build` (read-only token) builds the six binaries, runs `scripts/verify-binaries --sums SHA256SUMS dist` against the committed file, and builds `agent-buenzli-<version>.zip` with `scripts/build-release-zip` (the Claude tree, the Codex package, the Codex catalogue and `SHA256SUMS` in the install-source layout; each tree keeps its own `src/`, because a Claude git-subdir install fetches only `claude/agent-buenzli/`; sorted entries, the commit time of the tag commit as the one mtime, modes 755 for `bin/*` and for the files that are executable in git (`src/scripts/*`), 644 else, so a rerun gives the same hash on one Python/zlib toolchain, which is all the workflow needs). Job `draft-release` (the only job with `contents`, `id-token` and `attestations` write) attests the six binaries and the zip (`actions/attest`, SLSA build provenance) and creates a **draft** release with the binaries as standalone assets named `buenzli-<goos>-<goarch>[.exe]`, `SHA256SUMS` and the zip. Nothing pushes a branch.
+4. **Publish** (owner): read the draft, then publish it with immutable releases switched on in the public repo settings (a published immutable release's assets and tag cannot change, so the pin below stays true).
+5. **Install source** (owner): `scripts/publish-install-source <version> <source clone> <install-source clone>` downloads the published (not draft) assets with `gh release download` (it also reads `isImmutable` through `gh release view --json`: gh 2.76.0 or newer, the release whose notes added that field; 2.106.1 tested), checks every binary, and the one inside each tree of the zip, against `SHA256SUMS` of the tag commit (`git show v<version>:SHA256SUMS` in the source clone), unpacks the zip into the install-source clone (the Codex catalogue `.agents/plugins/marketplace.json`, local source `./codex/agent-buenzli`, comes from the zip; a root `src/` is refused), commits under the public identity (the binary sizes in the message, the trailer `Release: v<version>`) and prints the commit id and the push command. A re-run with the same content makes no commit (exit 0); the same version with different content exits 1. The owner pushes the install-source repo by hand.
+6. **Pin commit and second export** (owner): put the printed commit id into `sha` of `harnesses/install-source.json`, regenerate the Claude catalogue with `harnesses/claude/build --catalogue`, commit both, then run `scripts/public-release <clone>` again and push the branch only: the version has its tag, so the run makes no second tag. Claude users get the new install source when `claude plugin marketplace update agent-buenzli` sees the new pin; Codex users with `codex plugin marketplace upgrade`. A version whose pin is wrong is fixed by a new version, never by moving a tag.
+
+A user checks a download in two steps: `scripts/verify-binaries --sums SHA256SUMS <downloaded folder>` (the binaries against the committed digests; it also rebuilds from a checkout of the tag) and `gh attestation verify <file> --repo Che4ter/agent-buenzli` for any binary or the zip (the file was built by this repo's release workflow).
+
+The workflow follows the rule of section 4: it has never run until the first tag, so the first release goes through a release candidate first (section 5, "The setup action and the live release checks"). Tests: `scripts/test/test_build_release_zip.py`, `scripts/test/test_release_workflow.py` and `scripts/test/test_publish_install_source.py` (a local folder stands in for `gh release download` through `BUENZLI_RELEASE_ASSETS_DIR`; nothing touches the network), and the `SHA256SUMS` and placeholder cases of `scripts/test/public-release-test.sh`.

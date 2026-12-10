@@ -1,12 +1,29 @@
 #!/bin/sh
-# Tests for core/scripts/fetch-rules. Builds a throwaway git repo as the playbook
-# fixture (names and rules invented for the test) and runs the script against it:
-# local checkout (BUENZLI_CHECKOUT), local path, file:// URL, --check, overrides, errors.
+# Tests for `buenzli fetch-rules`. A CLI driver: the program comes from FETCH_RULES, an executable that
+# takes fetch-rules' arguments. Unset, this script uses the binary of BUENZLI_BIN (scripts/check builds it),
+# else builds one, and writes a wrapper `exec <binary> fetch-rules "$@"` into a temp folder.
+# Builds a throwaway git repo as the playbook fixture (names and rules invented for the test) and
+# runs the program against it: local checkout (BUENZLI_CHECKOUT), local path, file:// URL, --check,
+# overrides, errors. Needs go (GOTOOLCHAIN=local) when FETCH_RULES is unset.
+# Env: FETCH_RULES (the program), BUENZLI_BIN (a built binary), FETCH_RULES_VERBOSITY (unittest verbosity, default 1;
+# 2 lists every case).
 # Usage: scripts/test/fetch-rules-test.sh   Exit 0 when every case passes.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
-export FETCH_RULES="$here/../core/scripts/fetch-rules"
-exec python3 -I - <<'PY'
+if [ -z "${FETCH_RULES:-}" ]; then
+  work=$(mktemp -d "${TMPDIR:-/tmp}/fetch-rules-test.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  bin=${BUENZLI_BIN:-}
+  if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+    bin="$work/buenzli"
+    "$here/build-binary" "$bin"
+  fi
+  printf '#!/bin/sh\nexec "%s" fetch-rules "$@"\n' "$bin" >"$work/fetch-rules"
+  chmod +x "$work/fetch-rules"
+  FETCH_RULES="$work/fetch-rules"
+fi
+export FETCH_RULES
+python3 -I - <<'PY'
 import json, os, shutil, subprocess, sys, tempfile, unittest
 
 sys.dont_write_bytecode = True  # a test load must not leave __pycache__ in the checkout
@@ -53,7 +70,7 @@ class Base(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
         cls.repo = os.path.join(cls.tmp, "playbook")
-        for rel, text in FILES.items():
+        for rel, text in cls.files().items():
             p = os.path.join(cls.repo, rel)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "w") as f:
@@ -65,6 +82,10 @@ class Base(unittest.TestCase):
         cls.sha = run(["git", "rev-parse", "HEAD"], cls.repo).stdout.strip()
 
     @classmethod
+    def files(cls):
+        return FILES
+
+    @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
@@ -74,8 +95,7 @@ class Base(unittest.TestCase):
         self.env = {"XDG_CACHE_HOME": self.cache}
 
     def config(self, text):
-        os.makedirs(os.path.join(self.proj, ".claude"), exist_ok=True)
-        with open(os.path.join(self.proj, ".claude/buenzli.toml"), "w") as f:
+        with open(os.path.join(self.proj, "buenzli.toml"), "w") as f:
             f.write(text)
 
     def fr(self, *args, env=None):
@@ -193,7 +213,7 @@ class Check(Base):
         with open(os.path.join(d, "mine.md"), "w") as f:
             f.write("# mine\n")
         with open(os.path.join(d, "other.md"), "w") as f:
-            f.write("<!-- GENERATED v1 by mix guardrails.rules_sync; x. Sources, in order:\n  a b c\n-->\n")
+            f.write("<!-- GENERATED v1 by mix buenzli.rules_sync; x. Sources, in order:\n  a b c\n-->\n")
         with open(os.path.join(d, "glob-table.json"), "w") as f:
             json.dump({"other.md": ["lib/**"], "gone.md": ["x"]}, f)
         self.assertEqual(self.fr().returncode, 0)
@@ -236,10 +256,11 @@ class Errors(Base):
         self.assertIn("stacks/cobol", r.stderr)
 
     def test_elixir_points_at_mix_task(self):
-        self.config(f'repo = "{self.repo}"\nref = "{self.sha}"\nstacks = ["elixir"]\n')
+        self.config('stacks = ["elixir"]\notp_app = "demo_app"\n')
         r = self.fr()
         self.assertEqual(r.returncode, 2)
-        self.assertIn("mix guardrails.rules_sync", r.stderr)
+        self.assertIn("mix buenzli.rules_sync", r.stderr)
+        self.assertEqual(self.rules(), [])
 
     def test_bad_config_values_and_refs(self):
         self.config('repo = "x"\nstacks = ["android"]\n')
@@ -272,127 +293,6 @@ class Errors(Base):
         self.base_config()
         self.assertEqual(self.fr("--nope").returncode, 2)
 
-
-class CoreOnly(Base):
-    """Elixir project: core rules alone (`stacks = []`, `core_stack = "elixir"`)."""
-
-    def core_config(self, extra="", stacks="[]", core_stack='core_stack = "elixir"\notp_app = "shop"\n', repo=None, ref=None):
-        self.config(f'repo = "{repo or self.repo}"\nref = "{ref or self.sha}"\nstacks = {stacks}\n{core_stack}{extra}')
-
-    def mix_files(self):
-        d = os.path.join(self.proj, ".claude/rules")
-        os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "liveview.md"), "w") as f:
-            f.write('---\npaths:\n  - "lib/my_app_web/**"\n---\n<!-- GENERATED v1 by mix guardrails.rules_sync; do not edit. Sources, in order:\n  house - rules/house/liveview.md\n-->\n\nx\n')
-        with open(os.path.join(d, "glob-table.json"), "w") as f:
-            json.dump({"liveview.md": ["lib/my_app_web/**"]}, f)
-
-    def test_writes_only_core_files_with_the_stack_row(self):
-        self.core_config()
-        r = self.fr()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.rules(), ["core-input.md", "core-time.md", "glob-table.json"])
-        t = self.read("core-time.md")
-        self.assertTrue(t.startswith('---\npaths:\n  - "lib/shop/**"\n---\n<!-- GENERATED v1 by core/scripts/fetch-rules; '), t)
-        self.assertIn(f"  agent-buenzli {self.sha} core/rules/core-time.md\n-->", t)
-        self.assertEqual(json.loads(self.read("glob-table.json")), {
-            "core-time.md": ["lib/shop/**"], "core-input.md": ["lib/shop/**", "test/**"]})
-        self.assertEqual(os.listdir(os.path.join(self.cache, "agent-buenzli", self.sha, "core")), ["rules"])
-        self.assertFalse(os.path.isdir(os.path.join(self.cache, "agent-buenzli", self.sha, "stacks")))
-
-    def test_keeps_the_table_entries_of_the_mix_task_and_leaves_its_files(self):
-        self.mix_files()
-        self.core_config()
-        self.assertEqual(self.fr().returncode, 0)
-        self.assertEqual(json.loads(self.read("glob-table.json")), {
-            "liveview.md": ["lib/my_app_web/**"],
-            "core-time.md": ["lib/shop/**"], "core-input.md": ["lib/shop/**", "test/**"]})
-        self.assertIn("rules_sync", self.read("liveview.md"))
-        self.assertEqual(self.fr("--check").returncode, 0)
-
-    def test_check_clean_and_drifted(self):
-        self.core_config()
-        self.assertEqual(self.fr().returncode, 0)
-        r = self.fr("--check")
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "rules: generated files are up to date"))
-        with open(os.path.join(self.proj, ".claude/rules/core-time.md"), "a") as f:
-            f.write("edit\n")
-        r = self.fr("--check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("core-time.md is changed", r.stdout)
-        os.remove(os.path.join(self.proj, ".claude/rules/core-input.md"))
-        self.assertIn("core-input.md is missing", self.fr("--check").stdout)
-        self.fr()
-        os.remove(os.path.join(self.proj, ".claude/rules/glob-table.json"))
-        self.assertIn("glob-table.json is missing", self.fr("--check").stdout)
-
-    def test_override_applies(self):
-        self.core_config(extra='[overrides."core-time.md"]\npaths = ["src/**"]\n')
-        self.assertEqual(self.fr().returncode, 0)
-        self.assertEqual(json.loads(self.read("glob-table.json"))["core-time.md"], ["src/**"])
-
-    def test_core_stack_needs_empty_stacks(self):
-        self.core_config(stacks='["android"]')
-        r = self.fr()
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("only with `stacks = []`", r.stderr)
-        self.assertEqual(self.rules(), [])
-
-    def test_core_stack_needs_otp_app_and_otp_app_needs_core_stack(self):
-        self.core_config(core_stack='core_stack = "elixir"\n')
-        r = self.fr()
-        self.assertEqual((r.returncode, "otp_app =" in r.stderr), (2, True))
-        self.core_config(core_stack='core_stack = "elixir"\notp_app = "Bad-Name"\n')
-        self.assertEqual(self.fr().returncode, 2)
-        self.core_config(core_stack='otp_app = "shop"\n')
-        r = self.fr()
-        self.assertEqual((r.returncode, "only with `core_stack`" in r.stderr), (2, True))
-
-    def test_core_stack_needs_core(self):
-        self.core_config(core_stack='core_stack = "elixir"\notp_app = "shop"\ncore = false\n')
-        r = self.fr()
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("needs `core = true`", r.stderr)
-
-    def test_unknown_core_stack_is_named(self):
-        self.core_config(core_stack='core_stack = "cobol"\notp_app = "shop"\n')
-        r = self.fr()
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("'cobol'", r.stderr)
-
-    def test_empty_stacks_without_core_stack_is_refused(self):
-        self.core_config(core_stack="")
-        self.assertEqual(self.fr().returncode, 2)
-
-    def test_modules_are_refused(self):
-        self.core_config(extra='[modules]\nelixir = ["oban"]\n')
-        self.assertEqual(self.fr().returncode, 2)
-
-    def test_stacks_elixir_still_points_at_the_mix_task_and_core_stack(self):
-        self.core_config(stacks='["elixir"]', core_stack="")
-        r = self.fr()
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("mix guardrails.rules_sync", r.stderr)
-        self.assertIn("core_stack", r.stderr)
-
-    def test_missing_row_names_the_gap(self):
-        copy = os.path.join(self.tmp, "pb3")
-        shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(self.repo, copy)
-        p = os.path.join(copy, "core/rules/README.md")
-        with open(p) as f:
-            text = f.read().replace("| Elixir |", "| Other |")
-        with open(p, "w") as f:
-            f.write(text)
-        run(["git", "commit", "-q", "-am", "no row"], copy)
-        sha = run(["git", "rev-parse", "HEAD"], copy).stdout.strip()
-        self.core_config(ref=sha)
-        r = self.fr(env={"BUENZLI_CHECKOUT": copy})
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("no globs row for stack 'elixir'", r.stderr)
-        self.assertEqual(self.rules(), [])
-
-
     def test_a_core_file_without_a_column_is_refused_unless_overridden(self):
         copy = os.path.join(self.tmp, "pb-nocol")
         shutil.rmtree(copy, ignore_errors=True)
@@ -402,100 +302,16 @@ class CoreOnly(Base):
         run(["git", "add", "-A"], copy)
         run(["git", "commit", "-q", "-m", "extra"], copy)
         sha = run(["git", "rev-parse", "HEAD"], copy).stdout.strip()
-        self.core_config(ref=sha)
+        self.base_config(ref=sha)
         r = self.fr(env={"BUENZLI_CHECKOUT": copy})
         self.assertEqual(r.returncode, 2)
         self.assertIn("core-extra.md", r.stderr)
         self.assertIn("Globs per stack", r.stderr)
         self.assertEqual(self.rules(), [])
-        self.base_config(ref=sha)  # the same in multi-stack mode
-        self.assertEqual(self.fr(env={"BUENZLI_CHECKOUT": copy}).returncode, 2)
-        self.core_config(ref=sha, extra='[overrides."core-extra.md"]\npaths = ["lib/shop/x/**"]\n')
+        self.base_config(ref=sha, extra='[overrides."core-extra.md"]\npaths = ["src/x/**"]\n')
         r = self.fr(env={"BUENZLI_CHECKOUT": copy})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('"lib/shop/x/**"', self.read("core-extra.md"))
-
-    def test_a_file_of_another_generator_is_never_overwritten_or_checked(self):
-        self.mix_files()
-        with open(os.path.join(self.proj, ".claude/rules/core-time.md"), "w") as f:
-            f.write("<!-- GENERATED v1 by mix guardrails.rules_sync; do not edit. Sources, in order:\n  house - x.md\n-->\n\nmine\n")
-        self.core_config()
-        for args in ((), ("--check",)):
-            r = self.fr(*args)
-            self.assertEqual(r.returncode, 2)
-            self.assertIn("core-time.md", r.stderr)
-            self.assertIn("mix guardrails.rules_sync", r.stderr)
-        self.assertIn("mine", self.read("core-time.md"))
-        self.assertNotIn("core-input.md", self.rules())
-
-    def test_umbrella_without_overrides_warns_and_with_them_does_not(self):
-        with open(os.path.join(self.proj, "mix.exs"), "w") as f:
-            f.write("defmodule Umb.MixProject do\n  def project, do: [apps_path: \"apps\"]\nend\n")
-        self.core_config()
-        r = self.fr()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("warning", r.stderr)
-        self.assertIn("apps_path", r.stderr)
-        self.assertEqual(self.fr("--check").returncode, 0)
-        self.core_config(extra='[overrides."core-time.md"]\npaths = ["apps/shop/lib/**"]\n')
-        r = self.fr()
-        self.assertIn("core-input.md", r.stderr)
-        self.assertNotIn("core-time.md", r.stderr)
-        self.core_config(extra='[overrides."core-time.md"]\npaths = ["apps/shop/lib/**"]\n'
-                               '[overrides."core-input.md"]\npaths = ["apps/shop/lib/**"]\n')
-        r = self.fr()
-        self.assertEqual((r.returncode, "warning" in r.stderr), (0, False))
-        with open(os.path.join(self.proj, "mix.exs"), "w") as f:
-            f.write("defmodule Shop.MixProject do\n  # apps_path: \"apps\" (not an umbrella)\n  def project, do: []\nend\n")
-        self.core_config()
-        self.assertEqual("warning" in self.fr().stderr, False)
-        os.remove(os.path.join(self.proj, "mix.exs"))
-        self.core_config()
-        self.assertEqual("warning" in self.fr().stderr, False)
-
-    def test_my_app_in_a_rule_body_is_left_alone(self):
-        copy = os.path.join(self.tmp, "pb-body")
-        shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(self.repo, copy)
-        with open(os.path.join(copy, "core/rules/core-time.md"), "a") as f:
-            f.write("\nSee `lib/my_app/clock.ex`.\n")
-        run(["git", "commit", "-q", "-am", "body"], copy)
-        sha = run(["git", "rev-parse", "HEAD"], copy).stdout.strip()
-        self.core_config(ref=sha)
-        self.assertEqual(self.fr(env={"BUENZLI_CHECKOUT": copy}).returncode, 0)
-        t = self.read("core-time.md")
-        self.assertIn("See `lib/my_app/clock.ex`.", t)
-        self.assertTrue(t.startswith('---\npaths:\n  - "lib/shop/**"\n---\n'))
-
-    def test_a_skip_override_prunes_the_stale_file_and_spares_the_mix_files(self):
-        self.mix_files()
-        self.core_config()
-        self.assertEqual(self.fr().returncode, 0)
-        self.core_config(extra='[overrides."core-input.md"]\nskip = true\n')
-        r = self.fr()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("deleted .claude/rules/core-input.md", r.stderr)
-        self.assertEqual(self.rules(), ["core-time.md", "glob-table.json", "liveview.md"])
-        self.assertEqual(sorted(json.loads(self.read("glob-table.json"))), ["core-time.md", "liveview.md"])
-
-    def test_checkout_refuses_dirty_core_rules_but_allows_dirty_stacks(self):
-        pb = self.copy("co-core-dirty")
-        with open(os.path.join(pb, "stacks/android/rules/testing.md"), "a") as f:
-            f.write("local edit\n")
-        self.core_config()
-        r = self.fr(env={"BUENZLI_CHECKOUT": pb})
-        self.assertEqual(r.returncode, 0, r.stderr)
-        with open(os.path.join(pb, "core/rules/core-time.md"), "a") as f:
-            f.write("local edit\n")
-        r = self.fr(env={"BUENZLI_CHECKOUT": pb})
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("uncommitted changes", r.stderr)
-
-    def copy(self, name):
-        dest = os.path.join(self.tmp, name)
-        shutil.rmtree(dest, ignore_errors=True)
-        shutil.copytree(self.repo, dest)
-        return dest
+        self.assertIn('"src/x/**"', self.read("core-extra.md"))
 
 
 class Security(Base):
@@ -652,7 +468,7 @@ class Robustness(Base):
         self.assertNotIn("Traceback", r.stderr)
 
     def test_unexpected_exceptions_exit_2_with_a_message(self):
-        cfg = os.path.join(self.proj, ".claude/buenzli.toml")
+        cfg = os.path.join(self.proj, "buenzli.toml")
         with open(cfg, "wb") as f:
             f.write(b'repo = "\xff"\n')
         r = self.fr()
@@ -667,14 +483,14 @@ class Robustness(Base):
             self.assertIn("unknown generated-header version v2", r.stderr)
 
     def test_unknown_version_of_a_foreign_file_fails_too(self):
-        self.write_rule("other.md", b"<!-- GENERATED v2 by mix guardrails.rules_sync; x\n-->\n")
+        self.write_rule("other.md", b"<!-- GENERATED v2 by mix buenzli.rules_sync; x\n-->\n")
         r = self.fr()
         self.assertEqual(r.returncode, 2)
         self.assertIn("other.md", r.stderr)
 
     def test_write_deletes_own_generated_files_no_longer_configured(self):
         self.write_rule("android-old.md", b"<!-- GENERATED v1 by core/scripts/fetch-rules; x. Sources, in order:\n  a b c\n-->\n")
-        self.write_rule("theirs.md", b"<!-- GENERATED v1 by mix guardrails.rules_sync; x\n-->\n")
+        self.write_rule("theirs.md", b"<!-- GENERATED v1 by mix buenzli.rules_sync; x\n-->\n")
         self.write_rule("mine.md", b"# mine\n")
         r = self.fr()
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -882,6 +698,23 @@ class Hardening(Base):
         self.assertEqual(self.fr().returncode, 2)
         self.assertEqual(os.listdir(outside), [])
 
+    def test_check_refuses_a_symlinked_output(self):
+        self.base_config()
+        self.assertEqual(self.fr().returncode, 0)
+        name = next(n for n in self.rules() if n.endswith(".md"))
+        d = os.path.join(self.proj, ".claude/rules")
+        keep = os.path.join(d, name[:-3] + ".keep")  # not *.md: never listed as stale
+        shutil.copyfile(os.path.join(d, name), keep)
+        with open(keep) as f:
+            kept = f.read()
+        os.remove(os.path.join(d, name))
+        os.symlink(os.path.basename(keep), os.path.join(d, name))
+        r = self.fr("--check")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("symlink", r.stderr)
+        with open(keep) as f:
+            self.assertEqual(f.read(), kept)
+
     def test_core_must_be_a_bool(self):
         for bad in ('"no"', "1", "[]"):
             self.config(f'repo = "{self.repo}"\nref = "{self.sha}"\nstacks = ["android"]\ncore = {bad}\n')
@@ -935,6 +768,81 @@ class Hardening(Base):
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
 
+class Init(Base):
+    def test_init_writes_a_config_for_an_elixir_project_and_never_overwrites(self):
+        with open(os.path.join(self.proj, "mix.exs"), "w") as f:
+            f.write("defmodule Demo.MixProject do\n  def project, do: [app: :demo_app]\nend\n")
+        r = self.fr("--init")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        path = os.path.join(self.proj, "buenzli.toml")
+        self.assertIn("wrote " + path + " (stacks: elixir)", r.stdout)
+        with open(path) as f:
+            text = f.read()
+        self.assertIn('otp_app = "demo_app"', text)
+        r = self.fr("--elixir-config")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.fr("--init")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("buenzli.toml", r.stderr)
+        with open(path) as f:
+            self.assertEqual(f.read(), text)
+
+    def test_init_with_no_known_stack_writes_core_only(self):
+        r = self.fr("--init")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(self.proj, "buenzli.toml")) as f:
+            text = f.read()
+        self.assertIn("stacks = []\n", text)
+        self.assertIn('repo   = "', text)
+
+
+class Umbrella(Base):
+    """Elixir mode reads mix.exs through the Elixir stack's one reader: apps_path in a heredoc is no umbrella."""
+
+    def mix(self, body):
+        self.config('stacks = ["elixir"]\notp_app = "demo_app"\n')
+        with open(os.path.join(self.proj, "mix.exs"), "w") as f:
+            f.write("defmodule Demo.MixProject do\n" + body + "end\n")
+        return self.fr("--checkout", self.repo, "--sha", self.sha)
+
+    def test_apps_path_in_a_heredoc_gives_no_warning(self):
+        r = self.mix('  @moduledoc """\n  apps_path: "apps"\n  """\n  def project, do: [app: :demo_app]\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("umbrella", r.stderr)
+
+    def test_apps_path_as_code_warns(self):
+        r = self.mix('  def project, do: [apps_path: "apps"]\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("(an umbrella)", r.stderr)
+
+
+class CoreOnly(Base):
+    @classmethod
+    def files(cls):
+        files = dict(FILES)
+        files["core/rules/README.md"] = (
+            "# core/rules\n\n## Globs per stack\n\n| Stack | `core-time.md` | `core-input.md` | `core-spec.md` |\n|---|---|---|---|\n"
+            "| None | \u2014 | \u2014 | `docs/**/specs/*.md`, `docs/**/plans/*.md` |\n"
+            "| Go | `internal/**/*.go` | `cmd/**/*.go` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |\n\n## Other\n")
+        files["core/rules/core-spec.md"] = "# Spec\n\n- **SPEC-01** rule\n"
+        return files
+
+    def test_empty_stacks_writes_core_spec_only_and_check_passes(self):
+        self.config(f'repo = "{self.repo}"\nref = "{self.sha}"\nstacks = []\n')
+        r = self.fr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.rules(), ["core-spec.md", "glob-table.json"])
+        self.assertEqual(json.loads(self.read("glob-table.json")),
+                         {"core-spec.md": ["docs/**/specs/*.md", "docs/**/plans/*.md"]})
+        self.assertEqual(self.fr("--check").returncode, 0)
+
+    def test_invalid_docs_choice_exits_2_naming_the_key(self):
+        self.config(f'repo = "{self.repo}"\nref = "{self.sha}"\nstacks = []\n[docs]\nchoice = "mine"\n')
+        r = self.fr()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[docs] `choice`", r.stderr)
+
+
 class Modes(Base):
     def test_output_files_follow_the_umask_not_the_temp_file_mode(self):
         self.base_config()
@@ -950,107 +858,5 @@ class Modes(Base):
             self.assertEqual(mode, 0o644, name)
 
 
-def load_module():
-    import importlib.machinery, importlib.util
-    loader = importlib.machinery.SourceFileLoader("fetch_rules_mod", SCRIPT)
-    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("fetch_rules_mod", loader))
-    loader.exec_module(mod)
-    return mod
-
-
-def tiny_repo(tmp):
-    repo = os.path.join(tmp, "pb")
-    os.makedirs(os.path.join(repo, "core"))
-    with open(os.path.join(repo, "core", "a.md"), "w") as f:
-        f.write("x\n")
-    run(["git", "init", "-q", "-b", "main"], repo)
-    run(["git", "add", "-A"], repo)
-    run(["git", "commit", "-q", "-m", "c"], repo)
-    return repo, run(["git", "rev-parse", "HEAD"], repo).stdout.strip()
-
-
-class Races(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.old_cache = os.environ.get("XDG_CACHE_HOME")
-        os.environ["XDG_CACHE_HOME"] = os.path.join(self.tmp, "cache")
-        self.addCleanup(self.restore)
-
-    def restore(self):
-        if self.old_cache is None:
-            os.environ.pop("XDG_CACHE_HOME", None)
-        else:
-            os.environ["XDG_CACHE_HOME"] = self.old_cache
-
-    def test_the_stamp_exists_before_the_folder_is_moved_into_place(self):
-        mod = load_module()
-        repo, sha = tiny_repo(self.tmp)
-        real, seen = mod.os.rename, []
-
-        def spying(src, dst):
-            seen.append(os.path.isfile(mod.stamp_path(os.path.dirname(dst), "core")))
-            real(src, dst)
-
-        mod.os.rename = spying
-        try:
-            dest = mod.fetch(repo, sha, ["core"])
-        finally:
-            mod.os.rename = real
-        self.assertEqual(seen, [True], "a folder must never be visible without its stamp")
-        self.assertTrue(mod.cache_ok(dest, "core"))
-
-    def test_a_winner_with_wrong_content_is_an_error_not_a_cache_hit(self):
-        mod = load_module()
-        repo, sha = tiny_repo(self.tmp)
-        real = mod.os.rename
-
-        def racing(src, dst):
-            os.makedirs(dst)  # the other process "wins" with other content
-            with open(os.path.join(dst, "a.md"), "w") as f:
-                f.write("tampered\n")
-            raise OSError(39, "Directory not empty")
-
-        mod.os.rename = racing
-        try:
-            with self.assertRaises(mod.Error):
-                mod.fetch(repo, sha, ["core"])
-        finally:
-            mod.os.rename = real
-
-    def test_a_lost_rename_race_uses_the_winners_directory(self):
-        import importlib.machinery, importlib.util
-        loader = importlib.machinery.SourceFileLoader("fetch_rules_mod", SCRIPT)
-        spec = importlib.util.spec_from_loader("fetch_rules_mod", loader)
-        mod = importlib.util.module_from_spec(spec)
-        loader.exec_module(mod)
-        tmp = tempfile.mkdtemp()
-        try:
-            repo = os.path.join(tmp, "pb")
-            os.makedirs(os.path.join(repo, "core"))
-            with open(os.path.join(repo, "core/x.md"), "w") as f:
-                f.write("x\n")
-            run(["git", "init", "-q", "-b", "main"], repo)
-            run(["git", "add", "-A"], repo)
-            run(["git", "commit", "-q", "-m", "c"], repo)
-            sha = run(["git", "rev-parse", "HEAD"], repo).stdout.strip()
-            cache = os.path.join(tmp, "cache")
-            os.environ["XDG_CACHE_HOME"] = cache
-            real = os.rename
-
-            def racing(src, dst):
-                shutil.copytree(src, dst)  # the other process wins
-                raise OSError(39, "Directory not empty")
-
-            mod.os.rename = racing
-            try:
-                dest = mod.fetch(repo, sha, ["core"])
-            finally:
-                mod.os.rename = real
-            self.assertTrue(os.path.isdir(os.path.join(dest, "core")))
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-
-unittest.main(argv=["fetch-rules-test"], verbosity=1)
+unittest.main(argv=["fetch-rules-test"], verbosity=int(os.environ.get("FETCH_RULES_VERBOSITY", "1")))
 PY

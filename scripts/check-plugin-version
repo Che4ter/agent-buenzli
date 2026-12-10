@@ -1,146 +1,158 @@
 #!/usr/bin/env python3
-"""Fail when a plugin changed since its last release tag without a version bump.
+"""Check (or stamp) that every version source of the repo equals the release version.
 
-Run it in the PUBLIC clone, after `scripts/export-stage` filled it (release tags
-exist only there; the private repo has none). Plugins come from
-.claude-plugin/marketplace.json (`source` = the plugin dir). The last tag of a
-plugin is the newest `<plugin>--v<semver>` tag (the scheme of `claude plugin tag`).
-The changed set is the plugin dir as it is on disk (committed, staged, modified and
-untracked files, via a temporary index) against that tag's tree, so a fresh export
-with unchanged files is not a change and a new file is. A changed plugin needs a
-`version` in plugin.json that differs from the tagged one. A plugin without a tag
-yet passes while other plugins have tags (its first release is tagged from the
-committed version). A clone with no `*--v*` tag at all is refused (exit 2: tags not
-fetched?) unless `--first-release` says that is the very first release.
+The release version is the one line of `VERSION` (X.Y.Z or a release candidate X.Y.Z-rc.N). It must equal, in this order:
+  - the `version` of every tracked `plugin.json` outside `evidence/` and `**/fixtures/**`
+    (the Claude Code and Codex manifests, except those below a held-back 0.4 source folder: `scripts/held_back.py`; trees are built, not tracked; found by file name,
+    so moving a manifest needs no change here),
+  - `@version` in `stacks/elixir/checks/mix.exs`,
+  - the newest release heading `## v<X.Y.Z> (<YYYY-MM-DD>|unreleased)` of the root `CHANGELOG.md`,
+  - the README status line (`> **Status (<date>):** current: release v<X.Y.Z>. ...`).
 
-A companion package of a plugin (another host's package of the same plugin, e.g.
-`stacks/elixir/codex/plugin.json` next to the Claude Code plugin `stacks/elixir/plugin`)
-is a `plugin.json` in a sibling folder of the plugin dir with the same `name`. It
-carries the plugin's version (one version and one tag per plugin): a different
-version fails, and its folder counts as part of the plugin's changed set. A companion
-built from files outside its folder lists every build input in
-`<companion>/package-sources.txt` (`<source> <destination>` per line, `#` comments; the
-same file its build reads), and each listed source counts too.
+Usage: scripts/check-plugin-version [--stamp] [--release] [ROOT]
+  ROOT defaults to the repo of this script.
+  --stamp    write VERSION into every plugin.json and into `@version`, then check. Never edits
+             CHANGELOG.md or README.md (their lines carry prose a person writes). A source it
+             cannot parse is exit 2, nothing written for it.
+  --release  also refuse an "(unreleased)" newest heading (the public clone's check).
 
-Usage: scripts/check-plugin-version [--first-release] <public-clone>
-Exit 0 ok, 1 missing bump, 2 usage or git error (not a repo, no tags at all).
-Prints only plugin names, versions and counts.
+Exit 0 consistent, 1 mismatch (one line per mismatch: "<file>: <found> != <VERSION>"),
+2 usage, missing VERSION or an unreadable or unparsable source.
 """
+
 import json
-import os
+import re
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # a run inside a clone must leave no __pycache__
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import held_back  # noqa: E402  # reason: the sibling module, found through the path set above
 
-class GitError(Exception):
+SEMVER = r"\d+\.\d+\.\d+(?:-rc\.\d+)?"
+MIX = "stacks/elixir/checks/mix.exs"
+MIX_RE = re.compile(r'^(\s*@version\s+")(' + SEMVER + r')(")', re.M)
+HEADING_RE = re.compile(r"^## v(" + SEMVER + r") \((\d{4}-\d{2}-\d{2}|unreleased)\)", re.M)
+STATUS_RE = re.compile(r"^> \*\*Status \(.*release v(" + SEMVER + r")", re.M)
+JSON_VERSION_RE = re.compile(r'("version"\s*:\s*")([^"]*)(")')
+
+
+class SourceError(Exception):
     pass
 
 
-def git(root, *args, env=None):
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
-                       env={**os.environ, **(env or {})})
-    if r.returncode != 0:
-        raise GitError(f"git {' '.join(args[:2])} failed in {root}")
-    return r.stdout.strip()
-
-
-def changed_files(root, tag, srcs):
-    """Files under srcs that differ from the tag's tree, working tree and untracked files included."""
-    with tempfile.TemporaryDirectory() as tmp:
-        env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
-        present = [s for s in srcs if (root / s).exists()]
-        if present:
-            git(root, "add", "-A", "--", *present, env=env)
-        out = git(root, "diff", "--cached", "--name-only", tag, "--", *srcs, env=env)
-    return [f for f in out.splitlines() if f]
-
-
-def companions(root, name, src):
-    """Sibling folders of src holding a plugin.json for the same plugin name."""
-    found = []
-    parent = (root / src).parent
-    for manifest in sorted(parent.glob("*/plugin.json")):
-        folder = manifest.parent.relative_to(root).as_posix()
-        if folder != src and json.loads(manifest.read_text()).get("name") == name:
-            found.append(folder)
-    return found
-
-
-def package_sources(root, folder):
-    """Repo-relative sources listed in <folder>/package-sources.txt (none without it)."""
-    listing = root / folder / "package-sources.txt"
-    if not listing.is_file():
-        return []
-    sources = []
-    for line in listing.read_text().splitlines():
-        fields = line.split()
-        if not fields or fields[0].startswith("#"):
-            continue
-        source = fields[0]
-        if source.startswith("/") or ".." in Path(source).parts:
-            raise ValueError(f"{folder}/package-sources.txt: source outside the repo: {source}")
-        sources.append(source)
-    return sources
-
-
-def main():
-    args = sys.argv[1:]
-    first = "--first-release" in args
-    args = [a for a in args if a != "--first-release"]
-    if len(args) != 1:
-        print("usage: scripts/check-plugin-version [--first-release] <public-clone>", file=sys.stderr)
-        return 2
-    root = Path(args[0])
+def read(root, rel):
     try:
-        market = json.loads((root / ".claude-plugin" / "marketplace.json").read_text())
-        git(root, "rev-parse", "--git-dir")
-        if not first and not git(root, "tag", "--list", "*--v*"):
-            print("error: no release tag in the clone (tags not fetched?); "
-                  "pass --first-release for the very first release", file=sys.stderr)
-            return 2
-        return check(root, market)
-    except (OSError, ValueError, KeyError, GitError) as e:
-        print(f"error: {type(e).__name__}: {e}", file=sys.stderr)
+        return (root / rel).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise SourceError(f"{rel}: unreadable ({type(e).__name__})") from None
+
+
+def release_version(root):
+    text = read(root, "VERSION")
+    if not re.fullmatch(SEMVER + r"\n?", text):
+        raise SourceError("VERSION: not one line X.Y.Z or X.Y.Z-rc.N")
+    return text.strip()
+
+
+def manifests(root):
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise SourceError(f"{root}: not a git repository")
+    found = []
+    skip = held_back.held_back_folders(root)  # 0.4 folders kept by the export while the pin is the placeholder
+    for path in out.stdout.split("\0"):
+        if not path or path.rsplit("/", 1)[-1] != "plugin.json":
+            continue
+        if path.startswith("evidence/") or "/fixtures/" in "/" + path:
+            continue
+        if held_back.inside(path, skip):
+            continue
+        found.append(path)
+    return sorted(found)
+
+
+def manifest_version(root, rel):
+    try:
+        data = json.loads(read(root, rel))
+    except ValueError:
+        raise SourceError(f"{rel}: not valid JSON") from None
+    v = data.get("version") if isinstance(data, dict) else None
+    if not isinstance(v, str):
+        raise SourceError(f'{rel}: no string "version"')
+    return v
+
+
+def stamp(root, version):
+    writes = []
+    for rel in manifests(root):
+        text = read(root, rel)
+        manifest_version(root, rel)  # must parse and carry a version
+        new, n = JSON_VERSION_RE.subn(lambda m: m.group(1) + version + m.group(3), text, count=1)
+        if n != 1 or manifest_version_text(new, rel) != version:
+            raise SourceError(f"{rel}: cannot stamp the version")
+        writes.append((rel, new))
+    text = read(root, MIX)
+    if len(MIX_RE.findall(text)) != 1:
+        raise SourceError(f"{MIX}: expected exactly one @version")
+    writes.append((MIX, MIX_RE.sub(lambda m: m.group(1) + version + m.group(3), text)))
+    for rel, new in writes:  # everything parsed: now write
+        (root / rel).write_text(new, encoding="utf-8")
+
+
+def manifest_version_text(text, rel):
+    try:
+        return json.loads(text).get("version")
+    except ValueError:
+        raise SourceError(f"{rel}: stamping would break the JSON") from None
+
+
+def check(root, version, release):
+    bad = []
+
+    def compare(rel, found):
+        if found != version:
+            bad.append(f"{rel}: {found} != {version}")
+
+    for rel in manifests(root):
+        compare(rel, manifest_version(root, rel))
+    m = MIX_RE.findall(read(root, MIX))
+    if len(m) != 1:
+        raise SourceError(f"{MIX}: expected exactly one @version")
+    compare(MIX, m[0][1])
+    h = HEADING_RE.search(read(root, "CHANGELOG.md"))
+    if not h:
+        raise SourceError("CHANGELOG.md: no release heading '## v<X.Y.Z> (<date>|unreleased)'")
+    compare("CHANGELOG.md", h.group(1))
+    if release and h.group(2) == "unreleased":
+        bad.append(f"CHANGELOG.md: heading v{h.group(1)} is still (unreleased)")
+    s = STATUS_RE.search(read(root, "README.md"))
+    if not s:
+        raise SourceError("README.md: no status line 'release v<X.Y.Z>'")
+    compare("README.md", s.group(1))
+    return bad
+
+
+def main(argv):
+    flags = {a for a in argv if a.startswith("--")}
+    rest = [a for a in argv if not a.startswith("--")]
+    if flags - {"--stamp", "--release"} or len(rest) > 1:
+        print("usage: scripts/check-plugin-version [--stamp] [--release] [ROOT]", file=sys.stderr)
         return 2
-
-
-def check(root, market):
-    failed = False
-    for entry in market["plugins"]:
-        name, src = entry["name"], entry["source"].removeprefix("./").rstrip("/")
-        manifest = f"{src}/.claude-plugin/plugin.json"
-        version = json.loads((root / manifest).read_text()).get("version")
-        if not version:
-            print(f"FAIL {name}: no version in {manifest}")
-            failed = True
-            continue
-        others = companions(root, name, src)
-        mismatched = False
-        for folder in others:
-            other = json.loads((root / folder / "plugin.json").read_text()).get("version")
-            if other != version:
-                print(f"FAIL {name}: {folder}/plugin.json has version {other}, the plugin {version}")
-                mismatched = True
-        if mismatched:
-            failed = True
-            continue
-        tags = git(root, "tag", "--list", f"{name}--v*", "--sort=-v:refname")
-        tag = tags.splitlines()[0] if tags else None
-        if tag is None:
-            print(f"ok   {name} {version}: no tag yet")
-            continue
-        old_version = json.loads(git(root, "show", f"{tag}:{manifest}")).get("version")
-        inputs = [src, *others, *(s for f in others for s in package_sources(root, f))]
-        files = changed_files(root, tag, list(dict.fromkeys(inputs)))
-        if files and version == old_version:
-            print(f"FAIL {name}: {len(files)} file(s) changed since {tag}, version still {version}")
-            failed = True
-        else:
-            print(f"ok   {name} {version}: {len(files)} file(s) changed since {tag}")
-    return 1 if failed else 0
+    root = Path(rest[0]) if rest else Path(__file__).resolve().parent.parent
+    try:
+        version = release_version(root)
+        if "--stamp" in flags:
+            stamp(root, version)
+        bad = check(root, version, "--release" in flags)
+    except SourceError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    for line in bad:
+        print(line)
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

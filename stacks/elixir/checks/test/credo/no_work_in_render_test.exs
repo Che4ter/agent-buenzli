@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoWorkInRenderTest do
+defmodule Buenzli.Credo.NoWorkInRenderTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoWorkInRender
+  alias Buenzli.Credo.NoWorkInRender
 
   defp check(code),
     do: code |> to_source_file() |> run_check(NoWorkInRender, placeholders: :allow)

@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.RulesSyncHardeningTest do
+defmodule Buenzli.RulesSyncHardeningTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.RulesSync
+  alias Buenzli.RulesSync
 
   @moduletag :tmp_dir
 
@@ -17,7 +17,7 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
     write!(
       root,
       "mix.lock",
-      ~s(%{\n  "phoenix_guardrails": {:git, "file:///x", "#{@sha}", [ref: "bbbbbbb", sparse: "stacks/elixir", subdir: "checks"]},\n}\n)
+      ~s(%{\n  "buenzli_elixir": {:git, "file:///x", "#{@sha}", [ref: "bbbbbbb", subdir: "stacks/elixir/checks"]},\n}\n)
     )
   end
 
@@ -30,31 +30,58 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
     Map.merge(%{root: root, config: config, edits: [], deps_paths: []}, extra)
   end
 
-  describe "default playbook for the sparse + subdir dependency (row 02)" do
+  describe "default playbook for the subdir dependency (row 02)" do
     test "the checkout root is derived from the dep path ending in stacks/elixir/checks",
          %{tmp_dir: root} do
       lock(root)
-      playbook!(root, "deps/phoenix_guardrails")
-      File.mkdir_p!(Path.join(root, "deps/phoenix_guardrails/stacks/elixir/checks"))
+      playbook!(root, "deps/buenzli_elixir")
+      File.mkdir_p!(Path.join(root, "deps/buenzli_elixir/stacks/elixir/checks"))
 
       deps_paths = [
-        phoenix_guardrails: Path.join(root, "deps/phoenix_guardrails/stacks/elixir/checks")
+        buenzli_elixir: Path.join(root, "deps/buenzli_elixir/stacks/elixir/checks")
       ]
 
       assert {:ok, files} = RulesSync.build(opts(root, [], %{deps_paths: deps_paths}))
       out = Map.fetch!(files, ".claude/rules/testing.md")
       assert {:ok, header} = RulesSync.parse_header(out)
-      assert header.sources == [{"phoenix_guardrails", @sha, "stacks/elixir/rules/testing.md"}]
+      assert header.sources == [{"buenzli_elixir", @sha, "stacks/elixir/rules/testing.md"}]
       assert RulesSync.check(opts(root, [], %{deps_paths: deps_paths})) == {:error, drift(files)}
+    end
+
+    test "the full-repo checkout root is the playbook and holds core/", %{tmp_dir: root} do
+      lock(root)
+      playbook!(root, "deps/buenzli_elixir")
+      File.mkdir_p!(Path.join(root, "deps/buenzli_elixir/core"))
+      pkg = Path.join(root, "deps/buenzli_elixir/stacks/elixir/checks")
+      File.mkdir_p!(pkg)
+
+      assert {:ok, o} =
+               RulesSync.Options.normalize(
+                 root: root,
+                 config: [files: [{"testing.md", sources: ["rules/testing.md"]}]],
+                 edits: [],
+                 deps_paths: [buenzli_elixir: pkg]
+               )
+
+      # the lock entry of the documented dependency is a full checkout: subdir, no sparse
+      lock_text = File.read!(Path.join(root, "mix.lock"))
+      assert lock_text =~ ~s(subdir: "stacks/elixir/checks")
+      refute lock_text =~ "sparse:"
+
+      # the playbook is the checkout root (above the package dir), which holds core/
+      assert o.playbook == "deps/buenzli_elixir"
+      assert o.playbook != Path.relative_to(pkg, root)
+      assert File.dir?(Path.join([root, o.playbook, "core"]))
+      assert File.dir?(Path.join([root, o.playbook, "stacks/elixir"]))
     end
 
     test "a deps_path: elsewhere still works", %{tmp_dir: root} do
       lock(root)
-      playbook!(root, "vendor/phoenix_guardrails")
-      File.mkdir_p!(Path.join(root, "vendor/phoenix_guardrails/stacks/elixir/checks"))
+      playbook!(root, "vendor/buenzli_elixir")
+      File.mkdir_p!(Path.join(root, "vendor/buenzli_elixir/stacks/elixir/checks"))
 
       deps_paths = [
-        phoenix_guardrails: Path.join(root, "vendor/phoenix_guardrails/stacks/elixir/checks")
+        buenzli_elixir: Path.join(root, "vendor/buenzli_elixir/stacks/elixir/checks")
       ]
 
       assert {:ok, _} = RulesSync.build(opts(root, [], %{deps_paths: deps_paths}))
@@ -70,13 +97,13 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
       playbook!(root, ".", "# Wrong root\n\n- **T-01** x\n")
 
       assert {:error, {:missing_source, path}} = RulesSync.build(opts(root))
-      assert path =~ "deps/phoenix_guardrails"
+      assert path =~ "deps/buenzli_elixir"
     end
 
     test "a dep path that already is the checkout root is kept", %{tmp_dir: root} do
       lock(root)
-      playbook!(root, "deps/phoenix_guardrails")
-      deps_paths = [phoenix_guardrails: Path.join(root, "deps/phoenix_guardrails")]
+      playbook!(root, "deps/buenzli_elixir")
+      deps_paths = [buenzli_elixir: Path.join(root, "deps/buenzli_elixir")]
       assert {:ok, _} = RulesSync.build(opts(root, [], %{deps_paths: deps_paths}))
     end
   end
@@ -93,11 +120,11 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
     test "an unlocked path dependency gets a clear error, not 'run mix deps.get'",
          %{tmp_dir: root} do
       write!(root, "mix.lock", "%{}\n")
-      playbook!(root, "deps/phoenix_guardrails")
-      o = opts(root, [], %{path_deps: ["phoenix_guardrails"]})
+      playbook!(root, "deps/buenzli_elixir")
+      o = opts(root, [], %{path_deps: ["buenzli_elixir"]})
 
-      assert {:error, {:path_dependency, "phoenix_guardrails"}} = RulesSync.build(o)
-      message = RulesSync.format_error({:path_dependency, "phoenix_guardrails"})
+      assert {:error, {:path_dependency, "buenzli_elixir"}} = RulesSync.build(o)
+      message = RulesSync.format_error({:path_dependency, "buenzli_elixir"})
       assert message =~ "path dependencies carry no commit"
       assert message =~ ~s(git: "file:///abs/path/to/clone", ref: "<sha>")
       refute message =~ "mix deps.get"
@@ -105,7 +132,7 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
 
     test "an unlocked git dependency keeps the deps.get hint", %{tmp_dir: root} do
       write!(root, "mix.lock", "%{}\n")
-      playbook!(root, "deps/phoenix_guardrails")
+      playbook!(root, "deps/buenzli_elixir")
       assert {:error, {:unlocked, _}} = RulesSync.build(opts(root))
     end
   end
@@ -113,7 +140,7 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
   describe "output names and folder (row 19)" do
     setup %{tmp_dir: root} do
       lock(root)
-      playbook!(root, "deps/phoenix_guardrails")
+      playbook!(root, "deps/buenzli_elixir")
       :ok
     end
 
@@ -145,31 +172,21 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
       assert message =~ "duplicate"
     end
 
-    test "refuses an out_dir outside the project", %{tmp_dir: root} do
-      for out <- ["../outside", "/tmp/elsewhere", "a/../../b"] do
-        assert {:error, {:bad_config, message}} =
-                 RulesSync.build(opts(root, out_dir: out))
+    test "playbook: and out_dir: are refused as unknown keys", %{tmp_dir: root} do
+      lock(root)
+      playbook!(root, "deps/buenzli_elixir")
 
-        assert message =~ ":out_dir"
+      for {key, value} <- [playbook: "vendor/pb", out_dir: ".claude/rules"] do
+        assert {:error, {:bad_config, message}} = RulesSync.build(opts(root, [{key, value}]))
+        assert message =~ "unknown key #{inspect(key)}"
       end
     end
 
-    test "refuses an out_dir equal to or inside the house folder, the playbook or deps/",
-         %{tmp_dir: root} do
-      for out <- ["rules/house", "rules/house/sub", "deps", "deps/phoenix_guardrails/x"] do
-        assert {:error, {:bad_config, message}} = RulesSync.build(opts(root, out_dir: out))
-        assert message =~ ":out_dir"
+    test "refuses a house folder that holds the output folder", %{tmp_dir: root} do
+      for house <- [".claude", ".claude/rules"] do
+        assert {:error, {:bad_config, message}} = RulesSync.build(opts(root, house_dir: house))
+        assert message =~ "the output folder .claude/rules"
       end
-
-      assert {:error, {:bad_config, message}} =
-               RulesSync.build(opts(root, playbook: "vendor/pb", out_dir: "vendor/pb/out"))
-
-      assert message =~ ":out_dir"
-    end
-
-    test "accepts a normal nested out_dir", %{tmp_dir: root} do
-      assert {:ok, files} = RulesSync.build(opts(root, out_dir: "./.claude/rules/"))
-      assert Map.has_key?(files, ".claude/rules/testing.md")
     end
   end
 
@@ -220,7 +237,7 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
 
     test "dropping the last line of a file without a trailing newline works",
          %{tmp_dir: root} do
-      playbook!(root, "deps/phoenix_guardrails", "# T\n\n- keep\n- last line")
+      playbook!(root, "deps/buenzli_elixir", "# T\n\n- keep\n- last line")
       o = opts(root, [], %{edits: drop("- last line")})
       assert {:ok, files} = RulesSync.build(o)
       out = Map.fetch!(files, ".claude/rules/testing.md")
@@ -229,7 +246,7 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
     end
 
     test "dropping a line followed by CRLF removes it", %{tmp_dir: root} do
-      playbook!(root, "deps/phoenix_guardrails", "# T\r\n\r\n- gone\r\n- keep\r\n")
+      playbook!(root, "deps/buenzli_elixir", "# T\r\n\r\n- gone\r\n- keep\r\n")
       o = opts(root, [], %{edits: drop("- gone")})
       assert {:ok, files} = RulesSync.build(o)
       out = Map.fetch!(files, ".claude/rules/testing.md")
@@ -238,7 +255,7 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
     end
 
     test "CRLF blank lines collapse at the drop site like LF ones", %{tmp_dir: root} do
-      playbook!(root, "deps/phoenix_guardrails", "# T\r\n\r\n- a\r\n\r\n- gone\r\n\r\n- b\r\n")
+      playbook!(root, "deps/buenzli_elixir", "# T\r\n\r\n- a\r\n\r\n- gone\r\n\r\n- b\r\n")
       o = opts(root, [], %{edits: drop("- gone")})
       assert {:ok, files} = RulesSync.build(o)
       out = Map.fetch!(files, ".claude/rules/testing.md")
@@ -248,7 +265,7 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
 
     test "blank lines collapse only at the drop site", %{tmp_dir: root} do
       body = "# T\n\n- a\n\n- gone\n\n- b\n\n```\nx\n\n\n\ny\n```\n"
-      playbook!(root, "deps/phoenix_guardrails", body)
+      playbook!(root, "deps/buenzli_elixir", body)
       o = opts(root, [], %{edits: drop("- gone")})
       assert {:ok, files} = RulesSync.build(o)
       out = Map.fetch!(files, ".claude/rules/testing.md")
@@ -257,7 +274,7 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
     end
 
     test "an edit that changes nothing is a stale edit", %{tmp_dir: root} do
-      playbook!(root, "deps/phoenix_guardrails", "# T\n\n- same\n")
+      playbook!(root, "deps/buenzli_elixir", "# T\n\n- same\n")
 
       same = [
         %{source: "rules/testing.md", action: :replace, match: "- same", with: "- same"}
@@ -270,7 +287,7 @@ defmodule PhoenixGuardrails.RulesSyncHardeningTest do
   describe "validation (row 26)" do
     setup %{tmp_dir: root} do
       lock(root)
-      playbook!(root, "deps/phoenix_guardrails")
+      playbook!(root, "deps/buenzli_elixir")
       :ok
     end
 

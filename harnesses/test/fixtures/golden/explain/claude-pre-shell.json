@@ -1,0 +1,56 @@
+{
+  "name": "claude-pre-shell",
+  "project": "path_rules",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    },
+    {
+      "write": "mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :one\n  def b, do: :new\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain claude pre_shell\n",
+            "\npayload\n",
+            "\nproject\n",
+            "\nstacks\n",
+            "\nhooks",
+            "\noutput budget\n"
+          ],
+          "contains": [
+            "tool_name: Bash",
+            "elixir: present (mix.exs at @PROJECT@;",
+            "shell snapshot: explain takes none",
+            "credo_changed",
+            "would send: nothing"
+          ],
+          "not_contains": []
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "instructions_log": []
+      }
+    }
+  ]
+}

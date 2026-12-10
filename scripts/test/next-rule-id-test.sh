@@ -32,11 +32,17 @@ printf -- '- **LV-99** outside the scanned folders\n' >"$r/stacks/s/plugin/x.md"
 printf -- '- **LV-98** in a README\n' >"$r/stacks/s/rules/README.md"
 run() { python3 "$here/next-rule-id" --root "$r" "$@" >"$tmp/out" 2>"$tmp/err"; }
 
-run LV; [ "$(cat "$tmp/out")" = "LV-42" ] && ok "next after the highest id, retired ids count" || bad "LV: $(cat "$tmp/out")"
-run AND; [ "$(cat "$tmp/out")" = "AND-04" ] && ok "AND is not ANDUI, indented and inline ids ignored" || bad "AND: $(cat "$tmp/out")"
-run ANDUI; [ "$(cat "$tmp/out")" = "ANDUI-18" ] && ok "ANDUI counted on its own" || bad "ANDUI: $(cat "$tmp/out")"
-run NEW; [ "$(cat "$tmp/out")" = "NEW-01" ] && ok "a registered prefix without rules starts at 01" || bad "NEW: $(cat "$tmp/out")"
-run NOPE; rc=$?; [ "$rc" = 2 ] && [ ! -s "$tmp/out" ] && ok "unregistered prefix exits 2" || bad "NOPE: $rc"
-run; rc=$?; [ "$rc" = 2 ] && ok "no prefix exits 2" || bad "usage: $rc"
-run lv; rc=$?; [ "$rc" = 2 ] && ok "lowercase prefix exits 2" || bad "lower: $rc"
+run LV; if [ "$(cat "$tmp/out")" = "LV-42" ]; then ok "next after the highest id, retired ids count"; else bad "LV: $(cat "$tmp/out")"; fi
+run AND; if [ "$(cat "$tmp/out")" = "AND-04" ]; then ok "AND is not ANDUI, indented and inline ids ignored"; else bad "AND: $(cat "$tmp/out")"; fi
+run ANDUI; if [ "$(cat "$tmp/out")" = "ANDUI-18" ]; then ok "ANDUI counted on its own"; else bad "ANDUI: $(cat "$tmp/out")"; fi
+run NEW; if [ "$(cat "$tmp/out")" = "NEW-01" ]; then ok "a registered prefix without rules starts at 01"; else bad "NEW: $(cat "$tmp/out")"; fi
+run NOPE; rc=$?; if [ "$rc" = 2 ] && [ ! -s "$tmp/out" ]; then ok "unregistered prefix exits 2"; else bad "NOPE: $rc"; fi
+run; rc=$?; if [ "$rc" = 2 ]; then ok "no prefix exits 2"; else bad "usage: $rc"; fi
+run lv; rc=$?; if [ "$rc" = 2 ]; then ok "lowercase prefix exits 2"; else bad "lower: $rc"; fi
+# the registry is read the way check-rule-lines reads it: a line needs a prefix and a stack
+printf 'LONE\n' >>"$r/core/id-prefixes.txt"
+run LONE; rc=$?; if [ "$rc" = 2 ]; then ok "a registry line without a stack registers nothing"; else bad "LONE: $rc $(cat "$tmp/out")"; fi
+printf -- '- **LV-50** \377 not UTF-8\n' >"$r/stacks/s/rules/bad.md"
+run LV; rc=$?; if [ "$rc" = 2 ] && grep -q 'bad.md: cannot be read' "$tmp/err" && ! grep -q Traceback "$tmp/err"; then ok "a rule file that is not UTF-8 exits 2 naming the file"; else bad "unreadable: $rc $(cat "$tmp/err")"; fi
+rm -f "$r/stacks/s/rules/bad.md"
 exit $fail

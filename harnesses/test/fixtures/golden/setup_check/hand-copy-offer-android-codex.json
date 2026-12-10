@@ -1,0 +1,55 @@
+{
+  "name": "hand-copy-offer-android-codex",
+  "dispatch": "setup-core-items-codex.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/android-testing.md",
+      "text": "# Testing\n\n- **KTTEST-01** Stub rule.\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/own.md",
+      "text": "# ours\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (android-testing.md). agent-buenzli can manage them: it first compares which of your rule lines the playbook covers, and changes nothing before you agree. Fix: Ask the user one question: switch to managed rules? Yes: run the rules-migrate skill (agent-buenzli:rules-migrate); it compares first, works on a branch and changes nothing before the user agrees to the table, then run this item's decline command so this machine is not asked again before the merge. No: run this item's decline command. Decline: @LAUNCHER_Q@ setup decline core.hand_copy --root @PROJECT_Q@ --data-dir @DATA_Q@",
+            "core.config --root"
+          ],
+          "not_contains": [
+            "claude plugin"
+          ]
+        }
+      }
+    }
+  ]
+}

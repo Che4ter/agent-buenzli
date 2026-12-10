@@ -1,0 +1,288 @@
+// Package setupcheck holds the Elixir part of the session-start setup check (zero setup, design
+// 7.3): the Mix root walk (stack detector `elixir.mix_root`) and the five setup detectors
+// `elixir.package`, `elixir.config`, `elixir.rules`, `elixir.ci` and `elixir.version` behind the `[[setup]]`
+// items of stacks/elixir/stack.toml. The check itself (opt-outs, declines, the text) is
+// core/go/setup; 0.4.0's own handler `elixir.setup_check` is gone, its checks are these items.
+//
+// Project root: from the event's start folder walk up to the nearest mix.exs, then on to the
+// outermost enclosing umbrella root (a mix.exs with apps_path whose apps directory contains the
+// nearest one). No git needed. The walk stops at the Git toplevel when the start is inside Git,
+// else at $HOME (or / when the start is outside $HOME, or $HOME cannot be resolved). Without Git
+// the walk stops below $HOME: $HOME itself is never a Mix root. No mix.exs on the way up: no
+// Elixir item, nothing is guessed.
+//
+// Text checks only (no mix, no network). mix.exs is read through package mixscan, the one reader
+// it shares with the umbrella warning of fetch-rules. The dependency counts when the tuple
+// {:buenzli_elixir (the atom must end there) stands as code: not in a comment, string, heredoc or
+// sigil; prose mentions and a bare atom do not count. A dependency added through a variable or a
+// function is not seen; a multi-line tuple counts. A mix.exs over setup.MaxFileBytes is logged as
+// skipped and reads as no dependency.
+//
+// Every Elixir item reports "not missing" when .claude/rules holds hand-copied playbook rule
+// files (a file named like a playbook Elixir rule or module that also holds a playbook rule id)
+// and no generated Elixir file. The core items still apply there.
+//
+// Other text (rule files) is read the way Python's Path.read_text(errors="replace") reads it
+// (invalid UTF-8 becomes U+FFFD, universal newlines) and split like str.splitlines;
+// "whitespace" is Python's (mixscan.PySpace), which the patterns below spell out because RE2's \s
+// is ASCII only.
+package setupcheck
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
+)
+
+// GENERATED opens the header line of a file mix buenzli.rules_sync wrote.
+const GENERATED = "<!-- GENERATED v1 by mix buenzli.rules_sync;"
+
+var (
+	DEPENDENCY    = regexp.MustCompile(`\{` + mixscan.PySpace + `*:buenzli_elixir([^A-Za-z0-9_?!]|$)`)
+	GENERATED_ANY = regexp.MustCompile(`^<!-- GENERATED v[0-9]+ by `)
+)
+
+// trace is a test seam: it sees each root walk ("walk", the start) and each read of a rule file
+// ("rule", its path), so a test can count them per setup run (GO-22).
+var trace = func(kind, path string) {}
+
+// readable is os.access(path, R_OK) as far as it matters here: a regular file that opens for
+// reading without blocking.
+func readable(path string) bool {
+	f, err := fileio.Open(path)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
+}
+
+func appsDir(path string) string { return appsDirOf(mixscan.Lines(path)) }
+
+func appsDirOf(lines []mixscan.Line) string {
+	for _, line := range lines {
+		if v, ok := line.AppsPath(); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// headerHeadBytes bounds what ruleHeader reads of a rule file: the header sits at the start or
+// right after the frontmatter.
+const headerHeadBytes = 64 * 1024
+
+// ruleHeader is the generator line at the start of a rule file or right after its frontmatter; ""
+// when the first such line is something else. The front matter is read through core/go/mdscan, as
+// core.rule_header reads it (an opener or closer may carry trailing blanks); an opener without a
+// closer is no header.
+func ruleHeader(path string) string {
+	trace("rule", path)
+	data, err := fileio.Head(path, headerHeadBytes)
+	if err != nil {
+		return ""
+	}
+	text := pycompat.UniversalNewlines(pycompat.DecodeReplace(data))
+	if _, body, ok := mdscan.FrontMatter(text); ok {
+		text = strings.Join(strings.Split(text, "\n")[body:], "\n") // the lines after the closer
+	} else if mdscan.IsDelimiter(strings.SplitN(text, "\n", 2)[0]) {
+		return ""
+	}
+	lines := pycompat.SplitLines(text)
+	index := 0
+	if index < len(lines) && GENERATED_ANY.MatchString(lines[index]) {
+		return lines[index]
+	}
+	return ""
+}
+
+// MixRoot is the detector `elixir.mix_root` of the Elixir stack (core/go/stacks): the 0.4.0 root
+// walk of the setup check, umbrella included. It only stats and reads mix.exs. A stat error other
+// than "not there" (a folder that cannot be searched) is returned when no root was found, so the
+// caller counts the stack as absent and logs it (INPUT-01); a root found in spite of it wins.
+func MixRoot(start, top string) (string, error) {
+	trace("walk", start)
+	info, err := os.Stat(start)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return "", nil
+		}
+		return "", err // INPUT-01: the caller logs it and counts the stack as absent
+	}
+	if !info.IsDir() {
+		return "", nil
+	}
+	var firstErr error
+	isFile := func(path string) bool {
+		info, err := os.Stat(path)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) && firstErr == nil {
+				firstErr = err
+			}
+			return false
+		}
+		return info.Mode().IsRegular()
+	}
+	if root := walkRoot(start, top, isFile); root != "" {
+		return root, nil
+	}
+	return "", firstErr
+}
+
+// walkRoot is the root walk with the file test injected (MixRoot records stat errors through it).
+func walkRoot(start, top string, isFile func(string) bool) string {
+	nogit := top == ""
+	var bound string
+	if nogit {
+		bound = string(filepath.Separator)
+		home := project.HomeDir() // $HOME, else USERPROFILE on Windows (GO-23: $HOME only)
+		if home == "" {
+			home = "/"
+		}
+		if abs, err := filepath.Abs(home); err == nil {
+			if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+				bound = resolved
+			}
+		}
+		if !pycompat.Within(bound, start) {
+			bound = string(filepath.Separator)
+		}
+	} else {
+		bound = top
+	}
+	near := ""
+	directory := start
+	for {
+		// without git the walk stops below $HOME: $HOME itself is never a Mix root
+		if nogit && directory == bound {
+			break
+		}
+		if isFile(filepath.Join(directory, "mix.exs")) {
+			near = directory
+			break
+		}
+		if directory == bound || filepath.Dir(directory) == directory {
+			break
+		}
+		directory = filepath.Dir(directory)
+	}
+	if near == "" {
+		return ""
+	}
+	root := near
+	directory = near
+	for directory != bound {
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			break
+		}
+		directory = parent
+		if nogit && directory == bound {
+			break
+		}
+		mix := filepath.Join(directory, "mix.exs")
+		if !isFile(mix) {
+			continue
+		}
+		lines := mixscan.Lines(mix) // scanned once: the umbrella test and the apps directory share it
+		umbrella := false
+		for _, line := range lines {
+			if line.IsUmbrella() {
+				umbrella = true
+				break
+			}
+		}
+		if !umbrella {
+			continue
+		}
+		apps := appsDirOf(lines)
+		if apps == "" {
+			apps = "apps"
+		}
+		if strings.HasPrefix(filepath.ToSlash(near)+"/", filepath.ToSlash(directory)+"/"+apps+"/") {
+			root = directory
+		}
+	}
+	return root
+}
+
+// hasDependency: the root mix.exs or one app's mix.exs lists :buenzli_elixir. The apps folder's
+// children are those a glob "*" matches: hidden folders are skipped (Python's glob.glob).
+func hasDependency(root string) bool {
+	apps := appsDir(filepath.Join(root, "mix.exs"))
+	if apps == "" {
+		apps = "apps"
+	}
+	files := []string{filepath.Join(root, "mix.exs")}
+	if entries, err := os.ReadDir(root + "/" + apps); err == nil {
+		for _, e := range entries { // ReadDir sorts by name, like sorted(glob)
+			if !strings.HasPrefix(e.Name(), ".") {
+				files = append(files, root+"/"+apps+"/"+e.Name()+"/mix.exs")
+			}
+		}
+	}
+	for _, path := range files {
+		var code []string // the code of every line: comments, strings, heredocs and sigils blanked
+		for _, line := range mixscan.Lines(path) {
+			code = append(code, line.Code)
+		}
+		if DEPENDENCY.MatchString(strings.Join(code, " ")) {
+			return true
+		}
+	}
+	return false
+}
+
+// ruleFiles are the *.md files of dir (hidden ones too, like pathlib's glob) that are regular files.
+func ruleFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".md") && pycompat.IsFile(filepath.Join(dir, e.Name())) {
+			files = append(files, filepath.Join(dir, e.Name()))
+		}
+	}
+	return files
+}
+
+// generatedElixir tells whether .claude/rules of root holds a file mix buenzli.rules_sync wrote.
+func generatedElixir(root string) bool {
+	for _, path := range ruleFiles(filepath.Join(root, ".claude", "rules")) {
+		if strings.HasPrefix(ruleHeader(path), GENERATED) {
+			return true
+		}
+	}
+	return false
+}
+
+// handCopy: no generated Elixir file, and the core.hand_copy item's selection (setup.HandCopies:
+// a header-less rule file under .claude/rules or a subfolder holding a registered rule line) finds
+// one. The Elixir items stay silent there and leave the project to that offer; own rule files that
+// only cite ids are no hand copy, so the items still speak in such a project. Like the core item,
+// only files that were read count: an entry carrying an error (an own file over the read cap, an
+// unreadable file or subfolder) is skipped, so it cannot silence the items with no offer made.
+func handCopy(probe setup.Probe, root string) bool {
+	if generated(probe, root) {
+		return false
+	}
+	for _, f := range setup.HandCopies(root).Files {
+		if f.Err == nil {
+			return true
+		}
+	}
+	return false
+}

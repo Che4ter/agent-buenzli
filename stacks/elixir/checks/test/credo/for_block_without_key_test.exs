@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.ForBlockWithoutKeyTest do
+defmodule Buenzli.Credo.ForBlockWithoutKeyTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.ForBlockWithoutKey
+  alias Buenzli.Credo.ForBlockWithoutKey
 
   defp check(code, filename \\ "sample.ex") do
     # Credo parses every file as Elixir; a .heex file is not valid Elixir, so build the

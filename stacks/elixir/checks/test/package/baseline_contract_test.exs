@@ -1,6 +1,6 @@
-defmodule PhoenixGuardrails.Package.BaselineContractTest do
+defmodule Buenzli.Package.BaselineContractTest do
   # The baseline contract: every guardrail check honours the per-file baseline
-  # (`config/guardrails_baseline.exs`), because the README tells a consumer to hold
+  # (`config/buenzli_baseline.exs`), because the README tells a consumer to hold
   # the sites that existed when a check was added there. A check that returns its
   # issues without `Common.finish/4` (or `Baseline.apply/4`) silently ignores it.
   #
@@ -11,11 +11,11 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
   # Writes the baseline cache in :persistent_term (global), so not async.
   use Credo.Test.Case, async: false
 
-  alias PhoenixGuardrails.Credo.Baseline
+  alias Buenzli.Credo.Baseline
 
   # {check, file, source, params}
   @fixtures [
-    {PhoenixGuardrails.Credo.BangInEvent, "lib/sample.ex",
+    {Buenzli.Credo.BangInEvent, "lib/sample.ex",
      ~S'''
      defmodule Helper.Crud do
        alias MyApp.Projects
@@ -26,7 +26,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', [placeholders: :allow, helper_modules: ["Helper.Crud"]]},
-    {PhoenixGuardrails.Credo.CatchAllElse, "lib/sample.ex",
+    {Buenzli.Credo.CatchAllElse, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def a(x) do
@@ -37,8 +37,8 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
          end
        end
      end
-     ''', []},
-    {PhoenixGuardrails.Credo.CatchAllRescue, "lib/sample.ex",
+     ''', [scope: :any]},
+    {Buenzli.Credo.CatchAllRescue, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def a(x) do
@@ -48,7 +48,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.ComponentWithoutAttrs, "lib/sample.ex",
+    {Buenzli.Credo.ComponentWithoutAttrs, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        use Phoenix.Component
@@ -58,13 +58,13 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.ControllerParamGuards, "lib/sample.ex",
+    {Buenzli.Credo.ControllerParamGuards, "lib/sample.ex",
      ~S'''
      defmodule SampleController do
        def show(conn, %{"id" => id}), do: render(conn, :show, id: id)
      end
      ''', []},
-    {PhoenixGuardrails.Credo.ExitCatchAll, "lib/sample.ex",
+    {Buenzli.Credo.ExitCatchAll, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        use GenServer
@@ -79,7 +79,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.ForBlockWithoutKey, "lib/my_app_web/sample.html.heex",
+    {Buenzli.Credo.ForBlockWithoutKey, "lib/my_app_web/sample.html.heex",
      ~S'''
      <ul>
        <% for x <- @xs do %>
@@ -87,7 +87,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        <% end %>
      </ul>
      ''', []},
-    {PhoenixGuardrails.Credo.ForWithoutKey, "lib/sample.ex",
+    {Buenzli.Credo.ForWithoutKey, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        use Phoenix.Component
@@ -99,13 +99,13 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.ForbiddenCall, "lib/x.ex",
+    {Buenzli.Credo.ForbiddenCall, "lib/x.ex",
      ~S'''
      defmodule A do
        def f(x), do: x.kind
      end
      ''', [rules: [%{id: "R-5", fields: [:kind], paths: ["lib/"]}]]},
-    {PhoenixGuardrails.Credo.ForbiddenLocalHelper, "lib/sample.ex",
+    {Buenzli.Credo.ForbiddenLocalHelper, "lib/sample.ex",
      ~S'''
      defmodule MyAppWeb.SomeLive do
        defp blank_to_nil(""), do: nil
@@ -113,19 +113,19 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        defp time_text(t), do: Calendar.strftime(t, "%H:%M")
      end
      ''', []},
-    {PhoenixGuardrails.Credo.GenServerCallInOwner, "lib/sample.ex",
+    {Buenzli.Credo.GenServerCallInOwner, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def ask(pid), do: GenServer.call(pid, :ask)
      end
      ''', []},
-    {PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelper, "lib/sample.ex",
+    {Buenzli.Credo.HandleInfoCatchAllViaHelper, "lib/sample.ex",
      ~S'''
      defmodule MyAppWeb.Hooks do
        defp handle_info(_msg, socket), do: {:cont, socket}
      end
      ''', [exempt_on_mount: false]},
-    {PhoenixGuardrails.Credo.HelperWriteRecheck, "lib/sample.ex",
+    {Buenzli.Credo.HelperWriteRecheck, "lib/sample.ex",
      ~S'''
      defmodule SampleDelegateLive do
        alias MyApp.Notes
@@ -136,13 +136,13 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', [placeholders: :allow]},
-    {PhoenixGuardrails.Credo.InfinityNeedsReason, "lib/sample.ex",
+    {Buenzli.Credo.InfinityNeedsReason, "lib/sample.ex",
      ~S'''
      defmodule MyApp.Client do
        def a(t), do: MyApp.Wait.until(t, timeout: :infinity)
      end
      ''', [calls: ["MyApp.Wait.until"]]},
-    {PhoenixGuardrails.Credo.LowTrustEventGate, "lib/sample.ex",
+    {Buenzli.Credo.LowTrustEventGate, "lib/sample.ex",
      ~S'''
      defmodule SampleAuth do
        def on_mount(:mount_current_guest, _params, session, socket) do
@@ -154,14 +154,14 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoApplicationPutEnvInTests, "test/my_app/thing_test.exs",
+    {Buenzli.Credo.NoApplicationPutEnvInTests, "test/my_app/thing_test.exs",
      ~S'''
      defmodule MyApp.ThingTest do
        use ExUnit.Case
        test "t", do: Application.put_env(:my_app, :key, 1)
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoAssignsAsValue, "sample.ex",
+    {Buenzli.Credo.NoAssignsAsValue, "sample.ex",
      ~S'''
      defmodule Sample do
        use Phoenix.Component
@@ -174,7 +174,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoBareGetStateSyncInTests, "test/my_app_web/thing_live_test.exs",
+    {Buenzli.Credo.NoBareGetStateSyncInTests, "test/my_app_web/thing_live_test.exs",
      ~S'''
      defmodule MyAppWeb.ThingLiveTest do
        use MyAppWeb.ConnCase
@@ -184,7 +184,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', [barrier: "MyApp.Sync.wait/1"]},
-    {PhoenixGuardrails.Credo.NoCatchAllWithElse, "lib/sample.ex",
+    {Buenzli.Credo.NoCatchAllWithElse, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def persistent?(dir) do
@@ -192,20 +192,20 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
            stat
          else
            :none -> false
-           # credo:disable-for-next-line PhoenixGuardrails.Credo.CatchAllElse
+           # credo:disable-for-next-line Buenzli.Credo.CatchAllElse
            _ -> false
          end
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoContextCallInComponent, "lib/sample.ex",
+    {Buenzli.Credo.NoContextCallInComponent, "lib/sample.ex",
      ~S'''
      defmodule SampleComponents do
        alias MyApp.Notes
        defp rows(session), do: Notes.list_entries(session)
      end
      ''', [placeholders: :allow]},
-    {PhoenixGuardrails.Credo.NoContextReadInUpdate, "lib/sample.ex",
+    {Buenzli.Credo.NoContextReadInUpdate, "lib/sample.ex",
      ~S'''
      defmodule SampleSection do
        use MyAppWeb, :live_component
@@ -216,13 +216,13 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', [placeholders: :allow]},
-    {PhoenixGuardrails.Credo.NoDynamicAttrSpread, "lib/my_app_web/sample.html.heex",
+    {Buenzli.Credo.NoDynamicAttrSpread, "lib/my_app_web/sample.html.heex",
      ~S'''
      <div>
        <.link {@rest}>x</.link>
      </div>
      ''', []},
-    {PhoenixGuardrails.Credo.NoFunctionInAssigns, "lib/sample.ex",
+    {Buenzli.Credo.NoFunctionInAssigns, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def a(socket), do: assign(socket, :on_refresh, fn s -> s end)
@@ -230,13 +230,13 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        def c(socket), do: assign(socket, %{role_label: &label/2})
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoInlineStyle, "lib/my_app_web/thing.html.heex",
+    {Buenzli.Credo.NoInlineStyle, "lib/my_app_web/thing.html.heex",
      ~S'''
      <section>
        <div style="a: b">x</div>
      </section>
      ''', []},
-    {PhoenixGuardrails.Credo.NoIoInInit, "lib/sample.ex",
+    {Buenzli.Credo.NoIoInInit, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        use GenServer
@@ -246,7 +246,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        defp load(code), do: Notes.get_note_by_share_code(code)
      end
      ''', [placeholders: :allow, forbidden: ["MyApp.Repo.*", "File.*", "MyApp.Notes.*"]]},
-    {PhoenixGuardrails.Credo.NoPollingTick, "lib/sample.ex",
+    {Buenzli.Credo.NoPollingTick, "lib/sample.ex",
      ~S'''
      defmodule Sample.Live do
        def mount(_p, _s, socket) do
@@ -255,27 +255,33 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoPrivateWaitHelper, "lib/sample.ex",
+    {Buenzli.Credo.NoPrivateWaitHelper, "lib/sample.ex",
      ~S'''
      defmodule SampleTest do
        defp eventually(fun, n \\ 50), do: fun.() || eventually(fun, n - 1)
        defp wait_for_state(pid), do: pid
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoProcessSleep, "lib/sample.ex",
+    {Buenzli.Credo.NoProcessSleep, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def a, do: Process.sleep(10)
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoRawErrorInLogger, "lib/sample.ex",
+    {Buenzli.Credo.NoRawErrorInLogger, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        require Logger
        def run(e), do: Logger.error("failed", detail: inspect(e))
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoRawErrorNearLogger, "lib/sample.ex",
+    {Buenzli.Credo.NoRawErrorInFlash, "lib/sample.ex",
+     ~S'''
+     defmodule Sample do
+       def run(socket, e), do: put_flash(socket, :error, inspect(e))
+     end
+     ''', []},
+    {Buenzli.Credo.NoRawErrorNearLogger, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        require Logger
@@ -287,7 +293,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoReadInBroadcastHandler, "lib/sample.ex",
+    {Buenzli.Credo.NoReadInBroadcastHandler, "lib/sample.ex",
      ~S'''
      defmodule MyAppWeb.NoteLive.ReferenceDerived do
        alias MyApp.Notes
@@ -313,7 +319,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        page_behaviours: ["MyAppWeb.NoteLive.PageEvents"],
        derive_modules: ["MyAppWeb.NoteLive.ReferenceDerived"]
      ]},
-    {PhoenixGuardrails.Credo.NoStatePeek, "lib/sample.ex",
+    {Buenzli.Credo.NoStatePeek, "lib/sample.ex",
      ~S'''
      defmodule SampleTest do
        test "x", %{pid: pid} do
@@ -322,14 +328,14 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoSystemClock, "lib/sample.ex",
+    {Buenzli.Credo.NoSystemClock, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def a, do: DateTime.utc_now()
        def b, do: DateTime.utc_now()
      end
      ''', []},
-    {PhoenixGuardrails.Credo.NoTokenInLog, "lib/sample.ex",
+    {Buenzli.Credo.NoTokenInLog, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        require Logger
@@ -337,7 +343,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        def b(share_code), do: Logger.warning("resume #{share_code}", share_code: share_code)
      end
      ''', [patterns: ["token", "^share_code$"]]},
-    {PhoenixGuardrails.Credo.NoWorkInRender, "lib/sample.ex",
+    {Buenzli.Credo.NoWorkInRender, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        use Phoenix.Component
@@ -351,7 +357,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', [placeholders: :allow]},
-    {PhoenixGuardrails.Credo.OneWritePerEvent, "lib/sample.ex",
+    {Buenzli.Credo.OneWritePerEvent, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        alias MyApp.Notes
@@ -363,13 +369,13 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', [placeholders: :allow]},
-    {PhoenixGuardrails.Credo.PhxClickOnlyOnButtonOrLink, "lib/my_app_web/thing.html.heex",
+    {Buenzli.Credo.PhxClickOnlyOnButtonOrLink, "lib/my_app_web/thing.html.heex",
      ~S'''
      <section>
        <div phx-click="go">x</div>
      </section>
      ''', []},
-    {PhoenixGuardrails.Credo.RenderSubmitWithValues, "test/my_app_web/thing_live_test.exs",
+    {Buenzli.Credo.RenderSubmitWithValues, "test/my_app_web/thing_live_test.exs",
      ~S'''
      defmodule MyAppWeb.ThingLiveTest do
        use MyAppWeb.ConnCase
@@ -379,7 +385,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.StreamResetPlacement, "lib/sample.ex",
+    {Buenzli.Credo.StreamResetPlacement, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def handle_info({:entry_events, _}, socket), do: {:noreply, stream(socket, :items, rows(), reset: true)}
@@ -389,7 +395,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.StreamRowsInAssigns, "lib/sample.ex",
+    {Buenzli.Credo.StreamRowsInAssigns, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def load(socket, rows) do
@@ -399,7 +405,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', []},
-    {PhoenixGuardrails.Credo.SwallowedChangesetError, "lib/sample.ex",
+    {Buenzli.Credo.SwallowedChangesetError, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        alias MyApp.Projects
@@ -414,21 +420,21 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        end
      end
      ''', [placeholders: :allow]},
-    {PhoenixGuardrails.Credo.UnboundedIdParse, "lib/sample.ex",
+    {Buenzli.Credo.UnboundedIdParse, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def a(%{"id" => id}), do: Integer.parse(id)
        def b(id), do: id |> String.to_integer()
      end
      ''', []},
-    {PhoenixGuardrails.Credo.UnmarkedSelfTimer, "lib/sample.ex",
+    {Buenzli.Credo.UnmarkedSelfTimer, "lib/sample.ex",
      ~S'''
      defmodule Sample do
        def a, do: :timer.send_interval(1000, :poll)
        def b, do: self() |> Process.send_after(:poll, 10)
      end
      ''', []},
-    {PhoenixGuardrails.Credo.UnsafeApi, "lib/x.ex",
+    {Buenzli.Credo.UnsafeApi, "lib/x.ex",
      ~S'''
      defmodule A do
        @sobelow_skip ["SQL.Query"]
@@ -461,7 +467,7 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
        ],
        sobelow: %{"SQL" => "sql", "Traversal" => "path"}
      ]},
-    {PhoenixGuardrails.Credo.SizeGuard, "lib/sample.ex",
+    {Buenzli.Credo.SizeGuard, "lib/sample.ex",
      """
      defmodule Sample do
        def big do
@@ -513,10 +519,10 @@ defmodule PhoenixGuardrails.Package.BaselineContractTest do
   end
 
   defp check_modules do
-    {:ok, modules} = :application.get_key(:phoenix_guardrails, :modules)
+    {:ok, modules} = :application.get_key(:buenzli_elixir, :modules)
 
     for mod <- modules,
-        match?(["PhoenixGuardrails", "Credo", _], Module.split(mod)),
+        match?(["Buenzli", "Credo", _], Module.split(mod)),
         Code.ensure_loaded?(mod) and function_exported?(mod, :run, 2),
         do: mod
   end

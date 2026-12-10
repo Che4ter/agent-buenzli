@@ -1,0 +1,78 @@
+{
+  "name": "project-root-in-git",
+  "from": [
+    "harnesses/test/test_conformance.py::test_session_start_same",
+    "core/test/hooks/test_digest.py::test_project_root_env_only_outside_git"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "steps": [
+    {
+      "symlink": "@HOME@/link",
+      "to": "@PROJECT@"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/lib"
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@/lib",
+          "start": "@PROJECT@/lib",
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "cwd": "@HOME@/link"
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/linked"
+      },
+      "steps": [
+        {
+          "mkdir": "@HOME@/linked"
+        }
+      ],
+      "expect": {
+        "record": {
+          "start": "@PROJECT@",
+          "root": "@PROJECT@"
+        }
+      }
+    }
+  ]
+}

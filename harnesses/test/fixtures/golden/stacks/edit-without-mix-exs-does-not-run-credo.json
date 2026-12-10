@@ -1,0 +1,39 @@
+{
+  "name": "edit-without-mix-exs-does-not-run-credo",
+  "project": "edit",
+  "dispatch": "stacks-credo.json",
+  "steps": [
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\necho '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.NoSystemClock\",\"line_no\":2,\"message\":\"clock\"}]}'\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "files": {
+          "@HOME@/mix-ran": "absent"
+        }
+      }
+    }
+  ]
+}

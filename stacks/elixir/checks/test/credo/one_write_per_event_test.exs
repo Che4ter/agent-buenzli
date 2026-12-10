@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.OneWritePerEventTest do
+defmodule Buenzli.Credo.OneWritePerEventTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.OneWritePerEvent
+  alias Buenzli.Credo.OneWritePerEvent
 
   defp check(code),
     do: code |> to_source_file() |> run_check(OneWritePerEvent, placeholders: :allow)
@@ -24,6 +24,27 @@ defmodule PhoenixGuardrails.Credo.OneWritePerEventTest do
     """
     |> check()
     |> assert_issue(fn issue -> assert issue.message =~ "2 context writes" end)
+  end
+
+  test "an upload's handle_progress/3 is one user action too" do
+    """
+    defmodule Sample do
+      alias MyApp.Projects
+
+      def handle_progress(:avatar, entry, socket) when entry.done? do
+        {:ok, item} = Projects.update_item(socket.assigns.item, %{})
+        {:ok, _} = Projects.put_link(item, entry.client_name)
+        {:noreply, socket}
+      end
+
+      def handle_progress(:avatar, _entry, socket), do: {:noreply, socket}
+    end
+    """
+    |> check()
+    |> assert_issue(fn issue ->
+      assert issue.line_no == 4
+      assert issue.message =~ "handle_progress :avatar makes 2 context writes"
+    end)
   end
 
   test "counts exclusive branches as their maximum" do
@@ -137,8 +158,9 @@ defmodule PhoenixGuardrails.Credo.OneWritePerEventTest do
 
     for check <- [
           OneWritePerEvent,
-          PhoenixGuardrails.Credo.SwallowedChangesetError,
-          PhoenixGuardrails.Credo.BangInEvent
+          Buenzli.Credo.SwallowedChangesetError,
+          Buenzli.Credo.BangInEvent,
+          Buenzli.Credo.CatchAllElse
         ] do
       prefixes =
         for %{checks: %{extra: extra}} <- config.configs,

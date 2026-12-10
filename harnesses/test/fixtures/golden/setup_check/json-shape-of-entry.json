@@ -1,0 +1,44 @@
+{
+  "name": "json-shape-of-entry",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_json_shape_of_entry"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "agent-buenzli setup check for",
+            "This Elixir project has not adopted :buenzli_elixir"
+          ]
+        }
+      }
+    }
+  ]
+}

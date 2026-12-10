@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.PhxClickOnlyOnButtonOrLinkTest do
+defmodule Buenzli.Credo.PhxClickOnlyOnButtonOrLinkTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.PhxClickOnlyOnButtonOrLink
+  alias Buenzli.Credo.PhxClickOnlyOnButtonOrLink
 
   defp run(tag, params \\ []) do
     """

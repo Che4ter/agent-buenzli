@@ -1,0 +1,2 @@
+- "<!-- Demo core rule; the comparison test renders it through both generators. -->"
+- ""

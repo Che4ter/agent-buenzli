@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.SizeGuardTest do
+defmodule Buenzli.Credo.SizeGuardTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.SizeGuard
+  alias Buenzli.Credo.SizeGuard
 
   defp check(source, filename, allowlist \\ []) do
     source
@@ -52,6 +52,33 @@ defmodule PhoenixGuardrails.Credo.SizeGuardTest do
     template(151)
     |> check("lib/my_app_web/a.ex", [{"lib/my_app_web/a.ex", :big}])
     |> refute_issues()
+  end
+
+  test "a module cap entry holds the module up to the cap, and above it the module is flagged" do
+    pad = fn n -> String.duplicate("  @a 1\n", n) end
+    entry = {"lib/my_app/a.ex", {:module, 1150}}
+
+    "defmodule Sample do\n#{pad.(1100)}end\n"
+    |> check("lib/my_app/a.ex", [entry])
+    |> refute_issues()
+
+    "defmodule Sample do\n#{pad.(1200)}end\n"
+    |> check("lib/my_app/a.ex", [entry])
+    |> assert_issue(fn issue ->
+      assert issue.message =~ "context module"
+      assert issue.message =~ "allowlisted up to 1150 lines"
+    end)
+  end
+
+  test "a module cap entry whose module is no longer an outlier is stale" do
+    pad = String.duplicate("  @a 1\n", 10)
+
+    "defmodule Sample do\n#{pad}end\n"
+    |> check("lib/my_app/a.ex", [{"lib/my_app/a.ex", {:module, 1150}}])
+    |> assert_issue(fn issue ->
+      assert issue.message =~ "{:module, 1150}"
+      assert issue.message =~ "no longer"
+    end)
   end
 
   test "a stale allowlist entry is flagged, naming the configured allowlist file" do
@@ -171,6 +198,20 @@ defmodule PhoenixGuardrails.Credo.SizeGuardTest do
       |> check("lib/my_app_web/live/a.ex")
       |> assert_issue(&assert(&1.message =~ "web module"))
     end
+  end
+
+  test "web_modules: :all holds every module under web_path to the web module limit" do
+    pad = String.duplicate("  @a 1\n", 801)
+    source = "defmodule Sample do\n  use Phoenix.Component\n#{pad}end\n"
+
+    run = fn params ->
+      source
+      |> to_source_file("lib/my_app_web/components/a.ex")
+      |> run_check(SizeGuard, [placeholders: :allow, allowlist: [], max_file: false] ++ params)
+    end
+
+    run.([]) |> refute_issues()
+    run.(web_modules: :all) |> assert_issue(&assert(&1.message =~ "web module"))
   end
 
   test "flags a context module above 1000 lines" do

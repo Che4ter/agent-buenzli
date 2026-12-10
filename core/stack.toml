@@ -1,0 +1,193 @@
+# The stack "core": the language-free hooks of the plugin agent-buenzli. Read by harnesses/build_lib.py, the one input
+# list of the harness builds (no package-sources.txt, no hand-kept hooks.json). Keys and their
+# meaning: harnesses/build_lib.py (module doc).
+name = "core"
+# core has no `detect` and no `markers`: its hooks always run.
+
+# The core skills (core/skills/README.md): the setup items core.docs, core.spec_format and core.hand_copy send the agent there.
+skills = ["skills/docs-migrate", "skills/spec-upgrade", "skills/rules-migrate"]
+
+# Bundled files of the core hooks (copied to the tree's hooks/ folder).
+[bundle]
+"core-spec.md" = "rules/core-spec.md"
+
+# Codex gets the project digest from a hook; Claude Code loads .claude/rules itself at session start.
+[[hooks]]
+name = "digest_session"
+call = "core.digest"
+events = ["session_start"]
+harnesses = ["codex"]
+sources = ["startup", "clear", "compact"]
+timeout = 10
+status = "Loading the project rule digest"
+context_limit = 16000
+
+# The setup check (nothing for the user to set up by hand): lists what is missing, each item with its fix and decline
+# command. Items come from the [[setup]] tables of the stack.toml files (the core items are below, the stack
+# items are in the stack.toml files). Guidance: kept before the digest when the output is cut.
+[[hooks]]
+name = "setup_check"
+call = "core.setup_check"
+events = ["session_start"]
+sources = ["startup", "clear"]
+timeout = 10
+context_limit = 16000
+guidance = true
+
+# The build fills options.bundle_markers with every stack's bundled-digest marker.
+[[hooks]]
+name = "digest"
+call = "core.digest"
+events = ["subagent_start"]
+timeout = 10
+status = "Loading the project rule digest"
+context_limit = 16000
+
+# Claude Code loads path-scoped rules itself.
+[[hooks]]
+name = "path_rules"
+call = "core.path_rules"
+events = ["post_edit"]
+harnesses = ["codex"]
+timeout = 10
+status = "Loading the rules for the patched files"
+context_limit = 8000
+options = { budget_chars = 24000 }
+
+# The spec phase: checks an edited spec or plan (SPEC-01, SPEC-02, SPEC-08) and sends the bundled SPEC rules
+# once per session where the project has no generated .claude/rules/core-spec.md. Reads only, never blocks.
+[[hooks]]
+name = "spec_phase"
+call = "core.spec_phase"
+events = ["post_edit"]
+timeout = 10
+status = "Checking the edited spec or plan"
+context_limit = 8000
+options = { file = "core-spec.md" }
+
+[[hooks]]
+name = "instlog"
+call = "core.instlog"
+events = ["instructions_loaded"]
+harnesses = ["claude"]
+
+# The core setup items. Texts of the commands, links and licence lines were read at the source
+# on 2026-12-09 (superpowers: the official marketplace entry and the upstream README; rtk 1.3.0: the
+# README and the release page; settings: the schema at schemastore.org and the Claude Code docs).
+# One line per text: the check prints each item as one line.
+
+[[setup]]
+id = "superpowers"
+detect = "core.superpowers"
+scope = "machine"
+message = "The superpowers plugin (the planning, test-driven and review skills this workflow builds on) is not installed. It is recommended, not required: https://github.com/obra/superpowers"
+# read 2026-12-09: marketplace claude-plugins-official, entry superpowers (https://code.claude.com/docs/en/discover-plugins)
+fix_claude = "Run claude plugin marketplace add anthropics/claude-plugins-official (skip it if that marketplace is already added), then claude plugin install superpowers@claude-plugins-official, then restart Claude Code."
+# read 2026-12-09: upstream README, Codex plugin marketplace
+fix_codex = "In the Codex CLI run /plugins, search for superpowers and select Install Plugin (in the Codex app: Plugins sidebar, Coding section), then restart Codex."
+
+[[setup]]
+id = "rtk"
+detect = "core.rtk"
+scope = "machine"
+optional = true
+# read 2026-12-09: rtk v1.3.0 (README, release page; the install script at the v1.3.0 tag honours RTK_VERSION and checks checksums.txt); the hook rewrites Bash commands, compression of the rewritten
+# commands is on by default, pipelines, proxy and telemetry are opt-ins; licence lines as in the README
+message = "rtk is not installed (optional, nothing in agent-buenzli needs it). Its hook rewrites Bash commands so their output is compressed; extra pipelines, the proxy and telemetry are separate opt-ins. Licence: the rtk CLI is Apache-2.0, the default download bundles BUSL-1.1 parts, and RTK_EDITION=oss gives a pure Apache-2.0 build. https://github.com/rtk-ai/rtk"
+fix_claude = "Install rtk: on Linux or macOS with Homebrew run brew install rtk, otherwise run curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/tags/v1.3.0/install.sh | RTK_VERSION=v1.3.0 sh (add RTK_EDITION=oss for the pure Apache-2.0 build); on Windows run winget install rtk-ai.rtk. Then run rtk init -g and restart Claude Code. Check with rtk gain, which must show the savings dashboard (another crate named rtk exists)."
+fix_codex = "Install rtk: on Linux or macOS with Homebrew run brew install rtk, otherwise run curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/tags/v1.3.0/install.sh | RTK_VERSION=v1.3.0 sh (add RTK_EDITION=oss for the pure Apache-2.0 build); on Windows run winget install rtk-ai.rtk. Then run rtk init -g --codex and restart Codex. Check with rtk gain, which must show the savings dashboard (another crate named rtk exists)."
+
+# read 2026-12-09: Claude Code settings schema (extraKnownMarketplaces source git with a .git url; enabledPlugins
+# plugin@marketplace true) and the docs on team marketplaces; applies once a teammate trusts the folder
+[[setup]]
+id = "team_settings"
+detect = "core.team_settings"
+scope = "project"
+harnesses = ["claude"]
+message = "This project uses agent-buenzli but .claude/settings.json does not offer it to the team, so teammates are not prompted to install it."
+fix = "Add to .claude/settings.json: extraKnownMarketplaces gets the entry agent-buenzli whose source is an object with the key source set to git and the key url set to https://github.com/Che4ter/agent-buenzli.git; enabledPlugins gets the key agent-buenzli@agent-buenzli set to true; keep every other key; then propose the commit. Each teammate still installs the plugin once, after trusting the folder."
+
+[[setup]]
+id = "rule_header"
+detect = "core.rule_header"
+scope = "project"
+message = "A generated rule file under .claude/rules has a header version this plugin does not read (it reads version 1), so it cannot check or refresh that file."
+fix_claude = "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code."
+fix_codex = "Update the plugin: run codex plugin marketplace upgrade, then restart Codex."
+
+# the detector fills problem and fix per verdict (older or newer than the supported range)
+[[setup]]
+id = "rules_ref"
+detect = "core.rules_ref"
+scope = "project"
+message = "{problem}"
+fix = "{fix}"
+# the builder adds options.update_claude and update_codex from the fixes of core.rule_header
+options = { vars = ["problem", "fix"] }
+
+# P6b-4 owner decision: hand-copied playbook rules get a one-time offer per root; the detector fills
+# files (the hand-copied file names, at most 5, then "and N more"). Listed before config: a yes runs
+# rules-migrate, which writes buenzli.toml itself.
+[[setup]]
+id = "hand_copy"
+detect = "core.hand_copy"
+scope = "project"
+message = ".claude/rules in {root} holds playbook rules copied by hand ({files}). agent-buenzli can manage them: it first compares which of your rule lines the playbook covers, and changes nothing before you agree."
+fix = "Ask the user one question: switch to managed rules? Yes: run the rules-migrate skill (agent-buenzli:rules-migrate); it compares first, works on a branch and changes nothing before the user agrees to the table, then run this item's decline command so this machine is not asked again before the merge. No: run this item's decline command."
+options = { vars = ["files"] }
+
+# core/process/rule-delivery.md section 5: one buenzli.toml for every project, at the Git root; silent where the Git root is the
+# Elixir root (elixir.config offers it there). The glob table names the stacks --init can take.
+[[setup]]
+id = "config"
+detect = "core.config"
+scope = "project"
+message = "This project has no buenzli.toml at its Git root: the one agent-buenzli config of a project (the core rules, its stacks, and the answers of the docs and spec format offers)."
+fix = "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml."
+
+# core/process/rule-delivery.md section 5 ("The [docs] table and the choice keys"): the docs and spec format offers, asked once per format version at the Git root, only when its
+# buenzli.toml pins 0.5 or newer; the detector fills offer (one of four texts) and format (the current format).
+[[setup]]
+id = "docs"
+detect = "core.docs"
+scope = "project"
+requires = ["config"]
+message = "{offer}"
+fix = "Ask the user one question: migrate the docs to the agent-buenzli docs format, or keep the project's own style? Yes: run the docs-migrate skill (agent-buenzli:docs-migrate), which works in a branch and records choice = \"playbook\" there, then run this item's decline command so this machine is not asked again before the merge. No: write a [docs] table with choice = \"own\" and format = {format} into the buenzli.toml at {root}, keeping every other line, then propose the commit."
+options = { vars = ["offer", "format"] }
+
+[[setup]]
+id = "spec_format"
+detect = "core.spec_format"
+scope = "project"
+requires = ["config"]
+message = "{offer}"
+fix = "Ask the user one question: upgrade the open specs to the agent-buenzli spec format, or keep the project's own style? Yes: run the spec-upgrade skill (agent-buenzli:spec-upgrade), which works in a branch and records choice = \"playbook\" there, then run this item's decline command so this machine is not asked again before the merge. No: write choice = \"own\" and format = {format} into the [spec] table of the buenzli.toml at {root} (add the table when it is missing), keeping every other line, then propose the commit."
+options = { vars = ["offer", "format"] }
+
+[[setup]]
+id = "rules"
+detect = "core.rules"
+scope = "project"
+message = "buenzli.toml configures the rules of this project but the generated rule files in .claude/rules (or glob-table.json) are missing."
+fix = "Run {buenzli} fetch-rules --root {root}, then propose the commit of the generated .claude/rules files."
+
+# the action form and the install script line: README, section "CI and machines without the plugin"
+[[setup]]
+id = "ci"
+detect = "core.ci_command"
+scope = "project"
+requires = ["rules"]
+message = "No CI workflow runs buenzli fetch-rules --check, so the generated rule files can drift without a failing build."
+fix = "Add the setup action and a step running buenzli fetch-rules --check to the workflow; the README section CI and machines without the plugin (https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin) gives the action form uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>, and for other CI the install script line."
+options = { pattern = "fetch-rules --check", config_gate = true }
+
+# the gate is per repository (the item root is the Git root); the command is mix buenzli.spec_check --staged in an Elixir project (inside (cd <Mix root> && ...) when that root is below the Git root); the hook is the resolved pre-commit path
+[[setup]]
+id = "spec_gate"
+detect = "core.spec_gate"
+scope = "project"
+optional = true
+message = "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional."
+fix = "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. The || exit 1 is what stops the commit, so keep it. Outside Elixir the buenzli binary must be on PATH: README section CI and machines without the plugin. Without a binary the hook refuses every commit: tell the user `git commit --no-verify` skips it for one commit, and BUENZLI_BIN names the binary for the Mix form."
+options = { vars = ["command", "hook"] }

@@ -1,0 +1,36 @@
+{
+  "name": "missing-override-is-empty",
+  "from": [
+    "core/test/hooks/test_digest.py::test_missing_override_is_empty"
+  ],
+  "dispatch": "digest.json",
+  "steps": [
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "PROJECT\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "env": {
+        "BUENZLI_DIGEST": "@HOME@/missing.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nBünzli did not load a rule digest. Check that BUENZLI_DIGEST names a readable file, or unset it to use project discovery."
+        },
+        "instructions_log": [
+          {
+            "outcome": "no_digest",
+            "delivered_digest_paths": []
+          }
+        ]
+      }
+    }
+  ]
+}

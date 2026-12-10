@@ -1,0 +1,96 @@
+{
+  "name": "matched-sorted-by-name-not-table-order",
+  "from": [
+    "core/test/hooks/test_path_rules.py::test_matched_sorted_by_name_not_table_order"
+  ],
+  "dispatch": "path-rules.json",
+  "steps": [
+    {
+      "write": ".claude/rules/glob-table.json",
+      "text": "{\"zeta.md\": [\"lib/**\"], \"Beta.md\": [\"test/**\"], \"alpha.md\": [\"lib/demo_app/**\"]}"
+    },
+    {
+      "write": ".claude/rules/zeta.md",
+      "text": "RULE Z"
+    },
+    {
+      "write": ".claude/rules/Beta.md",
+      "text": "RULE B"
+    },
+    {
+      "write": ".claude/rules/alpha.md",
+      "text": "RULE A"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/demo_app/a.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/alpha.md) for a file you edited, binding:\nRULE A\n\nPath-scoped rule (.claude/rules/zeta.md) for a file you edited, binding:\nRULE Z"
+        },
+        "log": [
+          {
+            "hook": "path_rules",
+            "outcome": "sent",
+            "sent": [
+              "alpha.md",
+              "zeta.md"
+            ],
+            "named": []
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/demo_app/a.ex\n+x\n*** Add File: test/a_test.exs\n+x\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/Beta.md) for a file you edited, binding:\nRULE B\n\nPath-scoped rule (.claude/rules/alpha.md) for a file you edited, binding:\nRULE A\n\nPath-scoped rule (.claude/rules/zeta.md) for a file you edited, binding:\nRULE Z"
+        },
+        "log": [
+          {
+            "hook": "path_rules",
+            "outcome": "sent",
+            "sent": [
+              "Beta.md",
+              "alpha.md",
+              "zeta.md"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/priv/x.sql",
+        "session_id": "s3"
+      },
+      "expect": {
+        "exit": 0,
+        "log_absent": [
+          {
+            "outcome": "sent"
+          }
+        ]
+      }
+    }
+  ]
+}

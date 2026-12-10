@@ -1,0 +1,116 @@
+{
+  "name": "two-calls-same-session-kept-apart-powershell",
+  "dispatch": "shell-lines.json",
+  "steps": [
+    {
+      "write": "lib/clean.ex",
+      "text": "clean\n"
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty\n"
+    },
+    {
+      "write": "README.md",
+      "text": "readme\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty before the call\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1",
+        "tool_name": "PowerShell"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t2",
+        "tool_name": "PowerShell"
+      },
+      "steps": [
+        {
+          "write": "lib/a.ex",
+          "text": "a\n"
+        }
+      ],
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t2",
+        "tool_name": "PowerShell"
+      },
+      "steps": [
+        {
+          "write": "lib/b.ex",
+          "text": "b\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "lib/b.ex: whole file"
+          ],
+          "not_contains": [
+            "lib/a.ex"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1",
+        "tool_name": "PowerShell"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "lib/a.ex: whole file",
+            "lib/b.ex: whole file"
+          ]
+        }
+      }
+    }
+  ]
+}

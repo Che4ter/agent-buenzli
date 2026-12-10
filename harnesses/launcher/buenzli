@@ -1,0 +1,38 @@
+#!/bin/sh
+# The buenzli launcher (POSIX sh; runs under dash, bash and Git Bash). Logic-free: it picks
+# bin/buenzli-<goos>-<goarch>[.exe] next to this file and execs it with every argument, so the
+# binary sees the same argv, stdin and exit code. Every failure (unsupported OS or arch, `uname`
+# missing, binary missing or not executable) exits 0 silently when the first argument is `hook`
+# (a hook never fails the session, as in 0.4.0); any other call gets one line on stderr and exit 127.
+# The one gap: a binary that is present and executable but cannot run (truncated, corrupt, wrong OS)
+# fails inside `exec`, so even a hook gets the shell's exit 126 and its stderr line; install.sh and
+# verify-binaries guard the bytes. A probe before `exec` would close it at one extra process start
+# per hook call (an owner decision, deferred).
+case "${1:-}" in
+  hook) quiet=1 ;;
+  *) quiet=0 ;;
+esac
+die() {
+  [ "$quiet" = 1 ] && exit 0
+  echo "buenzli: $1" >&2
+  exit 127
+}
+case "$0" in
+  */*) dir=${0%/*}; dir=${dir:-/} ;;
+  *) dir=. ;;
+esac
+command -v uname >/dev/null 2>&1 || die "uname not found"
+case "$(uname -s 2>/dev/null)" in
+  Linux) os=linux; ext= ;;
+  Darwin) os=darwin; ext= ;;
+  MINGW*|MSYS*|CYGWIN*) os=windows; ext=.exe ;;
+  *) die "unsupported OS" ;;
+esac
+case "$(uname -m 2>/dev/null)" in
+  x86_64|amd64) arch=amd64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) die "unsupported architecture" ;;
+esac
+bin="$dir/buenzli-$os-$arch$ext"
+[ -f "$bin" ] && [ -x "$bin" ] || die "no executable $bin"
+exec "$bin" "$@"

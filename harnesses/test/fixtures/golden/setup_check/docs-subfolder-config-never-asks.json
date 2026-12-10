@@ -1,0 +1,111 @@
+{
+  "name": "docs-subfolder-config-never-asks",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/core-writes.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}"
+    },
+    {
+      "write": "@PROJECT@/backend/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/backend/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/backend/.claude/rules/digest.md",
+      "text": "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n-->\n1. Example. (SEC-01)\n"
+    },
+    {
+      "write": "@PROJECT@/backend/.claude/rules/glob-table.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "@PROJECT@/backend/lib"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "no docs in the agent-buenzli docs format yet",
+            "@LAUNCHER_Q@ setup decline core.docs --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "core.docs --root '@PROJECT@/backend'",
+            "core.config",
+            "elixir.config"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "steps": [
+        {
+          "remove": "@PROJECT@/buenzli.toml"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "@LAUNCHER_Q@ setup decline core.config --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "core.docs",
+            "core.spec_format"
+          ]
+        }
+      }
+    }
+  ]
+}

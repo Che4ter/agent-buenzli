@@ -1,19 +1,33 @@
-# CI for the public repo: runs on pushes to main (the export) and by hand.
+# CI for the public repo: runs on pushes to main (the export) and release/** branches, and by hand.
 # No pull_request_target, no secrets, read-only token. Runner pinned (not ubuntu-latest):
 # setup-beam maps the image to prebuilt OTP builds, and a new image can lack them. The repo accepts issues, not pull requests.
+#
+# Toolchain (the pins of .tool-versions: OTP 29.1.3, Elixir 1.20.5), verified 2026-12-08:
+#   OTP-29.1.3 is listed for ubuntu-24.04 at https://builds.hex.pm/builds/otp/ubuntu-24.04/builds.txt
+#   (the build list the setup-beam README names, https://github.com/erlef/setup-beam).
+#   Elixir 1.21 pre-release: v1.21.0-rc.0 at https://github.com/elixir-lang/elixir/releases
+#   (also listed as v1.21.0-rc.0-otp-29 at https://builds.hex.pm/builds/elixir/builds.txt).
+# Actions: every `uses:` line is the latest stable release, pinned by full commit SHA with the version
+# in a comment; checked 2026-12-08 with `git ls-remote --tags --sort=-v:refname` on each repository
+# (pre-releases left out). Bump tag and SHA together.
+# `claude plugin validate` is not run here: the CLI needs a login. scripts/test/test_manifest_schema.py
+# (in the pytest job) checks the manifests against the documented fields instead.
 name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: local
+
 jobs:
   elixir-checks:
-    name: Elixir package (test, format, compile)
+    name: Elixir package (test, format, compile, credo)
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -24,17 +38,66 @@ jobs:
           persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          otp-version: "27"
+          otp-version: "29.1.3"
           elixir-version: "1.20.5"
+      # The binary `mix buenzli.rules_sync` runs (BUENZLI_BIN) and the plugin folders carry, built with the global
+      # flags. Go 1.27.5 and setup-go v7.1.0: see the go-checks job.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Build the buenzli binary (BUENZLI_BIN)
+        run: |
+          ../../../scripts/build-binary "$RUNNER_TEMP/buenzli"
+          echo "BUENZLI_BIN=$RUNNER_TEMP/buenzli" >> "$GITHUB_ENV"
+          # A dev build is not a release: no SHA256SUMS names it, so the suite runs it unverified.
+          echo "BUENZLI_BIN_UNVERIFIED=1" >> "$GITHUB_ENV"
       - run: mix deps.get
-      - run: mix test
+      - run: mix test --warnings-as-errors
       - run: mix format --check-formatted
       - run: mix compile --warnings-as-errors
-      - name: Plugin hook fixture test (builds a temp project, fetches Credo from Hex)
-        run: bash ../test/plugin/credo_changed_test.sh
+      - run: mix credo --strict
+      - name: Plugin hook fixture test (builds the binary and a temp project, fetches Credo from Hex)
+        run: bash ../test/hooks/credo_changed_test.sh
+
+  elixir-next:
+    # allowed to fail: shows the new narrowing warnings of 1.21 early (C-8)
+    name: Elixir 1.21 pre-release (allowed to fail)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: stacks/elixir/checks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: "29.1.3"
+          elixir-version: "1.21.0-rc.0"
+      # The binary `mix buenzli.rules_sync` runs (BUENZLI_BIN) and the plugin folders carry, built with the global
+      # flags. Go 1.27.5 and setup-go v7.1.0: see the go-checks job.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Build the buenzli binary (BUENZLI_BIN)
+        run: |
+          ../../../scripts/build-binary "$RUNNER_TEMP/buenzli"
+          echo "BUENZLI_BIN=$RUNNER_TEMP/buenzli" >> "$GITHUB_ENV"
+          # A dev build is not a release: no SHA256SUMS names it, so the suite runs it unverified.
+          echo "BUENZLI_BIN_UNVERIFIED=1" >> "$GITHUB_ENV"
+      - run: mix deps.get
+      - run: mix test --warnings-as-errors
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix credo --strict
+      - name: Plugin hook fixture test (builds the binary and a temp project, fetches Credo from Hex)
+        run: bash ../test/hooks/credo_changed_test.sh
 
   shell-tests:
-    name: Shell tests (scripts, plugin hooks, skills)
+    name: Shell tests (scripts, shellcheck, plugin hooks, skills)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,17 +107,179 @@ jobs:
         run: |
           git config --global user.name "ci"
           git config --global user.email "ci@example.invalid"
-      - run: bash scripts/test/check-plugin-version-test.sh
-      - run: bash scripts/test/fetch-rules-test.sh
+      - run: scripts/check-plugin-version
       - run: bash scripts/test/next-rule-id-test.sh
       - run: bash scripts/test/check-rule-lines-test.sh
+      - run: bash scripts/test/lint-files-test.sh
+      # The scripts/check suite `shell: shellcheck`: the pinned image of harnesses/toolchains.txt through podman on
+      # scripts/lint-files sh and bash. The ubuntu-24.04 image ships Podman 4.9.3 (read 2026-12-10 in
+      # https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md).
+      - name: shellcheck (pinned image) on the sh and bash files
+        run: |
+          { command -v podman >/dev/null || { echo 'podman not on PATH (required for the gate)'; exit 1; }; } && image=$(awk '$1 == "shellcheck" {print $2 "@" $3}' harnesses/toolchains.txt) && [ -n "$image" ] && sh_files=$(scripts/lint-files sh) && [ -n "$sh_files" ] && bash_files=$(scripts/lint-files bash) && [ -n "$bash_files" ] && printf '%s\n' "$sh_files" | xargs -d '\n' podman run --rm --security-opt label=disable -v "$PWD:/mnt:ro" -w /mnt "$image" -s sh && printf '%s\n' "$bash_files" | xargs -d '\n' podman run --rm --security-opt label=disable -v "$PWD:/mnt:ro" -w /mnt "$image" -s bash
       - run: bash scripts/test/workflow-template-test.sh
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: fetch-rules driver against the binary (builds it)
+        run: bash scripts/test/fetch-rules-test.sh
+      - name: Build script, six targets and verify-binaries (builds the binary)
+        run: bash scripts/test/build-binaries-test.sh
+      - name: Built plugin folders and the launcher (builds the binary)
+        run: bash scripts/test/build-local-test.sh
       - run: bash scripts/test/denylist-scan-test.sh
       - run: bash scripts/test/export-stage-test.sh
-      - run: bash stacks/elixir/test/plugin/skill_names_test.sh
-      - run: bash stacks/elixir/test/plugin/credo_changed_unit_test.sh
-      - run: bash stacks/elixir/test/plugin/setup_check_test.sh
-      - run: bash stacks/elixir/test/plugin/codex_hooks_test.sh
-      - run: bash core/test/plugin/hooks_test.sh
+      - run: bash scripts/test/public-release-test.sh
+      - run: bash scripts/test/check-venv-bootstrap-test.sh
+      - run: bash stacks/elixir/test/skills/skill_names_test.sh
       - name: Rule-line grammar of the whole tree
         run: scripts/check-rule-lines
+
+  # install.sh and install.ps1 on the three host families (core/process/rule-delivery.md section 5). No network: both tests serve fixtures and
+  # fake gh/curl. Linux and macOS run the shell test, Windows runs it in Git Bash; every runner has pwsh.
+  setup-scripts:
+    name: Setup scripts (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install.sh
+        shell: bash
+        run: bash scripts/test/install-sh-test.sh
+      - name: install.ps1
+        run: pwsh -File scripts/test/install-ps1-test.ps1
+      # The gate suite `powershell: PSScriptAnalyzer`: the module at the pin of harnesses/toolchains.txt on the list of
+      # scripts/lint-files powershell; a failing or empty list fails the step. On Linux and Windows (GNU xargs in Git
+      # Bash); macOS adds nothing to a lint result.
+      - name: PSScriptAnalyzer
+        if: matrix.os != 'macos-15'
+        shell: bash
+        run: files=$(scripts/lint-files powershell) && [ -n "$files" ] && printf '%s\n' "$files" | xargs -d '\n' pwsh -NoProfile -File scripts/lint-powershell.ps1
+      # The composite action, from a fixture copy inside the workspace (uses: ./ resolves from it): setup/, VERSION
+      # and the SHA256SUMS of a host build, served through a fake curl. Proves the action wiring on all three OSes;
+      # the remote `uses:` form is proven by the mirror run (core/process/public-release.md).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Build the action fixture
+        shell: bash
+        run: |
+          set -eu
+          fx=.fixture/setup-action
+          mkdir -p "$fx/setup" .fixture/bin .fixture/assets
+          cp setup/action.yml setup/install.sh "$fx/setup/"
+          cp VERSION "$fx/VERSION"
+          goos=$(go env GOOS); goarch=$(go env GOARCH)
+          asset=buenzli-$goos-$goarch
+          if [ "$goos" = windows ]; then asset=$asset.exe; fi
+          scripts/build-binary ".fixture/assets/$asset" "$goos" "$goarch"
+          if command -v sha256sum >/dev/null 2>&1; then d=$(sha256sum ".fixture/assets/$asset"); else d=$(shasum -a 256 ".fixture/assets/$asset"); fi
+          printf '%s  %s\n' "${d%% *}" "$asset" > "$fx/SHA256SUMS"
+          cat > .fixture/bin/curl <<'FAKE'
+          #!/bin/sh
+          # fake curl: any release asset URL is served from .fixture/assets
+          out=; url=
+          while [ $# -gt 0 ]; do
+            case $1 in -o) out=$2; shift 2 ;; https://*) url=$1; shift ;; *) shift ;; esac
+          done
+          cp "$FIXTURE_ASSETS/${url##*/}" "$out"
+          FAKE
+          chmod +x .fixture/bin/curl
+          # Git Bash puts its own /ucrt64/bin and /usr/bin before the runner PATH, so a PATH shim loses to the real
+          # curl (windows-latest run 48241568081): there the fake goes into the folder of the real one.
+          if command -v cygpath >/dev/null 2>&1; then
+            real=$(command -v curl); d=$(dirname "$real")
+            mv "$d/curl.exe" "$d/curl-real.exe"
+            cp .fixture/bin/curl "$d/curl"
+          fi
+          fxbin="$PWD/.fixture/bin"
+          if command -v cygpath >/dev/null 2>&1; then fxbin=$(cygpath -w "$fxbin"); fi
+          echo "$fxbin" >> "$GITHUB_PATH"
+          echo "FIXTURE_ASSETS=$PWD/.fixture/assets" >> "$GITHUB_ENV"
+      - name: setup action
+        id: buenzli
+        uses: ./.fixture/setup-action/setup
+        with:
+          verify-attestation: "false"
+          repository: Che4ter/agent-buenzli
+      - name: buenzli is on PATH
+        shell: bash
+        run: |
+          set -eu
+          want=$(tr -d '[:space:]' < VERSION)
+          got=$(buenzli version)
+          [ "$got" = "$want" ] || { echo "buenzli version printed '$got', want '$want'" >&2; exit 1; }
+          echo "installed at $BUENZLI_PATH"
+        env:
+          BUENZLI_PATH: ${{ steps.buenzli.outputs.path }}
+
+  python-tests:
+    name: Python tests (pytest, markdown links, ruff, pip-audit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The fetch-rules CLI tests build the binary (scripts/test/fetch_rules_program.py); go 1.27.5: see go-checks.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - run: python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest -q
+      - run: files=$(scripts/lint-files python) && [ -n "$files" ] && printf '%s\n' "$files" | xargs -d '\n' .venv/bin/ruff check && printf '%s\n' "$files" | xargs -d '\n' .venv/bin/ruff format --check
+      - run: .venv/bin/pip-audit -r requirements-dev.txt --strict
+
+  go-checks:
+    name: Go (gofmt, vet, staticcheck, govulncheck, test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # go-version pinned here, not go-version-file: the go line of go.mod is the floor, not the toolchain.
+      # Go 1.27.5 verified 2026-12-08 at https://go.dev/dl/?mode=json; setup-go v7.1.0 is the latest release of
+      # https://github.com/actions/setup-go (tag SHA read with the GitHub API the same day).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - run: files=$(scripts/lint-files go) && [ -n "$files" ] && out=$(printf '%s\n' "$files" | xargs -d '\n' gofmt -l) && printf '%s' "$out" && [ -z "$out" ]
+      - run: go vet ./...
+      - run: GOOS=windows go vet ./... && GOOS=darwin go vet ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      # golang.org/x/vuln v1.10.0 is the latest release (https://proxy.golang.org/golang.org/x/vuln/@latest, read
+      # 2026-12-10); the version is pinned with scripts/check by scripts/test/test_toolchain_pins.py.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - run: CGO_ENABLED=1 go test -race ./...
+      - name: "The repo's own docs in docs format 1 (scripts/check suite docs: check)"
+        run: go run ./core/go/cmd/buenzli docs check --root .
+
+  # Windows only: the code behind build tags (proc_windows.go) and the Windows path rules run here and
+  # nowhere else. No -race (needs cgo). TestGolden skips itself on Windows (harnesses/golden), so this job
+  # runs the unit tests only; the golden cases run in go-checks. Same Go and action pins as go-checks.
+  go-windows:
+    name: Go on Windows (vet, test)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...

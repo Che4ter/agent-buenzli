@@ -1,0 +1,60 @@
+{
+  "name": "codex-post-shell-workdir",
+  "project": "path_rules",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    },
+    {
+      "write": "mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :one\n  def b, do: :new\nend\n"
+    },
+    {
+      "mkdir": "@PROJECT@/apps/web"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash_workdir.json",
+      "payload_set": {
+        "tool_input.workdir": "@PROJECT@/apps/web"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain codex post_shell\n",
+            "\npayload\n",
+            "\nproject\n",
+            "\nstacks\n",
+            "\nhooks",
+            "\noutput budget\n"
+          ],
+          "contains": [
+            "tool_input.workdir: @PROJECT@/apps/web",
+            "start folder: @PROJECT@/apps/web",
+            "files the call changed: not known without the pre_shell snapshot"
+          ],
+          "not_contains": []
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "instructions_log": []
+      }
+    }
+  ]
+}

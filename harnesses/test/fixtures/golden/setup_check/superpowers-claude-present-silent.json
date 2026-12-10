@@ -1,0 +1,30 @@
+{
+  "name": "superpowers-claude-present-silent",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "write": "@HOME@/.claude/plugins/installed_plugins.json",
+      "text": "{\"version\": 2, \"plugins\": {\"agent-buenzli@m\": [{\"scope\": \"user\", \"installPath\": \"@PLUGIN@\"}], \"superpowers@claude-plugins-official\": [{\"scope\": \"user\", \"installPath\": \"/x\"}]}}"
+    },
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

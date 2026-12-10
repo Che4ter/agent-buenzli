@@ -44,6 +44,7 @@ reasoning below.
 - [ ] the docs task is done (decision records, roadmap status, status lines)
 - [ ] every decision record or spec this plan adds or marks built that states a measurable requirement or a data guarantee names its test, and that test fails on the reverted code (§7)
 - [ ] the owner granted merge authority for this plan, and it is not yet spent
+- [ ] after the merge and a green gate on the integration branch: the plan's worktree and branch are removed (§4 "Branch cleanup after a merge"), or the handover names each one kept and why
 
 ## 1. Brainstorm
 
@@ -62,8 +63,15 @@ reasoning below.
 
 - One file per feature, `docs/specs/YYYY-MM-DD-<topic>-design.md`, with a
   status line.
-- **Approved by the owner** before a plan is written. Builder's calls inside
-  the spec are marked as such.
+- A spec for a change across screens or roles carries the flow table of
+  SPEC-01 (`core/rules/core-spec.md`) and is committed without code.
+- **Spec review** once the spec is committed and before the owner's approval:
+  a fresh agent on the strongest model answers the rubric of
+  [spec-review](spec-review.md) and records a verdict (`pass`, `fix-spec`,
+  `owner-decision`) in the spec. It applies when SPEC-01 applies.
+- **Approved by the owner** before a plan is written; "Approved" is written
+  by the owner, never by the authoring or the reviewing agent. Builder's
+  calls inside the spec are marked as such.
 - Cites published practice (official docs, RFCs, standards) where a choice
   rests on it.
 - New owner rulings go straight into a decision record or the product log
@@ -77,7 +85,7 @@ reasoning below.
 | **At least 6 tasks per plan**, unless urgent | fixed costs per plan (worktree, gates, final review) amortise |
 | **Model per task** (§8); a task on the strongest model says which row justifies it | the strongest model on routine work was the largest avoidable cost |
 | **Interfaces block**: the functions, types and messages tasks share, with signatures | parallel or later tasks build against the same contract |
-| **Review focus per task**: what the reviewer must check (locking, failure paths, a named rule) | reviewers otherwise check what is easy to see |
+| **Review focus per task**: what the reviewer must check (locking, failure paths, a named rule); a task that makes a view or consumer react to fewer messages asks "which data on this screen comes from the messages now ignored?" and names the per-source live test (TEST-30) | reviewers otherwise check what is easy to see; in one project a relevance filter judged by event names stopped a screen's live updates and passed task and final review |
 | **Anchor on names**, not line numbers | lines move between tasks |
 | **Ratchets by direction**: a plan states which way each ratchet count moves (falls, stays), not its end value | tasks move sites between related ratchets: converting a site in one task moved it from one counted pattern to another and broke a plan's expected end count |
 | **Each test the plan writes says what it fails on** with the change reverted; plan review and task review apply the revert rule to plan-written tests too | in one run four plan-written tests passed before the change (an attribute-presence check, refutes of text that never existed) |
@@ -142,7 +150,11 @@ and answers in at most 8 lines.
   the final fix wave; an out-of-scope finding goes to the bug ledger, a tracked repo
   file that the last fix pass works through, with a named owner; a plan not yet
   written, the controller ledger or a gitignored report is no register, so such
-  a finding is fixed in the current round.
+  a finding is fixed in the current round. One exception, for minors only: an
+  overnight workflow parks a minor still open after its second finish pass
+  instead of stopping the chain ([overnight-workflow](overnight-workflow.md),
+  "Parked minors"); the coordinator moves every parked line into the bug ledger
+  with an owner before the plan's handover, so none is dropped.
 - **A controller never skips a task review because the diff is small.** A
   10-line task covered only by the final review was the miss in a probe run.
 - **A task that blocks after the fix cap is often coordinator-sized** (for
@@ -176,6 +188,21 @@ and answers in at most 8 lines.
   version survive every per-task review and surface only here.
 - **Merge authority** is granted by the owner per plan and is **spent once
   used**. No authority, no merge: the run stops at AWAITING-MERGE.
+
+**Branch cleanup after a merge.** A merged plan leaves a worktree and a branch
+behind; left alone they pile up and a later session mistakes them for live work.
+Once the plan's branch is merged and the gate on the integration branch is green:
+
+1. remove its worktree: `git worktree remove <path>`;
+2. delete the branch with `git branch -d <branch>`, never `-D`: `-d` refuses a
+   branch that is not merged, and that refusal is the check. Run it in the
+   integration branch's checkout: `-d` compares with the current HEAD, so in a
+   checkout of the default branch it refuses a branch merged only into the
+   integration branch;
+3. run `git worktree prune`.
+
+A branch kept unmerged on purpose is named in the handover with the reason. The
+plan's last task lists the branches and worktrees it leaves.
 
 **Definition of done** for an implementer or fix agent (the reviewer rejects a
 report without it):

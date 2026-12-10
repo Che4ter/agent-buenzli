@@ -1,0 +1,92 @@
+# The stack "elixir" of the plugin agent-buenzli. Read by harnesses/build_lib.py, the one input list of the harness
+# builds (no package-sources.txt, no hand-kept hooks.json). Paths are relative to this folder;
+# keys and their meaning: harnesses/build_lib.py (module doc).
+name = "elixir"
+# The Go detector (registered in core/go/cmd/buenzli/main.go) that tells at run time whether the
+# project is an Elixir project: the nearest mix.exs, umbrella root included. markers are the files
+# it looks for (documentation and `buenzli explain`; the detector decides).
+detect = "elixir.mix_root"
+markers = ["mix.exs"]
+skills = ["skills/adopt", "skills/phoenix-liveview-dataflow"]
+
+# <file in the tree's hooks/ folder> = <source>
+[bundle]
+"elixir-digest.md" = "rules/digest.md"
+
+# A Mix project without a project digest gets the bundled one (the core digest stays silent there).
+[[hooks]]
+name = "bundled_digest"
+call = "core.digest_bundled"
+events = ["session_start", "subagent_start"]
+sources = ["startup", "clear", "compact"]
+timeout = 10
+context_limit = 16000
+status = "Loading the bundled Elixir rule digest"
+options = { file = "elixir-digest.md", marker = "mix.exs" }
+
+[[hooks]]
+name = "credo_changed"
+call = "elixir.credo_changed"
+events = ["post_edit", "post_shell"]
+shell = true
+suffixes = [".ex", ".exs"]
+timeout = 90
+status = "Checking edited Elixir lines"
+
+# Advisory only: two or more LiveView modules changed in the branch and no spec. The handler filters
+# the .ex files itself (suffixes filter only the shell entries, not post_edit).
+[[hooks]]
+name = "flow_reminder"
+call = "elixir.flow_reminder"
+events = ["post_edit"]
+timeout = 10
+context_limit = 4000
+status = "Checking for a flow spec"
+
+# The Elixir setup items (nothing for the user to set up by hand): the checks of 0.4.0's setup hook, one item each.
+# Project items at the Mix root (the detector elixir.mix_root); every one reports "not missing" in a
+# hand-copy project (no generated Elixir file, and the core.hand_copy selection finds a playbook rule
+# line copied by hand under .claude/rules or a subfolder), see stacks/elixir/hooks/setupcheck. One line per text: the check prints each item as one line.
+
+[[setup]]
+id = "package"
+detect = "elixir.package"
+scope = "project"
+message = "This Elixir project has not adopted :buenzli_elixir (the Mix dependency that delivers the Credo checks and the generated .claude/rules)."
+fix = "Follow the adopt skill (agent-buenzli:adopt), steps 0 to 3: add the dependency at the newest release tag without -rc with depth: 1, run mix deps.get, add the Credo config, then create the baseline."
+
+[[setup]]
+id = "config"
+detect = "elixir.config"
+scope = "project"
+requires = ["package"]
+message = "This project has no buenzli.toml, so no modules are chosen for its generated rules."
+fix = "Run {buenzli} fetch-rules --init --root {root}, then pick the modules with the adopt skill (agent-buenzli:adopt), step 4."
+
+[[setup]]
+id = "rules"
+detect = "elixir.rules"
+scope = "project"
+requires = ["config"]
+message = "The generated Elixir rules or .claude/rules/glob-table.json are missing (mix buenzli.rules_sync also writes the core rules and the table, so the table alone does not prove the Elixir files exist)."
+fix = "Run mix buenzli.rules_sync."
+
+[[setup]]
+id = "ci"
+detect = "elixir.ci"
+scope = "project"
+requires = ["rules"]
+message = "No CI workflow runs mix buenzli.rules_sync --check, so the generated rule files can drift without a failing build."
+fix = "Add mix buenzli.rules_sync --check to the workflow that runs the tests, after mix deps.get; Elixir needs no setup action."
+options = { pattern = "buenzli.rules_sync --check", extra_files = ["mix.exs"], stack = "elixir" }
+
+# the detector fills problem and fix per verdict (older or newer than the supported range)
+[[setup]]
+id = "version"
+detect = "elixir.version"
+scope = "project"
+requires = ["package"]
+message = "{problem}"
+fix = "{fix}"
+# the builder adds options.update_claude and update_codex from the fixes of core.rule_header
+options = { vars = ["problem", "fix"] }

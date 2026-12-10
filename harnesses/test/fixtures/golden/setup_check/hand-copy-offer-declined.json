@@ -1,0 +1,89 @@
+{
+  "name": "hand-copy-offer-declined",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/core-input.md",
+      "text": "- **INPUT-01** Stub rule.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (core-input.md). agent-buenzli can manage them: it first compares which of your rule lines the playbook covers, and changes nothing before you agree. Fix: Ask the user one question: switch to managed rules? Yes: run the rules-migrate skill (agent-buenzli:rules-migrate); it compares first, works on a branch and changes nothing before the user agrees to the table, then run this item's decline command so this machine is not asked again before the merge. No: run this item's decline command. Decline: @LAUNCHER_Q@ setup decline core.hand_copy --root @PROJECT_Q@ --data-dir @DATA_Q@",
+            "core.config --root"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "core.hand_copy",
+        "--root",
+        "@PROJECT@",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined core.hand_copy for @PROJECT@\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "core.config --root"
+          ],
+          "not_contains": [
+            "core.hand_copy",
+            "copied by hand"
+          ]
+        }
+      }
+    }
+  ]
+}

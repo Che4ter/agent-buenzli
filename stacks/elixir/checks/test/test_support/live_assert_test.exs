@@ -1,14 +1,14 @@
-defmodule PhoenixGuardrails.LiveAssertTest do
+defmodule Buenzli.LiveAssertTest do
   @moduledoc """
-  Pins what `PhoenixGuardrails.LiveAssert` and `PhoenixGuardrails.QueryBudget` rely on: the
+  Pins what `Buenzli.LiveAssert` and `Buenzli.QueryBudget` rely on: the
   private `Phoenix.LiveView.LiveStream` fields and the render telemetry event. A
   LiveView upgrade that changes them fails here, not silently in the budget tests.
   """
   use ExUnit.Case, async: true
 
+  alias Buenzli.LiveAssert
+  alias Buenzli.QueryBudget
   alias Phoenix.LiveView.LiveStream
-  alias PhoenixGuardrails.LiveAssert
-  alias PhoenixGuardrails.QueryBudget
 
   test "LiveStream still has the private fields LiveAssert reads" do
     fields = %LiveStream{} |> Map.from_struct() |> Map.keys()
@@ -67,6 +67,6 @@ defmodule PhoenixGuardrails.LiveAssertTest do
   end
 
   test "QueryBudget defaults to the Mix project's repo event" do
-    assert QueryBudget.event() == [:phoenix_guardrails, :repo, :query]
+    assert QueryBudget.event() == [:buenzli_elixir, :repo, :query]
   end
 end

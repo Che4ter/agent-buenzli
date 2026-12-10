@@ -1,0 +1,89 @@
+{
+  "name": "changed-files-sorted-by-name-bytes",
+  "from": [
+    "core/test/hooks/test_shell.py::test_changed_files_sorted_by_name_bytes"
+  ],
+  "dispatch": "shell-lines.json",
+  "steps": [
+    {
+      "write": "lib/clean.ex",
+      "text": "clean\n"
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty\n"
+    },
+    {
+      "write": "README.md",
+      "text": "readme\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty before the call\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "steps": [
+        {
+          "write": "lib/b.ex",
+          "text": "b\n"
+        },
+        {
+          "write": "lib/B.ex",
+          "text": "B\n"
+        },
+        {
+          "write": "lib/é.ex",
+          "text": "e\n"
+        },
+        {
+          "write": "lib/.ex",
+          "text": "p\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "lib/B.ex: whole file\n\nlib/b.ex: whole file\n\nlib/é.ex: whole file\n\nlib/.ex: whole file"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "name": "root-reached-through-symlink",
+  "from": [
+    "core/test/hooks/test_path_rules.py::test_root_reached_through_symlink"
+  ],
+  "dispatch": "path-rules.json",
+  "steps": [
+    {
+      "symlink": "@HOME@/linked_root",
+      "to": "@PROJECT@"
+    },
+    {
+      "write": ".claude/rules/glob-table.json",
+      "text": "{\"a.md\": [\"lib/**\"]}"
+    },
+    {
+      "write": ".claude/rules/a.md",
+      "text": "RULE A"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@HOME@/linked_root/lib/x.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/a.md) for a file you edited, binding:\nRULE A"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "cwd": "@HOME@/linked_root",
+        "session_id": "s2",
+        "tool_input.file_path": "@HOME@/linked_root/lib/x.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/a.md) for a file you edited, binding:\nRULE A"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "plugin": "agent-buenzli",
+  "hooks": [
+    {"name": "credo_changed", "call": "elixir.credo_changed", "events": ["post_edit", "post_shell"], "shell": true, "suffixes": [".ex", ".exs"]}
+  ]
+}

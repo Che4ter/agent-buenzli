@@ -1,0 +1,10 @@
+{
+  "repo": "https://github.com/Che4ter/agent-buenzli-marketplace.git",
+  "path": "claude/agent-buenzli",
+  "ref": "main",
+  "sha": "0000000000000000000000000000000000000000",
+  "renames": {
+    "buenzli-core": "agent-buenzli",
+    "buenzli-elixir": "agent-buenzli"
+  }
+}

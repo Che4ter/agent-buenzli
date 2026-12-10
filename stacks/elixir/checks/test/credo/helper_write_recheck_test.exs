@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.HelperWriteRecheckTest do
+defmodule Buenzli.Credo.HelperWriteRecheckTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.HelperWriteRecheck
+  alias Buenzli.Credo.HelperWriteRecheck
 
   defp check(code),
     do: code |> to_source_file() |> run_check(HelperWriteRecheck, placeholders: :allow)
@@ -52,5 +52,14 @@ defmodule PhoenixGuardrails.Credo.HelperWriteRecheckTest do
     """
     |> check()
     |> refute_issues()
+  end
+
+  test "keeps its own write_prefixes default, with claim and release" do
+    prefixes = HelperWriteRecheck.param_defaults()[:write_prefixes]
+
+    assert ~w(claim release) -- prefixes == []
+
+    assert prefixes ==
+             ~w(create update delete put set insert save reorder pick leave mark copy duplicate move add remove replace attach fire send reply close claim release)
   end
 end

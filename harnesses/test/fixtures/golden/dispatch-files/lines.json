@@ -1,0 +1,6 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "ln", "call": "test.lines", "events": ["post_edit"], "options": {}}
+  ]
+}

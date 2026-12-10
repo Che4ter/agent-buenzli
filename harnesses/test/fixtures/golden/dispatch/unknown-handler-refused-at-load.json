@@ -1,0 +1,39 @@
+{
+  "name": "unknown-handler-refused-at-load",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_failing_hook_logged_and_skipped"
+  ],
+  "project": "edit",
+  "dispatch": "unknown-handler.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "still runs"
+        },
+        "log": [
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "reason": "unknown handler",
+            "name": "bad",
+            "index": 0
+          }
+        ],
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    }
+  ]
+}

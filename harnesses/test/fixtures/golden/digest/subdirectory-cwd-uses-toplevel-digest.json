@@ -1,0 +1,45 @@
+{
+  "name": "subdirectory-cwd-uses-toplevel-digest",
+  "from": [
+    "core/test/hooks/test_digest.py::test_subdirectory_cwd_uses_toplevel_digest"
+  ],
+  "dispatch": "digest.json",
+  "steps": [
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "TOPLEVEL\n"
+    },
+    {
+      "mkdir": "sub/dir"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/sub/dir"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\nTOPLEVEL"
+        },
+        "instructions_log": [
+          {
+            "project_root": "@PROJECT@",
+            "cwd": "@PROJECT@/sub/dir"
+          }
+        ]
+      }
+    }
+  ]
+}

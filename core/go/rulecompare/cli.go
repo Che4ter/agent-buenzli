@@ -1,0 +1,187 @@
+package rulecompare
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+)
+
+// Usage is the help of `buenzli rules compare`.
+const Usage = `usage: buenzli rules compare --root <dir> [--ref <ref>] [--repo <url>] [--json]
+
+Sorts every rule item of the hand-copied rule files in <dir>/.claude/rules (header-less .md files
+holding a rule line with a registered prefix) against the playbook at a ref. An item is the rule
+line with its list-item body (indented lines and continuation lines). Verdicts: covered (same item,
+whitespace collapsed), edited (same id, other text or body), retired (the playbook line is retired; see
+names its successors), unknown (registered prefix, id not in the playbook at that ref; also every
+line of a stack the playbook at that ref lacks), own (unregistered prefix) and unreadable (the
+whole file: not UTF-8 or over the read cap). It also lists the rule ids of the generated files in
+<dir>/.claude/rules (generated_ids). It reads the project and writes nothing; the playbook comes
+from BUENZLI_CHECKOUT (then repo is not used; the report names the folder as checkout) or the
+fetch-rules cache.
+
+  --root <dir>   the project root
+  --ref <ref>    playbook tag, branch or sha (default: ref of buenzli.toml, else v<version>)
+  --repo <url>   playbook repository; a relative path is taken from the working folder (default:
+                 repo of buenzli.toml, relative to the root, else the public playbook)
+  --json         print the report as JSON instead of the tables
+
+Each of --ref and --repo falls back on its own: a flag for one and buenzli.toml for the other is
+allowed, so check that the ref belongs to that repo.
+
+Exit 0 with the report on stdout; exit 2 on any error, with nothing on stdout.
+`
+
+// Main runs `buenzli rules <args>`; only the subcommand compare exists.
+func Main(args []string, stdout, stderr io.Writer) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(stderr, "rules compare: %v\n", r)
+			code = 2
+		}
+	}()
+	if len(args) == 0 || args[0] != "compare" {
+		fmt.Fprint(stderr, Usage)
+		return 2
+	}
+	var opts Options
+	asJSON := false
+	rest := args[1:]
+	for i := 0; i < len(rest); i++ {
+		switch a := rest[i]; a {
+		case "-h", "--help":
+			fmt.Fprint(stdout, Usage)
+			return 0
+		case "--json":
+			asJSON = true
+		case "--root", "--ref", "--repo":
+			if i+1 >= len(rest) || rest[i+1] == "" {
+				fmt.Fprintf(stderr, "%s needs a value\n%s", a, Usage)
+				return 2
+			}
+			i++
+			switch a {
+			case "--root":
+				opts.Root = rest[i]
+			case "--ref":
+				opts.Ref = rest[i]
+			default:
+				opts.Repo = rest[i]
+			}
+		default:
+			fmt.Fprintf(stderr, "unknown argument %q\n%s", a, Usage)
+			return 2
+		}
+	}
+	if opts.Root == "" {
+		fmt.Fprintf(stderr, "--root is required\n%s", Usage)
+		return 2
+	}
+	abs, err := filepath.Abs(opts.Root)
+	if err != nil {
+		fmt.Fprintf(stderr, "rules compare: %v\n", err)
+		return 2
+	}
+	opts.Root = abs
+	if opts.Repo != "" { // a relative path in the flag is taken from the working folder
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "rules compare: %v\n", err)
+			return 2
+		}
+		opts.Repo = fetchrules.ResolveRepo(wd, opts.Repo)
+	}
+	r, err := Compare(opts, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "rules compare: %v\n", err)
+		return 2
+	}
+	var out bytes.Buffer
+	if asJSON {
+		enc := json.NewEncoder(&out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(r); err != nil {
+			fmt.Fprintf(stderr, "rules compare: %v\n", err)
+			return 2
+		}
+	} else {
+		writeText(&out, r)
+	}
+	if _, err := stdout.Write(out.Bytes()); err != nil {
+		fmt.Fprintf(stderr, "rules compare: %v\n", err)
+		return 2
+	}
+	return 0
+}
+
+// writeText prints one table per file (no | id | verdict | detail), then the summary.
+func writeText(w io.Writer, r Report) {
+	stacks := "core"
+	if len(r.Stacks) > 0 {
+		stacks += ", " + strings.Join(r.Stacks, ", ")
+	}
+	read := ""
+	if r.Checkout != "" {
+		read = ", read from " + r.Checkout
+	}
+	fmt.Fprintf(w, "playbook %s at %s (%s%s); stacks: %s\n", r.Repo, r.Ref, r.Sha[:min(12, len(r.Sha))], read, stacks)
+	if len(r.Files) == 0 {
+		fmt.Fprintln(w, "\nno hand-copied rule files in .claude/rules")
+		return
+	}
+	for _, f := range r.Files {
+		title := f.File
+		if f.GeneratedName {
+			title += " (a generated name)"
+		}
+		fmt.Fprintf(w, "\n%s\nno | id | verdict | detail\n", title)
+		for _, row := range r.Rows {
+			if row.File == f.File {
+				fmt.Fprintf(w, "%d | %s | %s | %s\n", row.No, row.ID, row.Verdict, cell(detail(row, r.Ref)))
+			}
+		}
+	}
+	fmt.Fprintln(w, "\nsummary")
+	for _, f := range r.Files {
+		unreadable := slices.ContainsFunc(r.Rows, func(row Row) bool { return row.File == f.File && row.Verdict == Unreadable })
+		if unreadable {
+			fmt.Fprintf(w, "%s: unreadable\n", f.File)
+			continue
+		}
+		fmt.Fprintf(w, "%s: %d covered, %d edited, %d retired, %d unknown, %d own, %d other lines, rest %s\n",
+			f.File, f.Covered, f.Edited, f.Retired, f.Unknown, f.Own, f.OtherLines, f.Rest)
+	}
+}
+
+// cell keeps a table cell on one line and in its column: `|` is escaped, a line break is " // ".
+func cell(s string) string {
+	s = strings.ReplaceAll(s, "|", `\|`)
+	s = strings.ReplaceAll(s, "\r", "")
+	return strings.ReplaceAll(s, "\n", " // ")
+}
+
+func detail(row Row, ref string) string {
+	switch row.Verdict {
+	case Covered:
+		return row.PlaybookFile
+	case Edited:
+		return fmt.Sprintf("local: %s / playbook (%s): %s", row.Local, row.PlaybookFile, row.Playbook)
+	case Retired:
+		if len(row.See) == 0 {
+			return "retired in " + row.PlaybookFile
+		}
+		return "see " + strings.Join(row.See, ", ")
+	case Unknown:
+		return "not in the playbook at " + ref
+	case Own:
+		return "unregistered prefix"
+	}
+	return row.Local
+}

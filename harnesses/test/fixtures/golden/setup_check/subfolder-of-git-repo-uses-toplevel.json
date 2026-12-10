@@ -1,0 +1,67 @@
+{
+  "name": "subfolder-of-git-repo-uses-toplevel",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_subfolder_of_git_repo_uses_toplevel"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://github.com/Che4ter/agent-buenzli.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.5.0\"]},\n}\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/sub"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "git": [
+            "init",
+            "-q"
+          ]
+        },
+        {
+          "mkdir": "@PROJECT@/sub"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            "This Elixir project has not adopted :buenzli_elixir",
+            "setup decline elixir.package --root @PROJECT_Q@",
+            "setup decline core.docs --root @PROJECT_Q@"
+          ]
+        }
+      }
+    }
+  ]
+}

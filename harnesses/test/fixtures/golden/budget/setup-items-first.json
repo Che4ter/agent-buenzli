@@ -1,0 +1,39 @@
+{
+  "name": "setup-items-first",
+  "project": "mix_no_digest",
+  "dispatch": "budget-setup-items.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Bundled digest\n- One rule line.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "length_max_bytes": 4000,
+          "length_min_bytes": 3000,
+          "contains": [
+            "agent-buenzli setup check for @PROJECT@: 12 missing.",
+            "1. Test item 01 is missing.",
+            "[buenzli: output cut to the Codex limit of 4000 bytes; 1 later hook outputs dropped]"
+          ],
+          "not_contains": [
+            "Test item 12",
+            "Bundled digest"
+          ],
+          "every_line_matches": "^(agent-buenzli setup check for .*|[0-9]+\\. Test item [0-9]+ is missing\\. Fix: Install it with '.*/bin/buenzli' version\\. Decline: '.*/bin/buenzli' setup decline test\\.i[0-9]+ --root '[^']*' --data-dir '[^']*'|\\[buenzli: output cut to the Codex limit of 4000 bytes; 1 later hook outputs dropped\\])$"
+        }
+      }
+    }
+  ]
+}

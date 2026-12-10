@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoDynamicAttrSpreadTest do
+defmodule Buenzli.Credo.NoDynamicAttrSpreadTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoDynamicAttrSpread
+  alias Buenzli.Credo.NoDynamicAttrSpread
 
   defp check(heex) do
     """
@@ -30,6 +30,10 @@ defmodule PhoenixGuardrails.Credo.NoDynamicAttrSpreadTest do
   test "a component call with {@page} is flagged, remote calls too" do
     check("<.x {@page} a={1} />") |> assert_issue()
     check("<ReviewPage.review_page {@page} />") |> assert_issue()
+  end
+
+  test "flags {@rest} on a component call" do
+    check("<.button {@rest}>x</.button>") |> assert_issue()
   end
 
   test "a component call with {@rest} is flagged" do

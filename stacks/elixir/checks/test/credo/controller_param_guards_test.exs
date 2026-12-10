@@ -1,18 +1,31 @@
-defmodule PhoenixGuardrails.Credo.ControllerParamGuardsTest do
+defmodule Buenzli.Credo.ControllerParamGuardsTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.ControllerParamGuards
+  alias Buenzli.Credo.ControllerParamGuards
 
   defp check(code), do: code |> to_source_file() |> run_check(ControllerParamGuards)
 
-  test "flags an unguarded param and a missing fallback clause" do
+  test "flags an unguarded param, once" do
+    [issue] =
+      """
+      defmodule SampleController do
+        def show(conn, %{"id" => id}), do: render(conn, :show, id: id)
+      end
+      """
+      |> check()
+
+    assert issue.message =~ "`id`"
+    refute issue.message =~ "fallback"
+  end
+
+  test "a guarded action needs no fallback clause (no match is a 400 ActionClauseError)" do
     """
     defmodule SampleController do
-      def show(conn, %{"id" => id}), do: render(conn, :show, id: id)
+      def show(conn, %{"id" => id}) when is_binary(id), do: render(conn, :show, id: id)
     end
     """
     |> check()
-    |> assert_issues(fn issues -> assert length(issues) == 2 end)
+    |> refute_issues()
   end
 
   test "accepts guards plus a bare fallback" do
@@ -43,7 +56,7 @@ defmodule PhoenixGuardrails.Credo.ControllerParamGuardsTest do
   end
 
   @tag :tmp_dir
-  test "route path segments need neither a guard nor a fallback; a body param still does",
+  test "route path segments need no guard; a body param still does",
        %{tmp_dir: dir} do
     router = Path.join(dir, "router.ex")
 
@@ -70,10 +83,9 @@ defmodule PhoenixGuardrails.Credo.ControllerParamGuardsTest do
     """
     |> to_source_file()
     |> run_check(ControllerParamGuards, router: router)
-    |> assert_issues(fn issues ->
-      assert length(issues) == 2
-      assert Enum.any?(issues, &(&1.message =~ "`role`"))
-      refute Enum.any?(issues, &(&1.message =~ "`id`"))
+    |> assert_issue(fn issue ->
+      assert issue.message =~ "`role`"
+      refute issue.message =~ "`id`"
     end)
   end
 

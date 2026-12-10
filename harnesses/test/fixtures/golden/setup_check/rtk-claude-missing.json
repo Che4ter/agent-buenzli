@@ -1,0 +1,39 @@
+{
+  "name": "rtk-claude-missing",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "path_only": []
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "rtk is not installed (optional",
+            "Optional:",
+            "rtk init -g and restart Claude Code",
+            "winget install rtk-ai.rtk",
+            "BUSL-1.1",
+            "@LAUNCHER_Q@ setup decline core.rtk --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "--codex"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "name": "not-a-spec-silent",
+  "dispatch": "spec-phase.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/core-spec.md",
+      "text": "---\npaths: []\n---\n# Specs for changes across screens\n\nSPEC-01 bundled text.\n"
+    },
+    {
+      "write": "specs/a.md",
+      "text": "# Reading room hours\n\nNothing about screens.\n"
+    },
+    {
+      "write": "lib/x.ex",
+      "text": "x"
+    },
+    {
+      "write": "README.md",
+      "text": "# x"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/specs/a.md"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": {
+          "empty": true
+        },
+        "project_unchanged": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/x.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": {
+          "empty": true
+        },
+        "project_unchanged": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/README.md"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": {
+          "empty": true
+        },
+        "project_unchanged": true
+      }
+    }
+  ]
+}

@@ -1,11 +1,11 @@
-defmodule PhoenixGuardrails.Package.PhxNewFixtureTest do
+defmodule Buenzli.Package.PhxNewFixtureTest do
   # Generated code that is idiomatic must pass the checks without a marker. The fixture
   # is a reduced module in the shape of the `core_components.ex` of `mix phx.new` 1.8, written for this test (input/1 with
   # its error list, table/1 with the action slot and stream container, list/1).
   use Credo.Test.Case, async: true
 
-  alias PhoenixGuardrails.Credo.ForBlockWithoutKey
-  alias PhoenixGuardrails.Credo.ForWithoutKey
+  alias Buenzli.Credo.ForBlockWithoutKey
+  alias Buenzli.Credo.ForWithoutKey
 
   @fixture Path.expand("../fixtures/phx_new_core_components.ex.txt", __DIR__)
 

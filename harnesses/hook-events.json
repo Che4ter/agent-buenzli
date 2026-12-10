@@ -1,0 +1,86 @@
+{
+  "events": [
+    "session_start",
+    "subagent_start",
+    "instructions_loaded",
+    "pre_shell",
+    "post_edit",
+    "post_shell"
+  ],
+  "harnesses": [
+    "claude",
+    "codex"
+  ],
+  "session_sources": [
+    "startup",
+    "resume",
+    "clear",
+    "compact",
+    "fork"
+  ],
+  "context_events": [
+    "session_start",
+    "subagent_start",
+    "pre_shell",
+    "post_edit",
+    "post_shell"
+  ],
+  "harness_events": {
+    "session_start": {
+      "claude": {
+        "event": "SessionStart",
+        "matcher": null
+      },
+      "codex": {
+        "event": "SessionStart",
+        "matcher": null
+      }
+    },
+    "subagent_start": {
+      "claude": {
+        "event": "SubagentStart",
+        "matcher": null
+      },
+      "codex": {
+        "event": "SubagentStart",
+        "matcher": null
+      }
+    },
+    "instructions_loaded": {
+      "claude": {
+        "event": "InstructionsLoaded",
+        "matcher": null
+      }
+    },
+    "pre_shell": {
+      "claude": {
+        "event": "PreToolUse",
+        "matcher": "Bash|PowerShell"
+      },
+      "codex": {
+        "event": "PreToolUse",
+        "matcher": "^(Bash|exec_command)$"
+      }
+    },
+    "post_edit": {
+      "claude": {
+        "event": "PostToolUse",
+        "matcher": "Edit|Write|MultiEdit"
+      },
+      "codex": {
+        "event": "PostToolUse",
+        "matcher": "^apply_patch$"
+      }
+    },
+    "post_shell": {
+      "claude": {
+        "event": "PostToolUse",
+        "matcher": "Bash|PowerShell"
+      },
+      "codex": {
+        "event": "PostToolUse",
+        "matcher": "^(Bash|exec_command)$"
+      }
+    }
+  }
+}

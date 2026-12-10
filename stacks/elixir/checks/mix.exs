@@ -1,13 +1,13 @@
-defmodule PhoenixGuardrails.MixProject do
+defmodule Buenzli.MixProject do
   use Mix.Project
 
-  @version "0.3.3"
+  @version "0.5.0-rc.1"
 
   def project do
     [
-      app: :phoenix_guardrails,
+      app: :buenzli_elixir,
       version: @version,
-      elixir: "~> 1.18",
+      elixir: "~> 1.20",
       start_permanent: false,
       deps: deps(),
       description:
@@ -17,7 +17,7 @@ defmodule PhoenixGuardrails.MixProject do
   end
 
   def application do
-    [extra_applications: [:logger]]
+    [extra_applications: [:logger, :crypto, :inets, :ssl, :public_key]]
   end
 
   defp deps do

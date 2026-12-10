@@ -1,0 +1,54 @@
+{
+  "name": "symlink-out-of-rules-dir-skipped",
+  "from": [
+    "core/test/hooks/test_path_rules.py::test_symlink_out_of_rules_dir_skipped"
+  ],
+  "dispatch": "path-rules.json",
+  "steps": [
+    {
+      "write": "@HOME@/outside.md",
+      "text": "OUTSIDE TEXT"
+    },
+    {
+      "write": ".claude/rules/glob-table.json",
+      "text": "{\"linked.md\": [\"**\"], \"inside.md\": [\"**\"], \"alias.md\": [\"**\"]}"
+    },
+    {
+      "write": ".claude/rules/inside.md",
+      "text": "INSIDE TEXT"
+    },
+    {
+      "symlink": ".claude/rules/linked.md",
+      "to": "@HOME@/outside.md"
+    },
+    {
+      "symlink": ".claude/rules/alias.md",
+      "to": "@PROJECT@/.claude/rules/inside.md"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/a.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/alias.md) for a file you edited, binding:\nINSIDE TEXT\n\nPath-scoped rule (.claude/rules/inside.md) for a file you edited, binding:\nINSIDE TEXT"
+        },
+        "log": [
+          {
+            "hook": "path_rules",
+            "outcome": "unreadable_rule",
+            "rule": "linked.md",
+            "error": ""
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,393 @@
+package changes
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
+	"github.com/Che4ter/agent-buenzli/core/go/model"
+)
+
+// gitIn runs real git in dir with an isolated configuration.
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=demo", "GIT_AUTHOR_EMAIL=demo@example.invalid",
+		"GIT_COMMITTER_NAME=demo", "GIT_COMMITTER_EMAIL=demo@example.invalid")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// repo makes a resolved project folder holding files, committed when there are any.
+func repo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.Join(root, "demo_app")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "init", "-q")
+	for name, text := range files {
+		write(t, filepath.Join(root, name), text)
+	}
+	if len(files) > 0 {
+		gitIn(t, root, "add", "-A")
+		gitIn(t, root, "commit", "-q", "-m", "init")
+	}
+	return root
+}
+
+func numbered(count int) string {
+	var b strings.Builder
+	for n := 1; n <= count; n++ {
+		fmt.Fprintf(&b, "line %d\n", n)
+	}
+	return b.String()
+}
+
+func set(ns ...int) map[int]bool {
+	out := map[int]bool{}
+	for _, n := range ns {
+		out[n] = true
+	}
+	return out
+}
+
+func equalSet(a, b map[int]bool) bool { return maps.Equal(a, b) }
+
+func wantLines(t *testing.T, got map[int]bool, all bool, err error, want map[int]bool) {
+	t.Helper()
+	if err != nil || all || !equalSet(got, want) {
+		t.Errorf("got %v all=%v err=%v, want %v", got, all, err, want)
+	}
+}
+
+func wantAll(t *testing.T, got map[int]bool, all bool, err error) {
+	t.Helper()
+	if err != nil || !all {
+		t.Errorf("got %v all=%v err=%v, want the whole file", got, all, err)
+	}
+}
+
+// new_texts (Claude Edit/MultiEdit)
+
+func TestNewTextLinesFound(t *testing.T) {
+	text := "a\nb\nc\nd\ne\n"
+	if got, all := LinesFromNewTexts(text, []string{"c\nd"}); all || !equalSet(got, set(3, 4)) {
+		t.Errorf("c/d: %v %v", got, all)
+	}
+	if got, all := LinesFromNewTexts(text, []string{"a", "e\n"}); all || !equalSet(got, set(1, 5, 6)) {
+		t.Errorf("a, e: %v %v", got, all)
+	}
+}
+
+func TestNewTextMissingMeansWholeFile(t *testing.T) {
+	// reformatted after the edit: the new text is gone, so every line counts
+	if _, all := LinesFromNewTexts("a\nb\n", []string{"b", "zzz"}); !all {
+		t.Error("a missing new text must mean the whole file")
+	}
+}
+
+func TestEmptyNewTextsChangeNothing(t *testing.T) {
+	got, all := LinesFromNewTexts("a\nb\n", []string{"", ""})
+	if all || got == nil || len(got) != 0 {
+		t.Errorf("got %v %v, want an empty set", got, all)
+	}
+}
+
+func TestRepeatedNewTextAllOccurrences(t *testing.T) {
+	if got, all := LinesFromNewTexts("x\nfoo\ny\nfoo\nfoo\n", []string{"foo"}); all || !equalSet(got, set(2, 4, 5)) {
+		t.Errorf("got %v %v", got, all)
+	}
+}
+
+func TestOverlappingOccurrencesAreAllCounted(t *testing.T) {
+	// find restarts one character after the previous hit, as str.find(new, start+1) does
+	if got, all := LinesFromNewTexts("aaa\n", []string{"aa"}); all || !equalSet(got, set(1)) {
+		t.Errorf("got %v %v", got, all)
+	}
+	if got, all := LinesFromNewTexts("ééé\nx\n", []string{"éé"}); all || !equalSet(got, set(1)) {
+		t.Errorf("multibyte: %v %v", got, all)
+	}
+}
+
+// diff against HEAD (Write, apply_patch, shell)
+
+func TestDiffHunksSinceHeadStagedAndUnstaged(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(10)})
+	path := filepath.Join(root, "lib/a.ex")
+	lines := strings.SplitAfter(numbered(10), "\n")
+	lines[2] = "staged 3\n"
+	write(t, path, strings.Join(lines, ""))
+	gitIn(t, root, "add", "lib/a.ex")
+	lines[7] = "unstaged 8\n"
+	lines = slices.Insert(lines, 8, "inserted 9\n")
+	write(t, path, strings.Join(lines, ""))
+	got, all, err := LinesSinceHead(root, path, 5*time.Second)
+	wantLines(t, got, all, err, set(3, 8, 9))
+}
+
+func TestDeletedLinesAddNothing(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(6)})
+	path := filepath.Join(root, "lib/a.ex")
+	lines := strings.SplitAfter(numbered(6), "\n")
+	lines = slices.Delete(lines, 1, 3)
+	write(t, path, strings.Join(lines, ""))
+	got, all, err := LinesSinceHead(root, path, 5*time.Second)
+	wantLines(t, got, all, err, set())
+	lines[3] = "changed\n"
+	write(t, path, strings.Join(lines, ""))
+	got, all, err = LinesSinceHead(root, path, 5*time.Second)
+	wantLines(t, got, all, err, set(4))
+}
+
+func TestUnchangedTrackedFileHasNoLines(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
+	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	wantLines(t, got, all, err, set())
+}
+
+func TestUntrackedFileIsWholeFile(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
+	write(t, filepath.Join(root, "lib/new.ex"), numbered(3))
+	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/new.ex"), 5*time.Second)
+	wantAll(t, got, all, err)
+}
+
+func TestNoHeadCommitIsWholeFile(t *testing.T) {
+	root := repo(t, nil)
+	write(t, filepath.Join(root, "a.ex"), numbered(3))
+	gitIn(t, root, "add", "a.ex") // tracked, but there is no HEAD to diff against
+	got, all, err := LinesSinceHead(root, filepath.Join(root, "a.ex"), 5*time.Second)
+	wantAll(t, got, all, err)
+}
+
+func TestPathspecCharactersAreLiteral(t *testing.T) {
+	root := repo(t, map[string]string{"lib/[ab].ex": numbered(3), "lib/a.ex": numbered(3)})
+	write(t, filepath.Join(root, "lib/a.ex"), "changed\n"+numbered(3))
+	write(t, filepath.Join(root, "lib/[ab].ex"), numbered(3)+"added\n")
+	// as a glob, "[ab].ex" would name lib/a.ex and report its line 1 too
+	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/[ab].ex"), 5*time.Second)
+	wantLines(t, got, all, err, set(4))
+}
+
+func TestGitFailureIsWholeFile(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
+	write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
+	fakegit.Install(t, fakegit.Rule{Sub: "diff", Exit: 128})
+	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	wantAll(t, got, all, err)
+}
+
+func TestGitMissingIsWholeFile(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
+	t.Setenv("PATH", t.TempDir())
+	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	wantAll(t, got, all, err)
+}
+
+func TestGitTimeoutRaisesLookupError(t *testing.T) {
+	for _, step := range []string{"ls-files", "diff"} {
+		root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
+		write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
+		fakegit.Install(t, fakegit.Rule{Sub: step, Sleep: 30 * time.Second})
+		start := time.Now() // TIME-01: test measures how long the timeout took on the wall clock
+		_, _, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 500*time.Millisecond)
+		if !errors.Is(err, ErrTimeout) {
+			t.Errorf("%s: err %v, want ErrTimeout", step, err)
+		}
+		if time.Since(start) > 5*time.Second { // TIME-01: same
+			t.Errorf("%s: the timeout took %v", step, time.Since(start)) // TIME-01: same
+		}
+	}
+}
+
+func TestOneDeadlineForBothGitCalls(t *testing.T) {
+	// each call alone fits in 0.5 s, both together do not (OQ 61: one deadline, not one each)
+	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
+	write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
+	fakegit.Install(t, fakegit.Rule{Sub: "ls-files", Sleep: 300 * time.Millisecond}, fakegit.Rule{Sub: "diff", Sleep: 300 * time.Millisecond})
+	_, _, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 500*time.Millisecond)
+	if !errors.Is(err, ErrTimeout) {
+		t.Errorf("err %v, want ErrTimeout", err)
+	}
+}
+
+func TestNoTimeLeftStartsNoGit(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakegit.Install(t, fakegit.Rule{Sub: "*", Log: calls})
+	_, _, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 0)
+	if !errors.Is(err, ErrTimeout) {
+		t.Errorf("err %v, want ErrTimeout", err)
+	}
+	if _, statErr := os.Stat(calls); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("git was started: %v", statErr)
+	}
+}
+
+func TestUserDiffConfigCannotChangeHunks(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(5)})
+	write(t, filepath.Join(root, "lib/a.ex"), strings.Replace(numbered(5), "line 2", "new 2", 1))
+	junk := filepath.Join(t.TempDir(), "junk-diff")
+	write(t, junk, "#!/bin/sh\necho '@@ -1 +40,3 @@'\n")
+	if err := os.Chmod(junk, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := [][2]string{{"color.ui", "always"}, {"color.diff", "always"}, {"diff.external", junk}}
+	t.Setenv("GIT_CONFIG_COUNT", fmt.Sprint(len(config)))
+	for i, kv := range config {
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), kv[0])
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), kv[1])
+	}
+	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	wantLines(t, got, all, err, set(2))
+}
+
+func TestHunkHeaderAfterABareCarriageReturnCounts(t *testing.T) {
+	// bytes.splitlines in 0.4.0 also splits on a lone "\r": a content line holding a hunk-header
+	// shaped text after one is read as a header, and so it is here
+	root := repo(t, map[string]string{"lib/a.ex": "one\n"})
+	write(t, filepath.Join(root, "lib/a.ex"), "one\nx\r@@ -1 +9,2 @@\n")
+	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	wantLines(t, got, all, err, set(2, 9, 10))
+}
+
+// changed_lines: one call for both kinds of edit
+
+func TestChangedLinesUsesNewTextsThenHead(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(5)})
+	path := filepath.Join(root, "lib/a.ex")
+	write(t, path, strings.Replace(numbered(5), "line 4", "new 4", 1))
+	got, all, err := ChangedLines(root, model.EditedFile{Path: path, NewTexts: []string{"new 4"}}, 5*time.Second)
+	wantLines(t, got, all, err, set(4))
+	got, all, err = ChangedLines(root, model.EditedFile{Path: path, ByDiff: true}, 5*time.Second)
+	wantLines(t, got, all, err, set(4))
+	got, all, err = ChangedLines(root, model.EditedFile{Path: path, NewTexts: []string{"gone"}}, 5*time.Second)
+	wantAll(t, got, all, err)
+}
+
+func TestChangedLinesReadsTextLikePython(t *testing.T) {
+	// read_text translates "\r\n" and "\r" to "\n" before the new texts are searched
+	root := repo(t, nil)
+	path := filepath.Join(root, "crlf.ex")
+	write(t, path, "a\r\nb\rc\nd\n")
+	got, all, err := ChangedLines(root, model.EditedFile{Path: path, NewTexts: []string{"c\nd"}}, 5*time.Second)
+	wantLines(t, got, all, err, set(3, 4))
+}
+
+func TestChangedLinesUnreadableFileRaisesLookupError(t *testing.T) {
+	root := repo(t, nil)
+	_, _, err := ChangedLines(root, model.EditedFile{Path: filepath.Join(root, "missing.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	var lookup *LookupError
+	if !errors.As(err, &lookup) || lookup.Detail != "FileNotFoundError" {
+		t.Errorf("missing file: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "dir.ex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = ChangedLines(root, model.EditedFile{Path: filepath.Join(root, "dir.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	if !errors.As(err, &lookup) || lookup.Detail != "IsADirectoryError" {
+		t.Errorf("a folder: %v", err)
+	}
+	if got := pythonErrorName(&os.PathError{Op: "read", Path: "x", Err: syscall.EISDIR}); got != "IsADirectoryError" {
+		t.Errorf("EISDIR: %s", got)
+	}
+	write(t, filepath.Join(root, "big.ex"), strings.Repeat("x", MaxTextBytes+1))
+	_, _, err = ChangedLines(root, model.EditedFile{Path: filepath.Join(root, "big.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	if !errors.As(err, &lookup) || lookup.Detail != "FileTooLarge" {
+		t.Errorf("a file over the cap (GO-4): %v", err)
+	}
+	write(t, filepath.Join(root, "bad.ex"), "\xff\xfe\n")
+	_, _, err = ChangedLines(root, model.EditedFile{Path: filepath.Join(root, "bad.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	if !errors.As(err, &lookup) || lookup.Detail != "UnicodeDecodeError" {
+		t.Errorf("non-UTF-8 file: %v", err)
+	}
+	if errors.Is(err, ErrTimeout) {
+		t.Error("a read error is not a timeout")
+	}
+}
+
+// within
+
+type issue struct {
+	line int
+	has  bool
+}
+
+func lineOf(i issue) (int, bool) { return i.line, i.has }
+
+func TestWithinFiltersByLine(t *testing.T) {
+	issues := []issue{{2, true}, {5, true}, {0, false}, {0, false}}
+	got := Within(issues, set(2, 3), false, lineOf)
+	if len(got) != 1 || got[0] != (issue{2, true}) {
+		t.Errorf("got %v", got)
+	}
+	if got := Within(issues, set(), false, lineOf); len(got) != 0 {
+		t.Errorf("empty set kept %v", got)
+	}
+}
+
+func TestWithinNoneKeepsAll(t *testing.T) {
+	issues := []issue{{2, true}, {0, false}}
+	if got := Within(issues, nil, true, lineOf); !slices.Equal(got, issues) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestSecondFakegitInstallReachesTheRealGit(t *testing.T) {
+	// the second shim must run the real git, not the first shim (which would run itself without end)
+	fakegit.Install(t, fakegit.Rule{Sub: "diff", Sleep: time.Second})
+	fakegit.Install(t, fakegit.Rule{Sub: "diff", Sleep: time.Second})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "git", "--version").CombinedOutput(); err != nil || !strings.HasPrefix(string(out), "git version") {
+		t.Fatalf("git --version through two shims: %v %q", err, out)
+	}
+}
+
+// TestLinesFromNewTextsIsLinear: a new text that occurs on every line of a large file is counted in
+// linear time (GO-5: the newlines before each occurrence were counted from the file start, so
+// 4 MB took about 16 s); the result is every line.
+func TestLinesFromNewTextsIsLinear(t *testing.T) {
+	const n = 400_000
+	text := strings.Repeat("\n", n)
+	start := time.Now()
+	lines, all := LinesFromNewTexts(text, []string{"\n", "\n\n\n"})
+	if d := time.Since(start); d > 10*time.Second { // a loose bound: the result is the pin
+		t.Fatalf("took %v", d)
+	}
+	if all || len(lines) != n+1 || !lines[1] || !lines[n+1] {
+		t.Fatalf("all %v, %d lines", all, len(lines))
+	}
+	got, _ := LinesFromNewTexts("a\nb\nab\nb", []string{"b\na", "b"})
+	if want := set(2, 3, 4); !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}

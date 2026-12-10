@@ -1,0 +1,198 @@
+{
+  "name": "docs-invalid-choice-fails-open",
+  "project": "docs-own",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/core-writes.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/buenzli.toml",
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[docs]\nchoice = \"mine\"\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "event": "setup_check",
+            "outcome": "skipped",
+            "item": "core.docs",
+            "error": "x",
+            "version": "x"
+          },
+          {
+            "event": "setup_check",
+            "outcome": "skipped",
+            "item": "core.spec_format",
+            "error": "x",
+            "version": "x"
+          }
+        ],
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/buenzli.toml",
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 0\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "event": "setup_check",
+            "outcome": "skipped",
+            "item": "core.docs",
+            "error": "x",
+            "version": "x"
+          },
+          {
+            "event": "setup_check",
+            "outcome": "skipped",
+            "item": "core.spec_format",
+            "error": "x",
+            "version": "x"
+          }
+        ],
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/buenzli.toml",
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = \"1\"\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "event": "setup_check",
+            "outcome": "skipped",
+            "item": "core.docs",
+            "error": "x",
+            "version": "x"
+          },
+          {
+            "event": "setup_check",
+            "outcome": "skipped",
+            "item": "core.spec_format",
+            "error": "x",
+            "version": "x"
+          }
+        ],
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/buenzli.toml",
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[spec]\nchoice = \"mine\"\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "event": "setup_check",
+            "outcome": "skipped",
+            "item": "core.docs",
+            "error": "x",
+            "version": "x"
+          },
+          {
+            "event": "setup_check",
+            "outcome": "skipped",
+            "item": "core.spec_format",
+            "error": "x",
+            "version": "x"
+          }
+        ],
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/buenzli.toml",
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    }
+  ]
+}

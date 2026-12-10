@@ -1,0 +1,66 @@
+{
+  "name": "plan-unowned-flow",
+  "dispatch": "spec-phase.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/core-spec.md",
+      "text": "---\npaths: []\n---\n# Specs for changes across screens\n\nSPEC-01 bundled text.\n"
+    },
+    {
+      "write": ".claude/rules/core-spec.md",
+      "text": "generated"
+    },
+    {
+      "write": "docs/specs/a.md",
+      "text": "# Guest reservations\n\n## Screens, actors and data flow\n\n| Flow | Screen (new/existing) | Route, access scope | Actor, where checked | Reads from | Writes through, dedupe key | Updated by (topic, message) | Reference module, difference |\n|---|---|---|---|---|---|---|---|\n| Guest reserves a book | `GuestReservationScreen` (new) | /guest/reservations | invited guest | desk list | reservation form | none | none |\n"
+    },
+    {
+      "write": "docs/plans/p.md",
+      "text": "# Plan\n\n**Spec:** [spec](../specs/a.md)\n\n### Task 1: Reserve\n\nNothing owns the flow here.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/plans/p.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "docs/plans/p.md:",
+            "SPEC-08: "
+          ],
+          "not_contains": [
+            "SPEC-01 bundled text."
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Update File: docs/plans/p.md\n@@\n-a\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "docs/plans/p.md:",
+            "SPEC-08: "
+          ],
+          "not_contains": [
+            "SPEC-01 bundled text."
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.RatchetsTest do
+defmodule Buenzli.RatchetsTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.Ratchets
+  alias Buenzli.Ratchets
 
   @moduletag :tmp_dir
 
@@ -65,7 +65,7 @@ defmodule PhoenixGuardrails.RatchetsTest do
     File.write!(Ratchets.ratchet_file(opts), Ratchets.render(committed))
 
     assert {:error, [for_without_key, raw_form_tags]} = Ratchets.check(opts)
-    assert for_without_key =~ "3 -> 1 (run `mix guardrails.ratchets --write`)"
+    assert for_without_key =~ "3 -> 1 (run `mix buenzli.ratchets --write`)"
     assert raw_form_tags =~ "0 -> 1 (new debt"
   end
 

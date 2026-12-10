@@ -1,9 +1,9 @@
-defmodule PhoenixGuardrails.Credo.UnsafeApiTest do
-  # Sets GUARDRAILS_BASELINE_FILE (a VM-wide env var read by Baseline.path/0) in one test, so
+defmodule Buenzli.Credo.UnsafeApiTest do
+  # Sets BUENZLI_BASELINE_FILE (a VM-wide env var read by Baseline.path/0) in one test, so
   # no other test module may run at the same time.
   use Credo.Test.Case, async: false
 
-  alias PhoenixGuardrails.Credo.UnsafeApi
+  alias Buenzli.Credo.UnsafeApi
 
   @table [
     %{
@@ -247,6 +247,190 @@ defmodule PhoenixGuardrails.Credo.UnsafeApiTest do
              scan("defmodule A do\n  @names Map.new([\"a\"], &{String.to_atom(&1), 1})\nend\n")
   end
 
+  describe "atom rows: compile-time and bounded conversions (UNSAFE-06)" do
+    test "a macro body outside quote and a quoted conversion of a literal are skipped" do
+      source = """
+      defmodule A do
+        defmacro field(name) do
+          key = String.to_atom(name)
+          quote do: unquote(key)
+        end
+
+        def build do
+          quote do
+            String.to_atom("fixed")
+          end
+        end
+      end
+      """
+
+      assert [] == scan(source)
+    end
+
+    test "a quoted conversion of unquote(<non-literal>) or an outside variable is reported" do
+      assert [_] =
+               scan(
+                 "defmodule A do\n  defmacro m(x), do: quote(do: String.to_atom(unquote(x)))\nend\n"
+               )
+
+      source = """
+      defmodule A do
+        def build(n) do
+          quote do
+            String.to_atom(unquote(n))
+          end
+        end
+
+        defmacro v(_x) do
+          quote do
+            String.to_atom(var)
+          end
+        end
+      end
+      """
+
+      assert [_, _] = scan(source)
+    end
+
+    test "a def inside a module-level if, unless, case or for keeps a runtime conversion" do
+      source = """
+      defmodule A do
+        if Code.ensure_loaded?(Other) do
+          def f(x), do: String.to_atom(x)
+        end
+
+        for name <- [:a, :b] do
+          def unquote(name)(arg), do: String.to_atom(arg)
+        end
+
+        unless false do
+          defp g(y), do: String.to_atom(y)
+        end
+      end
+      """
+
+      assert [_, _, _] = scan(source)
+    end
+
+    test "a bounded variable rebound after the guard is no longer bounded" do
+      source = """
+      defmodule A do
+        def f(x) when x in ["a"] do
+          x = g()
+          String.to_atom(x)
+        end
+      end
+      """
+
+      assert [_] = scan(source)
+    end
+
+    test "known limit: a rebinding nested in a call argument does not end the bound" do
+      source = """
+      defmodule A do
+        def f(x) when x in ["a"] do
+          log(x = g())
+          String.to_atom(x)
+        end
+      end
+      """
+
+      assert [] == scan(source)
+    end
+
+    test "known limit: a for clause that binds the bounded name again keeps it bounded" do
+      source = """
+      defmodule A do
+        def f(x) when x in ["a"] do
+          for x <- g() do
+            String.to_atom(x)
+          end
+        end
+      end
+      """
+
+      assert [] == scan(source)
+    end
+
+    test "a conversion at module-body level or in a module-level for over literals is skipped" do
+      source = """
+      defmodule A do
+        Module.concat(A, "Static")
+
+        for name <- ["open", "closed"] do
+          def unquote(String.to_atom(name <> "?"))(s), do: s == unquote(name)
+        end
+      end
+      """
+
+      assert [] == scan(source)
+    end
+
+    test "a conversion of a variable guarded by `in` a literal list is bounded and skipped" do
+      source = """
+      defmodule A do
+        def by_guard(s) when s in ["open", "closed"], do: String.to_atom(s)
+
+        def by_if(s) do
+          if s in ~w[open closed] do
+            String.to_atom(s)
+          end
+        end
+
+        def by_case(s) do
+          case s do
+            v when is_binary(v) and v in ["open", "closed"] -> String.to_atom(v)
+            _ -> nil
+          end
+        end
+      end
+      """
+
+      assert [] == scan(source)
+    end
+
+    test "runtime conversions are still reported" do
+      source = """
+      defmodule A do
+        def plain(s) when is_binary(s), do: String.to_atom(s)
+
+        def other_list(s, allowed) do
+          if s in allowed do
+            String.to_atom(s)
+          else
+            String.to_atom(s)
+          end
+        end
+
+        def other_var(s, t) when s in ["a"], do: String.to_atom(t)
+      end
+      """
+
+      assert [_, _, _, _] = scan(source)
+    end
+
+    test "a test body is runtime code, not module-body level" do
+      source = """
+      defmodule ATest do
+        use ExUnit.Case
+
+        describe "d" do
+          test "t", %{x: x} do
+            String.to_atom(x)
+          end
+        end
+      end
+      """
+
+      assert [_] = scan(source, "test/support/a_test.ex")
+    end
+
+    test "other rows still report in a macro body" do
+      source = "defmodule A do\n  alias MyApp.Db\n\n  defmacro m(q), do: Db.raw!(q)\nend\n"
+      assert [_] = scan(source)
+    end
+  end
+
   test "non_literal_arg reports only when that argument is not a literal" do
     assert [] == scan(in_fun(~s|    Regex.compile("^[a-z]+$")|))
     assert [_] = scan(in_fun("    Regex.compile(x)"))
@@ -379,7 +563,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApiTest do
     File.mkdir_p!(dir)
     path = Path.join(dir, "baseline.exs")
     File.write!(path, ~s|%{"UnsafeApi" => %{"lib/x.ex" => 1}}|)
-    System.put_env("GUARDRAILS_BASELINE_FILE", path)
+    System.put_env("BUENZLI_BASELINE_FILE", path)
 
     try do
       assert [] == scan(in_fun("    String.to_atom(x)"))
@@ -389,7 +573,7 @@ defmodule PhoenixGuardrails.Credo.UnsafeApiTest do
       issues = scan(in_fun(~s|    Db.raw!("SELECT \#{x}")|))
       assert Enum.any?(issues, &(&1.message =~ "no marker exempts"))
     after
-      System.delete_env("GUARDRAILS_BASELINE_FILE")
+      System.delete_env("BUENZLI_BASELINE_FILE")
       File.rm_rf!(dir)
     end
   end
@@ -420,5 +604,778 @@ defmodule PhoenixGuardrails.Credo.UnsafeApiTest do
              |> run_check(UnsafeApi, categories: @table, sobelow: @classes)
 
     assert message =~ "UnsafeApi" and message =~ ":categories"
+  end
+
+  describe "the example table" do
+    defp scan_example(source) do
+      {config, _} = Code.eval_file("config.credo.exs.example")
+
+      [categories] =
+        for %{checks: %{extra: extra}} <- config.configs,
+            {UnsafeApi, params} <- extra,
+            do: params[:categories]
+
+      source
+      |> to_source_file("lib/x.ex")
+      |> run_check(UnsafeApi, categories: categories, placeholders: :allow)
+    end
+
+    for call <- ~w[:zstd.decompress(b) :zip.unzip(b) :zlib.gunzip(b) :erl_tar.extract(b)] do
+      test "#{call} reports in decompression and takes its marker" do
+        [issue] = scan_example(in_fun("    #{unquote(call)}"))
+        assert issue.message =~ "UNSAFE-17" and issue.message =~ "(decompression)"
+
+        assert [] ==
+                 scan_example(
+                   in_fun(
+                     "    # unsafe-ok: decompression: size-capped stream\n    #{unquote(call)}"
+                   )
+                 )
+      end
+    end
+
+    for call <-
+          ~w[:zlib.gzip(b) :zlib.compress(b) :zlib.zip(b) :zlib.deflate(z,b) :zlib.deflateEnd(z) :zlib.inflateEnd(z) :zlib.close(z) :zip.create(n,fs) :zip.zip(n,fs) :erl_tar.create(n,fs) :erl_tar.add(t,f,n) :zstd.compress(b)] do
+      test "#{call} is compression or cleanup, not decompression: not reported" do
+        assert [] == scan_example(in_fun("    #{unquote(call)}"))
+      end
+    end
+
+    for call <- ~w[String.to_unsafe_atom(x) List.to_unsafe_atom(x)] do
+      test "#{call} reports in atom" do
+        [issue] = scan_example(in_fun("    #{unquote(call)}"))
+        assert issue.message =~ "UNSAFE-06" and issue.message =~ "(atom)"
+      end
+    end
+  end
+
+  describe "detectors" do
+    @all_detectors [:redirect, :ssrf, :timing, :path, :html, :weak_hash]
+
+    defp detect(source, detectors \\ @all_detectors, filename \\ "lib/x.ex") do
+      source
+      |> to_source_file(filename)
+      |> run_check(UnsafeApi,
+        categories: @table,
+        sobelow: Map.put(@classes, "XSS", "html"),
+        placeholders: :allow,
+        detectors: detectors
+      )
+    end
+
+    # One site per detector, each in its own function of one module.
+    @every_shape """
+    defmodule MyAppWeb.Sample do
+      import Phoenix.Controller
+      import Phoenix.HTML
+
+      def a(conn, params), do: redirect(conn, external: params["to"])
+      def b(url), do: Req.get!(url)
+      def c(token, given), do: token == given
+      def d(params), do: File.read!(Path.join("/srv", params["name"]))
+      def e(body), do: raw(body)
+      def f(data), do: :crypto.hash(:md5, data)
+      def g(x), do: {:safe, x}
+    end
+    """
+
+    test "default params: weak_hash, ssrf, redirect and html are reported; timing and path are not" do
+      expected = [
+        {5, "redirect"},
+        {6, "ssrf"},
+        {9, "html"},
+        {10, "weak-hash"},
+        {11, "html"}
+      ]
+
+      issues =
+        @every_shape
+        |> to_source_file("lib/x.ex")
+        |> run_check(UnsafeApi, categories: @table, sobelow: @classes, placeholders: :allow)
+
+      assert Enum.map(issues, &{&1.line_no, category(&1)}) == expected
+
+      issues = @every_shape |> to_source_file("lib/x.ex") |> run_check(UnsafeApi)
+      assert Enum.map(issues, &{&1.line_no, category(&1)}) == expected
+    end
+
+    test "detectors: [] turns every detector off" do
+      assert [] == detect(@every_shape, [])
+    end
+
+    test "all detectors on: one issue per shape, each in its UNSAFE-02 category" do
+      issues = detect(@every_shape)
+
+      assert Enum.map(issues, &{&1.line_no, category(&1)}) == [
+               {5, "redirect"},
+               {6, "ssrf"},
+               {7, "timing"},
+               {8, "path"},
+               {9, "html"},
+               {10, "weak-hash"},
+               {11, "html"}
+             ]
+    end
+
+    test "an unknown detector reports once on line 1" do
+      assert [%{line_no: 1, message: message}] = detect(@every_shape, [:redirect, :xss])
+      assert message =~ ":xss" and message =~ "detectors"
+    end
+
+    defp category(issue), do: Regex.run(~r/\(([a-z-]+)\)/, issue.message) |> Enum.at(1)
+
+    # `{detector, category, hit code, non-hit code (literal argument)}`
+    @shapes [
+      {:redirect, "redirect", ~S|redirect(conn, external: params["to"])|,
+       ~S|redirect(conn, external: "https://example.com/help")|},
+      {:redirect, "redirect", ~S|Phoenix.LiveView.push_navigate(socket, external: x)|,
+       ~S|Phoenix.LiveView.push_navigate(socket, to: x)|},
+      {:redirect, "redirect", ~S|Phoenix.LiveView.redirect(socket, external: url)|,
+       ~S|Phoenix.LiveView.redirect(socket, external: @help_url)|},
+      {:ssrf, "ssrf", ~S|Req.get(url)|, ~S|Req.get("https://example.com/feed")|},
+      {:ssrf, "ssrf", ~S|Req.post!(url: x, json: body)|,
+       ~S|Req.post!(url: "https://example.com/hook", json: body)|},
+      {:ssrf, "ssrf", ~S|Req.request(method: :get, url: "https://" <> host)|,
+       ~S|Req.request(method: :get, url: "https://example.com")|},
+      {:ssrf, "ssrf", ~S|:httpc.request(url)|, ~S|:httpc.request(~c"https://example.com")|},
+      {:ssrf, "ssrf", ~S|:httpc.request(:get, {url, []}, [], [])|,
+       ~S|:httpc.request(:get, {~c"https://example.com", []}, [], [])|},
+      {:ssrf, "ssrf", ~S|Finch.build(:get, url)|, ~S|Finch.build(:get, "https://example.com")|},
+      {:timing, "timing", ~S|token == given|, ~S|token == nil|},
+      {:timing, "timing", ~S|x.api_secret != expected|, ~S|x.api_secret != ""|},
+      {:timing, "timing", ~S|hmac === computed|, ~S|hmac === @empty_hmac|},
+      {:timing, "timing", ~S|given !== signature|, ~S|:none !== signature|},
+      {:path, "path", ~S|File.read!(Path.join(root, params["name"]))|,
+       ~S|File.read!(Path.join([:code.priv_dir(:my_app), "static", "x.txt"]))|},
+      {:path, "path", ~S|File.write(params["path"], data)|, ~S|File.write("tmp/out.txt", data)|},
+      {:path, "path", ~S|File.rm(Path.join(dir, conn.params["name"]))|,
+       ~S|File.rm(Path.join(__DIR__, "x"))|},
+      {:path, "path", ~S|File.cp!(@source, upload_params["dest"])|, ~S|File.cp!(@source, @dest)|},
+      {:html, "html", ~S|raw(body)|, ~S|raw("&nbsp;")|},
+      {:html, "html", ~S|Phoenix.HTML.raw(x.body)|, ~S|Phoenix.HTML.raw(@trusted_snippet)|},
+      {:html, "html", ~S|{:safe, html}|, ~S|{:safe, "<br>"}|},
+      {:weak_hash, "weak-hash", ~S|:crypto.hash(:md5, data)|, ~S|:crypto.hash(:sha256, data)|},
+      {:weak_hash, "weak-hash", ~S[:sha |> :crypto.hash(data)],
+       ~S[:sha256 |> :crypto.hash(data)]},
+      {:weak_hash, "weak-hash", ~S|:crypto.mac(:hmac, :sha, key, data)|,
+       ~S|:crypto.mac(:hmac, :sha256, key, data)|},
+      {:weak_hash, "weak-hash", ~S|:erlang.md5(data)|, ~S|:crypto.hash(:sha3_256, data)|}
+    ]
+
+    for {{detector, cat, hit, miss}, i} <- Enum.with_index(@shapes) do
+      test "#{detector} #{i}: hit `#{hit}`" do
+        assert [issue] = detect(in_fun("    #{unquote(hit)}"), [unquote(detector)])
+        assert issue.line_no == 5
+        assert category(issue) == unquote(cat)
+        assert issue.message =~ "# unsafe-ok: #{unquote(cat)}: <reason>"
+      end
+
+      test "#{detector} #{i}: non-hit `#{miss}` (a literal argument)" do
+        assert [] == detect(in_fun("    #{unquote(miss)}"), [unquote(detector)])
+      end
+
+      test "#{detector} #{i}: marker `# unsafe-ok: #{cat}:` silences" do
+        source = in_fun("    # unsafe-ok: #{unquote(cat)}: checked upstream\n    #{unquote(hit)}")
+        assert [] == detect(source, [unquote(detector)])
+      end
+
+      test "#{detector} #{i}: a marker of another category does not silence" do
+        source = in_fun("    # unsafe-ok: cmd: checked upstream\n    #{unquote(hit)}")
+        assert [_] = detect(source, [unquote(detector)])
+      end
+    end
+
+    test "server-built tmp path is not reported" do
+      source = in_fun("    p = Path.join(System.tmp_dir!(), \"x\")\n    File.write!(p, x)")
+      assert [] == detect(source, [:path])
+    end
+
+    test "priv_dir join is not reported" do
+      source = """
+      defmodule MyAppWeb.SampleController do
+        def show(conn, %{"name" => name}) do
+          key = Ecto.UUID.generate()
+          File.read!(Path.join([:code.priv_dir(:my_app), "static", key]))
+          File.read!(Path.join(Application.app_dir(:my_app, "priv"), @name))
+          send_resp(conn, 200, name)
+        end
+      end
+      """
+
+      assert [] == detect(source, [:path])
+    end
+
+    test "param segment in File.read is reported" do
+      source = """
+      defmodule MyAppWeb.SampleLive do
+        def handle_event("open", %{"name" => name}, socket) do
+          File.read(Path.join(@root, name))
+          {:noreply, socket}
+        end
+      end
+      """
+
+      assert [%{line_no: 3} = issue] = detect(source, [:path])
+      assert category(issue) == "path"
+    end
+
+    test "param bound to a variable, then joined, is reported" do
+      source = """
+      defmodule MyAppWeb.SampleController do
+        def show(conn, params) do
+          name = Map.get(params, "name")
+          path = Path.join(@root, name)
+          send_file(conn, 200, path)
+          File.read!(path)
+        end
+      end
+      """
+
+      assert [%{line_no: 6}] = detect(source, [:path])
+    end
+
+    test "conn.params segment is reported" do
+      source = """
+      defmodule MyAppWeb.SamplePlug do
+        def call(conn, _opts) do
+          File.read!(Path.join(@root, conn.params["file"]))
+          File.stat!(conn.path_params["file"])
+          conn
+        end
+      end
+      """
+
+      assert [%{line_no: 3}, %{line_no: 4}] = detect(source, [:path])
+    end
+
+    test "path: an argument of a function that is no web handler is not outside data" do
+      assert [] == detect(in_fun("    File.read!(Path.join(dir, x))"), [:path])
+    end
+
+    test "path: Path.safe_relative ends the trace" do
+      source = """
+      defmodule MyAppWeb.SampleLive do
+        def mount(params, _session, socket) do
+          {:ok, rel} = Path.safe_relative(params["file"], @root)
+          File.read!(Path.join(@root, rel))
+          {:ok, socket}
+        end
+      end
+      """
+
+      assert [] == detect(source, [:path])
+    end
+
+    test "a sobelow_skip comment above a function covers the sites in it" do
+      source = """
+      defmodule A do
+        # sobelow_skip ["XSS.Raw"]
+        def f(body) do
+          x = 1
+          raw(body)
+        end
+      end
+      """
+
+      assert [%{line_no: 2, trigger: "sobelow_skip"}] = detect(source, [:html])
+    end
+
+    test "a non-list detectors value reports once on line 1" do
+      assert [%{line_no: 1, message: message}] = detect(@every_shape, :html)
+      assert message =~ "detectors" and message =~ "list"
+    end
+
+    test "html: a local raw/1 shadows Phoenix.HTML.raw/1" do
+      source = """
+      defmodule A do
+        def f(x), do: raw(x)
+
+        defp raw(text), do: String.upcase(text)
+      end
+      """
+
+      assert [] == detect(source, [:html])
+
+      public_raw = "defmodule A do\n  def f(x), do: raw(x)\n  def raw(a), do: a\nend\n"
+      assert [] == detect(public_raw, [:html])
+    end
+
+    test "html: a raw/1 of one module does not shadow the raw/1 call of another module" do
+      source = """
+      defmodule A do
+        import Phoenix.HTML
+
+        def f(x), do: raw(x)
+      end
+
+      defmodule B do
+        defp raw(text), do: String.upcase(text)
+
+        def g(x), do: raw(x)
+      end
+      """
+
+      assert [%{trigger: "raw/1", line_no: 4}] = detect(source, [:html])
+    end
+
+    test "html: a local raw of another arity, or no local raw, still reports" do
+      other = """
+      defmodule A do
+        def f(x), do: raw(x)
+
+        defp raw(a, b), do: a <> b
+      end
+      """
+
+      assert [%{trigger: "raw/1"}] = detect(other, [:html])
+      assert [%{trigger: "raw/1"}] = detect(in_fun("    raw(body)"), [:html])
+    end
+
+    test "html: Phoenix.HTML.raw/1 stays reported next to a local raw/1" do
+      source = """
+      defmodule A do
+        def f(x), do: Phoenix.HTML.raw(x)
+
+        defp raw(text), do: text
+      end
+      """
+
+      assert [%{trigger: "Phoenix.HTML.raw/1"}] = detect(source, [:html])
+    end
+
+    test "html: a keyword pair `safe:` is no {:safe, _} tuple" do
+      source = in_fun("    foo(x, safe: x)\n    Keyword.merge(x, safe: x[:y])")
+      assert [] == detect(source, [:html])
+    end
+
+    test "timing: a digest is a content hash, not a secret word" do
+      source = in_fun("    digest == other\n    x.content_digest != given\n    digests === list")
+      assert [] == detect(source, [:timing])
+      assert [_] = detect(in_fun("    signature == other"), [:timing])
+    end
+
+    test "timing: a comparison with a name, slug or id side compares identifiers" do
+      for code <- [
+            "token_slug == slug",
+            "token.name != expected",
+            "secret_name === given",
+            "token[:slug] == x"
+          ] do
+        assert [] == detect(in_fun("    #{code}"), [:timing]), code
+      end
+
+      assert [_] = detect(in_fun("    token == given_value"), [:timing])
+      assert [_] = detect(in_fun("    token == session_id"), [:timing])
+      assert [_] = detect(in_fun("    token == page.slug"), [:timing])
+      assert [_] = detect(in_fun("    signature == other_id"), [:timing])
+      assert [_] = detect(in_fun("    session.token == cookie_token"), [:timing])
+    end
+
+    test "html: {:safe, x} as a pattern is not a built value" do
+      source = """
+      defmodule A do
+        def head({:safe, x}, y) when is_list(x), do: y
+        def body(v) do
+          {:safe, x} = v
+          case v do
+            {:safe, inner} -> inner
+          end
+          fn {:safe, z} -> z end
+          with {:safe, w} <- v, do: w
+        end
+      end
+      """
+
+      assert [] == detect(source, [:html])
+      assert [_] = detect(in_fun("    {:safe, x}"), [:html])
+    end
+
+    test "timing: mac is no secret word (mac_address)" do
+      assert [] == detect(in_fun("    a.mac_address == b or mac == other"), [:timing])
+      assert [_] = detect(in_fun("    hmac == other"), [:timing])
+    end
+
+    test "ssrf and redirect: an interpolated URL with a literal scheme and host is not reported" do
+      source =
+        in_fun(~S"""
+            Req.get!("https://api.example.com/items/#{x}")
+            Req.get!("#{@base}/items/#{x}")
+            Req.get!(@base <> "/items/" <> x)
+            redirect(conn, external: "https://example.com/#{x}")
+        """)
+
+      assert [] == detect(source, [:ssrf, :redirect])
+
+      for url <- [~S|"https://#{x}/items"|, ~S|"https://example.com#{x}"|, ~S|"#{x}/items"|] do
+        assert [_] = detect(in_fun("    Req.get!(#{url})"), [:ssrf])
+      end
+    end
+
+    test "ssrf and redirect: a variable bound once in its clause to a fixed URL is fixed" do
+      source = ~S"""
+      defmodule A do
+        @base "https://files.example.com/pub"
+
+        def fetch(name) do
+          url = "#{@base}/archive-#{name}.gz"
+          Req.get(url, receive_timeout: 1_000)
+        end
+
+        def go(conn, id) do
+          to = "https://example.com/items/#{id}"
+          redirect(conn, external: to)
+        end
+      end
+      """
+
+      assert [] == detect(source, [:ssrf, :redirect])
+    end
+
+    test "ssrf: a variable that is an argument, rebound, or bound to a non-fixed URL is reported" do
+      source = ~S"""
+      defmodule A do
+        @base "https://files.example.com/pub"
+
+        def a(url), do: Req.get(url)
+
+        def b(host) do
+          url = "https://#{host}/x"
+          Req.get(url)
+        end
+
+        def c(other) do
+          url = "#{@base}/x"
+          url = other
+          Req.get(url)
+        end
+
+        def d(x) do
+          {:ok, url} = x
+          Req.get(url)
+        end
+      end
+      """
+
+      assert [_, _, _, _] = detect(source, [:ssrf])
+    end
+
+    test "ssrf: a request on a client variable is reported (its base is unknown)" do
+      assert [_] = detect(in_fun(~S|    Req.get(client, url: "/items")|), [:ssrf])
+    end
+
+    test "A's marker spellings `compare` and `hash` are not accepted" do
+      assert [_] = detect(in_fun("    # unsafe-ok: compare: checked\n    token == given"))
+      assert [_] = detect(in_fun("    # unsafe-ok: hash: interop\n    :erlang.md5(data)"))
+    end
+
+    test "a site also matched by a categories row is reported once" do
+      table = [%{name: "ssrf", id: "UNSAFE-13", calls: ["Req.get"]}]
+
+      issues =
+        in_fun("    Req.get(url)")
+        |> to_source_file("lib/x.ex")
+        |> run_check(UnsafeApi,
+          categories: table,
+          placeholders: :allow,
+          detectors: [:ssrf]
+        )
+
+      assert [%{line_no: 5, message: message}] = issues
+      assert message =~ "UNSAFE-13"
+    end
+
+    test "a site under a sobelow_skip is reported once, by the skip" do
+      source = in_fun("    # sobelow_skip [\"XSS.Raw\"]\n    raw(body)")
+      assert [%{line_no: 5, trigger: "sobelow_skip"}] = detect(source, [:html])
+
+      marked =
+        in_fun(
+          "    # sobelow_skip [\"XSS.Raw\"]\n    # unsafe-ok: html: sanitised\n    raw(body)"
+        )
+
+      assert [] == detect(marked, [:html])
+    end
+
+    test "a site in a function under @sobelow_skip is reported once, by the skip" do
+      source = """
+      defmodule A do
+        @sobelow_skip ["XSS.Raw"]
+        def f(body) do
+          raw(body)
+        end
+      end
+      """
+
+      assert [%{line_no: 2, trigger: "sobelow_skip"}] = detect(source, [:html])
+    end
+
+    test "timing: inside an Ecto query the comparison runs in the database" do
+      source = in_fun("    from(t in Token, where: t.token == ^given)")
+      assert [] == detect(source, [:timing])
+      source = in_fun("    where(query, [t], t.token_hash == ^hash)")
+      assert [] == detect(source, [:timing])
+    end
+
+    test "timing: a name without a credential word is not reported" do
+      assert [] == detect(in_fun("    tokenizer_count == n or name == other"), [:timing])
+    end
+
+    test "timing: an empty map is a literal; an id, count, kind or type of a token is no secret" do
+      assert [] ==
+               detect(in_fun("    secrets == %{} or token_id == id or token_count != n"), [
+                 :timing
+               ])
+
+      assert [_] = detect(in_fun("    secrets == %{a: x}"), [:timing])
+    end
+
+    test "patterns are not sites: a match, a case clause and a function head" do
+      source = """
+      defmodule A do
+        def f({:safe, html}), do: html
+        def g(x) do
+          {:safe, body} = x
+          case x do
+            {:safe, inner} -> inner
+          end
+        end
+      end
+      """
+
+      assert [] == detect(source, [:html])
+    end
+
+    test "a module attribute body is compile time and not a site" do
+      source = "defmodule A do\n  @digest :crypto.hash(:md5, \"seed\")\nend\n"
+      assert [] == detect(source, [:weak_hash])
+    end
+
+    test "weak-hash: a module attribute digest is judged by its value" do
+      source = """
+      defmodule A do
+        @weak :md5
+        @strong :sha256
+        def f(data), do: :crypto.hash(@weak, data)
+        def g(data), do: :crypto.hash(@strong, data)
+      end
+      """
+
+      assert [%{line_no: 4}] = detect(source, [:weak_hash])
+    end
+
+    test "html and redirect in a ~H template, with the HEEx marker" do
+      source = """
+      defmodule MyAppWeb.Sample do
+        use Phoenix.Component
+
+        def card(assigns) do
+          ~H\"\"\"
+          <div>{raw(@body)}</div>
+          <p>{raw("&nbsp;")}</p>
+          <%!-- unsafe-ok: html: sanitised on save --%>
+          <section>{raw(@note)}</section>
+          \"\"\"
+        end
+      end
+      """
+
+      assert [%{line_no: 6} = issue] = detect(source, [:html])
+      assert category(issue) == "html"
+      assert [] == detect(source, [:redirect])
+    end
+
+    test "an attribute value of a multi-line tag takes the HEEx marker above the tag" do
+      source = """
+      defmodule MyAppWeb.Sample do
+        use Phoenix.Component
+
+        def card(assigns) do
+          ~H\"\"\"
+          <%!-- unsafe-ok: html: sanitised on save --%>
+          <.tip
+            id="t"
+            text={raw(@note)}
+          >
+            {raw(@body)}
+          </.tip>
+          \"\"\"
+        end
+      end
+      """
+
+      assert [%{line_no: 11}] = detect(source, [:html])
+    end
+
+    test "an aliased call is resolved" do
+      source = """
+      defmodule A do
+        alias Phoenix.HTML, as: H
+        def f(x), do: H.raw(x)
+      end
+      """
+
+      assert [%{line_no: 3}] = detect(source, [:html])
+    end
+
+    test "a detector hit counts against the baseline like a table hit" do
+      dir = Path.join(System.tmp_dir!(), "unsafe_detector_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      path = Path.join(dir, "baseline.exs")
+      File.write!(path, ~s|%{"UnsafeApi" => %{"lib/x.ex" => 1}}|)
+      System.put_env("BUENZLI_BASELINE_FILE", path)
+
+      try do
+        assert [] == detect(in_fun("    raw(x)"), [:html])
+      after
+        System.delete_env("BUENZLI_BASELINE_FILE")
+        File.rm_rf!(dir)
+      end
+    end
+  end
+
+  describe "final review fixes" do
+    defp review(source, params \\ []) do
+      source
+      |> to_source_file("lib/x.ex")
+      |> run_check(
+        UnsafeApi,
+        Keyword.merge(
+          [
+            categories: @table,
+            sobelow: @classes,
+            placeholders: :allow,
+            detectors: [:ssrf, :redirect]
+          ],
+          params
+        )
+      )
+    end
+
+    test "a module attribute before a data host does not fix the URL (ssrf)" do
+      assert [%{trigger: "Req.get!"}] =
+               review(~S"""
+               defmodule A do
+                 @scheme "https"
+                 def f(host), do: Req.get!("#{@scheme}://#{host}/api")
+               end
+               """)
+
+      assert [%{trigger: "Req.get!"}] =
+               review(~S"""
+               defmodule A do
+                 @sub "api"
+                 def f(tenant), do: Req.get!("https://#{@sub}#{tenant}/x")
+               end
+               """)
+    end
+
+    test "a leading full base or a fixed host attribute still fixes the URL" do
+      assert [] ==
+               review(~S"""
+               defmodule A do
+                 @base "https://api.example.com"
+                 @host "api.example.com"
+                 def f(id), do: Req.get!("#{@base}/items/#{id}")
+                 def g(id), do: Req.get!("https://#{@host}/items/#{id}")
+                 def h, do: Req.get!(@base)
+               end
+               """)
+    end
+
+    test "an unmapped sobelow class does not cover a detector site" do
+      assert [%{trigger: "redirect(external:)"}] =
+               review(~S"""
+               defmodule A do
+                 # unsafe-ok: csrf: form posts from the partner site
+                 # sobelow_skip ["Config.CSRF"]
+                 def f(conn, params), do: redirect(conn, external: params["next"])
+               end
+               """)
+    end
+
+    test "an atom conversion nested in a literal-first call inside quote is reported" do
+      assert [%{trigger: "String.to_atom"}] =
+               review(~S"""
+               defmodule A do
+                 defmacro __using__(_opts) do
+                   quote do
+                     def key(name), do: Application.get_env(:my_app, String.to_atom(name))
+                   end
+                 end
+               end
+               """)
+    end
+
+    test "a literal conversion inside quote stays compile time" do
+      assert [] ==
+               review(~S"""
+               defmodule A do
+                 defmacro __using__(_opts) do
+                   quote do
+                     def key, do: Application.get_env(:my_app, String.to_atom("k"))
+                   end
+                 end
+               end
+               """)
+    end
+
+    test "a variable named quote is an ordinary variable, not a quote block" do
+      assert [%{trigger: "String.to_atom"}] =
+               review(~S"""
+               defmodule A do
+                 def f(text), do: Regex.replace(~r/x/, text, fn _all, quote -> quote <> String.to_atom(quote) end)
+               end
+               """)
+    end
+
+    test "a variable named quote in a macro body is not a quote block" do
+      assert [] ==
+               review(~S"""
+               defmodule A do
+                 defmacro m(text) do
+                   quote = String.trim(text)
+                   quote do: unquote(quote)
+                 end
+               end
+               """)
+    end
+
+    test "an unbounded conversion nested in a call on a bounded variable is reported" do
+      assert [%{trigger: "String.to_atom"}] =
+               review(~S"""
+               defmodule A do
+                 def f(kind, user) when kind in ~w(a b),
+                   do: String.replace(kind, "a", Atom.to_string(String.to_atom(user)))
+               end
+               """)
+
+      assert [] ==
+               review(~S"""
+               defmodule A do
+                 def f(kind) when kind in ~w(a b), do: String.to_atom(kind)
+               end
+               """)
+    end
+  end
+
+  describe "a sigil as a row's local" do
+    test "~r with interpolation is a site of a `locals: [\"sigil_r\"]` row; a literal ~r is not" do
+      ~S"""
+      defmodule Sample do
+        def a(x), do: Regex.match?(~r/#{x}/, "y")
+        def b, do: Regex.match?(~r/abc/, "y")
+
+        def c(x) do
+          # unsafe-ok: regex: x is one of three fixed words
+          Regex.match?(~r/#{x}/, "y")
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(UnsafeApi,
+        categories: [%{name: "regex", id: "UNSAFE-15", locals: ["sigil_r"], non_literal_arg: 0}]
+      )
+      |> assert_issue(fn issue -> assert issue.line_no == 2 end)
+    end
   end
 end

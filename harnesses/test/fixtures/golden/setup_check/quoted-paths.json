@@ -1,0 +1,71 @@
+{
+  "name": "quoted-paths",
+  "project": "edit",
+  "dispatch": "setup-core.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "plugin_dir": "plug in's",
+  "project_dir": "my proj's",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "Decline: @LAUNCHER_Q@ setup decline test.a --root @PROJECT_Q@ --data-dir @DATA_Q@",
+            "Fix: Run @LAUNCHER_Q@ version to set up A for @PROJECT_Q@."
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "sh": "@LAUNCHER_Q@ setup decline test.a --root @PROJECT_Q@ --data-dir @DATA_Q@"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "not_contains": [
+            "test.a"
+          ],
+          "contains": [
+            "1 missing, 1 optional"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "reset",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "forgot 1 declined item\n"
+          ]
+        }
+      }
+    }
+  ]
+}

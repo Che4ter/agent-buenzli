@@ -1,0 +1,7 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "rec", "call": "test.record", "events": ["post_edit"], "options": {"record": "@RECORD@"}},
+    {"name": "ctx", "call": "test.context", "events": ["post_edit"], "options": {"text": "k1", "repeat": 2}}
+  ]
+}

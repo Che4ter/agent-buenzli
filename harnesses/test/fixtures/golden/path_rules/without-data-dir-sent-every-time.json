@@ -1,0 +1,52 @@
+{
+  "name": "without-data-dir-sent-every-time",
+  "from": [
+    "core/test/hooks/test_path_rules.py::test_without_data_dir_sent_every_time"
+  ],
+  "dispatch": "path-rules.json",
+  "env": {
+    "CLAUDE_PLUGIN_DATA": null
+  },
+  "steps": [
+    {
+      "write": ".claude/rules/glob-table.json",
+      "text": "{\"a.md\": [\"lib/**\"]}"
+    },
+    {
+      "write": ".claude/rules/a.md",
+      "text": "RULE A"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/x.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/a.md) for a file you edited, binding:\nRULE A"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/x.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/a.md) for a file you edited, binding:\nRULE A"
+        }
+      }
+    }
+  ]
+}

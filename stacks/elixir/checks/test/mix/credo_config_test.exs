@@ -1,20 +1,44 @@
-defmodule PhoenixGuardrails.CredoConfigTest do
+defmodule Buenzli.CredoConfigTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.CredoConfig
+  alias Buenzli.Credo.Common
+  alias Buenzli.CredoConfig
 
-  test "the example config lists every guardrail check of the package" do
-    configured = for {check, _params} <- CredoConfig.checks("config.credo.exs.example"), do: check
+  # Checks the example config leaves out on purpose: unmeasured, or below the precision bar in a
+  # consuming project. Every other check is hard in the example ("every check is hard"). A check
+  # leaves this list by being measured and added to the example; it cannot be on both.
+  @advisory_not_in_example [
+    # new in 0.5.0, zero hits in both measured projects: no precision evidence yet
+    Buenzli.Credo.NoRawErrorInFlash
+  ]
 
-    {:ok, modules} = :application.get_key(:phoenix_guardrails, :modules)
+  test "the example config lists every guardrail check of the package, except the advisory ones" do
+    entries = CredoConfig.checks("config.credo.exs.example")
+
+    # Credo's own checks the example also enables (C6) are not package checks
+    configured =
+      for {check, _params} <- entries,
+          match?(["Buenzli", "Credo", _], Module.split(check)),
+          do: check
+
+    # Credo's LeakyEnvironment (unmeasured) and UnsafeToAtom (misreads compile-time atoms)
+    # are recommended but advisory: the README names them, the example leaves them out.
+    refute Credo.Check.Warning.LeakyEnvironment in Keyword.keys(entries)
+    refute Credo.Check.Warning.UnsafeToAtom in Keyword.keys(entries)
+
+    {:ok, modules} = :application.get_key(:buenzli_elixir, :modules)
 
     shipped =
       for mod <- modules,
-          match?(["PhoenixGuardrails", "Credo", _], Module.split(mod)),
+          match?(["Buenzli", "Credo", _], Module.split(mod)),
           Code.ensure_loaded?(mod) and function_exported?(mod, :run, 2),
           do: mod
 
-    assert Enum.sort(configured) == Enum.sort(shipped)
+    assert Enum.sort(configured) == Enum.sort(shipped -- @advisory_not_in_example)
+    assert @advisory_not_in_example -- shipped == [], "an advisory entry names no check"
+
+    assert Enum.filter(@advisory_not_in_example, &(&1 in configured)) == [],
+           "a check is either hard in the example or on the advisory list, not both"
   end
 
   test "the example config sets every param whose default names the MyApp placeholder" do
@@ -23,7 +47,7 @@ defmodule PhoenixGuardrails.CredoConfigTest do
     missing =
       for {check, params} <- configured,
           {param, default} <- check.param_defaults(),
-          PhoenixGuardrails.Credo.Common.placeholder?(default),
+          Common.placeholder?(default),
           not Keyword.has_key?(params, param),
           do: "#{inspect(check)} #{inspect(param)}"
 
@@ -36,10 +60,10 @@ defmodule PhoenixGuardrails.CredoConfigTest do
     configured = Map.new(CredoConfig.checks("config.credo.exs.example"))
 
     for {check, param} <- [
-          {PhoenixGuardrails.Credo.ForbiddenCall, :rules},
-          {PhoenixGuardrails.Credo.UnsafeApi, :categories}
+          {Buenzli.Credo.ForbiddenCall, :rules},
+          {Buenzli.Credo.UnsafeApi, :categories}
         ] do
-      assert PhoenixGuardrails.Credo.Common.placeholder?(configured[check][param]),
+      assert Common.placeholder?(configured[check][param]),
              "#{inspect(check)} #{inspect(param)} must be built from the ctx/web variables"
     end
   end

@@ -1,0 +1,52 @@
+{
+  "name": "buenzli-digest-override-wins",
+  "from": [
+    "core/test/hooks/test_digest.py::test_buenzli_digest_override_wins"
+  ],
+  "dispatch": "digest.json",
+  "steps": [
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "PROJECT\n"
+    },
+    {
+      "write": "@HOME@/explicit.md",
+      "text": "EXPLICIT\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "env": {
+        "BUENZLI_DIGEST": "@HOME@/explicit.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOME@/explicit.md), binding:\nEXPLICIT"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/deleted-worktree"
+      },
+      "env": {
+        "BUENZLI_DIGEST": "@HOME@/explicit.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOME@/explicit.md), binding:\nEXPLICIT"
+        }
+      }
+    }
+  ]
+}

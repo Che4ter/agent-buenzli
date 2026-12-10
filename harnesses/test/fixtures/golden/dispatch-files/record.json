@@ -1,0 +1,6 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "rec", "call": "test.record", "events": ["session_start", "subagent_start", "instructions_loaded", "pre_shell", "post_edit", "post_shell"], "options": {"record": "@RECORD@"}}
+  ]
+}

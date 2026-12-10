@@ -1,0 +1,101 @@
+{
+  "name": "hook-not-called-when-nothing-changed-or-skipped",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_shell_hook_not_called_when_nothing_changed_or_skipped"
+  ],
+  "dispatch": "shell-lines.json",
+  "steps": [
+    {
+      "write": "a.ex",
+      "text": "a\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t2"
+      },
+      "env": {
+        "CLAUDE_PLUGIN_DATA": null
+      },
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "shell",
+            "outcome": "skipped",
+            "reason": "shell check without data_dir"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t2"
+      },
+      "env": {
+        "CLAUDE_PLUGIN_DATA": null
+      },
+      "steps": [
+        {
+          "write": "a.ex",
+          "text": "changed\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "shell",
+            "outcome": "skipped",
+            "reason": "shell check without data_dir"
+          }
+        ]
+      }
+    }
+  ]
+}

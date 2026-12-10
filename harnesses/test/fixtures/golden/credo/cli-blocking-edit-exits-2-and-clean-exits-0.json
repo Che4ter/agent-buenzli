@@ -1,0 +1,77 @@
+{
+  "name": "cli-blocking-edit-exits-2-and-clean-exits-0",
+  "from": [
+    "stacks/elixir/test/hooks/test_credo_changed.py::test_cli_blocking_edit_exits_2_and_clean_exits_0"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\necho '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.NoSystemClock\",\"line_no\":2,\"message\":\"clock\"}]}'\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def now, do: DateTime.utc_now()\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": "  def now, do: DateTime.utc_now()"
+      },
+      "expect": {
+        "exit": 2,
+        "stderr": {
+          "contains": [
+            "NoSystemClock"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": "  def now, do: DateTime.utc_now()"
+      },
+      "steps": [
+        {
+          "bin": "mix",
+          "script": "#!/bin/sh\necho '{\"issues\":[]}'\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "expect": {
+        "exit": 0
+      },
+      "payload_raw": "not json"
+    }
+  ]
+}

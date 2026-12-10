@@ -1,0 +1,159 @@
+{
+  "name": "umbrella-dependency-in-root-session-in-app",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_umbrella_dependency_in_root_session_in_app"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://github.com/Che4ter/agent-buenzli.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.5.0\"]},\n}\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/apps/web"
+      },
+      "steps": [
+        {
+          "git": [
+            "init",
+            "-q"
+          ]
+        },
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule U.MixProject do\n  def project, do: [apps_path: \"apps\", deps: [{:buenzli_elixir, git: \"x\"}]]\nend\n"
+        },
+        {
+          "write": "@PROJECT@/apps/web/mix.exs",
+          "text": "defmodule Web.MixProject do\nend\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/glob-table.json",
+          "text": "{}\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/digest.md",
+          "text": "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n  house - digest.md\n-->\n1. Example. (SEC-01)\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "setup decline core.docs --root @PROJECT_Q@"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/apps/web"
+      },
+      "steps": [
+        {
+          "remove": "@PROJECT@/.claude/rules/glob-table.json"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            "The generated Elixir rules or .claude/rules/glob-table.json are missing",
+            "mix buenzli.rules_sync",
+            "setup decline elixir.rules --root @PROJECT_Q@",
+            "setup decline core.docs --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "buenzli.toml, so no modules"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/apps/web"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/.claude/buenzli-setup-check-off",
+          "text": ""
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/apps/web"
+      },
+      "steps": [
+        {
+          "remove": "@PROJECT@/.claude/buenzli-setup-check-off"
+        },
+        {
+          "write": "@PROJECT@/apps/web/.claude/buenzli-setup-check-off",
+          "text": ""
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            "The generated Elixir rules or .claude/rules/glob-table.json are missing",
+            "mix buenzli.rules_sync",
+            "setup decline elixir.rules --root @PROJECT_Q@",
+            "setup decline core.docs --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "buenzli.toml, so no modules"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "name": "spec-format-unshipped-only",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/core-writes.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}"
+    },
+    {
+      "write": "@PROJECT@/.git/hooks/pre-commit",
+      "text": "#!/bin/sh\nbuenzli spec-check --staged || exit 1\n"
+    },
+    {
+      "write": "@PROJECT@/docs/specs/old.md",
+      "text": "> **Status (2026-01-01):** history — shipped in 0123abc\n\n# Old\n"
+    },
+    {
+      "write": "@PROJECT@/docs/specs/replaced.md",
+      "text": "> **Status (2026-01-01):** history — superseded by docs/specs/old.md\n\n# Replaced\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/docs/specs/new.md",
+          "text": "> **Status (2026-01-01):** current — draft\n\n# New\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "This project has specs that are not history",
+            "spec format version 1",
+            "agent-buenzli:spec-upgrade",
+            "write choice = \"own\" and format = 1 into the [spec] table of the buenzli.toml at @PROJECT_Q@",
+            "@LAUNCHER_Q@ setup decline core.spec_format --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "core.docs"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/buenzli.toml",
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "name": "custom-apps-path",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_custom_apps_path"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/services/core/lib"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule U.MixProject do\n  def project, do: [apps_path: \"services\"]\nend\n"
+        },
+        {
+          "write": "@PROJECT@/services/core/mix.exs",
+          "text": "defmodule C.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+        },
+        {
+          "mkdir": "@PROJECT@/services/core/lib"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "The generated Elixir rules or .claude/rules/glob-table.json are missing",
+            "mix buenzli.rules_sync",
+            "setup decline elixir.rules --root"
+          ],
+          "not_contains": [
+            "buenzli.toml, so no modules"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoSystemClockTest do
+defmodule Buenzli.Credo.NoSystemClockTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoSystemClock
+  alias Buenzli.Credo.NoSystemClock
 
   defp check(code), do: code |> to_source_file() |> run_check(NoSystemClock)
 
@@ -72,6 +72,20 @@ defmodule PhoenixGuardrails.Credo.NoSystemClockTest do
     """
     |> check()
     |> assert_issue(fn issue -> assert issue.line_no == 4 end)
+  end
+
+  test "test_scope: a test file is checked only when its source matches" do
+    frozen = "defmodule T do\n  setup do: Clock.freeze()\n  def a, do: DateTime.utc_now()\nend\n"
+    free = "defmodule T do\n  def a, do: DateTime.utc_now()\nend\n"
+
+    run = fn code, path, params ->
+      code |> to_source_file(path) |> run_check(NoSystemClock, params)
+    end
+
+    assert_issue(run.(frozen, "test/a_test.exs", test_scope: ~r/Clock\.freeze/))
+    refute_issues(run.(free, "test/a_test.exs", test_scope: ~r/Clock\.freeze/))
+    assert_issue(run.(free, "lib/a.ex", test_scope: ~r/Clock\.freeze/))
+    assert_issue(run.(free, "test/a_test.exs", []))
   end
 
   test "alias __MODULE__.X does not crash the check" do

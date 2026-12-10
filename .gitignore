@@ -5,3 +5,6 @@ __pycache__/
 .elixir_ls/
 .claude/settings.local.json
 .worktrees/
+.venv/
+.pytest_cache/
+.fixture/

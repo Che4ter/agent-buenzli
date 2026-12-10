@@ -1,0 +1,152 @@
+{
+  "name": "decline-then-silent",
+  "project": "edit",
+  "dispatch": "setup-core.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli setup check for @PROJECT@: 2 missing, 1 optional. Ask the user before each item that changes something (one yes per item, or one yes for all if the user offers it). On a no, change nothing and run the item's decline command, so the check stops listing it (it writes the plugin's data folder, so the shell may ask for permission). Items that need a restart apply from the next session.\n1. Test item A is missing. Fix: Run @LAUNCHER_Q@ version to set up A for @PROJECT_Q@. Decline: @LAUNCHER_Q@ setup decline test.a --root @PROJECT_Q@ --data-dir @DATA_Q@\n2. Test item B (machine) is missing. Fix: Install B. Decline: @LAUNCHER_Q@ setup decline test.b --data-dir @DATA_Q@\nOptional:\n- Test item OPT is a nice to have. Fix: Install OPT. Decline: @LAUNCHER_Q@ setup decline test.opt --data-dir @DATA_Q@\nSilence this check: BUENZLI_SETUP_CHECK=off, or an empty file .claude/buenzli-setup-check-off."
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "test.a",
+        "--root",
+        "@PROJECT@",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined test.a for @PROJECT@\n"
+          ]
+        },
+        "files": {
+          "@DATA@/setup-declines.json": {
+            "json": {
+              "version": 1,
+              "declined": [
+                {
+                  "item": "test.a",
+                  "root": "@PROJECT@"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli setup check for @PROJECT@: 1 missing, 1 optional. Ask the user before each item that changes something (one yes per item, or one yes for all if the user offers it). On a no, change nothing and run the item's decline command, so the check stops listing it (it writes the plugin's data folder, so the shell may ask for permission). Items that need a restart apply from the next session.\n1. Test item B (machine) is missing. Fix: Install B. Decline: @LAUNCHER_Q@ setup decline test.b --data-dir @DATA_Q@\nOptional:\n- Test item OPT is a nice to have. Fix: Install OPT. Decline: @LAUNCHER_Q@ setup decline test.opt --data-dir @DATA_Q@\nSilence this check: BUENZLI_SETUP_CHECK=off, or an empty file .claude/buenzli-setup-check-off."
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "test.b",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined test.b on this machine\n"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "test.b",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined test.b on this machine\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli setup check for @PROJECT@: 0 missing, 1 optional. Ask the user before each item that changes something (one yes per item, or one yes for all if the user offers it). On a no, change nothing and run the item's decline command, so the check stops listing it (it writes the plugin's data folder, so the shell may ask for permission). Items that need a restart apply from the next session.\nOptional:\n- Test item OPT is a nice to have. Fix: Install OPT. Decline: @LAUNCHER_Q@ setup decline test.opt --data-dir @DATA_Q@\nSilence this check: BUENZLI_SETUP_CHECK=off, or an empty file .claude/buenzli-setup-check-off."
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "reset",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "forgot 2 declined items\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli setup check for @PROJECT@: 2 missing, 1 optional. Ask the user before each item that changes something (one yes per item, or one yes for all if the user offers it). On a no, change nothing and run the item's decline command, so the check stops listing it (it writes the plugin's data folder, so the shell may ask for permission). Items that need a restart apply from the next session.\n1. Test item A is missing. Fix: Run @LAUNCHER_Q@ version to set up A for @PROJECT_Q@. Decline: @LAUNCHER_Q@ setup decline test.a --root @PROJECT_Q@ --data-dir @DATA_Q@\n2. Test item B (machine) is missing. Fix: Install B. Decline: @LAUNCHER_Q@ setup decline test.b --data-dir @DATA_Q@\nOptional:\n- Test item OPT is a nice to have. Fix: Install OPT. Decline: @LAUNCHER_Q@ setup decline test.opt --data-dir @DATA_Q@\nSilence this check: BUENZLI_SETUP_CHECK=off, or an empty file .claude/buenzli-setup-check-off."
+        }
+      }
+    }
+  ]
+}

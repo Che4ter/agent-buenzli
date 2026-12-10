@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoProcessSleepTest do
+defmodule Buenzli.Credo.NoProcessSleepTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoProcessSleep
+  alias Buenzli.Credo.NoProcessSleep
 
   test "flags Process.sleep" do
     """
@@ -18,6 +18,32 @@ defmodule PhoenixGuardrails.Credo.NoProcessSleepTest do
     """
     defmodule Sample do
       def run, do: :timer.sleep(10)
+    end
+    """
+    |> to_source_file()
+    |> run_check(NoProcessSleep)
+    |> assert_issue()
+  end
+
+  test "sleep(:infinity) parks a process and is not reported, in lib and in test" do
+    for file <- ["lib/sample.ex", "test/sample_test.exs"] do
+      """
+      defmodule Sample do
+        def park, do: Process.sleep(:infinity)
+        def park2, do: :timer.sleep(:infinity)
+        def park3, do: :infinity |> Process.sleep()
+      end
+      """
+      |> to_source_file(file)
+      |> run_check(NoProcessSleep)
+      |> refute_issues()
+    end
+  end
+
+  test "a variable timeout is still reported" do
+    """
+    defmodule Sample do
+      def run(t), do: Process.sleep(t)
     end
     """
     |> to_source_file()

@@ -1,0 +1,79 @@
+package fileio
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+)
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// globSyntaxDir is a folder whose name a glob reads as syntax (`*` and `?` are not valid in a
+// Windows file name, so only `[` there).
+func globSyntaxDir(t *testing.T) string {
+	name := "app[1]*?"
+	if runtime.GOOS == "windows" {
+		name = "app[1]"
+	}
+	return filepath.Join(t.TempDir(), name)
+}
+
+func TestListUnderARootWithGlobSyntax(t *testing.T) {
+	dir := filepath.Join(globSyntaxDir(t), "rules")
+	write(t, filepath.Join(dir, "b.md"), "b")
+	write(t, filepath.Join(dir, "a.md"), "a")
+	write(t, filepath.Join(dir, "c.yml"), "c")
+	write(t, filepath.Join(dir, "d.txt"), "d")
+	if m, _ := filepath.Glob(filepath.Join(dir, "*.md")); len(m) != 0 {
+		t.Fatalf("the probe needs a root a glob misreads, got %v", m)
+	}
+	got, err := List(dir, ".md", ".yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md"), filepath.Join(dir, "c.yml")}
+	if !slices.Equal(got, want) {
+		t.Fatalf("List = %v, want %v", got, want)
+	}
+}
+
+func TestListMissingFolder(t *testing.T) {
+	got, err := List(filepath.Join(t.TempDir(), "none"), ".md")
+	if got != nil || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("List = %v, %v", got, err)
+	}
+}
+
+func TestReadCapsAndRefusesAFolder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f")
+	write(t, path, "12345")
+	if data, err := Read(path, 5); err != nil || string(data) != "12345" {
+		t.Fatalf("Read at the cap = %q, %v", data, err)
+	}
+	var big *TooLargeError
+	if _, err := Read(path, 4); !errors.As(err, &big) || big.Limit != 4 || err.Error() != "f is larger than 4 bytes" {
+		t.Fatalf("Read over the cap = %v", err)
+	}
+	if data, err := Head(path, 2); err != nil || string(data) != "12" {
+		t.Fatalf("Head = %q, %v", data, err)
+	}
+	if _, err := Read(dir, 10); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("Read of a folder = %v", err)
+	}
+	if _, err := Read(filepath.Join(dir, "none"), 10); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Read of a missing file = %v", err)
+	}
+}

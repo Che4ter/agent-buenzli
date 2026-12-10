@@ -1,0 +1,50 @@
+{
+  "name": "opt-out-file-at-root-from-a-subfolder",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_opt_out_file_at_root_from_a_subfolder"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/sub"
+      },
+      "steps": [
+        {
+          "git": [
+            "init",
+            "-q"
+          ]
+        },
+        {
+          "mkdir": "@PROJECT@/sub"
+        },
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/buenzli-setup-check-off",
+          "text": ""
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

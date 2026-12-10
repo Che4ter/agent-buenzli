@@ -1,0 +1,28 @@
+{
+  "plugin": "golden",
+  "stacks": [
+    {
+      "name": "elixir",
+      "detect": "elixir.mix_root",
+      "markers": [
+        "mix.exs"
+      ]
+    }
+  ],
+  "hooks": [
+    {
+      "name": "credo_changed",
+      "call": "elixir.credo_changed",
+      "stack": "elixir",
+      "events": [
+        "post_edit",
+        "post_shell"
+      ],
+      "shell": true,
+      "suffixes": [
+        ".ex",
+        ".exs"
+      ]
+    }
+  ]
+}

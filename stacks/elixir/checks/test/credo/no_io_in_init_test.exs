@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoIoInInitTest do
+defmodule Buenzli.Credo.NoIoInInitTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoIoInInit
+  alias Buenzli.Credo.NoIoInInit
 
   defp check(code),
     do:

@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoApplicationPutEnvInTestsTest do
+defmodule Buenzli.Credo.NoApplicationPutEnvInTestsTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoApplicationPutEnvInTests
+  alias Buenzli.Credo.NoApplicationPutEnvInTests
 
   defp run(source, params \\ []) do
     source
@@ -20,6 +20,19 @@ defmodule PhoenixGuardrails.Credo.NoApplicationPutEnvInTestsTest do
 
     assert issue.message =~ "TEST-06"
     assert issue.trigger == "put_env"
+  end
+
+  test "test/test_helper.exs is suite setup before any test runs and is not reported" do
+    source = "Application.put_env(:my_app, :key, 1)\nExUnit.start()\n"
+
+    for file <- ["test/test_helper.exs", "apps/x/test/test_helper.exs"] do
+      assert [] == source |> to_source_file(file) |> run_check(NoApplicationPutEnvInTests)
+    end
+
+    assert [_] =
+             source
+             |> to_source_file("test/support/test_helper_extra.exs")
+             |> run_check(NoApplicationPutEnvInTests)
   end
 
   test "flags put_all_env and the arity-4 put_env" do
@@ -124,6 +137,139 @@ defmodule PhoenixGuardrails.Credo.NoApplicationPutEnvInTestsTest do
              """)
   end
 
+  describe "restores and markers" do
+    test "restore in on_exit is not reported" do
+      assert [%{line_no: 5}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   old = Application.get_env(:my_app, :key)
+                   on_exit(fn -> Application.put_env(:my_app, :key, old) end)
+                   Application.put_env(:my_app, :key, 1)
+                   :ok
+                 end
+               end
+               """)
+    end
+
+    test "delete_env in an after block of a key put in the same test is not reported" do
+      assert [%{line_no: 4}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 test "t" do
+                   try do
+                     Application.put_env(:my_app, :key, 1)
+                   after
+                     Application.delete_env(:my_app, :key)
+                   end
+                 end
+               end
+               """)
+    end
+
+    test "delete_env of a key put in the same test, inside on_exit, is not reported" do
+      assert [%{line_no: 3}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 test "t" do
+                   Application.put_env(:my_app, :key, 1)
+                   on_exit(fn -> Application.delete_env(:my_app, :key) end)
+                 end
+               end
+               """)
+    end
+
+    test "a put without a restore is reported" do
+      assert [_, _] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 test "t" do
+                   Application.put_env(:my_app, :key, 1)
+                   on_exit(fn -> Application.put_env(:my_app, :key, :other) end)
+                 end
+               end
+               """)
+    end
+
+    test "a delete_env in on_exit of a key never put in the test is reported" do
+      assert [_] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 test "t" do
+                   on_exit(fn -> Application.delete_env(:my_app, :key) end)
+                 end
+               end
+               """)
+    end
+
+    test "a restore of another key or of a new value is reported" do
+      assert [_, _, _, _] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 test "a" do
+                   old = Application.get_env(:my_app, :key)
+                   on_exit(fn -> Application.put_env(:my_app, :other, old) end)
+                 end
+
+                 test "b" do
+                   new = Application.get_env(:my_app, :key) |> Keyword.put(:z, 1)
+                   on_exit(fn -> Application.put_env(:my_app, :key, new) end)
+                 end
+
+                 test "c" do
+                   on_exit(fn -> Application.put_env(:my_app, :key, unsaved) end)
+                 end
+
+                 test "d" do
+                   on_exit(fn -> Application.put_env(@app, :k, new_value) end)
+                 end
+               end
+               """)
+    end
+
+    test "a restore in on_exit with a ref and in a try after block is not reported" do
+      assert [] ==
+               run("""
+               defmodule MyApp.ThingTest do
+                 test "a" do
+                   old = Application.get_env(:my_app, :key)
+                   on_exit(:restore, fn -> Application.put_env(:my_app, :key, old) end)
+                 end
+
+                 test "b" do
+                   {:ok, old} = Application.fetch_env(:my_app, :key)
+
+                   try do
+                     :ok
+                   after
+                     Application.put_env(:my_app, :key, old)
+                   end
+                 end
+               end
+               """)
+    end
+
+    test "marker silences" do
+      source = """
+      defmodule MyApp.ThingTest do
+        use ExUnit.Case, async: false
+
+        test "t" do
+          # app-env-ok: async: false module, the value is read at boot only
+          Application.put_env(:my_app, :key, 1)
+        end
+
+        test "u" do
+          # app-env-ok:
+          Application.put_env(:my_app, :key, 2)
+        end
+      end
+      """
+
+      assert [%{line_no: 11}] = run(source)
+    end
+  end
+
   describe "exempt tags" do
     @tags [exempt_moduletags: [:integration]]
 
@@ -184,6 +330,213 @@ defmodule PhoenixGuardrails.Credo.NoApplicationPutEnvInTestsTest do
       """
 
       assert [%{line_no: 5}] = run(source, @tags)
+    end
+  end
+
+  describe "restore shapes" do
+    test "a restore in a local defp called from on_exit is not reported" do
+      assert [%{line_no: 10}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   previous = Application.fetch_env(:my_app, :key)
+                   on_exit(fn -> restore_key(previous) end)
+                 end
+
+                 defp restore_key({:ok, old}), do: Application.put_env(:my_app, :key, old)
+                 defp restore_key(:error), do: Application.delete_env(:my_app, :key)
+
+                 test "t", do: Application.put_env(:my_app, :key, 100)
+               end
+               """)
+    end
+
+    test "a helper that puts a literal or an unrelated key is still reported" do
+      assert [%{line_no: 6}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   on_exit(fn -> reset(1) end)
+                 end
+
+                 defp reset(_n), do: Application.put_env(:my_app, :key, :default)
+               end
+               """)
+    end
+
+    test "a setter helper called with a literal in on_exit stays reported (R22)" do
+      assert [%{line_no: 10}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   on_exit(fn -> set_mode(:default) end)
+                 end
+
+                 test "reads", do: assert(Application.get_env(:my_app, :mode))
+                 test "sets", do: set_mode(:fast)
+
+                 defp set_mode(v),
+                   do: Application.put_env(:my_app, :mode, v)
+               end
+               """)
+    end
+
+    test "a helper called from a test body and from on_exit stays reported" do
+      assert [%{line_no: 12}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   saved = Application.get_env(:my_app, :mode)
+                   on_exit(fn -> set_mode(saved) end)
+                 end
+
+                 test "reads", do: assert(Application.get_env(:my_app, :mode))
+                 test "sets", do: set_mode(:fast)
+
+                 # the helper
+                 defp set_mode(v),
+                   do: Application.put_env(:my_app, :mode, v)
+               end
+               """)
+    end
+
+    test "a helper called only from on_exit with a saved variable is a restore" do
+      assert [] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   saved = Application.get_env(:my_app, :mode)
+                   on_exit(fn -> set_mode(saved) end)
+                 end
+
+                 test "reads", do: assert(Application.get_env(:my_app, :mode))
+
+                 defp set_mode(v), do: Application.put_env(:my_app, :mode, v)
+               end
+               """)
+    end
+
+    test "a helper restore with a variable saved from another key stays reported" do
+      assert [_] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   saved = Application.get_env(:my_app, :other)
+                   on_exit(fn -> set_mode(saved) end)
+                 end
+
+                 test "reads", do: assert(Application.get_env(:my_app, :mode))
+
+                 defp set_mode(v), do: Application.put_env(:my_app, :mode, v)
+               end
+               """)
+    end
+
+    test "a helper restore of a key the module never reads is reported" do
+      assert [_] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   on_exit(fn -> restore(:x) end)
+                 end
+
+                 defp restore(old), do: Application.put_env(:my_app, :key, old)
+               end
+               """)
+    end
+
+    test "a case unwrap of a saved fetch_env restores" do
+      assert [%{line_no: 3}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   Application.put_env(:my_app, :key, 1)
+                   saved = Application.fetch_env(:my_app, :key)
+
+                   on_exit(fn ->
+                     case saved do
+                       {:ok, value} -> Application.put_env(:my_app, :key, value)
+                       :error -> Application.delete_env(:my_app, :key)
+                     end
+                   end)
+                 end
+               end
+               """)
+    end
+
+    test "a case unwrap of a value saved from another key is reported" do
+      assert [_, _] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   saved = Application.fetch_env(:my_app, :other)
+
+                   on_exit(fn ->
+                     case saved do
+                       {:ok, value} -> Application.put_env(:my_app, :key, value)
+                       :error -> :ok
+                     end
+                   end)
+
+                   Application.put_env(:my_app, :key, 1)
+                 end
+               end
+               """)
+    end
+
+    test "a module alias key restores like an atom key" do
+      assert [%{line_no: 5}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   config = Application.fetch_env!(:my_app, MyApp.Renderer)
+                   on_exit(fn -> Application.put_env(:my_app, MyApp.Renderer, config) end)
+                   Application.put_env(:my_app, MyApp.Renderer, a: 1)
+                 end
+               end
+               """)
+    end
+
+    test "a put of a literal default in on_exit is still reported" do
+      assert [_, _] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   on_exit(fn -> Application.put_env(:my_app, :key, true) end)
+                   Application.put_env(:my_app, :key, false)
+                 end
+               end
+               """)
+    end
+
+    test "a setup on_exit delete of a key the tests of the module put is not reported" do
+      assert [%{line_no: 7}, %{line_no: 11}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   on_exit(fn -> Application.delete_env(:my_app, :key) end)
+                 end
+
+                 test "a" do
+                   Application.put_env(:my_app, :key, 1)
+                 end
+
+                 test "b" do
+                   Application.put_env(:my_app, :key, 2)
+                 end
+               end
+               """)
+    end
+
+    test "an on_exit delete of a key no test of the module puts is reported" do
+      assert [_] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   on_exit(fn -> Application.delete_env(:my_app, :key) end)
+                 end
+               end
+               """)
     end
   end
 end

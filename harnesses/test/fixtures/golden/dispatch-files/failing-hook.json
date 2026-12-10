@@ -1,0 +1,7 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "bad", "call": "test.raise", "events": ["post_edit"]},
+    {"name": "ok", "call": "test.context", "events": ["post_edit"], "options": {"text": "still runs"}}
+  ]
+}

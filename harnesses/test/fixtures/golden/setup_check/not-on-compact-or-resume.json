@@ -1,0 +1,66 @@
+{
+  "name": "not-on-compact-or-resume",
+  "project": "edit",
+  "dispatch": "setup-core.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "compact"
+      },
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "resume"
+      },
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "clear"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing, 1 optional"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing, 1 optional"
+          ]
+        }
+      }
+    }
+  ]
+}

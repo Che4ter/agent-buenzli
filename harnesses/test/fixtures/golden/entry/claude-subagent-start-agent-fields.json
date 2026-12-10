@@ -1,0 +1,72 @@
+{
+  "name": "claude-subagent-start-agent-fields",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_subagent_start_context_shape",
+    "harnesses/test/test_conformance.py::test_subagent_start_digest_same"
+  ],
+  "project": "edit",
+  "dispatch": "all.json",
+  "options": {
+    "ctx": {
+      "text": "digest"
+    }
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "context": {
+          "event": "SubagentStart",
+          "equals": "digest"
+        },
+        "record": {
+          "kind": "subagent_start",
+          "agent_id": "agent-abc123",
+          "agent_type": "Explore",
+          "source": null,
+          "session_id": "abc123"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "context": {
+          "event": "SessionStart",
+          "equals": "digest"
+        },
+        "record": {
+          "kind": "session_start",
+          "agent_id": null,
+          "agent_type": null,
+          "source": "startup"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "agent_id": 5,
+        "agent_type": [
+          "x"
+        ]
+      },
+      "expect": {
+        "record": {
+          "agent_id": null,
+          "agent_type": null
+        },
+        "context": {
+          "event": "SubagentStart",
+          "equals": "digest"
+        }
+      }
+    }
+  ]
+}

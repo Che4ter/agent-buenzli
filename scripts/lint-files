@@ -1,0 +1,108 @@
+#!/bin/sh
+# The one list of lintable files. Every lint suite of scripts/check reads its files from here.
+# Usage: scripts/lint-files python|sh|bash|powershell|go
+# Prints the tracked files of that language, one per line, sorted. Tracked means `git ls-files` of the
+# repo that holds the current folder, so an untracked file is never listed. Left out: .superpowers/, any
+# file under a fixtures/ or testdata/ folder (fixtures hold defects on purpose), and every file under a path
+# prefix listed in the optional file .lint-files-exclude at the repo root (one prefix per line, # comments and
+# blank lines ignored; a private workspace keeps its own folders there, the file is not exported).
+# A file with an extension goes by the extension (.py, .ps1 .psm1 .psd1, .go); a .sh file and an
+# extensionless file go by the shebang of the first line (a .sh file without a shebang counts as sh).
+set -eu
+
+lang=${1:-}
+case $lang in
+  python | sh | bash | powershell | go) ;;
+  *)
+    echo "usage: scripts/lint-files python|sh|bash|powershell|go" >&2
+    exit 2
+    ;;
+esac
+
+root=$(git rev-parse --show-toplevel) || exit 2
+cd "$root" || exit 2
+
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 2' HUP INT TERM
+cr=$(printf '\r')
+
+# The language a shebang line names (in $l), or nothing.
+shebang_lang() {
+  case $1 in
+    '#!'*python*) l=python ;;
+    '#!'*bash*) l=bash ;;
+    '#!/bin/sh' | '#!/bin/sh '* | '#!/usr/bin/env sh' | '#!/usr/bin/env sh '* | '#!/usr/bin/env -S sh'*) l='sh' ;;
+    *) l= ;;
+  esac
+}
+
+# The first line of a file (in $first), without its CR; no fork per file.
+first_line() {
+  first=
+  IFS= read -r first <"$1" 2>/dev/null || :
+  first=${first%"$cr"}
+}
+
+# The language of a file (in $l). A file counts when it is a regular file now (a tracked file deleted in the
+# worktree is skipped).
+classify() {
+  l=
+  case ${1##*/} in
+    *.py) l=python ;;
+    *.ps1 | *.psm1 | *.psd1) l=powershell ;;
+    *.go) l=go ;;
+    *.sh)
+      first_line "$1"
+      shebang_lang "$first"
+      l=${l:-sh}
+      ;;
+    *.*) ;;
+    *)
+      first_line "$1"
+      shebang_lang "$first"
+      ;;
+  esac
+}
+
+# The exclude prefixes, read once (CR and trailing blanks stripped, comments and blank lines dropped).
+prefixes=
+nl='
+'
+if [ -f .lint-files-exclude ]; then
+  while IFS= read -r prefix || [ -n "$prefix" ]; do
+    prefix=${prefix%"$cr"}
+    while :; do
+      case $prefix in
+        *[[:space:]]) prefix=${prefix%?} ;;
+        *) break ;;
+      esac
+    done
+    case $prefix in '' | '#'*) continue ;; esac
+    prefixes=$prefixes$prefix$nl
+  done <.lint-files-exclude
+fi
+excluded() {
+  rest=$prefixes
+  while [ -n "$rest" ]; do
+    prefix=${rest%%"$nl"*}
+    rest=${rest#*"$nl"}
+    case $1 in "$prefix"*) return 0 ;; esac
+  done
+  return 1
+}
+
+# core.quotePath=false keeps non-ASCII names as they are. A name with a tab, a newline or a quote is skipped
+# (git quotes it even then, and no tracked file of the repo has one). The list goes through a temp file, not a
+# pipe: a failing `git ls-files` (a corrupt index, no repo) exits 2 with no list, never an empty list with exit 0.
+git -c core.quotePath=false ls-files >"$tmp/tracked" || exit 2
+while IFS= read -r f; do
+  case $f in
+    .superpowers/* | */fixtures/* | fixtures/* | */testdata/* | testdata/*) continue ;;
+  esac
+  excluded "$f" && continue
+  [ -f "$f" ] || continue
+  classify "$f"
+  if [ "$l" = "$lang" ]; then printf '%s\n' "$f"; fi
+done <"$tmp/tracked" >"$tmp/list"
+LC_ALL=C sort "$tmp/list" || exit 2

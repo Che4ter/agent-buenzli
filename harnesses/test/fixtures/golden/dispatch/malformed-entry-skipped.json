@@ -1,0 +1,97 @@
+{
+  "name": "malformed-entry-skipped",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_malformed_entry_skipped_others_kept"
+  ],
+  "project": "edit",
+  "dispatch": "malformed-entries.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "kept"
+        },
+        "log": [
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "",
+            "index": 0,
+            "reason": "entry without name or call"
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "x",
+            "index": 1,
+            "reason": "unknown name in post_everything"
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "x",
+            "index": 2,
+            "reason": "not a list of names"
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "x",
+            "index": 3,
+            "reason": "shell is not a boolean or options not an object"
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "x",
+            "index": 4,
+            "reason": "a suffix does not start with '.'"
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "x",
+            "index": 5,
+            "reason": "shell is not a boolean or options not an object"
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "x",
+            "index": 6,
+            "reason": "unknown name in vim"
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "x",
+            "index": 7,
+            "reason": "unknown name in boot"
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "x",
+            "index": 8,
+            "reason": "not a list of names"
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": null,
+            "index": 9,
+            "reason": "entry is not an object"
+          }
+        ]
+      }
+    }
+  ]
+}

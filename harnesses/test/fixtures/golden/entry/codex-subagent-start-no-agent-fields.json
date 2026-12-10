@@ -1,0 +1,40 @@
+{
+  "name": "codex-subagent-start-no-agent-fields",
+  "from": [
+    "harnesses/test/test_conformance.py::test_subagent_start_digest_same",
+    "harnesses/codex/test/test_codex_facts.py::test_session_start_sources_passed_through"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "record": {
+          "kind": "subagent_start",
+          "harness": "codex",
+          "agent_id": null,
+          "agent_type": null,
+          "session_id": "thr_123"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "payload_set": {
+        "agent_id": "x",
+        "agent_type": "y"
+      },
+      "expect": {
+        "record": {
+          "agent_id": null,
+          "agent_type": null
+        }
+      }
+    }
+  ]
+}

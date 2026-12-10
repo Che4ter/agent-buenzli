@@ -1,0 +1,65 @@
+{
+  "name": "missing-snapshot-skipped-and-logged",
+  "from": [
+    "core/test/hooks/test_shell.py::test_missing_snapshot_skipped_and_logged"
+  ],
+  "dispatch": "shell-lines.json",
+  "steps": [
+    {
+      "write": "lib/clean.ex",
+      "text": "clean\n"
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty\n"
+    },
+    {
+      "write": "README.md",
+      "text": "readme\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty before the call\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "shell",
+            "outcome": "skipped",
+            "reason": "no shell snapshot for this tool call"
+          }
+        ]
+      }
+    }
+  ]
+}

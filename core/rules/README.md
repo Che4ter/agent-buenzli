@@ -14,21 +14,23 @@ Output names carry the `core-` prefix, so a copy never collides with a stack's f
 | `core-time.md` | domain time versus real-world time | `TIME` |
 | `core-time-tests.md` | domain time in tests | `TIME` |
 | `core-input.md` | lenient decoders, identifier validators, length units, prefilters | `INPUT` |
+| `core-spec.md` | specs and plans for changes across screens or roles | `SPEC` |
 
 ## Globs per stack
 
 The frontmatter ships the Elixir form with the placeholder `my_app`. When copying, set each file's `paths:` from this table; never edit the rule text. The files count against the stack's per-edit rule budget: the rules that load on every source file of a stack stay within about 40 lines with the digest. So they are scoped to the write layer, the domain code and the tests, not to every source file.
 
-| Stack | `core-writes.md` | `core-time.md` | `core-time-tests.md` | `core-input.md` |
-|---|---|---|---|---|
-| Elixir | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/controllers/**` | `lib/my_app/**` | `test/**` | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/components/**`, `test/**` |
-| Go | `internal/**/*.go`, `cmd/**/*.go` (test files included; Go globs cannot exclude them) | `internal/**/*.go` | `**/*_test.go` | `internal/**/*.go` (test files included) |
-| Rust | `src/**` | `src/**` | `tests/**`, `src/**/tests.rs` | `src/**`, `tests/**` |
-| Android | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**` | `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/data/**`, `**/src/commonMain/**/data/**` | `**/src/test/**`, `**/src/androidTest/**`, `**/src/*Test/**` | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/ui/**/*.kt`, `**/src/test/**`, `**/src/commonTest/**` |
+| Stack | `core-writes.md` | `core-time.md` | `core-time-tests.md` | `core-input.md` | `core-spec.md` |
+|---|---|---|---|---|---|
+| None | — | — | — | — | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
+| Elixir | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/controllers/**` | `lib/my_app/**` | `test/**` | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/components/**`, `test/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
+| Go | `internal/**/*.go`, `cmd/**/*.go` (test files included; Go globs cannot exclude them) | `internal/**/*.go` | `**/*_test.go` | `internal/**/*.go` (test files included) | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
+| Rust | `src/**` | `src/**` | `tests/**`, `src/**/tests.rs` | `src/**`, `tests/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
+| Android | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**` | `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/data/**`, `**/src/commonMain/**/data/**` | `**/src/test/**`, `**/src/androidTest/**`, `**/src/*Test/**` | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/ui/**/*.kt`, `**/src/test/**`, `**/src/commonTest/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
 
 ## Getting them into a project
 
-**Non-Elixir stacks:** `core/scripts/fetch-rules` writes the `core-*.md` files with the globs of the table above (`core = true`, the default; `core/process/rule-delivery.md` section 5). **Elixir:** the rules sync (`mix guardrails.rules_sync`) does not see these files, because the Elixir dependency is a sparse checkout of `stacks/elixir`. `fetch-rules` delivers them in core-only mode: `.claude/buenzli.toml` with `repo`, `ref` (the pin of the dependency), `stacks = []`, `core_stack = "elixir"` and `otp_app = "<otp_app>"` (replaces `my_app` in the Elixir row), then `fetch-rules` (recipe below) and `--check` in CI; it keeps the entries of the mix task in `glob-table.json` (section 5). Fallback by hand, from the same pinned SHA:
+**Non-Elixir stacks:** `buenzli fetch-rules` writes the `core-*.md` files with the globs of the table above (`core = true`, the default; `core/process/rule-delivery.md` section 5). **Elixir:** `mix buenzli.rules_sync` writes them with the other Elixir rule files (Elixir mode: it runs `fetch-rules` against the dependency checkout at the `mix.lock` sha; the `buenzli.toml` `otp_app` key replaces `my_app`; the package downloads and checks the `buenzli` binary, or `BUENZLI_BIN` names one). Fallback by hand, from the same pinned SHA:
 
 ```sh
 src=<scratch>/agent-buenzli          # the playbook clone at the pinned SHA
@@ -43,23 +45,9 @@ grep -l 'my_app' .claude/rules/core-*.md && echo "placeholder left: these files 
 
 Other stacks replace the whole `paths:` block with the row of the table above. Then verify delivery: edit one file of each layer once and confirm in the transcript that the rule file loaded (`core/process/rule-delivery.md` section 3); a glob that matches nothing raises no error. A drift test compares a copy with its source **without the frontmatter**, because the globs are rewritten on copy.
 
-### Elixir: the playbook clone and the command
-
-`fetch-rules` needs Python >= 3.11.4 and a playbook clone at the sha the project pins. Read the sha from `mix.lock` (the `phoenix_guardrails` git entry), clone, check it out, and run the script from the clone against the project:
-
-```sh
-sha=$(grep '"phoenix_guardrails"' mix.lock | grep -oE '[0-9a-f]{40}' | head -1)
-scratch=$(mktemp -d)
-git clone --filter=blob:none https://github.com/Che4ter/agent-buenzli.git "$scratch/agent-buenzli"
-git -C "$scratch/agent-buenzli" checkout "$sha"
-BUENZLI_CHECKOUT="$scratch/agent-buenzli" "$scratch/agent-buenzli/core/scripts/fetch-rules" --root "$PWD"
-```
-
-`BUENZLI_CHECKOUT` makes the script read that clone instead of fetching (the clone must be at `ref`, with `core/rules` clean); `--root` is the project (default: the current directory). In `.claude/buenzli.toml`, `ref` is the same sha, and `repo` is the https URL above: a mix dependency written as `github: "Che4ter/agent-buenzli"` is spelled out in `repo` (`https://github.com/Che4ter/agent-buenzli.git`). Commit `.claude/buenzli.toml`, the `core-*.md` files and `.claude/rules/glob-table.json`. CI makes the same clone and runs the same command with `--check` (exit 1 is drift). Rerun it after every pin bump.
-
 ### Elixir umbrellas
 
-The Elixir row names `lib/<otp_app>/**` of one app. An umbrella sets the globs per file, for **every** `core-*.md` (`core-writes.md`, `core-time.md`, `core-time-tests.md`, `core-input.md`), with a `paths` override; a file left out keeps globs that match nothing in an umbrella and loads nowhere (use `skip = true` to drop one). The script warns on stderr, naming each such file, when `mix.exs` has `apps_path`:
+`core-spec.md` loads on `docs/**`: it names no app, so the umbrella warning skips it and it needs no override. The Elixir row names `lib/<otp_app>/**` of one app. An umbrella sets the globs per file, for **every** `core-*.md` (`core-writes.md`, `core-time.md`, `core-time-tests.md`, `core-input.md`), with a `paths` override; a file left out keeps globs that match nothing in an umbrella and loads nowhere (use `skip = true` to drop one). The script warns on stderr, naming each such file, when `mix.exs` has `apps_path:` as code (not in a comment, string, heredoc or sigil):
 
 ```toml
 [overrides."core-writes.md"]

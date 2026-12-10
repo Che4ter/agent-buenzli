@@ -1,0 +1,187 @@
+package ruleids
+
+import (
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestPrefixesMatchIDPrefixesFile(t *testing.T) {
+	data, err := os.ReadFile("../../id-prefixes.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{}
+	for _, l := range strings.Split(string(data), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		f := strings.Fields(l)
+		if len(f) < 2 {
+			t.Fatalf("bad row %q", l)
+		}
+		want[f[0]] = f[1]
+	}
+	if !reflect.DeepEqual(want, Prefixes) {
+		t.Errorf("Prefixes differ from core/id-prefixes.txt:\nfile: %v\ngo:   %v", want, Prefixes)
+	}
+}
+
+func TestParse(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want []Line
+	}{
+		{"plain", "- **ECTO-11** Use changesets.", []Line{{ID: "ECTO-11", Prefix: "ECTO", Text: "Use changesets.", No: 1, End: 1}}},
+		{"star bullet", "* **OTP-17** Supervise.", []Line{{ID: "OTP-17", Prefix: "OTP", Text: "Supervise.", No: 1, End: 1}}},
+		{"indented", "  - **LV-01** Text", []Line{{ID: "LV-01", Prefix: "LV", Text: "Text", No: 1, End: 1}}},
+		{"crlf", "- **LV-01** Text\r\n- **LV-02** More\r\n", []Line{
+			{ID: "LV-01", Prefix: "LV", Text: "Text", No: 1, End: 1}, {ID: "LV-02", Prefix: "LV", Text: "More", No: 2, End: 2}}},
+		{"bom", "\xef\xbb\xbf- **LV-01** Text", []Line{{ID: "LV-01", Prefix: "LV", Text: "Text", No: 1, End: 1}}},
+		{"fenced", "```\n- **LV-01** Text\n```\n- **LV-02** Out", []Line{{ID: "LV-02", Prefix: "LV", Text: "Out", No: 4, End: 4}}},
+		{"tilde fenced", "~~~md\n- **LV-01** Text\n~~~\n", nil},
+		{"prose citation", "Prose, see ECTO-11 for more.\n- see **ECTO-11** x", nil},
+		{"paren", "(OTP-17)\n- (**OTP-17**) x", nil},
+		{"four digits", "- **ECTO-1234** Text", nil},
+		{"unregistered", "- **APP-01** Text", []Line{{ID: "APP-01", Prefix: "APP", Text: "Text", No: 1, End: 1}}},
+		{"whitespace", "- **LV-03**   a \t b   c  ", []Line{{ID: "LV-03", Prefix: "LV", Text: "a b c", No: 1, End: 1}}},
+		{"retired", "- **ANDUI-50** Retired: merged into ANDUI-29; see ANDUI-29.", []Line{{
+			ID: "ANDUI-50", Prefix: "ANDUI", Text: "Retired: merged into ANDUI-29; see ANDUI-29.", No: 1, End: 1, Retired: true, See: []string{"ANDUI-29"}}}},
+		{"retired many", "- **LV-09** Retired: see LV-01, LV-02 and WEB-03.", []Line{{
+			ID: "LV-09", Prefix: "LV", Text: "Retired: see LV-01, LV-02 and WEB-03.", No: 1, End: 1, Retired: true, See: []string{"LV-01", "LV-02", "WEB-03"}}}},
+		{"retired no see", "- **LV-09** Retired: gone.", []Line{{ID: "LV-09", Prefix: "LV", Text: "Retired: gone.", No: 1, End: 1, Retired: true}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Parse(tc.in)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %+v\nwant %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRegistered(t *testing.T) {
+	if !Registered("ECTO") || Registered("APP") {
+		t.Error("Registered wrong")
+	}
+	if StackOf("WRITE") != "core" || StackOf("KT") != "android" || StackOf("APP") != "" {
+		t.Error("StackOf wrong")
+	}
+}
+
+func TestParseBody(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want map[string][]string // id -> Body
+	}{
+		{"single line has no body", "- **LV-01** a\n- **LV-02** b\n", map[string][]string{"LV-01": nil, "LV-02": nil}},
+		{"sub-bullets and an indented paragraph after a blank line",
+			"- **UNSAFE-02** One grammar:\n  - first;\n  -   second  one;\n\n  A paragraph\n  over two lines.\n\n## Next\n",
+			map[string][]string{"UNSAFE-02": {"- first;", "- second one;", "A paragraph", "over two lines."}}},
+		{"lazy continuation without indent", "- **LV-01** a\ncontinued here\n- **LV-02** b\n",
+			map[string][]string{"LV-01": {"continued here"}, "LV-02": nil}},
+		{"blank line then unindented prose ends the item", "- **LV-01** a\n\nProse after.\n", map[string][]string{"LV-01": nil}},
+		{"a heading ends the item", "- **LV-01** a\n# Head\n", map[string][]string{"LV-01": nil}},
+		{"a sibling list item ends the item", "- **LV-01** a\n- other item\n", map[string][]string{"LV-01": nil}},
+		{"an indented fence belongs to the body", "- **LV-01** a\n  ```\n  - **LV-02** in code\n  ```\n",
+			map[string][]string{"LV-01": {"```", "- **LV-02** in code", "```"}}},
+		{"a blank line inside a body fence is no body line", "- **LV-01** a\n  ```\n  x\n\n  y\n  ```\n",
+			map[string][]string{"LV-01": {"```", "x", "y", "```"}}},
+		{"crlf body", "- **LV-01** a\r\n  - b\r\n", map[string][]string{"LV-01": {"- b"}}},
+		{"indented item: deeper lines only", "  - **LV-01** a\n    - b\n  - c\n", map[string][]string{"LV-01": {"- b"}}},
+		{"tab indent", "- **LV-01** a\n\t- b\n", map[string][]string{"LV-01": {"- b"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := map[string][]string{}
+			for _, l := range Parse(tc.in) {
+				got[l.ID] = l.Body
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestItemText(t *testing.T) {
+	l := Parse("- **LV-01** a  b\n  - c\n")[0]
+	if l.Text != "a b" || l.Item() != "a b\n- c" {
+		t.Fatalf("Text %q Item %q", l.Text, l.Item())
+	}
+	if one := Parse("- **LV-01** a\n")[0]; one.Item() != "a" {
+		t.Fatalf("single-line Item %q", one.Item())
+	}
+}
+
+func TestParseEnd(t *testing.T) {
+	text := "# T\n\n- **LV-01** a\n  - b\n\n  c\n\n- **LV-02** one line\n\nprose\n- **LV-03** x\n  ```\n  code\n  ```\n"
+	got := map[string][2]int{}
+	for _, l := range Parse(text) {
+		got[l.ID] = [2]int{l.No, l.End}
+	}
+	want := map[string][2]int{"LV-01": {3, 6}, "LV-02": {8, 8}, "LV-03": {11, 14}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestParseEndPastBlankFenceLine(t *testing.T) {
+	ls := Parse("- **LV-01** a\n  ```\n  x\n\n  y\n  ```\n- **LV-02** b\n")
+	if len(ls) != 2 || ls[0].End != 6 || ls[1].No != 7 {
+		t.Errorf("End must pass the blank fence line: %+v", ls)
+	}
+}
+
+// A fence in an item body ends with the item (CommonMark: fenced code is never a lazy
+// continuation): an unclosed body fence stops at the first non-blank line at the bullet's indent
+// or less, so the rule lines after it are parsed and stay outside the item's No..End.
+func TestParseUnclosedBodyFenceEndsWithTheItem(t *testing.T) {
+	ls := Parse("- **LV-01** a\n  ```elixir\n  x\n\n- **APP-01** ours\ntext\n- **LV-02** b\n")
+	if len(ls) != 3 {
+		t.Fatalf("want LV-01, APP-01, LV-02: %+v", ls)
+	}
+	if ls[0].End != 3 || !slices.Equal(ls[0].Body, []string{"```elixir", "x"}) {
+		t.Errorf("LV-01 ends at its last fence line: %+v", ls[0])
+	}
+	if ls[1].ID != "APP-01" || ls[1].No != 5 || ls[1].End != 6 || ls[2].ID != "LV-02" || ls[2].No != 7 {
+		t.Errorf("the lines after the unclosed fence: %+v", ls[1:])
+	}
+}
+
+// A closing fence is the same character, at least as long as the opener, with nothing after it
+// but blanks (CommonMark); a line with an info string or the other character does not close it.
+func TestParseClosingFenceRules(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text string
+		end  int
+		next int // No of LV-02, 0 for none
+	}{
+		"info string does not close": {"- **LV-01** a\n  ```\n  ```elixir\n  - **LV-09** in code\n  ```\n- **LV-02** b\n", 5, 6},
+		"shorter does not close":     {"- **LV-01** a\n  ````\n  ```\n  - **LV-09** in code\n  ````\n- **LV-02** b\n", 5, 6},
+		"other char does not close":  {"- **LV-01** a\n  ```\n  ~~~\n  - **LV-09** in code\n  ```\n- **LV-02** b\n", 5, 6},
+		"longer closes":              {"- **LV-01** a\n  ```\n  - **LV-09** in code\n  `````\n- **LV-02** b\n", 4, 5},
+		"top-level info closer":      {"```\n```go\n- **LV-09** in code\n```\n- **LV-02** b\n", 0, 5},
+	} {
+		ls := Parse(tc.text)
+		var ids []string
+		for _, l := range ls {
+			ids = append(ids, l.ID)
+		}
+		if slices.Contains(ids, "LV-09") {
+			t.Errorf("%s: a line inside the fence is no rule line: %v", name, ids)
+		}
+		if tc.end > 0 && (len(ls) == 0 || ls[0].ID != "LV-01" || ls[0].End != tc.end) {
+			t.Errorf("%s: LV-01 End, want %d: %+v", name, tc.end, ls)
+		}
+		if last := ls[len(ls)-1]; last.ID != "LV-02" || last.No != tc.next {
+			t.Errorf("%s: LV-02 at %d: %+v", name, tc.next, ls)
+		}
+	}
+}

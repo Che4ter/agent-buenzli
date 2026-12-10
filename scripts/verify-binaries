@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Checks release binaries against a SHA256SUMS file:
+#   scripts/verify-binaries [--sums FILE] [<folder>]
+# (i) rebuild: builds the six targets from this checkout into a temp folder and compares each digest with
+# the sums file (default SHA256SUMS at the repo root). (ii) folder, only when <folder> is given (a downloaded
+# release, a plugin bin/): hashes each buenzli-(linux|darwin|windows)-(amd64|arm64)[.exe] file (other names are ignored) and compares with the same sums file. Both must pass.
+# Sums grammar (core/process/public-release.md "Release assets and SHA256SUMS"; the --check input of GNU
+# coreutils sha256sum(1)): 64 lowercase hex digits, then two spaces or " *", then an asset name
+# buenzli-(linux|darwin)-(amd64|arm64) or buenzli-windows-(amd64|arm64).exe; one trailing CR is stripped; the
+# final newline is optional. An empty line, a duplicate name, an unknown name or any other line is an error
+# naming the line number (INPUT-02: the file is untrusted input); no line is skipped; a NUL byte anywhere is an
+# error "contains a NUL byte". A full run also needs
+# all six assets listed. Findings, each with its check (rebuild|folder): missing (a name in the sums file
+# absent from the rebuild or the folder), unexpected (a rebuilt target, or an asset-named file in the folder,
+# that the sums file lacks), differs (digest mismatch).
+# --parse-only checks only the format of the sums file (no rebuild, no folder): the check a user can run on a
+# download.
+# Exit 0 "verify-binaries: N files match" (--parse-only: "sums file is well-formed"); exit 1 findings;
+# exit 2 usage, unreadable or malformed sums, build failure, a file that cannot be hashed.
+set -u
+export LC_ALL=C
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+usage() { echo "usage: verify-binaries [--parse-only] [--sums FILE] [<folder>]" >&2; exit 2; }
+sums=$root/SHA256SUMS; folder=; parse_only=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --parse-only) parse_only=1; shift ;;
+    --sums) [ $# -ge 2 ] || usage; sums=$2; shift 2 ;;
+    -*) usage ;;
+    *) [ -z "$folder" ] || usage; folder=$1; shift ;;
+  esac
+done
+[ "$parse_only" = 0 ] || [ -z "$folder" ] || usage
+[ -f "$sums" ] || { echo "verify-binaries: sums file not found: $sums" >&2; exit 2; }
+[ -z "$folder" ] || [ -d "$folder" ] || { echo "verify-binaries: not a folder: $folder" >&2; exit 2; }
+
+# sha <file>: the digest alone, read from stdin (sha256sum escapes a file name with a backslash and starts its line
+# with one); a failed hash is a non-zero return, never an empty digest.
+sha() {
+  local d
+  if command -v sha256sum >/dev/null 2>&1; then d=$(sha256sum <"$1") || return 1; else d=$(shasum -a 256 <"$1") || return 1; fi
+  d=${d%% *}
+  [[ $d =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$d"
+}
+name_re='^buenzli-((linux|darwin)-(amd64|arm64)|windows-(amd64|arm64)\.exe)$'
+line_re='^([0-9a-f]{64})(  | \*)(.+)$'
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-binaries.XXXXXX") || exit 2
+trap 'rm -rf "$tmp"' EXIT
+
+# A NUL byte anywhere: the shell read below would drop it silently.
+[ "$(tr -cd '\000' <"$sums" | wc -c | tr -d ' ')" = 0 ] || { echo "verify-binaries: $sums: contains a NUL byte" >&2; exit 2; }
+# Parse the sums file strictly (INPUT-02) into $tmp/expected ("<name> <digest>"); the first bad line stops.
+: >"$tmp/expected"; n=0
+while IFS= read -r line || [ -n "$line" ]; do
+  n=$((n+1)); line=${line%$'\r'}
+  digest='' name=''
+  if [[ $line =~ $line_re ]]; then digest=${BASH_REMATCH[1]}; name=${BASH_REMATCH[3]}; fi
+  if [[ -n $name && $name =~ $name_re ]]; then
+    if awk -v n="$name" '$1 == n { f = 1 } END { exit !f }' "$tmp/expected"; then
+      echo "verify-binaries: $sums: line $n repeats $name" >&2; exit 2
+    fi
+    echo "$name $digest" >>"$tmp/expected"
+  else
+    echo "verify-binaries: $sums: line $n is not '<64 lowercase hex digits>  <release asset name>'" >&2; exit 2
+  fi
+done <"$sums"
+if [ "$parse_only" = 1 ]; then echo "verify-binaries: $sums is well-formed"; exit 0; fi
+[ "$(wc -l <"$tmp/expected" | tr -d ' ')" = 6 ] || { echo "verify-binaries: $sums: must list all six release assets" >&2; exit 2; }
+
+# compare <check> <actual file>: prints one finding per line; returns 0 when none. Both files: "<name> <digest>".
+compare() {
+  awk -v check="$1" '
+    NR == FNR { want[$1] = $2; next }
+    { have[$1] = $2 }
+    END {
+      for (n in want) {
+        if (!(n in have)) printf "%s: missing %s\n", check, n
+        else if (want[n] != have[n]) printf "%s: differs %s\n", check, n
+      }
+      for (n in have) if (!(n in want)) printf "%s: unexpected %s\n", check, n
+    }' "$tmp/expected" "$2" | sort
+}
+
+# (i) rebuild from this checkout
+"$root/scripts/build-binaries" "$tmp/rebuild" >"$tmp/rebuild.log" 2>&1 || { cat "$tmp/rebuild.log" >&2; echo "verify-binaries: rebuild failed" >&2; exit 2; }
+: >"$tmp/rebuilt"
+for f in "$tmp"/rebuild/buenzli-*; do
+  d=$(sha "$f") || { echo "verify-binaries: cannot hash $f" >&2; exit 2; }
+  echo "$(basename "$f") $d" >>"$tmp/rebuilt"
+done
+findings=$(compare rebuild "$tmp/rebuilt")
+
+# (ii) the folder, when given
+if [ -n "$folder" ]; then
+  : >"$tmp/found"
+  for f in "$folder"/buenzli-*; do
+    [ -f "$f" ] || continue
+    b=$(basename "$f")
+    # only the six asset names are compared; a signature or any other sibling file is not a finding
+    [[ $b =~ $name_re ]] || continue
+    d=$(sha "$f") || { echo "verify-binaries: cannot hash $f" >&2; exit 2; }
+    echo "$b $d" >>"$tmp/found"
+  done
+  more=$(compare folder "$tmp/found")
+  [ -z "$more" ] || findings=${findings:+$findings$'\n'}$more
+fi
+
+if [ -n "$findings" ]; then
+  echo "$findings"
+  echo "verify-binaries: FAILED" >&2
+  exit 1
+fi
+echo "verify-binaries: $(wc -l <"$tmp/rebuilt" | tr -d ' ') files match"

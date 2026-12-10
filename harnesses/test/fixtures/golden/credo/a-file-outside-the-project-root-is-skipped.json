@@ -1,0 +1,52 @@
+{
+  "name": "a-file-outside-the-project-root-is-skipped",
+  "from": [
+    "stacks/elixir/test/hooks/test_credo_changed.py::test_a_file_outside_the_project_root_is_skipped"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\necho '{\"issues\":[]}'\n"
+    },
+    {
+      "write": "@HOME@/other/b.ex",
+      "text": "defmodule B do\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@HOME@/other/b.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "files": {
+          "@HOME@/mix-ran": "absent"
+        },
+        "log": [
+          {
+            "outcome": "skipped",
+            "reason": "outside the project root"
+          }
+        ]
+      }
+    }
+  ]
+}

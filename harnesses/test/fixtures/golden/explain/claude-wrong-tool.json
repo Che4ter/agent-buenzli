@@ -1,0 +1,51 @@
+{
+  "name": "claude-wrong-tool",
+  "project": "path_rules",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    },
+    {
+      "write": "mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :one\n  def b, do: :new\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain claude post_edit\n",
+            "\npayload\n"
+          ],
+          "contains": [
+            "tool_name: Bash",
+            "the hooks would skip this payload: tool_name \"Bash\" does not match Edit|Write|MultiEdit"
+          ],
+          "not_contains": [
+            "\nhooks"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "instructions_log": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "name": "hand-copy-in-a-subfolder-offers-managed-rules",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\nend\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/digest.md",
+      "text": "- Our own words for the web layer (SEC-01).\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/playbook/security.md",
+      "text": "# Security\n\n- **SEC-01** Web code.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (playbook/security.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version",
+            "digest.md"
+          ]
+        }
+      }
+    }
+  ]
+}

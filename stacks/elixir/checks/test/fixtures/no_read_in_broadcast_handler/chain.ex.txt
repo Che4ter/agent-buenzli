@@ -1,0 +1,38 @@
+defmodule MyApp.Chain.A do
+  alias MyApp.Chain.B
+
+  def f(id), do: B.g(id)
+
+  def f4(id), do: B.g4(id)
+end
+
+defmodule MyApp.Chain.B do
+  alias MyApp.Chain.C
+
+  def g(id), do: C.h(id)
+
+  def g4(id), do: C.h4(id)
+end
+
+defmodule MyApp.Chain.C do
+  alias MyApp.Chain.D
+  alias MyApp.Repo
+
+  def h(id), do: Repo.get(Note, id)
+
+  def h4(id), do: D.i4(id)
+end
+
+defmodule MyApp.Chain.D do
+  alias MyApp.Repo
+
+  def i4(id), do: Repo.get(Note, id)
+end
+
+defmodule MyApp.Cycle.A do
+  def f(id), do: MyApp.Cycle.B.g(id)
+end
+
+defmodule MyApp.Cycle.B do
+  def g(id), do: MyApp.Cycle.A.f(id)
+end

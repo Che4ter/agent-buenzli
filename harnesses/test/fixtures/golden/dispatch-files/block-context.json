@@ -1,0 +1,7 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "blk", "call": "test.block", "events": ["session_start", "subagent_start", "instructions_loaded", "pre_shell", "post_edit", "post_shell"]},
+    {"name": "ctx", "call": "test.context", "events": ["session_start", "subagent_start", "instructions_loaded", "pre_shell", "post_edit", "post_shell"]}
+  ]
+}

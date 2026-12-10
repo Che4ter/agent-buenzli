@@ -1,0 +1,114 @@
+{
+  "name": "tool-response-not-read",
+  "from": [
+    "harnesses/test/test_conformance.py::test_tool_response_not_read_same"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "record": {
+          "kind": "post_edit",
+          "harness": "claude",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "session_id": "abc123",
+          "tool_use_id": "toolu_write1",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_response": {
+          "odd": [
+            1,
+            null
+          ]
+        }
+      },
+      "expect": {
+        "record": {
+          "kind": "post_edit",
+          "harness": "claude",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "session_id": "abc123",
+          "tool_use_id": "toolu_write1",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "record": {
+          "kind": "post_edit",
+          "harness": "codex",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "session_id": "thr_123",
+          "tool_use_id": "call_patch1",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_response": {
+          "odd": [
+            1,
+            null
+          ]
+        }
+      },
+      "expect": {
+        "record": {
+          "kind": "post_edit",
+          "harness": "codex",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "session_id": "thr_123",
+          "tool_use_id": "call_patch1",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

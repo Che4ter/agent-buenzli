@@ -1,0 +1,36 @@
+{
+  "name": "unreadable-mix-exs-silent",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_unreadable_mix_exs_silent"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "mkdir": "@PROJECT@/mix.exs"
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

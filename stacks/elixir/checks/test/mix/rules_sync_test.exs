@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.RulesSyncTest do
+defmodule Buenzli.RulesSyncTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.RulesSync
+  alias Buenzli.RulesSync
 
   @moduletag :tmp_dir
 
@@ -10,7 +10,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
   @lock """
   %{
     "phoenix": {:hex, :phoenix, "1.8.1", "abc", [:mix], [], "hexpm", "def"},
-    "phoenix_guardrails": {:git, "git@example.org:play/book.git", "#{@sha}", [ref: "aaaaaaa", sparse: "stacks/elixir", subdir: "checks"]},
+    "buenzli_elixir": {:git, "git@example.org:play/book.git", "#{@sha}", [ref: "aaaaaaa", subdir: "stacks/elixir/checks"]},
   }
   """
 
@@ -30,7 +30,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
     - other upstream line
     """)
 
-    write!(root, "deps/phoenix_guardrails/stacks/elixir/rules/liveview.md", """
+    write!(root, "deps/buenzli_elixir/stacks/elixir/rules/liveview.md", """
     ---
     paths:
       - "lib/my_app_web/**"
@@ -42,7 +42,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
     - **Y-01** core rule
     """)
 
-    write!(root, "deps/phoenix_guardrails/stacks/elixir/rules/digest.md", """
+    write!(root, "deps/buenzli_elixir/stacks/elixir/rules/digest.md", """
     <!-- digest header -->
 
     # Rules digest
@@ -61,7 +61,6 @@ defmodule PhoenixGuardrails.RulesSyncTest do
     %{
       root: root,
       config: [
-        playbook: "deps/phoenix_guardrails",
         files: [
           {"digest.md", sources: ["stacks/elixir/rules/digest.md"], paths: []},
           {"liveview.md",
@@ -97,16 +96,19 @@ defmodule PhoenixGuardrails.RulesSyncTest do
 
     assert String.starts_with?(
              out,
-             "---\npaths:\n  - \"lib/app_web/**\"\n---\n<!-- GENERATED v1 by mix guardrails.rules_sync; "
+             "---\npaths:\n  - \"lib/app_web/**\"\n---\n<!-- GENERATED v1 by mix buenzli.rules_sync; "
            )
 
     assert {:ok, header} = RulesSync.parse_header(out)
     assert header.version == 1
-    assert header.generator == "mix guardrails.rules_sync"
+    assert header.generator == "mix buenzli.rules_sync"
+
+    # the same file after a Windows checkout (autocrlf) reads the same
+    assert RulesSync.parse_header(String.replace(out, "\n", "\r\n")) == {:ok, header}
 
     assert header.sources == [
              {"phoenix", "1.8.1", "usage-rules/liveview.md"},
-             {"phoenix_guardrails", @sha, "stacks/elixir/rules/liveview.md"},
+             {"buenzli_elixir", @sha, "stacks/elixir/rules/liveview.md"},
              {"house", "-", "rules/house/liveview.md"}
            ]
 
@@ -159,15 +161,16 @@ defmodule PhoenixGuardrails.RulesSyncTest do
 
     assert {:ok, files} = RulesSync.build(%{opts | config: config})
     {:ok, header} = RulesSync.parse_header(Map.fetch!(files, ".claude/rules/liveview.md"))
-    assert {"phoenix_guardrails", @sha, "stacks/elixir/rules/liveview.md"} in header.sources
+    assert {"buenzli_elixir", @sha, "stacks/elixir/rules/liveview.md"} in header.sources
   end
 
-  test "house_dir, edits_file, out_dir and playbook are configurable", %{tmp_dir: root} do
+  test "house_dir and edits_file are configurable, the playbook follows deps_paths", %{
+    tmp_dir: root
+  } do
     opts = fixture(root)
     File.rename!(Path.join(root, "rules/house"), Path.join(root, "overlays"))
     File.mkdir_p!(Path.join(root, "vendor"))
-    File.rename!(Path.join(root, "deps/phoenix_guardrails"), Path.join(root, "vendor/pb"))
-    write!(root, "mix.lock", String.replace(@lock, "phoenix_guardrails", "pb"))
+    File.rename!(Path.join(root, "deps/buenzli_elixir"), Path.join(root, "vendor/pb"))
 
     write!(root, "cfg/edits.exs", """
     [%{source: "phoenix:liveview", action: :drop, match: "- other upstream line"}]
@@ -175,25 +178,26 @@ defmodule PhoenixGuardrails.RulesSyncTest do
 
     config =
       Keyword.merge(opts.config,
-        playbook: "vendor/pb",
         house_dir: "overlays",
-        edits_file: "cfg/edits.exs",
-        out_dir: "out/rules"
+        edits_file: "cfg/edits.exs"
       )
 
-    assert {:ok, files} = RulesSync.build(%{root: root, config: config, deps_paths: []})
+    deps_paths = [buenzli_elixir: Path.join(root, "vendor/pb")]
+
+    assert {:ok, files} =
+             RulesSync.build(%{root: root, config: config, deps_paths: deps_paths})
 
     assert Enum.sort(Map.keys(files)) == [
-             "out/rules/digest.md",
-             "out/rules/glob-table.json",
-             "out/rules/liveview.md"
+             ".claude/rules/digest.md",
+             ".claude/rules/glob-table.json",
+             ".claude/rules/liveview.md"
            ]
 
-    out = Map.fetch!(files, "out/rules/liveview.md")
+    out = Map.fetch!(files, ".claude/rules/liveview.md")
     assert out =~ "X-01"
     refute out =~ "other upstream line"
     assert out =~ "Edit the playbook or overlays/."
-    assert out =~ "  pb #{@sha} stacks/elixir/rules/liveview.md"
+    assert out =~ "  buenzli_elixir #{@sha} stacks/elixir/rules/liveview.md"
   end
 
   test "build/1 applies a replace entry and fails on a stale one", %{tmp_dir: root} do
@@ -225,9 +229,9 @@ defmodule PhoenixGuardrails.RulesSyncTest do
   test "build/1 fails with :missing_source and a generic hint when the playbook is absent",
        %{tmp_dir: root} do
     opts = fixture(root)
-    File.rm_rf!(Path.join(root, "deps/phoenix_guardrails"))
+    File.rm_rf!(Path.join(root, "deps/buenzli_elixir"))
 
-    assert {:error, {:missing_source, "deps/phoenix_guardrails" <> _} = reason} =
+    assert {:error, {:missing_source, "deps/buenzli_elixir" <> _} = reason} =
              RulesSync.build(opts)
 
     message = RulesSync.format_error(reason)
@@ -238,9 +242,9 @@ defmodule PhoenixGuardrails.RulesSyncTest do
 
   test "a missing source file inside the playbook names the path", %{tmp_dir: root} do
     opts = fixture(root)
-    File.rm!(Path.join(root, "deps/phoenix_guardrails/stacks/elixir/rules/liveview.md"))
+    File.rm!(Path.join(root, "deps/buenzli_elixir/stacks/elixir/rules/liveview.md"))
 
-    assert {:error, {:missing_source, "deps/phoenix_guardrails/stacks/elixir/rules/liveview.md"}} =
+    assert {:error, {:missing_source, "deps/buenzli_elixir/stacks/elixir/rules/liveview.md"}} =
              RulesSync.build(opts)
   end
 
@@ -253,9 +257,9 @@ defmodule PhoenixGuardrails.RulesSyncTest do
       ~s(%{\n  "phoenix": {:hex, :phoenix, "1.8.1", "abc", [:mix], [], "hexpm", "def"},\n}\n)
     )
 
-    assert {:error, {:unlocked, "phoenix_guardrails"}} = RulesSync.build(opts)
+    assert {:error, {:unlocked, "buenzli_elixir"}} = RulesSync.build(opts)
 
-    assert {:error, [%{kind: :build_error, reason: {:unlocked, "phoenix_guardrails"}} = entry]} =
+    assert {:error, [%{kind: :build_error, reason: {:unlocked, "buenzli_elixir"}} = entry]} =
              RulesSync.check(opts)
 
     assert entry.message =~ "mix deps.get"
@@ -266,7 +270,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
 
     write!(
       root,
-      "deps/phoenix_guardrails/stacks/elixir/modules/oban.md",
+      "deps/buenzli_elixir/stacks/elixir/modules/oban.md",
       "---\npaths:\n  - x\n---\n# Oban\n"
     )
 
@@ -314,7 +318,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
     write!(
       root,
       ".claude/rules/retired.md",
-      "<!-- GENERATED v1 by mix guardrails.rules_sync; do not edit. Sources, in order:\n  x 1 y\n-->\n"
+      "<!-- GENERATED v1 by mix buenzli.rules_sync; do not edit. Sources, in order:\n  x 1 y\n-->\n"
     )
 
     assert {:error, [%{path: ".claude/rules/retired.md", kind: :extra}]} = RulesSync.check(opts)
@@ -326,6 +330,80 @@ defmodule PhoenixGuardrails.RulesSyncTest do
     write_all!(root, files)
     write!(root, ".claude/rules/project-own.md", "# my own rule\n")
     assert :ok = RulesSync.check(opts)
+  end
+
+  test "a hand-written file at a generated name is refused, never overwritten", %{tmp_dir: root} do
+    opts = fixture(root)
+    write!(root, ".claude/rules/liveview.md", "# team liveview rules\n")
+
+    assert {:error, {:hand_written, ".claude/rules/liveview.md"} = reason} = RulesSync.build(opts)
+
+    assert RulesSync.format_error(reason) =~
+             ".claude/rules/liveview.md has no GENERATED header (a hand-written file); " <>
+               "mix buenzli.rules_sync will not overwrite or check it: rename it, or run the rules-migrate skill"
+
+    assert {:error, [%{kind: :build_error, reason: ^reason}]} = RulesSync.check(opts)
+    assert File.read!(Path.join(root, ".claude/rules/liveview.md")) == "# team liveview rules\n"
+    refute File.exists?(Path.join(root, ".claude/rules/glob-table.json"))
+
+    for content <- ["", "\uFEFF# mine\n", <<0xFF, 0xFE, "x">>] do
+      write!(root, ".claude/rules/liveview.md", content)
+      assert {:error, {:hand_written, _}} = RulesSync.build(opts)
+    end
+  end
+
+  test "an older generator's file at a generated name is refused with the way forward",
+       %{tmp_dir: root} do
+    opts = fixture(root)
+
+    old =
+      "<!-- GENERATED by `mix demo.rules`; fixture\n-->\n# x\n"
+
+    # a Windows checkout (CRLF) and trailing blanks on the delimiters read as the binary reads them
+    crlf =
+      "---\r\npaths:\r\n  - \"lib/**\"\r\n--- \t\r\n<!-- GENERATED by `mix demo.rules`; fixture\r\n-->\r\n"
+
+    for content <- [old, "---\npaths:\n  - \"lib/**\"\n---\n" <> old, crlf] do
+      write!(root, ".claude/rules/liveview.md", content)
+
+      assert {:error, {:older_generator, ".claude/rules/liveview.md"} = reason} =
+               RulesSync.build(opts)
+
+      assert RulesSync.format_error(reason) ==
+               "buenzli.rules_sync: .claude/rules/liveview.md carries the header of an older " <>
+                 "generator without a version (<!-- GENERATED by ...): it is that generator's " <>
+                 "output, not a hand copy. Remove that generator (its task, config and hook), " <>
+                 "delete the files it wrote, then run mix buenzli.rules_sync again. Nothing was written."
+
+      assert File.read!(Path.join(root, ".claude/rules/liveview.md")) == content
+    end
+  end
+
+  # Parity with the Go generator (fetch-rules): a file at a generated name whose own header
+  # parses is ours even when its body is not UTF-8; it is drift and is overwritten, never refused.
+  test "a non-UTF-8 file with its own header at a generated name is ours", %{tmp_dir: root} do
+    opts = fixture(root)
+    {:ok, files} = RulesSync.build(opts)
+    write_all!(root, files)
+    path = Path.join(root, ".claude/rules/liveview.md")
+    own = File.read!(path)
+    # the header (after any frontmatter) up to its closing line, then a body that is not UTF-8
+    [head, _body] = String.split(own, "\n-->\n", parts: 2)
+    write!(root, ".claude/rules/liveview.md", head <> "\n-->\n" <> <<"caf", 0xE9, 0xFF, "\n">>)
+
+    assert {:error, [%{path: ".claude/rules/liveview.md", kind: :changed}]} =
+             RulesSync.check(opts)
+
+    assert {:ok, rebuilt} = RulesSync.build(opts)
+    write_all!(root, rebuilt)
+    assert File.read!(path) == own
+  end
+
+  test "a pre-0.4.0 header at a generated name still counts as own", %{tmp_dir: root} do
+    opts = fixture(root)
+    legacy = "mix " <> "guard" <> "rails.rules_sync"
+    write!(root, ".claude/rules/liveview.md", "<!-- GENERATED v1 by #{legacy}; x\n-->\nold\n")
+    assert {:ok, _} = RulesSync.build(opts)
   end
 
   test "a file generated by another generator is kept, also in the glob table", %{tmp_dir: root} do
@@ -352,6 +430,29 @@ defmodule PhoenixGuardrails.RulesSyncTest do
     assert File.read!(Path.join(root, ".claude/rules/android-x.md")) == foreign
   end
 
+  test "a legacy-token file is never carried into the glob table as foreign", %{tmp_dir: root} do
+    opts = fixture(root)
+    legacy = "mix " <> "guard" <> "rails.rules_sync"
+
+    header = fn globs ->
+      "---\npaths:\n  - \"#{globs}\"\n---\n<!-- GENERATED v1 by #{legacy}; x. Sources, in order:\n  a b c\n-->\n"
+    end
+
+    write!(root, ".claude/rules/retired.md", header.("old/**"))
+    write!(root, ".claude/rules/liveview.md", header.("stale/**"))
+
+    write!(
+      root,
+      ".claude/rules/glob-table.json",
+      ~s({"retired.md": ["old/**"], "liveview.md": ["stale/**"]}\n)
+    )
+
+    {:ok, files} = RulesSync.build(opts)
+
+    assert JSON.decode!(Map.fetch!(files, ".claude/rules/glob-table.json")) ==
+             %{"liveview.md" => ["lib/app_web/**"]}
+  end
+
   test "check/1 reports a stale edit as a :build_error entry", %{tmp_dir: root} do
     opts = fixture(root)
     {:ok, files} = RulesSync.build(opts)
@@ -375,7 +476,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
 
   test "parse_header/1 reads the first HTML comment after optional frontmatter and refuses others" do
     text =
-      "<!-- GENERATED v1 by mix guardrails.rules_sync; do not edit. Sources, in order:\n  a 1 b/c.md\n  house - rules/house/x.md\n-->\n\nbody <!-- GENERATED v1 by z; -->\n"
+      "<!-- GENERATED v1 by mix buenzli.rules_sync; do not edit. Sources, in order:\n  a 1 b/c.md\n  house - rules/house/x.md\n-->\n\nbody <!-- GENERATED v1 by z; -->\n"
 
     assert {:ok,
             %{version: 1, sources: [{"a", "1", "b/c.md"}, {"house", "-", "rules/house/x.md"}]}} =
@@ -396,7 +497,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
       write_all!(root, files)
 
       own_old =
-        "<!-- GENERATED v1 by mix guardrails.rules_sync; do not edit. Sources, in order:\n  x 1 y\n-->\n"
+        "<!-- GENERATED v1 by mix buenzli.rules_sync; do not edit. Sources, in order:\n  x 1 y\n-->\n"
 
       write!(root, ".claude/rules/retired.md", own_old)
 
@@ -437,7 +538,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
       write!(
         root,
         ".claude/rules/digest.md",
-        "<!-- GENERATED v3 by mix guardrails.rules_sync; x\n-->\n"
+        "<!-- GENERATED v3 by mix buenzli.rules_sync; x\n-->\n"
       )
 
       assert {:error, {:unknown_version, ".claude/rules/digest.md", 3}} = RulesSync.build(opts)
@@ -457,7 +558,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
          %{tmp_dir: root} do
       for v <- [1, 9] do
         text =
-          "---\npaths:\n  - \"x/**\"\n---\n# Mine\n\n---\n<!-- GENERATED v#{v} by mix guardrails.rules_sync; q\n-->\n"
+          "---\npaths:\n  - \"x/**\"\n---\n# Mine\n\n---\n<!-- GENERATED v#{v} by mix buenzli.rules_sync; q\n-->\n"
 
         assert {:error, :no_header} = RulesSync.parse_header(text)
 
@@ -479,48 +580,6 @@ defmodule PhoenixGuardrails.RulesSyncTest do
     test "a header after a leading blank line is not a header" do
       assert {:error, :no_header} =
                RulesSync.parse_header("\n<!-- GENERATED v1 by x; y\n-->\n")
-    end
-  end
-
-  describe "out_dir spelling" do
-    for {label, fun} <- [
-          {"./.claude/rules", quote(do: fn _root -> "./.claude/rules" end)},
-          {"absolute", quote(do: fn root -> Path.join(root, ".claude/rules") end)}
-        ] do
-      test "#{label}: write, prune, check and the table agree", %{tmp_dir: root} do
-        opts = fixture(root)
-        out_dir = unquote(fun).(root)
-        opts = %{opts | config: Keyword.put(opts.config, :out_dir, out_dir)}
-
-        {:ok, files} = RulesSync.build(opts)
-        assert Map.has_key?(files, ".claude/rules/liveview.md")
-        write_all!(root, files)
-
-        write!(
-          root,
-          ".claude/rules/retired.md",
-          "<!-- GENERATED v1 by mix guardrails.rules_sync; x\n  a b c\n-->\n"
-        )
-
-        assert {:ok, [".claude/rules/retired.md"]} = RulesSync.prune(opts, files)
-        assert File.exists?(Path.join(root, ".claude/rules/liveview.md"))
-        assert :ok = RulesSync.check(opts)
-      end
-    end
-
-    test "an out_dir outside the root is refused", %{tmp_dir: root} do
-      opts = fixture(root)
-      out = Path.join(root, "elsewhere/rules")
-      File.mkdir_p!(Path.join(root, "proj"))
-
-      opts = %{
-        opts
-        | root: Path.join(root, "proj"),
-          config: Keyword.put(opts.config, :out_dir, out)
-      }
-
-      assert {:error, {:bad_config, message}} = RulesSync.build(opts)
-      assert message =~ ":out_dir must lie inside the project"
     end
   end
 
@@ -586,12 +645,12 @@ defmodule PhoenixGuardrails.RulesSyncTest do
     } do
       assert RulesSync.dep_path(
                root,
-               [phoenix_guardrails: Path.join(root, "vendor/pg")],
-               "phoenix_guardrails"
+               [buenzli_elixir: Path.join(root, "vendor/pg")],
+               "buenzli_elixir"
              ) ==
                "vendor/pg"
 
-      assert RulesSync.dep_path(root, [phoenix_guardrails: "/elsewhere/pg"], "phoenix_guardrails") ==
+      assert RulesSync.dep_path(root, [buenzli_elixir: "/elsewhere/pg"], "buenzli_elixir") ==
                "/elsewhere/pg"
 
       assert RulesSync.dep_path(root, [], "phoenix") == "deps/phoenix"
@@ -599,8 +658,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
 
     test "build/1 defaults the playbook to the dependency directory", %{tmp_dir: root} do
       opts = fixture(root)
-      config = Keyword.delete(opts.config, :playbook)
-      assert {:ok, _} = RulesSync.build(%{opts | config: config})
+      assert {:ok, _} = RulesSync.build(opts)
     end
   end
 
@@ -609,7 +667,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
       opts = fixture(root)
 
       for config <- [
-            [playbook: "deps/phoenix_guardrails", filez: []],
+            [filez: []],
             [files: "x"],
             [files: [{"a.md", sources: "x"}]],
             [files: [{"a.md", paths: []}]],
@@ -634,7 +692,7 @@ defmodule PhoenixGuardrails.RulesSyncTest do
       opts = fixture(root)
 
       assert {:error, {:bad_config, message}} =
-               RulesSync.build(%{opts | config: [playbook: "x"]})
+               RulesSync.build(%{opts | config: [house_dir: "x"]})
 
       assert message =~ ":files"
 
@@ -655,14 +713,6 @@ defmodule PhoenixGuardrails.RulesSyncTest do
   end
 
   describe "path spelling" do
-    test "a playbook with a trailing slash stamps the clean header path", %{tmp_dir: root} do
-      opts = fixture(root)
-      config = Keyword.put(opts.config, :playbook, "deps/phoenix_guardrails/")
-      assert {:ok, files} = RulesSync.build(%{opts | config: config})
-      assert {:ok, base} = RulesSync.build(opts)
-      assert files == base
-    end
-
     test "house_dir ./rules/house is normalised in the header", %{tmp_dir: root} do
       opts = fixture(root)
       config = Keyword.put(opts.config, :house_dir, "./rules/house/")
@@ -677,27 +727,15 @@ defmodule PhoenixGuardrails.RulesSyncTest do
       opts = fixture(root)
       outside = Path.join(root, "elsewhere/checks")
       File.mkdir_p!(Path.dirname(outside))
-      File.rename!(Path.join(root, "deps/phoenix_guardrails"), outside)
-      config = Keyword.delete(opts.config, :playbook)
-      opts = %{opts | config: config, deps_paths: [phoenix_guardrails: outside]}
+      File.rename!(Path.join(root, "deps/buenzli_elixir"), outside)
+      opts = %{opts | deps_paths: [buenzli_elixir: outside]}
 
       assert {:ok, files} = RulesSync.build(opts)
 
       assert {:ok, header} =
                files |> Map.fetch!(".claude/rules/digest.md") |> RulesSync.parse_header()
 
-      assert Enum.any?(header.sources, &match?({"phoenix_guardrails", @sha, _}, &1))
-    end
-
-    test "an explicit playbook equal to the dep path gets the same name", %{tmp_dir: root} do
-      opts = fixture(root)
-      outside = Path.join(root, "elsewhere/checks")
-      File.mkdir_p!(Path.dirname(outside))
-      File.rename!(Path.join(root, "deps/phoenix_guardrails"), outside)
-      config = Keyword.put(opts.config, :playbook, outside)
-      opts = %{opts | config: config, deps_paths: [phoenix_guardrails: outside]}
-
-      assert {:ok, _} = RulesSync.build(opts)
+      assert Enum.any?(header.sources, &match?({"buenzli_elixir", @sha, _}, &1))
     end
   end
 end

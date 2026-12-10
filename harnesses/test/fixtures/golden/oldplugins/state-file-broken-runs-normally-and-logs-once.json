@@ -1,0 +1,37 @@
+{
+  "name": "state-file-broken-runs-normally-and-logs-once",
+  "project": "edit",
+  "dispatch": "oldplugins.json",
+  "steps": [
+    {
+      "write": "@HOME@/.claude/plugins/installed_plugins.json",
+      "text": "{not json"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "normal run"
+        },
+        "log": [
+          {
+            "hook": "oldplugins",
+            "event": "old_plugins",
+            "outcome": "skipped",
+            "file": "installed_plugins.json",
+            "error": "x"
+          }
+        ]
+      }
+    }
+  ]
+}

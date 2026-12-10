@@ -1,0 +1,86 @@
+{
+  "name": "nested-cwd-below-a-non-toplevel-mix-root",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_nested_cwd_below_a_non_toplevel_mix_root"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://github.com/Che4ter/agent-buenzli.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.5.0\"]},\n}\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib/x"
+      },
+      "steps": [
+        {
+          "git": [
+            "init",
+            "-q"
+          ]
+        },
+        {
+          "write": "@PROJECT@/backend/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "mkdir": "@PROJECT@/backend/lib/x"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            "This Elixir project has not adopted :buenzli_elixir",
+            "setup decline elixir.package --root '@PROJECT@/backend'",
+            "setup decline core.docs --root @PROJECT_Q@"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib/x"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/backend/.claude/buenzli-setup-check-off",
+          "text": ""
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

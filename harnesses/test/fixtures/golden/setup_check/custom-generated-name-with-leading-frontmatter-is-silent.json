@@ -1,0 +1,49 @@
+{
+  "name": "custom-generated-name-with-leading-frontmatter-is-silent",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_custom_generated_name_with_leading_frontmatter_is_silent"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/scoped-application.md",
+          "text": "---\npaths:\n  - \"lib/**\"\n---\n<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n  house - scope.md\n-->\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/glob-table.json",
+          "text": "{\"scoped-application.md\":[\"lib/**\"]}\n"
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

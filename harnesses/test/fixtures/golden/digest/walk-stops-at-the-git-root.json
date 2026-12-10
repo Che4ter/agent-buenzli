@@ -1,0 +1,44 @@
+{
+  "name": "walk-stops-at-the-git-root",
+  "from": [
+    "core/test/hooks/test_digest.py::test_subdirectory_cwd_uses_toplevel_digest"
+  ],
+  "dispatch": "digest.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "ABOVE THE REPO\n"
+    },
+    {
+      "mkdir": "repo/sub"
+    },
+    {
+      "git": [
+        "-C",
+        "@PROJECT@/repo",
+        "init",
+        "-q"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/repo/sub"
+      },
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "outcome": "no_digest",
+            "project_root": "@PROJECT@/repo"
+          }
+        ]
+      }
+    }
+  ]
+}

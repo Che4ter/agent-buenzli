@@ -1,8 +1,8 @@
-defmodule PhoenixGuardrails.Credo.NoAssignsAsValueTest do
+defmodule Buenzli.Credo.NoAssignsAsValueTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.Common.Heex
-  alias PhoenixGuardrails.Credo.NoAssignsAsValue
+  alias Buenzli.Credo.Common.Heex
+  alias Buenzli.Credo.NoAssignsAsValue
 
   defp check(heex, outside \\ "") do
     """
@@ -81,6 +81,53 @@ defmodule PhoenixGuardrails.Credo.NoAssignsAsValueTest do
       "<%!-- assigns-value-ok: the inner component reads every assign --%>\n<.x foo={assigns} />"
     )
     |> refute_issues()
+  end
+
+  test "a marker above a multi-line tag covers its attribute lines" do
+    check("""
+    <%!-- assigns-value-ok: the predicate reads several assigns and returns a boolean --%>
+    <.panel
+      id="p"
+      :if={open?(assigns)}
+    />
+    """)
+    |> refute_issues()
+  end
+
+  test "a marker above a tag covers neither its body nor the next tag" do
+    check("""
+    <%!-- assigns-value-ok: the predicate reads several assigns and returns a boolean --%>
+    <div
+      :if={open?(assigns)}
+    >
+      {panel(assigns)}
+    </div>
+    <.x
+      foo={panel(assigns)}
+    />
+    """)
+    |> assert_issues(fn issues ->
+      assert Enum.map(issues, & &1.line_no) |> Enum.sort() == [11, 14]
+    end)
+  end
+
+  test "a slot tag is a tag of its own: the parent's marker does not cover its attributes" do
+    issues =
+      check_heex("""
+      <%!-- assigns-value-ok: the table reads several assigns --%>
+      <.table
+        rows={table_rows(assigns)}
+      >
+        <:col
+          :let={row}
+          label={label(assigns)}
+        >
+          {row.name}
+        </:col>
+      </.table>
+      """)
+
+    assert Enum.map(issues, & &1.line_no) == [7]
   end
 
   test "a marker without a reason does not" do

@@ -1,0 +1,48 @@
+{
+  "name": "non-git-folder-with-rules-and-config-machine-items-only",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "path_only": []
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/x.md",
+      "text": "<!-- GENERATED v2 by core/scripts/fetch-rules; fixture\n-->\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.1.0\"\nstacks = [\"go\"]\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "rtk is not installed (optional",
+            "@LAUNCHER_Q@ setup decline core.rtk --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "core.rule_header",
+            "core.rules_ref",
+            "core.rules",
+            "core.ci_command",
+            "core.team_settings",
+            "--root"
+          ]
+        }
+      }
+    }
+  ]
+}

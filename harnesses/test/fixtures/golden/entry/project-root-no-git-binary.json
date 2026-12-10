@@ -1,0 +1,39 @@
+{
+  "name": "project-root-no-git-binary",
+  "from": [
+    "core/test/hooks/test_digest.py::test_git_missing_or_failing_is_no_root"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "steps": [
+    {
+      "path_only": []
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": null
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": null
+        }
+      }
+    }
+  ]
+}

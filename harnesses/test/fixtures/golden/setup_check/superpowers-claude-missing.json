@@ -1,0 +1,42 @@
+{
+  "name": "superpowers-claude-missing",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "write": "@HOME@/.claude/plugins/installed_plugins.json",
+      "text": "{\"version\": 2, \"plugins\": {\"agent-buenzli@m\": [{\"scope\": \"user\", \"installPath\": \"@PLUGIN@\"}]}}"
+    },
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "claude plugin install superpowers@claude-plugins-official",
+            "https://github.com/obra/superpowers",
+            "recommended, not required",
+            "@LAUNCHER_Q@ setup decline core.superpowers --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "rtk is not installed"
+          ]
+        }
+      }
+    }
+  ]
+}

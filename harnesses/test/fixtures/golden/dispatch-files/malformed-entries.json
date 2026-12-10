@@ -1,0 +1,16 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "", "call": "test.context", "events": ["post_edit"]},
+    {"name": "x", "call": "test.context", "events": ["post_everything"]},
+    {"name": "x", "call": "test.context", "events": []},
+    {"name": "x", "call": "test.context", "events": ["post_edit"], "shell": "yes"},
+    {"name": "x", "call": "test.context", "events": ["post_edit"], "suffixes": ["ex"]},
+    {"name": "x", "call": "test.context", "events": ["post_edit"], "options": []},
+    {"name": "x", "call": "test.context", "events": ["post_edit"], "harnesses": ["vim"]},
+    {"name": "x", "call": "test.context", "events": ["session_start"], "sources": ["boot"]},
+    {"name": "x", "call": "test.context", "events": ["session_start"], "sources": "startup"},
+    "not an object",
+    {"name": "ok", "call": "test.context", "events": ["post_edit"], "options": {"text": "kept"}}
+  ]
+}

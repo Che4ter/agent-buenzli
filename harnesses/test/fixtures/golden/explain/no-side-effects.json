@@ -1,0 +1,152 @@
+{
+  "name": "no-side-effects",
+  "project": "path_rules",
+  "dispatch": "explain-all.json",
+  "env": {
+    "BUENZLI_INSTRUCTIONS_LOG": "@HOME@/instructions.log"
+  },
+  "steps": [
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "git",
+      "script": "#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in\n    -*) ;;\n    rev-parse|diff|ls-files|status) break ;;\n    *) touch '@HOME@/git-mutated'; break ;;\n  esac\ndone\nexec '@BIN@/../pathonly/git' \"$@\"\n"
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\n"
+    },
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    },
+    {
+      "write": "mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :one\n  def b, do: :new\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "buenzli explain claude post_edit\n"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "instructions_log": [],
+        "project_unchanged": true,
+        "files": {
+          "@HOME@/mix-ran": "absent",
+          "@HOME@/git-mutated": "absent",
+          "@LOG@": "absent",
+          "@HOME@/instructions.log": "absent"
+        }
+      }
+    },
+    {
+      "subcommand": "explain",
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "buenzli explain codex post_edit\n"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "instructions_log": [],
+        "project_unchanged": true,
+        "files": {
+          "@HOME@/mix-ran": "absent",
+          "@HOME@/git-mutated": "absent",
+          "@LOG@": "absent",
+          "@HOME@/instructions.log": "absent"
+        }
+      }
+    },
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "instructions_loaded",
+      "payload_file": "claude/instructions_loaded.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "buenzli explain claude instructions_loaded\n"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "instructions_log": [],
+        "project_unchanged": true,
+        "files": {
+          "@HOME@/mix-ran": "absent",
+          "@HOME@/git-mutated": "absent",
+          "@LOG@": "absent",
+          "@HOME@/instructions.log": "absent"
+        }
+      }
+    },
+    {
+      "subcommand": "explain",
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "buenzli explain codex session_start\n"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "instructions_log": [],
+        "project_unchanged": true,
+        "files": {
+          "@HOME@/mix-ran": "absent",
+          "@HOME@/git-mutated": "absent",
+          "@LOG@": "absent",
+          "@HOME@/instructions.log": "absent"
+        }
+      }
+    }
+  ]
+}

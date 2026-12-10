@@ -1,9 +1,9 @@
-defmodule PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelperTest do
-  # Sets GUARDRAILS_BASELINE_FILE (a VM-wide env var read by Baseline.path/0) in one test, so
+defmodule Buenzli.Credo.HandleInfoCatchAllViaHelperTest do
+  # Sets BUENZLI_BASELINE_FILE (a VM-wide env var read by Baseline.path/0) in one test, so
   # no other test module may run at the same time.
   use Credo.Test.Case, async: false
 
-  alias PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelper
+  alias Buenzli.Credo.HandleInfoCatchAllViaHelper
 
   defp run(source, params \\ []) do
     source |> to_source_file() |> run_check(HandleInfoCatchAllViaHelper, params)
@@ -65,6 +65,53 @@ defmodule PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelperTest do
 
     assert [_] = run(source)
     assert [] == run(source, helper: {Other.Helper, :drop})
+  end
+
+  test "the helper may be a list of {module, function}" do
+    source = """
+    defmodule MyApp.Server do
+      def handle_info(msg, state), do: Other.Helper.drop(msg, state)
+    end
+    """
+
+    other = """
+    defmodule MyApp.Server do
+      def handle_info(msg, state), do: Third.Helper.skip(msg, state)
+    end
+    """
+
+    list = [helper: [{MyApp.Messages, :ignore}, {Other.Helper, :drop}]]
+
+    assert [] == run(source, list)
+    assert [] == run(other, helper: [{Other.Helper, :drop}, {Third.Helper, :skip}])
+
+    assert [issue] = run(other, list)
+    assert issue.message =~ "MyApp.Messages.ignore"
+    assert issue.message =~ "Other.Helper.drop"
+  end
+
+  test "a bad or empty helper: gives one issue on line 1 naming the param" do
+    source = """
+    defmodule MyApp.Server do
+      def handle_info(msg, state), do: MyApp.Messages.ignore(msg, state)
+    end
+    """
+
+    for bad <- [[], :ignore, "MyApp.Messages.ignore", [{MyApp.Messages, :ignore}, :x]] do
+      assert [%{line_no: 1, message: message}] = run(source, helper: bad)
+      assert message =~ ":helper"
+    end
+  end
+
+  test "a single {module, function} keeps working and an empty list accepts no helper" do
+    source = """
+    defmodule MyApp.Server do
+      def handle_info(msg, state), do: MyApp.Messages.ignore(msg, state)
+    end
+    """
+
+    assert [] == run(source, helper: {MyApp.Messages, :ignore})
+    assert [_] = run(source, helper: [])
   end
 
   test "storing or rescheduling the message through a remote call still reports" do
@@ -329,7 +376,7 @@ defmodule PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelperTest do
 
   test "the baseline applies" do
     {file, dir} = baseline_file(%{"HandleInfoCatchAllViaHelper" => %{"lib/x.ex" => 3}})
-    System.put_env("GUARDRAILS_BASELINE_FILE", file)
+    System.put_env("BUENZLI_BASELINE_FILE", file)
 
     try do
       source = "defmodule X do\n  def handle_info(_m, s), do: {:noreply, s}\nend\n"
@@ -339,7 +386,7 @@ defmodule PhoenixGuardrails.Credo.HandleInfoCatchAllViaHelperTest do
 
       assert issue.message =~ "baseline"
     after
-      System.delete_env("GUARDRAILS_BASELINE_FILE")
+      System.delete_env("BUENZLI_BASELINE_FILE")
       File.rm_rf!(dir)
     end
   end

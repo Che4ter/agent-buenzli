@@ -40,7 +40,7 @@ expect_fail() { # name, pattern in output
   if run; then bad "$1 passes"; elif grep -q "$2" "$tmp/out"; then ok "$1"; else bad "$1: $(cat "$tmp/out")"; fi
 }
 
-good; run && ok "a clean tree passes" || bad "clean tree: $(cat "$tmp/out")"
+good; if run; then ok "a clean tree passes"; else bad "clean tree: $(cat "$tmp/out")"; fi
 
 good; echo '- **lv-08** lowercase prefix' >>"$r/stacks/s/rules/f.md"; expect_fail "lowercase id fails" 'f.md:.*lv-08'
 good; echo '- **LV-8** one digit' >>"$r/stacks/s/rules/f.md"; expect_fail "one-digit number fails" 'LV-8'
@@ -54,4 +54,11 @@ good; echo '- **LV-08** Planned spelled wrong. *(plannedcheck: X)*' >>"$r/stacks
 good; echo '- **LV-08** Empty. *(check: )*' >>"$r/stacks/s/rules/f.md"; expect_fail "empty annotation fails" 'LV-08'
 good; echo '- **LV-08** Unclosed. *(check: X' >>"$r/stacks/s/rules/f.md"; expect_fail "unclosed annotation fails" 'LV-08'
 good; echo '- **LV-08**no space after the id' >>"$r/stacks/s/rules/f.md"; expect_fail "no space after id fails" 'LV-08'
+# a read error is exit 2 naming the file, never a traceback that looks like findings (exit 1)
+good; printf -- '- **LV-08** \377\376 not UTF-8\n' >"$r/stacks/s/rules/bad.md"; run; rc=$?
+if [ "$rc" = 2 ] && grep -q 'bad.md: cannot be read' "$tmp/out" && ! grep -q Traceback "$tmp/out"; then ok "a rule file that is not UTF-8 exits 2 naming the file"; else bad "unreadable rule file: $rc $(cat "$tmp/out")"; fi
+rm -f "$r/stacks/s/rules/bad.md"
+good; mv "$r/core/id-prefixes.txt" "$tmp/prefixes.keep"; printf '\377\376\n' >"$r/core/id-prefixes.txt"; run; rc=$?
+if [ "$rc" = 2 ] && ! grep -q Traceback "$tmp/out"; then ok "a registry that is not UTF-8 exits 2"; else bad "unreadable registry: $rc $(cat "$tmp/out")"; fi
+mv "$tmp/prefixes.keep" "$r/core/id-prefixes.txt"
 exit $fail

@@ -1,0 +1,81 @@
+{
+  "name": "own-testing-md-is-not-a-hand-copy-but-an-id-line-is",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_own_testing_md_is_not_a_hand_copy_but_an_id_line_is"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/testing.md",
+          "text": "# our testing notes\nuse ExUnit\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "This Elixir project has not adopted :buenzli_elixir",
+            "setup decline elixir.package --root"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/.claude/rules/testing.md",
+          "text": "- **TEST-01** No sleeps.\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (testing.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules"
+          ]
+        }
+      }
+    }
+  ]
+}

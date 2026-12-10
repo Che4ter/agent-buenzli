@@ -1,0 +1,47 @@
+{
+  "name": "claude-instructions-loaded-record",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_instructions_loaded_record_kept"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "instructions_loaded",
+      "payload_file": "claude/instructions_loaded.json",
+      "expect": {
+        "record": {
+          "kind": "instructions_loaded",
+          "harness": "claude",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": null,
+          "session_id": "abc123",
+          "tool_use_id": null,
+          "source": null,
+          "edits": [],
+          "record": {
+            "session_id": "abc123",
+            "transcript_path": "@PROJECT@/transcript.jsonl",
+            "cwd": "@PROJECT@",
+            "hook_event_name": "InstructionsLoaded",
+            "file_path": "@PROJECT@/CLAUDE.md",
+            "memory_type": "Project",
+            "load_reason": "session_start"
+          }
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "record": {
+          "record": {}
+        }
+      }
+    }
+  ]
+}

@@ -10,11 +10,24 @@ the owner steers by answering files instead of sitting next to the run. It puts 
 the definition of done, gates and flakes are defined there, and the template
 follows them. Where this file seems to differ, working-with-agents wins.
 
-Template: [`core/templates/workflow/plan-chain.js`](../templates/workflow/plan-chain.js)
-and its ledger tool [`wf-status.mjs`](../templates/workflow/wf-status.mjs); test:
+Template: [`harnesses/claude/templates/workflow/plan-chain.js`](../../harnesses/claude/templates/workflow/plan-chain.js)
+and its ledger tool [`wf-status.mjs`](../../harnesses/claude/templates/workflow/wf-status.mjs); test:
 `scripts/test/workflow-template-test.sh`. Copy both files, fill every `<...>`
 placeholder (the script refuses to start while one is left), keep the args file of
 every launch.
+
+Optional launch arguments beyond the placeholders:
+
+- `max_lanes` (default 1): implementer lanes, section 2.
+- `max_agents`: an agent-call budget per launch. Past it every call except the
+  `checkpoint`, `status` and `park minors` ones returns `blocked` with `agent
+  budget reached (<N> calls); relaunch to continue`, so the plan stops with a
+  checkpoint and the next launch resumes from the status ledger. A review the
+  budget stops never counts as a pass: it is never recorded, and a relaunch runs it
+  again. Unset means no budget.
+- `final_review_model` (per plan, default `opus`) and `final_review_focus` (per
+  plan, default empty): the model of the whole-branch review, and a line put at
+  the start of its prompt that names what this plan most needs checked.
 
 ## Requirements and harness
 
@@ -104,8 +117,8 @@ on a stop: a checkpoint that publishes the reason
   the final review (section 7; one it cannot fix makes the plan BLOCKED) and checks that the bug-ledger entries
   this plan owns are ticked. A code change here gets one review, and the moved
   head triggers the pre-merge gate. Minors that the reviews after it find
-  (finish-fix, gate-fix) get one more finish pass; still open after the second
-  pass, the plan is BLOCKED.
+  (finish-fix, gate-fix) get one more finish pass; minors still open after the
+  second pass are parked (section 7) and the plan continues to the merge.
 - **Merge** changes no code: the script first writes a `merge_started` record,
   then the merge step checks, before any merge, that the plan branch head
   (`git rev-parse`) is the recorded gate head, merges into the integration branch with `--no-ff`, reports whether
@@ -178,7 +191,10 @@ on a stop: a checkpoint that publishes the reason
 - Each lane: its own worktree and branch from the plan branch head, build caches
   copied in, **its own small test database** (per-worktree name suffix and a
   small connection pool; check the database's connection limit against lanes ×
-  pool size). Lanes run only targeted tests.
+  pool size), its own ports and its own temp folder (`TMPDIR` set per run before
+  the suite starts and removed after it): a test that looks at a shared resource
+  sees the other lanes' files, and `async: false` isolates only inside one run.
+  Lanes run only targeted tests.
 - **Lane merge strictly in task order**, by one mid-tier agent: rebase the lane
   onto the plan branch, then fast-forward. Append-only ledgers: keep both sides,
   except in the owner-questions ledger, where an item is identified by its number
@@ -241,7 +257,10 @@ on a stop: a checkpoint that publishes the reason
   and the reason, so the next launch does not rerun the plan review for it.
 - **Metrics.** Each checkpoint writes `<plan>-metrics.json` from the ledger
   (tasks, fix rounds, gates, review rounds, pauses); token and cost fields are
-  added from the transcripts afterwards (working-with-agents section 9).
+  added from the transcripts afterwards (working-with-agents section 9). The
+  workflow script records the subagent tokens of each agent call per task, and
+  the plan's handover copies them as "Cost of the run". A plan run outside a
+  workflow records no cost and its handover has no such section.
 
 ## 4. Usage limits and refused calls
 
@@ -309,13 +328,23 @@ on a stop: a checkpoint that publishes the reason
 
 - Severities: a bug, a missing or non-testing test or a rubric breach is
   important, never minor; minor is wording, naming, comments, docs, formatting.
-- **Every finding is fixed; none is parked** (working-with-agents section 4).
+- **Every finding is fixed; none is parked** (working-with-agents section 4), except minors parked as below.
   Minors are fixed by a fix pass right after the task review, in the final fix
   wave, or in the finish step (whose code changes are reviewed and gated). A
-  finding the finish step cannot fix makes the plan BLOCKED with the finding
-  listed; nothing is deferred to a later plan. Only out-of-scope findings (bugs
+  finding the finish step cannot fix is never dropped: a critical or important
+  one makes the plan BLOCKED with the finding listed, a minor is parked (below);
+  nothing is deferred to a later plan. Only out-of-scope findings (bugs
   outside the plan, and what a delta re-review notices in unchanged code) go to
   the bug ledger with an owner plan.
+- **Parked minors** (the one exception to "none is parked" above). Minors still open after the second finish pass, or found by
+  the reviews after the merge, do not stop the chain: the script appends them to
+  `PARKED-MINORS.md` in the run folder (outside the repo, so no head moves; heading
+  `# Parked minors: owner triage`, one `- [ ]` line per minor with the plan, the
+  step and the fix hint) and the plan goes on. The owner triages the file after the
+  run; a stop on a wording nit would cost a whole relaunch. The minors stay in the
+  `minors` snapshot until the park call reports done, and its status record
+  (`parked_minors`) carries the lines. If the park call fails, the plan stops
+  blocked with the minors listed, so nothing is lost.
 - Each plan's first tasks are the open ledger entries it owns; the final review
   lists the rest, so they are fixed under review before the merge.
 - For each important finding whose class no check catches, the final fix wave

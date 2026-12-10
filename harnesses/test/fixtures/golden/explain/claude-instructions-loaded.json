@@ -1,0 +1,51 @@
+{
+  "name": "claude-instructions-loaded",
+  "project": "digest",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "instructions_loaded",
+      "payload_file": "claude/instructions_loaded.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain claude instructions_loaded\n",
+            "\npayload\n",
+            "\nproject\n",
+            "\nstacks\n",
+            "\nhooks",
+            "\noutput budget\n"
+          ],
+          "contains": [
+            "instlog (core.instlog, stack core)",
+            "decision: append one record to",
+            "not written by explain",
+            "limit: 10000 characters (UTF-16 code units)",
+            "would send: nothing"
+          ],
+          "not_contains": [
+            "digest",
+            "stack elixir"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "instructions_log": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "name": "one-preamble-per-delivery",
+  "from": [
+    "core/test/hooks/test_digest.py::test_one_preamble_per_delivery"
+  ],
+  "dispatch": "digest-both.json",
+  "bundle": {
+    "elixir-digest.md": "elixir-digest.md"
+  },
+  "project_git": false,
+  "steps": [
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "CORE\n"
+    },
+    {
+      "write": ".claude/rules/android-digest.md",
+      "text": "ANDROID\n"
+    },
+    {
+      "write": "mixapp/mix.exs",
+      "text": ""
+    },
+    {
+      "mkdir": "@HOME@/outside"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/android-digest.md), binding:\nANDROID\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\nCORE"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/mixapp"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@HOME@/outside"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@PROJECT@/mixapp"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    }
+  ]
+}

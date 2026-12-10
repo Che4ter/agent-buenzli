@@ -1,0 +1,83 @@
+{
+  "name": "opt-out-env-and-file",
+  "project": "edit",
+  "dispatch": "setup-core.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "env": {
+        "BUENZLI_SETUP_CHECK": "off"
+      },
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "env": {
+        "BUENZLI_SETUP_CHECK": "OFF"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing, 1 optional"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/.claude/buenzli-setup-check-off",
+          "text": ""
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "remove": "@PROJECT@/.claude/buenzli-setup-check-off"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing, 1 optional"
+          ]
+        }
+      }
+    }
+  ]
+}

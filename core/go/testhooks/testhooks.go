@@ -1,0 +1,237 @@
+//go:build goldentest
+
+// Package testhooks holds the handlers of the golden cases (names `test.*`, built only with the
+// goldentest tag; the shipped binary never carries them). They stand in for real hooks in the cases of
+// harnesses/test/fixtures/golden (the 0.4.0 Python stand-ins went with the reference mode).
+package testhooks
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/changes"
+	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/Che4ter/agent-buenzli/core/go/stacks"
+)
+
+// Handlers returns the test handlers by name; the goldentest build of main registers them.
+func Handlers() map[string]model.Handler {
+	return map[string]model.Handler{
+		"test.record":  record,
+		"test.lines":   lines,
+		"test.raise":   raise,
+		"test.block":   block,
+		"test.context": text,
+	}
+}
+
+// Detectors returns the test stack detectors by name (the golden build of main registers them).
+func Detectors() map[string]stacks.Detector {
+	return map[string]stacks.Detector{"test.marker_root": markerRoot}
+}
+
+// markerRoot is the detector of a second stack in the golden cases: the nearest folder from start
+// up to top (start only without a top) holding a file named STACK_B.
+func markerRoot(start, top string) (string, error) {
+	for dir := start; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, "STACK_B")); err == nil {
+			return dir, nil
+		}
+		if top == "" || dir == top || filepath.Dir(dir) == dir {
+			return "", nil
+		}
+	}
+}
+
+type editJSON struct {
+	Path     string    `json:"path"`
+	NewTexts *[]string `json:"new_texts"`
+}
+
+type recordJSON struct {
+	Kind       string         `json:"kind"`
+	Harness    string         `json:"harness"`
+	Cwd        string         `json:"cwd"`
+	Start      string         `json:"start"`
+	Root       *string        `json:"root"`
+	SessionID  *string        `json:"session_id"`
+	AgentID    *string        `json:"agent_id"`
+	AgentType  *string        `json:"agent_type"`
+	ToolUseID  *string        `json:"tool_use_id"`
+	Source     *string        `json:"source"`
+	Record     map[string]any `json:"record"`
+	Edits      []editJSON     `json:"edits"`
+	PluginRoot string         `json:"plugin_root"`
+	DataDir    *string        `json:"data_dir"`
+}
+
+// nilIfEmpty maps the empty string (Python's None) to JSON null.
+func nilIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// record appends the neutral event as one JSON line to options.record; options.print also prints a
+// string to stdout, options.print_child lets a child process print one (inheriting stdout).
+func record(_ context.Context, ev model.Event, env model.HookEnv) model.Decision {
+	edits := make([]editJSON, 0, len(ev.Edits))
+	for _, e := range ev.Edits {
+		item := editJSON{Path: e.Path}
+		if !e.ByDiff {
+			texts := append([]string{}, e.NewTexts...)
+			item.NewTexts = &texts
+		}
+		edits = append(edits, item)
+	}
+	rec := ev.Record
+	if rec == nil {
+		rec = map[string]any{}
+	}
+	line, err := json.Marshal(recordJSON{Kind: ev.Kind, Harness: ev.Harness, Cwd: ev.Cwd, Start: ev.Start,
+		Root: nilIfEmpty(ev.Root), SessionID: nilIfEmpty(ev.SessionID), AgentID: nilIfEmpty(ev.AgentID),
+		AgentType: nilIfEmpty(ev.AgentType), ToolUseID: nilIfEmpty(ev.ToolUseID), Source: nilIfEmpty(ev.Source),
+		Record: rec, Edits: edits, PluginRoot: env.PluginRoot, DataDir: nilIfEmpty(env.DataDir)})
+	if err != nil {
+		panic(err)
+	}
+	if path, ok := env.Options["record"].(string); ok {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			panic(err)
+		}
+		_, err = f.Write(append(line, '\n'))
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			panic(err)
+		}
+	}
+	if s, ok := env.Options["print"].(string); ok {
+		fmt.Println(s)
+	}
+	if s, ok := env.Options["print_child"].(string); ok {
+		cmd := exec.Command("sh", "-c", `printf '%s\n' "$1"`, "sh", s)
+		cmd.Stdout = os.Stdout
+		_ = cmd.Run() // a child that cannot start prints nothing; the case would notice
+	}
+	return model.Decision{}
+}
+
+// linesTimeout is the git timeout of the helper (0.4.0 changes.changed_lines default; unit: time.Duration).
+const linesTimeout = 5 * time.Second
+
+// lines is the former test_conformance.py LINES of 0.4.0: one context line per edited file with the changed lines the
+// shared helper finds. Like the Python hook it fails loudly (a panic, logged by dispatch as an error)
+// when it has no project root, an edit outside it or a lookup error (a git timeout, an unreadable file).
+func lines(_ context.Context, ev model.Event, _ model.HookEnv) model.Decision {
+	if ev.Root == "" {
+		panic("test.lines called without a usable project root")
+	}
+	var found []string
+	for _, edit := range ev.Edits {
+		set, all, err := changes.ChangedLines(ev.Root, edit, linesTimeout)
+		if err != nil {
+			panic(err)
+		}
+		rel, err := filepath.Rel(ev.Root, edit.Path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			panic(fmt.Sprintf("test.lines: %s is not under the project root", edit.Path))
+		}
+		desc := "whole file"
+		if !all {
+			nums := make([]int, 0, len(set))
+			for n := range set {
+				nums = append(nums, n)
+			}
+			slices.Sort(nums)
+			parts := make([]string, len(nums))
+			for i, n := range nums {
+				parts[i] = strconv.Itoa(n)
+			}
+			desc = strings.Join(parts, ",")
+		}
+		found = append(found, filepath.ToSlash(rel)+": "+desc)
+	}
+	return model.Decision{Context: found}
+}
+
+func raise(_ context.Context, _ model.Event, _ model.HookEnv) model.Decision {
+	panic("test.raise asked to fail")
+}
+
+// repeated is options.text repeated options.repeat times (default once); "" when text is not a string.
+func repeated(env model.HookEnv) (string, bool) {
+	s, ok := env.Options["text"].(string)
+	if !ok {
+		return "", false
+	}
+	n := 1
+	switch v := env.Options["repeat"].(type) {
+	case float64:
+		n = int(v)
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			n = int(i)
+		}
+	case int:
+		n = v
+	}
+	return strings.Repeat(s, n), true
+}
+
+func block(_ context.Context, _ model.Event, env model.HookEnv) model.Decision {
+	if s, ok := repeated(env); ok {
+		return model.Decision{Block: []string{s}}
+	}
+	return model.Decision{}
+}
+
+func text(_ context.Context, _ model.Event, env model.HookEnv) model.Decision {
+	if s, ok := repeated(env); ok {
+		return model.Decision{Context: []string{s}}
+	}
+	return model.Decision{}
+}
+
+// SetupDetectors returns the setup detectors of the golden cases (the goldentest build of main
+// registers them): test.missing (missing; options.root sets Result.Root, options.v the var "v"),
+// test.present (not missing), test.error (fails) and test.slow (blocks past any deadline).
+func SetupDetectors() map[string]setup.Detector {
+	vars := func(p setup.Probe) map[string]string {
+		if v, ok := p.Options["v"].(string); ok {
+			return map[string]string{"v": v}
+		}
+		return nil
+	}
+	root := func(p setup.Probe) string {
+		s, _ := p.Options["root"].(string)
+		return s
+	}
+	return map[string]setup.Detector{
+		"test.missing": func(_ context.Context, p setup.Probe) (setup.Result, error) {
+			return setup.Result{Missing: true, Root: root(p), Vars: vars(p)}, nil
+		},
+		"test.present": func(_ context.Context, p setup.Probe) (setup.Result, error) {
+			return setup.Result{Root: root(p), Vars: vars(p)}, nil
+		},
+		"test.error": func(context.Context, setup.Probe) (setup.Result, error) {
+			return setup.Result{}, fmt.Errorf("test.error asked to fail")
+		},
+		"test.slow": func(context.Context, setup.Probe) (setup.Result, error) {
+			time.Sleep(time.Minute) // ignores the deadline on purpose: the hook must abandon it
+			return setup.Result{Missing: true}, nil
+		},
+	}
+}

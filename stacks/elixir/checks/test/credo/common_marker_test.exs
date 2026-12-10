@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.CommonMarkerTest do
+defmodule Buenzli.Credo.CommonMarkerTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.Credo.Common
+  alias Buenzli.Credo.Common
 
   defp lines(text),
     do: text |> String.split("\n") |> Enum.with_index(1) |> Enum.map(fn {t, n} -> {n, t} end)
@@ -113,6 +113,162 @@ defmodule PhoenixGuardrails.Credo.CommonMarkerTest do
       '''
 
       assert Common.marked?(lines(src), 4, ["clock"])
+    end
+  end
+
+  # `mix format` moves a comment inside a multi-line element (a keyword value, a binary
+  # operator chain, the right side of `=`) above that element, so the marker of a hit
+  # inside it can only sit there.
+  describe "markers the formatter moved above the enclosing element" do
+    @query """
+    def q(id) do
+      from(e in E,
+        # demo-ok: constant fragment, bound values
+        where:
+          e.id == ^id and
+            fragment("?->>'mode'", e.payload) == "off",
+        order_by: e.id
+      )
+    end
+    """
+
+    test "a hit inside a multi-line keyword value takes the marker above its key" do
+      assert Common.marked?(lines(@query), 6, ["demo"])
+    end
+
+    test "the marker above one keyword pair does not cover the next pair" do
+      refute Common.marked?(lines(@query), 7, ["demo"])
+    end
+
+    test "a hit inside a binary operator chain takes the marker above the chain" do
+      src = """
+      def f(a) do
+        # demo-ok: why
+        a.x == 1 and
+          call(a) == 2
+      end
+      """
+
+      assert Common.marked?(lines(src), 4, ["demo"])
+    end
+
+    test "a call argument keeps its own comment: a marker above the call does not cover it" do
+      src = """
+      def f(a) do
+        # demo-ok: why
+        g(
+          a,
+          call(a)
+        )
+      end
+      """
+
+      refute Common.marked?(lines(src), 5, ["demo"])
+    end
+
+    test "a marker above a function does not reach into its body or its template" do
+      src = """
+      # demo-ok: why
+      def f(assigns) do
+        x = call()
+        ~H\"\"\"
+        <p>{call()}</p>
+        \"\"\"
+      end
+      """
+
+      refute Common.marked?(lines(src), 3, ["demo"])
+      refute Common.marked?(lines(src), 5, ["demo"])
+    end
+
+    test "a keyword value that opens with a bracket on the next line takes the marker above its key" do
+      src = """
+      def q(ids) do
+        from(s in S,
+          where: s.id in ^ids,
+          # demo-ok: constant fragment, bound values
+          select:
+            {s.id, fragment("?->>'name'", s.data)}
+        )
+      end
+      """
+
+      assert Common.marked?(lines(src), 6, ["demo"])
+    end
+
+    test "a keyword-form else: whose value starts on the next line takes the marker above the key" do
+      src = """
+      def f(c, a) do
+        rows =
+          if c,
+            do: [],
+            # demo-ok: why
+            else:
+              call(
+                a
+              )
+
+        rows
+      end
+      """
+
+      assert Common.marked?(lines(src), 7, ["demo"])
+      refute Common.marked?(lines(src), 4, ["demo"])
+    end
+
+    test "a trailing marker on the line before an anchor does not cover the anchored hit" do
+      src = """
+      def q(id) do
+        from(e in E,
+          where: e.a == 1, # demo-ok: why
+          order_by:
+            fragment("?->>'mode'", e.payload)
+        )
+      end
+      """
+
+      refute Common.marked?(lines(src), 5, ["demo"])
+      assert Common.marked?(lines(src), 3, ["demo"])
+    end
+
+    test "a do-block else keeps its own comments: a marker above `else` does not cover its body" do
+      src = """
+      def f(c, a) do
+        if c do
+          []
+        # demo-ok: why
+        else
+          call(a)
+        end
+      end
+      """
+
+      refute Common.marked?(lines(src), 6, ["demo"])
+    end
+
+    test "a marker above one clause, stage or item covers no other one" do
+      for {src, line} <- [
+            {"def f(k) do\n  case k do\n    # demo-ok: why\n    :a -> call()\n    :b -> call()\n  end\nend",
+             5},
+            {"def f(k) do\n  case k do\n    # demo-ok: why\n    \"a\" -> call()\n    \"b\" -> call()\n  end\nend",
+             5},
+            {"def f(x) do\n  # demo-ok: why\n  x\n  |> g(call())\n  |> h(call())\nend", 5},
+            {"def f(x) do\n  # demo-ok: why\n  with {:ok, a} <- call(x),\n       {:ok, b} <- call(a) do\n    b\n  end\nend",
+             4},
+            {"def f(x) do\n  # demo-ok: why\n  [\n    {:a, call(x)},\n    {:b, call(x)}\n  ]\nend",
+             5},
+            {"def f(x) do\n  # demo-ok: why\n  %{\n    \"a\" => call(x),\n    \"b\" => call(x)\n  }\nend",
+             5},
+            {"def f(x) do\n  # demo-ok: why\n  g(\n    x,\n    \"pre\" <> call(x)\n  )\nend", 5},
+            {"def f(x) do\n  cond do\n    # demo-ok: why\n    x -> call()\n    true -> call()\n  end\nend",
+             5}
+          ] do
+        refute Common.marked?(lines(src), line, ["demo"]), src
+      end
+    end
+
+    test "source that does not parse anchors nothing" do
+      refute Common.marked?(lines("# demo-ok: why\nf(a and\n  b"), 3, ["demo"])
     end
   end
 end

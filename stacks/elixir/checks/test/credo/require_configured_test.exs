@@ -1,4 +1,4 @@
-defmodule PhoenixGuardrails.Credo.RequireConfiguredTest do
+defmodule Buenzli.Credo.RequireConfiguredTest do
   # A check whose app-specific param is still at its `MyApp` placeholder default would
   # match nothing in a real app. It reports one clear issue per file instead
   # (Common.when_configured/5): the run fails, and the message appears once per file rather
@@ -6,22 +6,22 @@ defmodule PhoenixGuardrails.Credo.RequireConfiguredTest do
   # The per-check `placeholders: :allow` param is the escape hatch for an app really named MyApp.
   use Credo.Test.Case, async: true
 
-  alias PhoenixGuardrails.Credo.Common
+  alias Buenzli.Credo.Common
 
   @prefix_checks [
-    PhoenixGuardrails.Credo.BangInEvent,
-    PhoenixGuardrails.Credo.HelperWriteRecheck,
-    PhoenixGuardrails.Credo.NoContextCallInComponent,
-    PhoenixGuardrails.Credo.NoContextReadInUpdate,
-    PhoenixGuardrails.Credo.NoWorkInRender,
-    PhoenixGuardrails.Credo.OneWritePerEvent,
-    PhoenixGuardrails.Credo.SwallowedChangesetError
+    Buenzli.Credo.BangInEvent,
+    Buenzli.Credo.HelperWriteRecheck,
+    Buenzli.Credo.NoContextCallInComponent,
+    Buenzli.Credo.NoContextReadInUpdate,
+    Buenzli.Credo.NoWorkInRender,
+    Buenzli.Credo.OneWritePerEvent,
+    Buenzli.Credo.SwallowedChangesetError
   ]
 
   # Checks whose `forbidden:` list is what the check is for.
   @forbidden_checks [
-    PhoenixGuardrails.Credo.NoIoInInit,
-    PhoenixGuardrails.Credo.NoReadInBroadcastHandler
+    Buenzli.Credo.NoIoInInit,
+    Buenzli.Credo.NoReadInBroadcastHandler
   ]
 
   @code """
@@ -33,7 +33,7 @@ defmodule PhoenixGuardrails.Credo.RequireConfiguredTest do
   describe "Common.unconfigured/3" do
     test "names check, param and config for a param at its placeholder default" do
       message =
-        Common.unconfigured([], PhoenixGuardrails.Credo.OneWritePerEvent, [:context_prefix])
+        Common.unconfigured([], Buenzli.Credo.OneWritePerEvent, [:context_prefix])
 
       assert message =~ "OneWritePerEvent"
       assert message =~ ":context_prefix"
@@ -44,7 +44,7 @@ defmodule PhoenixGuardrails.Credo.RequireConfiguredTest do
     test "an explicit placeholder value (the example config's own) counts too" do
       assert Common.unconfigured(
                [context_prefix: "MyApp."],
-               PhoenixGuardrails.Credo.OneWritePerEvent,
+               Buenzli.Credo.OneWritePerEvent,
                [:context_prefix]
              )
     end
@@ -52,7 +52,7 @@ defmodule PhoenixGuardrails.Credo.RequireConfiguredTest do
     test "a configured value passes" do
       refute Common.unconfigured(
                [context_prefix: "Acme."],
-               PhoenixGuardrails.Credo.OneWritePerEvent,
+               Buenzli.Credo.OneWritePerEvent,
                [:context_prefix]
              )
     end
@@ -60,20 +60,20 @@ defmodule PhoenixGuardrails.Credo.RequireConfiguredTest do
     test "placeholders: :allow (the per-check param) skips it" do
       refute Common.unconfigured(
                [placeholders: :allow],
-               PhoenixGuardrails.Credo.OneWritePerEvent,
+               Buenzli.Credo.OneWritePerEvent,
                [:context_prefix]
              )
     end
 
     test "no application env switch silences it" do
-      Application.put_env(:phoenix_guardrails, :placeholders, :allow)
+      Application.put_env(:buenzli_elixir, :placeholders, :allow)
 
       try do
-        assert Common.unconfigured([], PhoenixGuardrails.Credo.OneWritePerEvent, [
+        assert Common.unconfigured([], Buenzli.Credo.OneWritePerEvent, [
                  :context_prefix
                ])
       after
-        Application.delete_env(:phoenix_guardrails, :placeholders)
+        Application.delete_env(:buenzli_elixir, :placeholders)
       end
     end
 
@@ -119,7 +119,7 @@ defmodule PhoenixGuardrails.Credo.RequireConfiguredTest do
   end
 
   # NoReadInBroadcastHandler also needs its (required, placeholder-free) `messages:`.
-  defp base(PhoenixGuardrails.Credo.NoReadInBroadcastHandler), do: [messages: [:entry_events]]
+  defp base(Buenzli.Credo.NoReadInBroadcastHandler), do: [messages: [:entry_events]]
   defp base(_check), do: []
 
   for check <- @forbidden_checks do
@@ -165,7 +165,7 @@ defmodule PhoenixGuardrails.Credo.RequireConfiguredTest do
 
       @code
       |> to_source_file("lib/sample.ex")
-      |> run_check(PhoenixGuardrails.Credo.SizeGuard, params)
+      |> run_check(Buenzli.Credo.SizeGuard, params)
       |> assert_issue(fn issue -> assert issue.message =~ inspect(param) end)
     end
   end
@@ -173,7 +173,7 @@ defmodule PhoenixGuardrails.Credo.RequireConfiguredTest do
   test "SizeGuard runs once its app-specific params are configured" do
     @code
     |> to_source_file("lib/sample.ex")
-    |> run_check(PhoenixGuardrails.Credo.SizeGuard,
+    |> run_check(Buenzli.Credo.SizeGuard,
       allowlist: [],
       web_path: "lib/acme_web/",
       context_path: "lib/acme/",

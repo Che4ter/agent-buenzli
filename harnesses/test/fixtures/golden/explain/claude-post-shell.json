@@ -1,0 +1,54 @@
+{
+  "name": "claude-post-shell",
+  "project": "path_rules",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    },
+    {
+      "write": "mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :one\n  def b, do: :new\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain claude post_shell\n",
+            "\npayload\n",
+            "\nproject\n",
+            "\nstacks\n",
+            "\nhooks",
+            "\noutput budget\n"
+          ],
+          "contains": [
+            "credo_changed (elixir.credo_changed, stack elixir)",
+            "files the call changed: not known without the pre_shell snapshot",
+            "would send: nothing"
+          ],
+          "not_contains": []
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "instructions_log": []
+      }
+    }
+  ]
+}

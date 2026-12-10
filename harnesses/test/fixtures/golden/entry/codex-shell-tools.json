@@ -1,0 +1,173 @@
+{
+  "name": "codex-shell-tools",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_exec_command_and_bash_both_shell"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "expect": {
+        "record": {
+          "kind": "post_shell",
+          "harness": "codex",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "tool_use_id": "call_bash1"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_exec_command.json",
+      "expect": {
+        "record": {
+          "kind": "post_shell"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_name": "exec_command"
+      },
+      "expect": {
+        "record": {
+          "kind": "post_shell"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "expect": {
+        "record": {
+          "kind": "pre_shell",
+          "tool_use_id": "call_pre1"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_shell",
+            "tool_name": "apply_patch"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "expect": {
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "Bash"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_name": "bash"
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_shell",
+            "tool_name": "bash"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_name": "Bash2"
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_shell",
+            "tool_name": "Bash2"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_name": "apply_patch2"
+      },
+      "expect": {
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": "apply_patch2"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_unset": [
+        "tool_name"
+      ],
+      "expect": {
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "post_edit",
+            "tool_name": null
+          }
+        ],
+        "record": []
+      }
+    }
+  ]
+}

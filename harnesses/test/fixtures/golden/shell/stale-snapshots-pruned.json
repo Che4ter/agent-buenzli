@@ -1,0 +1,74 @@
+{
+  "name": "stale-snapshots-pruned",
+  "from": [
+    "core/test/hooks/test_shell.py::test_stale_snapshots_pruned"
+  ],
+  "dispatch": "shell-lines.json",
+  "steps": [
+    {
+      "write": "lib/clean.ex",
+      "text": "clean\n"
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty\n"
+    },
+    {
+      "write": "README.md",
+      "text": "readme\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty before the call\n"
+    },
+    {
+      "write": "@DATA@/shell-snapshots/stale",
+      "text": "{}"
+    },
+    {
+      "write": "@DATA@/shell-snapshots/fresh",
+      "text": "{}"
+    },
+    {
+      "touch": "@DATA@/shell-snapshots/stale",
+      "mtime": 1000000000
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {
+        "exit": 0,
+        "files": {
+          "@DATA@/shell-snapshots/stale": "absent",
+          "@DATA@/shell-snapshots/fresh": "exists"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "name": "project-root-outside-git",
+  "from": [
+    "core/test/hooks/test_digest.py::test_project_root_env_only_outside_git"
+  ],
+  "project": "edit",
+  "project_git": false,
+  "dispatch": "record.json",
+  "steps": [
+    {
+      "mkdir": "@HOME@/linked"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": null
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/linked"
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@",
+          "start": "@HOME@/linked",
+          "root": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/missing"
+      },
+      "expect": {
+        "record": {
+          "start": "@PROJECT@",
+          "root": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "env": {
+        "BUENZLI_PROJECT_ROOT": ""
+      },
+      "expect": {
+        "record": {
+          "start": "@PROJECT@",
+          "root": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/linked"
+      },
+      "steps": [
+        {
+          "git": [
+            "-C",
+            "@HOME@/linked",
+            "init",
+            "-q"
+          ]
+        }
+      ],
+      "expect": {
+        "record": {
+          "start": "@HOME@/linked",
+          "root": "@HOME@/linked"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/nope"
+      },
+      "expect": {
+        "record": {
+          "cwd": "@PROJECT@/nope",
+          "start": "@PROJECT@/nope",
+          "root": null
+        }
+      }
+    }
+  ]
+}

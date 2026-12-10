@@ -1,0 +1,81 @@
+{
+  "name": "claude-and-codex-session-start-and-pre-shell-equal-events",
+  "from": [
+    "harnesses/test/test_conformance.py::test_post_edit_write_vs_apply_patch_same",
+    "harnesses/test/test_conformance.py::test_session_start_same"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "record": {
+          "kind": "session_start",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "session_id": "abc123",
+          "source": "startup",
+          "agent_id": null,
+          "agent_type": null,
+          "tool_use_id": null,
+          "edits": [],
+          "record": {},
+          "plugin_root": "@HOOKS@",
+          "data_dir": "@DATA@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "record": {
+          "kind": "session_start",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "session_id": "thr_123",
+          "source": "startup",
+          "agent_id": null,
+          "agent_type": null,
+          "tool_use_id": null,
+          "edits": [],
+          "record": {},
+          "plugin_root": "@HOOKS@",
+          "data_dir": "@DATA@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "expect": {
+        "record": {
+          "kind": "pre_shell",
+          "harness": "claude",
+          "tool_use_id": "toolu_pre1",
+          "edits": []
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "expect": {
+        "record": {
+          "kind": "pre_shell",
+          "harness": "codex",
+          "tool_use_id": "call_pre1",
+          "edits": []
+        }
+      }
+    }
+  ]
+}

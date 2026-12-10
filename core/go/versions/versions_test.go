@@ -1,0 +1,101 @@
+package versions
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestParse: the table holds the SemVer 2.0.0 examples (https://semver.org, INPUT-02) next to the
+// forms the setup check meets (a leading v, build metadata) and the pins it must refuse.
+func TestParse(t *testing.T) {
+	ok := []struct {
+		in   string
+		want V
+	}{
+		{"0.5.0", V{0, 5, 0, ""}},
+		{"v0.5.0", V{0, 5, 0, ""}},
+		{"0.5.0-rc.2", V{0, 5, 0, "rc.2"}},
+		{"1.0.0+build.1", V{1, 0, 0, ""}},
+		{"1.0.0-alpha+001", V{1, 0, 0, "alpha"}},
+		{"1.0.0-0.3.7", V{1, 0, 0, "0.3.7"}},
+		{"1.0.0-x.7.z.92", V{1, 0, 0, "x.7.z.92"}},
+	}
+	for _, c := range ok {
+		got, err := Parse(c.in)
+		if err != nil || got != c.want {
+			t.Errorf("Parse(%q) = %+v, %v; want %+v", c.in, got, err, c.want)
+		}
+	}
+	for _, in := range []string{"0.5", "05.0.0", "0.5.0-", "1.0.0-01", "v", "",
+		"0123456789abcdef0123456789abcdef01234567", "1.0.0-a..b", "1.0.0+", "1.2.x.4", "1.2"} {
+		if v, err := Parse(in); err == nil {
+			t.Errorf("Parse(%q) = %+v, want an error", in, v)
+		}
+	}
+}
+
+func TestCheck(t *testing.T) {
+	cases := map[string]Verdict{
+		"0.3.9": ProjectOlder, "0.4.0": InRange, "0.5.0-rc.1": InRange, "0.5.9": InRange,
+		"0.6.0": ProjectNewer, "1.0.0": ProjectNewer,
+	}
+	for in, want := range cases {
+		v, err := Parse(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Check(v); got != want {
+			t.Errorf("Check(%s) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestChangelogStatesRange(t *testing.T) {
+	b, err := os.ReadFile("../../../CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Supported range: " + RangeText(); !strings.Contains(string(b), want) {
+		t.Errorf("CHANGELOG.md lacks %q", want)
+	}
+}
+
+// TestRangeFollowsVersionFile: the supported range ends at the release's own minor, so a release
+// cannot call its own projects newer; the text is derived from VERSION, not written out.
+func TestRangeFollowsVersionFile(t *testing.T) {
+	b, err := os.ReadFile("../../../VERSION")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := Parse(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Newest.Major != v.Major || Newest.Minor != v.Minor {
+		t.Errorf("Newest %d.%d is not VERSION %d.%d", Newest.Major, Newest.Minor, v.Major, v.Minor)
+	}
+	if Oldest.Major != Newest.Major || Oldest.Minor != Newest.Minor-1 {
+		t.Errorf("Oldest %d.%d is not Newest %d.%d - 1 minor", Oldest.Major, Oldest.Minor, Newest.Major, Newest.Minor)
+	}
+	want := fmt.Sprintf("%d.%d to %d.%d", v.Major, v.Minor-1, v.Major, v.Minor)
+	if RangeText() != want {
+		t.Errorf("RangeText = %q, want %q", RangeText(), want)
+	}
+}
+
+func TestParseRefusesTenDigitComponent(t *testing.T) {
+	if _, err := Parse("1.2.1234567890"); err == nil {
+		t.Error("a ten-digit component was accepted")
+	}
+	if v, err := Parse("1.2.123456789"); err != nil || v.Patch != 123456789 {
+		t.Errorf("nine digits: %+v %v", v, err)
+	}
+}
+
+func TestHeadersIsV1(t *testing.T) {
+	if len(Headers) != 1 || Headers[0] != 1 {
+		t.Errorf("Headers = %v", Headers)
+	}
+}

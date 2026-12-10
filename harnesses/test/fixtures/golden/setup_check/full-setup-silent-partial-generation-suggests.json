@@ -1,0 +1,79 @@
+{
+  "name": "full-setup-silent-partial-generation-suggests",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_full_setup_silent_partial_generation_suggests"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/glob-table.json",
+          "text": "{}\n"
+        },
+        {
+          "write": "@PROJECT@/.claude/rules/digest.md",
+          "text": "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n  house - digest.md\n-->\n1. Example. (SEC-01)\n"
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "remove": "@PROJECT@/.claude/rules/glob-table.json"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "The generated Elixir rules or .claude/rules/glob-table.json are missing",
+            "mix buenzli.rules_sync",
+            "setup decline elixir.rules --root"
+          ],
+          "not_contains": [
+            "buenzli.toml, so no modules"
+          ]
+        }
+      }
+    }
+  ]
+}

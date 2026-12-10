@@ -1,0 +1,43 @@
+{
+  "name": "nearest-rules-folder-wins",
+  "from": [
+    "core/test/hooks/test_digest.py::test_nearest_rules_folder_wins"
+  ],
+  "dispatch": "digest.json",
+  "steps": [
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": ".claude/rules/digest.md",
+      "text": "TOPLEVEL\n"
+    },
+    {
+      "write": "sub/.claude/rules/digest.md",
+      "text": "NESTED DIGEST\n"
+    },
+    {
+      "mkdir": "sub/dir"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/sub/dir"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/sub/.claude/rules/digest.md), binding:\nNESTED DIGEST"
+        }
+      }
+    }
+  ]
+}

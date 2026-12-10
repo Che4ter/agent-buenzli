@@ -1,0 +1,15 @@
+{
+  "session_id": "thr_123",
+  "transcript_path": "/tmp/demo_app/transcript.jsonl",
+  "cwd": "/tmp/demo_app",
+  "hook_event_name": "PostToolUse",
+  "model": "demo-model",
+  "permission_mode": "default",
+  "turn_id": "turn_1",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "mix test",
+    "workdir": "/tmp/demo_app/apps/web"
+  },
+  "tool_use_id": "call_bash2"
+}

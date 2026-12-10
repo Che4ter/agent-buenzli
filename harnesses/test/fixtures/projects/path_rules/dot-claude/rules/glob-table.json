@@ -1,0 +1,4 @@
+{
+  "elixir-code.md": ["lib/**/*.ex", "test/**/*.exs"],
+  "python-code.md": ["**/*.py"]
+}

@@ -1,0 +1,6 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "sp", "call": "core.spec_phase", "events": ["post_edit"], "options": {"file": "core-spec.md"}}
+  ]
+}

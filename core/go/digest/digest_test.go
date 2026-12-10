@@ -1,0 +1,557 @@
+package digest
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+)
+
+// sandbox clears the digest variables, points the instruction log at a file of its own and keeps
+// git from looking above the sandbox. It returns the (symlink-resolved) sandbox folder.
+func sandbox(t *testing.T) string {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BUENZLI_DIGEST", "")
+	t.Setenv("BUENZLI_PROJECT_ROOT", "")
+	t.Setenv("BUENZLI_INSTRUCTIONS_LOG", filepath.Join(base, "instructions.log"))
+	t.Setenv("GIT_CEILING_DIRECTORIES", base)
+	return base
+}
+
+func write(t *testing.T, path, text string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func names(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = filepath.Base(p)
+	}
+	return out
+}
+
+func event(start, root string) model.Event {
+	return model.Event{Kind: "subagent_start", Harness: "codex", Cwd: start, Start: start, Root: root, SessionID: "s1", AgentID: "child"}
+}
+
+func coreEnv(markers ...string) model.HookEnv {
+	list := []any{}
+	for _, m := range markers {
+		list = append(list, m)
+	}
+	return model.HookEnv{Options: map[string]any{"bundle_markers": list}}
+}
+
+func text(t *testing.T, d model.Decision) string {
+	t.Helper()
+	if len(d.Block) != 0 {
+		t.Fatalf("block = %v", d.Block)
+	}
+	return strings.Join(d.Context, "\n\n")
+}
+
+func logRecords(t *testing.T) []string {
+	t.Helper()
+	data, _ := os.ReadFile(os.Getenv("BUENZLI_INSTRUCTIONS_LOG"))
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+func TestTextsAreByteEqualTo040(t *testing.T) {
+	if PREAMBLE != "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance." {
+		t.Error("PREAMBLE changed")
+	}
+	if NOT_LOADED != "Bünzli did not load a rule digest. " {
+		t.Error("NOT_LOADED changed")
+	}
+	if OVERRIDE_GUIDANCE != "Check that BUENZLI_DIGEST names a readable file, or unset it to use project discovery." {
+		t.Error("OVERRIDE_GUIDANCE changed")
+	}
+	want := "Start Claude Code in the intended worktree (BUENZLI_PROJECT_ROOT applies only outside any Git repository), or set BUENZLI_DIGEST for the session."
+	if got := worktreeGuidance("claude"); got != want {
+		t.Errorf("worktree guidance = %q", got)
+	}
+	if got := worktreeGuidance("other"); !strings.HasPrefix(got, "Start other in the intended worktree") {
+		t.Errorf("unknown harness: %q", got)
+	}
+}
+
+func TestStackDigestsSortedBytewise(t *testing.T) {
+	base := sandbox(t)
+	rules := filepath.Join(base, "mixed", ".claude", "rules")
+	for _, n := range []string{"a-digest.md", "B-digest.md", "digest.md", "zz-digest.md", "testing.md", "é-digest.md", "Z-digest.md"} {
+		write(t, filepath.Join(rules, n), n+"\n")
+	}
+	got := names(Select(filepath.Join(base, "mixed"), ""))
+	want := []string{"B-digest.md", "Z-digest.md", "a-digest.md", "digest.md", "zz-digest.md", "é-digest.md"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestHiddenFileAndDanglingLinkAreNoDigest(t *testing.T) {
+	base := sandbox(t)
+	rules := filepath.Join(base, "proj", ".claude", "rules")
+	write(t, filepath.Join(rules, ".old-digest.md"), "HIDDEN\n")
+	write(t, filepath.Join(rules, "digest.md"), "VISIBLE\n")
+	if err := os.Symlink(filepath.Join(base, "missing.md"), filepath.Join(rules, "gone-digest.md")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	// a folder named like a digest is no digest either
+	if err := os.Mkdir(filepath.Join(rules, "dir-digest.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(Select(filepath.Join(base, "proj"), "")); !reflect.DeepEqual(got, []string{"digest.md"}) {
+		t.Errorf("got %v", got)
+	}
+	write(t, filepath.Join(base, "hidden-only", ".claude", "rules", ".digest.md"), "HIDDEN\n")
+	if got := Select(filepath.Join(base, "hidden-only"), ""); len(got) != 0 {
+		t.Errorf("hidden-only: %v", got)
+	}
+}
+
+func TestOverrideWinsAndMissingOverrideIsEmpty(t *testing.T) {
+	base := sandbox(t)
+	write(t, filepath.Join(base, "proj", ".claude", "rules", "digest.md"), "PROJECT\n")
+	explicit := write(t, filepath.Join(base, "explicit.md"), "EXPLICIT\n")
+	t.Setenv("BUENZLI_DIGEST", explicit)
+	if got := Select(filepath.Join(base, "proj"), ""); !reflect.DeepEqual(got, []string{pycompat.Path(explicit)}) {
+		t.Errorf("got %v", got)
+	}
+	// a start folder that no longer exists still gets the explicit digest
+	out := text(t, Handle(context.Background(), event(filepath.Join(base, "deleted-worktree"), ""), coreEnv("mix.exs")))
+	if !strings.Contains(out, "EXPLICIT") || strings.Contains(out, "PROJECT") {
+		t.Errorf("out = %q", out)
+	}
+	t.Setenv("BUENZLI_DIGEST", filepath.Join(base, "missing.md"))
+	if got := Select(filepath.Join(base, "proj"), ""); len(got) != 0 {
+		t.Errorf("missing override selected %v", got)
+	}
+	// ~ in the override is the home folder
+	t.Setenv("HOME", base)
+	t.Setenv("BUENZLI_DIGEST", "~/explicit.md")
+	if got := Select(filepath.Join(base, "proj"), ""); !reflect.DeepEqual(got, []string{pycompat.Path(explicit)}) {
+		t.Errorf("tilde: %v", got)
+	}
+}
+
+func TestWorktreeFallbackOnlyWithoutDigest(t *testing.T) {
+	base := sandbox(t)
+	main := filepath.Join(base, "main")
+	wt := filepath.Join(main, ".worktrees", "branch-a", ".claude", "rules")
+	write(t, filepath.Join(wt, "digest.md"), "FROM WORKTREE\n")
+	write(t, filepath.Join(wt, "android-digest.md"), "WORKTREE ANDROID\n")
+	write(t, filepath.Join(main, ".worktrees", ".hidden", ".claude", "rules", "digest.md"), "HIDDEN WORKTREE\n")
+	if got := names(Select(main, "")); !reflect.DeepEqual(got, []string{"android-digest.md", "digest.md"}) {
+		t.Errorf("got %v", got)
+	}
+	write(t, filepath.Join(main, ".claude", "rules", "digest.md"), "OWN CWD\n")
+	if got := Select(main, ""); !reflect.DeepEqual(got, []string{filepath.Join(main, ".claude", "rules", "digest.md")}) {
+		t.Errorf("own folder: %v", got)
+	}
+	// the older layout .claude/worktrees/* is a fallback too
+	old := filepath.Join(base, "old-layout")
+	write(t, filepath.Join(old, ".claude", "worktrees", "b", ".claude", "rules", "digest.md"), "OLD LAYOUT\n")
+	if got := Select(old, ""); !reflect.DeepEqual(got, []string{filepath.Join(old, ".claude", "worktrees", "b", ".claude", "rules", "digest.md")}) {
+		t.Errorf("old layout: %v", got)
+	}
+}
+
+func TestNewestWorktreeWithoutDigestSkippedAndTiesByPathBytewise(t *testing.T) {
+	base := sandbox(t)
+	wt := filepath.Join(base, "wt")
+	rules := func(n string) string { return filepath.Join(wt, ".worktrees", n, ".claude", "rules") }
+	write(t, filepath.Join(rules("older"), "digest.md"), "OLDER DIGEST\n")
+	write(t, filepath.Join(rules("middle"), "digest.md"), "MIDDLE DIGEST\n")
+	write(t, filepath.Join(rules("newest"), "other.md"), "not a digest\n")
+	for n, sec := range map[string]int64{"older": 978307200, "middle": 994000000, "newest": 1009843200} {
+		tm := time.Unix(sec, 0)
+		if err := os.Chtimes(rules(n), tm, tm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := Select(wt, ""); !reflect.DeepEqual(got, []string{filepath.Join(rules("middle"), "digest.md")}) {
+		t.Errorf("got %v", got)
+	}
+	// equal mtimes: the path decides, bytewise ("B" < "a")
+	tie := filepath.Join(base, "tie")
+	for _, n := range []string{"a", "B", "c"} {
+		write(t, filepath.Join(tie, ".worktrees", n, ".claude", "rules", "digest.md"), n+"\n")
+		tm := time.Unix(1000000000, 0)
+		if err := os.Chtimes(filepath.Join(tie, ".worktrees", n, ".claude", "rules"), tm, tm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := Select(tie, ""); !reflect.DeepEqual(got, []string{filepath.Join(tie, ".worktrees", "B", ".claude", "rules", "digest.md")}) {
+		t.Errorf("tie: %v", got)
+	}
+}
+
+func TestWalkStopsAtRoot(t *testing.T) {
+	base := sandbox(t)
+	repo := filepath.Join(base, "outer", "repo")
+	sub := filepath.Join(repo, "sub", "dir")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := walk(sub, repo); !reflect.DeepEqual(got, []string{sub, filepath.Join(repo, "sub"), repo}) {
+		t.Errorf("walk = %v", got)
+	}
+	if got := walk(sub, ""); !reflect.DeepEqual(got, []string{sub}) {
+		t.Errorf("outside Git: %v", got)
+	}
+	if got := walk(repo, repo); !reflect.DeepEqual(got, []string{repo}) {
+		t.Errorf("start is the root: %v", got)
+	}
+	if got := walk(sub, filepath.Join(base, "elsewhere")); !reflect.DeepEqual(got, []string{sub}) {
+		t.Errorf("start outside the root: %v", got)
+	}
+	write(t, filepath.Join(base, "outer", ".claude", "rules", "digest.md"), "ABOVE THE REPO\n")
+	write(t, filepath.Join(repo, ".claude", "rules", "digest.md"), "TOPLEVEL\n")
+	if got := Select(sub, repo); !reflect.DeepEqual(got, []string{filepath.Join(repo, ".claude", "rules", "digest.md")}) {
+		t.Errorf("select: %v", got)
+	}
+	root := string(filepath.Separator)
+	if runtime.GOOS != "windows" {
+		if got := walk(root, root); !reflect.DeepEqual(got, []string{root}) {
+			t.Errorf("filesystem root: %v", got)
+		}
+	}
+}
+
+func TestBundledOnlyWithMarkerAndNoProjectDigest(t *testing.T) {
+	base := sandbox(t)
+	file := filepath.Join(base, "plugin", "hooks", "elixir-digest.md")
+	plain := filepath.Join(base, "plain")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := Bundled(plain, "", "mix.exs", file); len(got) != 0 {
+		t.Errorf("no marker: %v", got)
+	}
+	write(t, filepath.Join(base, "mixapp", "mix.exs"), "")
+	mixapp := filepath.Join(base, "mixapp")
+	if got := Bundled(mixapp, "", "mix.exs", file); !reflect.DeepEqual(got, []string{file}) {
+		t.Errorf("marker: %v", got)
+	}
+	write(t, filepath.Join(mixapp, ".claude", "rules", "digest.md"), "PROJECT\n")
+	if got := Bundled(mixapp, "", "mix.exs", file); len(got) != 0 {
+		t.Errorf("project digest: %v", got)
+	}
+	t.Setenv("BUENZLI_DIGEST", filepath.Join(base, "missing.md"))
+	if got := Bundled(filepath.Join(base, "mixapp"), "", "mix.exs", file); len(got) != 0 {
+		t.Errorf("override: %v", got)
+	}
+}
+
+func bundleEnv(t *testing.T, base string, body *string) model.HookEnv {
+	t.Helper()
+	hooks := filepath.Join(base, "plugin", "hooks")
+	if body != nil {
+		write(t, filepath.Join(hooks, "elixir-digest.md"), *body)
+	}
+	return model.HookEnv{PluginRoot: hooks, Options: map[string]any{"file": "elixir-digest.md", "marker": "mix.exs"}}
+}
+
+func TestBundledNestedMixAppBelowGitRoot(t *testing.T) {
+	base := sandbox(t)
+	repo := filepath.Join(base, "primary")
+	nested := filepath.Join(repo, "apps", "example")
+	write(t, filepath.Join(nested, "mix.exs"), "")
+	body := "BUNDLED ELIXIR DIGEST\n"
+	env := bundleEnv(t, base, &body)
+	for _, harness := range []string{"claude", "codex"} {
+		ev := event(filepath.Join(nested, "lib"), repo)
+		ev.Harness = harness
+		out := text(t, HandleBundled(context.Background(), ev, env))
+		want := PREAMBLE + "\n\nProject rule digest (" + pycompat.Path(filepath.Join(env.PluginRoot, "elixir-digest.md")) + "), binding:\nBUNDLED ELIXIR DIGEST"
+		if out != want {
+			t.Errorf("%s: %q", harness, out)
+		}
+	}
+	if len(logRecords(t)) != 2 || !strings.Contains(logRecords(t)[0], `"outcome":"bundled"`) {
+		t.Errorf("log = %v", logRecords(t))
+	}
+}
+
+func TestHandleBundledBadOptionsAndUnreadableFile(t *testing.T) {
+	base := sandbox(t)
+	write(t, filepath.Join(base, "mixapp", "mix.exs"), "")
+	ev := event(filepath.Join(base, "mixapp"), "")
+	for _, opts := range []map[string]any{nil, {"file": "x"}, {"marker": "mix.exs"}, {"file": 3, "marker": "mix.exs"}, {"file": "", "marker": "mix.exs"}} {
+		if d := HandleBundled(context.Background(), ev, model.HookEnv{PluginRoot: base, Options: opts}); len(d.Context) != 0 {
+			t.Errorf("options %v: %v", opts, d)
+		}
+	}
+	out := text(t, HandleBundled(context.Background(), ev, bundleEnv(t, base, nil)))
+	if !strings.HasPrefix(out, PREAMBLE) || !strings.Contains(out, NOT_LOADED) || !strings.Contains(out, "BUENZLI_PROJECT_ROOT applies only outside") || strings.Contains(out, "Project rule digest") {
+		t.Errorf("out = %q", out)
+	}
+	if len(logRecords(t)) != 1 || !strings.Contains(logRecords(t)[0], `"outcome":"no_digest"`) {
+		t.Errorf("log = %v", logRecords(t))
+	}
+}
+
+func TestCoreGuidance(t *testing.T) {
+	base := sandbox(t)
+	write(t, filepath.Join(base, "mixapp", "mix.exs"), "")
+	empty := filepath.Join(base, "empty")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if d := Handle(ctx, event(filepath.Join(base, "mixapp"), ""), coreEnv("mix.exs")); len(d.Context) != 0 {
+		t.Errorf("mix project: %v", d)
+	}
+	t.Setenv("BUENZLI_PROJECT_ROOT", filepath.Join(base, "mixapp"))
+	// the resolver (not under test here) would start at the configured root: the marker is there
+	if d := Handle(ctx, event(filepath.Join(base, "mixapp"), ""), coreEnv("mix.exs")); len(d.Context) != 0 {
+		t.Errorf("marker at the start: %v", d)
+	}
+	// no marker found: worktree guidance, named for the harness
+	for harness, name := range map[string]string{"codex": "Codex", "claude": "Claude Code"} {
+		ev := event(empty, "")
+		ev.Harness = harness
+		out := text(t, Handle(ctx, ev, coreEnv()))
+		if out != PREAMBLE+"\n\n"+NOT_LOADED+worktreeGuidance(harness) || !strings.Contains(out, "Start "+name+" in the intended worktree") {
+			t.Errorf("%s: %q", harness, out)
+		}
+	}
+	// markers that are not strings or are empty never match
+	env := model.HookEnv{Options: map[string]any{"bundle_markers": []any{3, "", nil}}}
+	if out := text(t, Handle(ctx, event(empty, ""), env)); !strings.Contains(out, NOT_LOADED) {
+		t.Errorf("odd markers: %q", out)
+	}
+	env = model.HookEnv{Options: map[string]any{"bundle_markers": "mix.exs"}}
+	if out := text(t, Handle(ctx, event(empty, ""), env)); !strings.Contains(out, NOT_LOADED) {
+		t.Errorf("markers not a list: %q", out)
+	}
+	t.Setenv("BUENZLI_PROJECT_ROOT", "")
+	if d := Handle(ctx, event(empty, ""), coreEnv()); len(d.Context) != 0 {
+		t.Errorf("no project root variable: %v", d)
+	}
+	t.Setenv("BUENZLI_DIGEST", filepath.Join(base, "missing.md"))
+	if out := text(t, Handle(ctx, event(empty, ""), coreEnv("mix.exs"))); out != PREAMBLE+"\n\n"+NOT_LOADED+OVERRIDE_GUIDANCE {
+		t.Errorf("override: %q", out)
+	}
+}
+
+func TestUnreadableProjectDigestGivesGuidance(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a mode-000 file that is unreadable")
+	}
+	base := sandbox(t)
+	file := write(t, filepath.Join(base, "plain", ".claude", "rules", "digest.md"), "SECRET\n")
+	if err := os.Chmod(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	ev := event(filepath.Join(base, "plain"), "")
+	out := text(t, Handle(context.Background(), ev, coreEnv("mix.exs")))
+	if !strings.HasPrefix(out, PREAMBLE) || strings.Count(out, PREAMBLE) != 1 || !strings.Contains(out, NOT_LOADED) ||
+		!strings.Contains(out, "Start Codex in the intended worktree") || strings.Contains(out, "SECRET") || strings.Contains(out, "Project rule digest (") {
+		t.Errorf("out = %q", out)
+	}
+	write(t, filepath.Join(base, "plain", "mix.exs"), "")
+	if d := HandleBundled(context.Background(), ev, bundleEnv(t, base, nil)); len(d.Context) != 0 {
+		t.Errorf("bundled hook not silent: %v", d)
+	}
+	t.Setenv("BUENZLI_DIGEST", file)
+	out = text(t, Handle(context.Background(), ev, coreEnv("mix.exs")))
+	if !strings.Contains(out, NOT_LOADED) || !strings.Contains(out, "Check that BUENZLI_DIGEST names a readable file") {
+		t.Errorf("override: %q", out)
+	}
+}
+
+func TestOnePreamblePerDelivery(t *testing.T) {
+	base := sandbox(t)
+	rules := filepath.Join(base, "proj", ".claude", "rules")
+	write(t, filepath.Join(rules, "digest.md"), "CORE\n")
+	write(t, filepath.Join(rules, "android-digest.md"), "ANDROID\n")
+	out := text(t, Handle(context.Background(), event(filepath.Join(base, "proj"), ""), coreEnv("mix.exs")))
+	if strings.Count(out, PREAMBLE) != 1 || !strings.HasPrefix(out, PREAMBLE) || strings.Count(out, "Project rule digest (") != 2 {
+		t.Errorf("out = %q", out)
+	}
+	if render(load([]string{filepath.Join(base, "missing.md")})) != "" {
+		t.Error("an unreadable digest rendered something")
+	}
+	// both packages for one event: one preamble, one block
+	write(t, filepath.Join(base, "mixapp", "mix.exs"), "")
+	body := "BUNDLED ELIXIR DIGEST\n"
+	env := bundleEnv(t, base, &body)
+	ev := event(filepath.Join(base, "mixapp"), "")
+	joined := text(t, model.Merge([]model.Decision{
+		Handle(context.Background(), ev, coreEnv("mix.exs")), HandleBundled(context.Background(), ev, env)}))
+	if strings.Count(joined, PREAMBLE) != 1 || strings.Count(joined, "Project rule digest (") != 1 || strings.Contains(joined, NOT_LOADED) {
+		t.Errorf("joined = %q", joined)
+	}
+}
+
+// TestDigestTextLikePython: a digest is decoded as UTF-8 with errors="replace" and read with
+// universal newlines, and the block drops trailing newlines only.
+func TestDigestTextLikePython(t *testing.T) {
+	base := sandbox(t)
+	file := filepath.Join(base, "proj", ".claude", "rules", "digest.md")
+	write(t, file, "a\r\nb\rc\xe2\x82 d\xf0\x9f\x98\x80 \xed\xa0\x80 \xc0\x80 \xff\n\n\n")
+	out := text(t, Handle(context.Background(), event(filepath.Join(base, "proj"), ""), coreEnv("mix.exs")))
+	want := PREAMBLE + "\n\nProject rule digest (" + file + "), binding:\na\nb\nc� d\U0001F600 ��� �� �"
+	if out != want {
+		t.Errorf("got %q\nwant %q", out, want)
+	}
+	// a digest of only newlines still counts as delivered (an empty block)
+	write(t, file, "\n\n")
+	out = text(t, Handle(context.Background(), event(filepath.Join(base, "proj"), ""), coreEnv("mix.exs")))
+	if out != PREAMBLE+"\n\nProject rule digest ("+file+"), binding:\n" {
+		t.Errorf("empty digest: %q", out)
+	}
+}
+
+func TestLargeDigestNotTruncated(t *testing.T) {
+	base := sandbox(t)
+	body := strings.Repeat("line of a long digest, padded to make it large enough\n", 4000) + "END MARKER\n"
+	write(t, filepath.Join(base, "big", ".claude", "rules", "digest.md"), body)
+	out := text(t, Handle(context.Background(), event(filepath.Join(base, "big"), ""), coreEnv("mix.exs")))
+	if !strings.Contains(out, "END MARKER") || len(out) <= len(body) {
+		t.Errorf("digest truncated: %d of %d", len(out), len(body))
+	}
+}
+
+func TestDeliveryRecord(t *testing.T) {
+	base := sandbox(t)
+	file := write(t, filepath.Join(base, "proj", ".claude", "rules", "digest.md"), "X\n")
+	ev := event(filepath.Join(base, "proj", "lib"), filepath.Join(base, "proj"))
+	ev.AgentType = ""
+	Handle(context.Background(), ev, coreEnv("mix.exs"))
+	rec := logRecords(t)[0]
+	for _, want := range []string{`"event":"subagent_start"`, `"harness":"codex"`, `"session_id":"s1"`, `"agent_id":"child"`,
+		`"cwd":` + jsonString(filepath.Join(base, "proj", "lib")), `"project_root":` + jsonString(filepath.Join(base, "proj")),
+		`"outcome":"delivered"`, `"delivered_digest_paths":[` + jsonString(file) + `]`} {
+		if !strings.Contains(rec, want) {
+			t.Errorf("record %s lacks %s", rec, want)
+		}
+	}
+	if strings.Contains(rec, "agent_type") {
+		t.Errorf("record names an agent_type: %s", rec)
+	}
+	// no root: the record names the start folder; no delivery: an empty list
+	t.Setenv("BUENZLI_DIGEST", filepath.Join(base, "missing.md"))
+	Handle(context.Background(), event(filepath.Join(base, "x"), ""), coreEnv())
+	rec = logRecords(t)[1]
+	if !strings.Contains(rec, `"project_root":`+jsonString(filepath.Join(base, "x"))) || !strings.Contains(rec, `"delivered_digest_paths":[]`) {
+		t.Errorf("record = %s", rec)
+	}
+}
+
+// TestNoGitOnPathNeedsNoGit: selection and delivery never run git themselves (the event carries
+// start and root already); with an empty PATH the hook answers as without a root.
+func TestNoGitOnPathNeedsNoGit(t *testing.T) {
+	base := sandbox(t)
+	t.Setenv("PATH", filepath.Join(base, "empty-bin"))
+	if _, err := exec.LookPath("git"); err == nil {
+		t.Fatal("git is still on PATH")
+	}
+	file := write(t, filepath.Join(base, "proj", ".claude", "rules", "digest.md"), "X\n")
+	if got := Select(filepath.Join(base, "proj"), ""); !reflect.DeepEqual(got, []string{file}) {
+		t.Errorf("got %v", got)
+	}
+}
+
+// With a stacks-declaring dispatch.json the handlers get the present stacks (HookEnv.Stacks) and
+// the digest hooks follow the stack detector instead of walking for the marker file.
+func stackEnv(present []string, bundleStacks ...string) model.HookEnv {
+	list := []any{}
+	for _, s := range bundleStacks {
+		list = append(list, s)
+	}
+	return model.HookEnv{Stacks: present, Options: map[string]any{"bundle_markers": []any{"mix.exs"}, "bundle_stacks": list}}
+}
+
+func TestHandleUsesThePresentStacksWhenTheFileDeclaresStacks(t *testing.T) {
+	base := sandbox(t)
+	empty := filepath.Join(base, "empty")
+	os.MkdirAll(empty, 0o755)
+	write(t, filepath.Join(base, "mixapp", "mix.exs"), "")
+	t.Setenv("BUENZLI_PROJECT_ROOT", base)
+	ctx := context.Background()
+	// the marker file is there, the detector says the stack is absent: guidance (stacks win)
+	if out := text(t, Handle(ctx, event(filepath.Join(base, "mixapp"), ""), stackEnv([]string{}, "elixir"))); !strings.Contains(out, NOT_LOADED) {
+		t.Errorf("stack absent: %q", out)
+	}
+	// no marker file, the stack present: silent
+	if d := Handle(ctx, event(empty, ""), stackEnv([]string{"elixir"}, "elixir")); len(d.Context) != 0 {
+		t.Errorf("stack present: %v", d)
+	}
+	// a present stack that has no bundled digest does not count
+	if out := text(t, Handle(ctx, event(empty, ""), stackEnv([]string{"other"}, "elixir"))); !strings.Contains(out, NOT_LOADED) {
+		t.Errorf("other stack: %q", out)
+	}
+	// Stacks nil: the marker walk of the file without stacks
+	if d := Handle(ctx, event(filepath.Join(base, "mixapp"), ""), stackEnv(nil, "elixir")); len(d.Context) != 0 {
+		t.Errorf("no stacks declared: %v", d)
+	}
+}
+
+func TestHandleBundledTrustsTheDispatchWhenStacksAreDeclared(t *testing.T) {
+	base := sandbox(t)
+	file := write(t, filepath.Join(base, "hooks", "elixir-digest.md"), "# bundled\n")
+	start := filepath.Join(base, "work")
+	os.MkdirAll(start, 0o755) // no mix.exs anywhere: only the dispatch's stack detection says Elixir
+	env := model.HookEnv{PluginRoot: filepath.Dir(file), Stacks: []string{"elixir"},
+		Options: map[string]any{"file": "elixir-digest.md", "marker": "mix.exs"}}
+	if out := text(t, HandleBundled(context.Background(), event(start, ""), env)); !strings.Contains(out, "# bundled") {
+		t.Errorf("declared stacks: %q", out)
+	}
+	env.Stacks = nil
+	if d := HandleBundled(context.Background(), event(start, ""), env); len(d.Context) != 0 {
+		t.Errorf("no stacks declared and no marker: %v", d)
+	}
+	// a project digest still wins
+	write(t, filepath.Join(start, ".claude", "rules", "digest.md"), "# own\n")
+	env.Stacks = []string{"elixir"}
+	if d := HandleBundled(context.Background(), event(start, ""), env); len(d.Context) != 0 {
+		t.Errorf("project digest present: %v", d)
+	}
+}
+
+// jsonString is s as the record writes it (on Windows the backslashes of a path are escaped).
+func jsonString(s string) string { return pycompat.JSONString(s) }
+
+// TestDigestOverTheCapIsSkippedAndLogged: a digest over MaxDigestBytes is not read (GO-4), and the
+// skip is one hook log line.
+func TestDigestOverTheCapIsSkippedAndLogged(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "hook.log")
+	t.Setenv("BUENZLI_CREDO_LOG", logPath)
+	small, big := filepath.Join(dir, "small.md"), filepath.Join(dir, "big.md")
+	if err := os.WriteFile(small, []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(big, []byte(strings.Repeat("x", MaxDigestBytes+1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := load([]string{big, small})
+	if len(got) != 1 || got[0].path != small {
+		t.Fatalf("load = %v", got)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil || strings.Count(string(data), "\n") != 1 || !strings.Contains(string(data), `"outcome":"skipped"`) {
+		t.Fatalf("log = %q, %v", data, err)
+	}
+}

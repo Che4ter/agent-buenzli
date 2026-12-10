@@ -1,0 +1,61 @@
+{
+  "name": "silent-outside-mix-project-without-settings",
+  "from": [
+    "core/test/hooks/test_digest.py::test_silent_outside_mix_project_without_settings"
+  ],
+  "dispatch": "digest-both.json",
+  "bundle": {
+    "elixir-digest.md": "elixir-digest.md"
+  },
+  "project_git": false,
+  "steps": [
+    {
+      "mkdir": "plain"
+    },
+    {
+      "mkdir": "repo"
+    },
+    {
+      "git": [
+        "-C",
+        "@PROJECT@/repo",
+        "init",
+        "-q"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/plain"
+      },
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "outcome": "no_digest"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/repo"
+      },
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "outcome": "no_digest"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "plugin": "agent-buenzli",
+  "hooks": [
+    {"name": "bundled_digest", "call": "core.digest_bundled", "events": ["session_start", "subagent_start"], "options": {"file": "elixir-digest.md", "marker": "mix.exs"}}
+  ]
+}

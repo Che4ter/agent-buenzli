@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Write the install-source commit from the PUBLISHED release assets (ADR 0007, release order):
+
+  publish-install-source <version> <source-clone> <install-source-clone>
+
+<source-clone> is a clone of the public source repo holding the tag v<version>; <install-source-clone> is a
+clone of the separate install-source repo (default branch `main`, no change or untracked file, its own
+.git folder). Layout of the install source: claude/agent-buenzli/,
+codex/agent-buenzli/ (each with the six binaries in bin/ and its own src/), SHA256SUMS, and the Codex catalogue
+.agents/plugins/marketplace.json (local source ./codex/agent-buenzli, taken from the zip). Nothing else is committed.
+
+Steps, each checked; the first failure stops with exit 2 and changes nothing:
+  1. the assets of release v<version> (`gh release download`, refused while the release is a draft; needs gh
+     2.76.0 or newer for `release view --json isImmutable`, 2.106.1 tested); exactly
+     the six binaries, SHA256SUMS and agent-buenzli-<version>.zip, no other file;
+  2. SHA256SUMS of the tag commit (`git -C <source-clone> show v<version>:SHA256SUMS`) equals the SHA256SUMS
+     asset, and every binary asset and every binary inside the zip hashes to its line (INPUT-02: strict parse);
+  3. the zip is unpacked in memory and checked entry by entry (a path outside the layout, an absolute or `..`
+     path, a symlink, a repeated name is refused), then staged as a tree: mode 755 for every `bin/*` entry (whatever the zip says) and any other entry the zip
+     marks executable (`src/scripts/*`), 644 else;
+  4. the tree is compared with the commit of an earlier run of this version (trailer `Release: v<version>`):
+     same content = no new commit, exit 0 (WRITE-01); different content = exit 1; none = one new commit under the
+     public identity whose message records the binary sizes (WRITE-02: a re-run never duplicates).
+It prints `install-source commit: <sha>` (the value for harnesses/install-source.json) and the push command. It
+never pushes. Environment: BUENZLI_PUBLIC_IDENTITY (default ~/.config/agent-buenzli/public-identity: line 1 name,
+line 2 e-mail), BUENZLI_RELEASE_REPO (default Che4ter/agent-buenzli), BUENZLI_RELEASE_ASSETS_DIR (tests only: a
+folder standing in for `gh release download`).
+Exit 0 done or nothing to do, 1 same version with different content, 2 refusal, usage or any unexpected error.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "harnesses"))
+
+import build_lib  # noqa: E402  # reason: the sibling module, found through the path set above
+
+SIX = build_lib.RELEASE_ASSETS  # the six binaries, one list in harnesses/build_lib.py
+VERSION_RE = build_lib.VERSION_RE
+ENTRY_RE = re.compile(r"^[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*$")
+TOP = ("claude/agent-buenzli/", "codex/agent-buenzli/")
+MAX_ENTRY = 256 * 1024 * 1024  # bytes per unpacked entry
+MAX_TOTAL = 1024 * 1024 * 1024  # bytes unpacked in all
+CATALOGUE = ".agents/plugins/marketplace.json"
+USAGE = "usage: publish-install-source <version> <source-clone> <install-source-clone>"
+
+
+class Refusal(Exception):
+    def __init__(self, msg, code=2):
+        super().__init__(msg)
+        self.code = code
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def parse_sums(data, what):
+    """name -> digest, the grammar only (build_lib.parse_sha256sums; core/process/public-release.md): a
+    refusal naming the line. An empty file is valid here; completeness is require_six."""
+    try:
+        return build_lib.parse_sha256sums(data, what)
+    except build_lib.SumsError as e:
+        raise Refusal(str(e)) from None
+
+
+def require_six(sums, what):
+    """The completeness rule of this caller: exactly the six binaries."""
+    if sorted(sums) != SIX:
+        raise Refusal(f"{what}: must list exactly the six binaries, found {sorted(sums)}")
+    return sums
+
+
+def run(cmd, cwd=None, env=None, check=True):
+    r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True)
+    if check and r.returncode != 0:
+        raise Refusal(f"{' '.join(map(str, cmd[:4]))}: {r.stderr.decode(errors='replace').strip() or 'failed'}")
+    return r
+
+
+def git(clone, *args, check=True, env=None, inp=None):
+    r = subprocess.run(["git", "-C", str(clone), *args], capture_output=True, env=env, input=inp)
+    if check and r.returncode != 0:
+        raise Refusal(f"git {' '.join(args[:3])}: {r.stderr.decode(errors='replace').strip() or 'failed'}")
+    return r
+
+
+def fetch_assets(version, dest):
+    """Copy or download the release assets into dest; return the asset names found."""
+    tag = f"v{version}"
+    seam = os.environ.get("BUENZLI_RELEASE_ASSETS_DIR")
+    if seam:  # tests only
+        print(
+            f"publish-install-source: WARNING: test seam in use: BUENZLI_RELEASE_ASSETS_DIR={seam}; "
+            "nothing is downloaded and the release state (draft, immutable) is not checked",
+            file=sys.stderr,
+        )
+        for p in Path(seam).iterdir():
+            if p.is_file():
+                shutil.copyfile(p, dest / p.name)
+    else:
+        repo = os.environ.get("BUENZLI_RELEASE_REPO", "Che4ter/agent-buenzli")
+        if not shutil.which("gh"):
+            raise Refusal("gh is not on PATH (needed to download the release assets)")
+        info = run(["gh", "release", "view", tag, "--repo", repo, "--json", "isDraft,isImmutable"])
+        try:
+            meta = json.loads(info.stdout)
+        except ValueError:
+            raise Refusal(f"gh release view {tag}: the answer is not JSON") from None
+        if not isinstance(meta, dict):
+            raise Refusal(f"gh release view {tag}: the answer is not a JSON object")
+        if meta.get("isDraft"):
+            raise Refusal(f"release {tag} is still a draft; publish it first (immutable releases on)")
+        if not meta.get("isImmutable"):
+            print(
+                f"publish-install-source: warning: release {tag} is not immutable; switch immutable releases on in the public repo settings",
+                file=sys.stderr,
+            )
+        run(["gh", "release", "download", tag, "--repo", repo, "--dir", str(dest)])
+    names = sorted(p.name for p in dest.iterdir())
+    want = sorted(SIX + ["SHA256SUMS", f"agent-buenzli-{version}.zip"])
+    if names != want:
+        extra = sorted(set(names) - set(want))
+        missing = sorted(set(want) - set(names))
+        raise Refusal(f"release assets are not the expected set; unexpected: {extra}, missing: {missing}")
+    for n in names:
+        p = dest / n
+        if p.is_symlink() or not p.is_file():
+            raise Refusal(f"asset {n} is not a regular file")
+
+
+def unpack_zip(path, version):
+    """name -> bytes of the zip entries, after the checks of step 3."""
+    entries, total = {}, 0
+    modes = {}  # name -> 0o755 for bin/* and for an entry the zip marks executable, else 0o644
+    try:
+        z = zipfile.ZipFile(path)
+    except zipfile.BadZipFile as e:
+        raise Refusal(f"{path.name}: {e}") from None
+    with z:
+        for zi in z.infolist():
+            n = zi.filename
+            if zi.is_dir():
+                raise Refusal(f"zip entry {n!r}: a directory entry is not part of the layout")
+            if not ENTRY_RE.match(n) or any(part in ("", ".", "..") for part in n.split("/")):
+                raise Refusal(f"zip entry {n!r}: not a plain relative path")
+            if n not in ("SHA256SUMS", CATALOGUE) and not n.startswith(TOP):
+                raise Refusal(f"zip entry {n!r}: outside the layout (a root src/ is not part of it)")
+            if n in entries:
+                raise Refusal(f"zip entry {n!r}: repeated")
+            mode = zi.external_attr >> 16
+            if mode and not stat.S_ISREG(mode):
+                raise Refusal(f"zip entry {n!r}: not a regular file")
+            if zi.file_size > MAX_ENTRY:
+                raise Refusal(f"zip entry {n!r}: unpacks to more than {MAX_ENTRY} bytes")
+            total += zi.file_size
+            if total > MAX_TOTAL:
+                raise Refusal(f"{path.name}: unpacks to more than {MAX_TOTAL} bytes")
+            try:
+                data = z.read(zi)
+            except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as e:
+                raise Refusal(f"zip entry {n!r}: cannot be read ({type(e).__name__})") from None
+            if len(data) != zi.file_size:
+                raise Refusal(f"zip entry {n!r}: size differs from its header")
+            entries[n] = data
+            # every bin/* entry is a launcher or binary: 755 whatever the zip says; elsewhere the zip's exec bit
+            modes[n] = 0o755 if "/bin/" in n or (mode & 0o111) else 0o644
+    for h, manifest in (("claude", ".claude-plugin/plugin.json"), ("codex", ".codex-plugin/plugin.json")):
+        key = f"{h}/agent-buenzli/{manifest}"
+        if key not in entries:
+            raise Refusal(f"zip: {key} is missing")
+        try:
+            manifest_json = json.loads(entries[key])
+        except ValueError:
+            raise Refusal(f"zip: {key} is not JSON") from None
+        if not isinstance(manifest_json, dict):
+            raise Refusal(f"zip: {key} is not a JSON object")
+        v = manifest_json.get("version")
+        if v != version:
+            raise Refusal(f"zip: {key} has version {v!r}, not {version}")
+        if f"{h}/agent-buenzli/bin/buenzli" not in entries:
+            raise Refusal(f"zip: {h}/agent-buenzli/bin/buenzli (the launcher) is missing")
+        if not any(n.startswith(f"{h}/agent-buenzli/src/") for n in entries):
+            raise Refusal(f"zip: {h}/agent-buenzli/src/ is missing (the plugin carries its source)")
+    if CATALOGUE not in entries:
+        raise Refusal(f"zip: {CATALOGUE} is missing")
+    try:
+        path = json.loads(entries[CATALOGUE])["plugins"][0]["source"]["path"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise Refusal(f"zip: {CATALOGUE} has no plugin source path") from None
+    if path != "./codex/agent-buenzli":
+        raise Refusal(f"zip: {CATALOGUE} points at {path!r}, not ./codex/agent-buenzli")
+    return entries, modes
+
+
+def staged_files(entries, modes, tag_sums_bytes):
+    """path -> (bytes, mode) of the install-source tree: the zip entries with the modes of unpack_zip (bin/*
+    always 755; src/scripts/* by the zip's exec bit, so the proof from an installed plugin runs), SHA256SUMS
+    from the tag."""
+    files = {n: (data, modes[n]) for n, data in entries.items()}
+    files["SHA256SUMS"] = (tag_sums_bytes, 0o644)
+    return files
+
+
+def write_tree(clone, files, tmp):
+    """The tree id of FILES, built in a temporary object folder (the clone's own is an alternate, read-only
+    here) through a temporary index: the clone's index, work tree and object store are not touched, so a
+    refused or no-op run changes nothing. Modes come from FILES, not from a file system. `store_objects` copies
+    the new objects into the clone only when a commit is made."""
+    (tmp / "obj").mkdir()
+    env = {
+        **os.environ,
+        "GIT_INDEX_FILE": str(tmp / "index"),
+        "GIT_OBJECT_DIRECTORY": str(tmp / "obj"),
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(clone / ".git" / "objects"),
+    }
+    lines = []
+    for path in sorted(files):
+        data, mode = files[path]
+        oid = git(clone, "hash-object", "-w", "--stdin", env=env, inp=data).stdout.decode().strip()
+        lines.append(f"100{mode:o} {oid}\t{path}\n")
+    git(clone, "update-index", "--add", "--index-info", env=env, inp="".join(lines).encode())
+    return git(clone, "write-tree", env=env).stdout.decode().strip()
+
+
+def store_objects(clone, tmp):
+    shutil.copytree(tmp / "obj", clone / ".git" / "objects", dirs_exist_ok=True)
+
+
+def identity():
+    p = Path(os.environ.get("BUENZLI_PUBLIC_IDENTITY") or Path.home() / ".config/agent-buenzli/public-identity")
+    try:
+        lines = [line.strip() for line in p.read_text(encoding="utf-8").splitlines()]
+    except OSError:
+        raise Refusal("the public-identity file is missing (core/process/public-release.md, section 4)") from None
+    except UnicodeDecodeError:
+        raise Refusal("the public-identity file is not UTF-8 text") from None
+    if len(lines) < 2 or not lines[0] or not lines[1]:
+        raise Refusal("the public-identity file needs two lines: name, e-mail")
+    return lines[0], lines[1]
+
+
+def check_clone(clone, what):
+    if not clone.is_dir():
+        raise Refusal(f"{what} {clone} is not a folder")
+    real = clone.resolve()
+    if not (real / ".git").is_dir() or (real / ".git").is_symlink():
+        raise Refusal(f"{what}: .git must be its own folder (not a worktree, submodule or symlink)")
+    top = git(real, "rev-parse", "--show-toplevel").stdout.decode().strip()
+    if Path(top).resolve() != real:
+        raise Refusal(f"{what}: give the top folder of the clone")
+    return real
+
+
+def release(version, source, install):
+    tag = f"v{version}"
+    source = check_clone(source, "source clone")
+    install = check_clone(install, "install-source clone")
+    name, email = identity()
+    if git(install, "status", "--porcelain", "--ignored", "-uall").stdout.strip():
+        raise Refusal("the install-source clone is not clean (change, untracked or ignored file); clean it first")
+    branch = git(install, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.decode().strip()
+    if not branch:
+        raise Refusal("the install-source clone is not on a branch")
+    if git(source, "rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}", check=False).returncode != 0:
+        raise Refusal(f"the source clone has no tag {tag}; fetch the tags")
+    tag_commit = git(source, "rev-parse", f"{tag}^{{commit}}").stdout.decode().strip()
+    tag_sums = git(source, "show", f"{tag}:SHA256SUMS").stdout
+    want = require_six(parse_sums(tag_sums, f"SHA256SUMS at {tag}"), f"SHA256SUMS at {tag}")
+
+    tmp = Path(tempfile.mkdtemp(prefix="publish-install-source."))
+    try:
+        assets = tmp / "assets"
+        assets.mkdir()
+        fetch_assets(version, assets)
+        if (assets / "SHA256SUMS").read_bytes() != tag_sums:
+            raise Refusal(f"the SHA256SUMS asset differs from SHA256SUMS at {tag}")
+        for b in SIX:
+            if sha((assets / b).read_bytes()) != want[b]:
+                raise Refusal(f"asset {b} does not match SHA256SUMS at {tag}")
+        entries, modes = unpack_zip(assets / f"agent-buenzli-{version}.zip", version)
+        if entries.get("SHA256SUMS") != tag_sums:
+            raise Refusal(f"the SHA256SUMS in the zip differs from SHA256SUMS at {tag}")
+        for h in ("claude", "codex"):
+            for b in SIX:
+                data = entries.get(f"{h}/agent-buenzli/bin/{b}")
+                if data is None or sha(data) != want[b]:
+                    raise Refusal(f"{h}/agent-buenzli/bin/{b} in the zip does not match SHA256SUMS at {tag}")
+        files = staged_files(entries, modes, tag_sums)
+        tree = write_tree(install, files, tmp)
+
+        trailer = f"Release: {tag}"
+        prior = []
+        if git(install, "rev-parse", "-q", "--verify", "HEAD", check=False).returncode == 0:
+            prior = git(install, "log", "--format=%H", "--fixed-strings", f"--grep={trailer}").stdout.decode().split()
+            prior = [
+                c for c in prior if trailer in git(install, "log", "-1", "--format=%B", c).stdout.decode().splitlines()
+            ]
+        if prior:
+            if git(install, "rev-parse", f"{prior[0]}^{{tree}}").stdout.decode().strip() == tree:
+                print(f"publish-install-source: {tag} is already in the install source, same content; nothing to do")
+                print(f"install-source commit: {prior[0]}")
+                return 0
+            raise Refusal(
+                f"{tag} is already in the install source ({prior[0]}) with different content; "
+                "a published version is never rewritten: fix forward with a new version",
+                code=1,
+            )
+
+        sizes = "\n".join(f"{b} {len((assets / b).read_bytes())}" for b in SIX)
+        msg = (
+            f"release {tag}\n\nInstall source of {tag} from the published release assets "
+            f"(source commit {tag_commit}).\nBinary sizes in bytes:\n{sizes}\n\n{trailer}\n"
+        )
+        cenv = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": name,
+            "GIT_AUTHOR_EMAIL": email,
+            "GIT_COMMITTER_NAME": name,
+            "GIT_COMMITTER_EMAIL": email,
+        }
+        store_objects(install, tmp)
+        parent = git(install, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.decode().strip()
+        cmd = ["commit-tree", tree, "-m", msg] + (["-p", parent] if parent else [])
+        commit = git(install, "-c", "commit.gpgSign=false", *cmd, env=cenv).stdout.decode().strip()
+        git(install, "update-ref", f"refs/heads/{branch}", commit, *([parent] if parent else []))
+        git(install, "reset", "-q", "--hard", commit)
+        print(f"install-source commit: {commit}")
+        print(f"publish-install-source: {tag}: {len(files)} files; push by hand after review:")
+        print(f"  git -C {shlex.quote(str(install))} push origin {branch}")
+        print(
+            "then pin it: put the commit in harnesses/install-source.json (sha), run harnesses/claude/build --catalogue, "
+            "commit, and export again without a new tag (core/process/public-release.md, section 5)"
+        )
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main(argv):
+    if len(argv) != 3:
+        print(f"publish-install-source: {USAGE}", file=sys.stderr)
+        return 2
+    version = argv[0]
+    try:
+        if not VERSION_RE.match(version):
+            raise Refusal(f"version {version!r} is not X.Y.Z[-pre]")
+        return release(version, Path(argv[1]), Path(argv[2]))
+    except Refusal as e:
+        print(f"publish-install-source: {e}", file=sys.stderr)
+        return e.code
+    except Exception as e:  # never exit 1 (that means "a published version would be rewritten") by accident
+        print(f"publish-install-source: unexpected {type(e).__name__}; run stopped", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

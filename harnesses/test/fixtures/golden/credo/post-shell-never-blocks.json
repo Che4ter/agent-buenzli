@@ -1,0 +1,63 @@
+{
+  "name": "post-shell-never-blocks",
+  "from": [
+    "stacks/elixir/test/hooks/test_credo_changed.py::test_post_shell_never_blocks"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\necho '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.NoSystemClock\",\"line_no\":2,\"message\":\"clock\"}]}'\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "steps": [
+        {
+          "write": "lib/demo_app/a.ex",
+          "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "NoSystemClock"
+          ]
+        }
+      }
+    }
+  ]
+}

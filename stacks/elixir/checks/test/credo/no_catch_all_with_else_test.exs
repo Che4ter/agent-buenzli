@@ -1,8 +1,8 @@
-defmodule PhoenixGuardrails.Credo.NoCatchAllWithElseTest do
+defmodule Buenzli.Credo.NoCatchAllWithElseTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.CatchAllElse
-  alias PhoenixGuardrails.Credo.NoCatchAllWithElse
+  alias Buenzli.Credo.CatchAllElse
+  alias Buenzli.Credo.NoCatchAllWithElse
 
   defp check(code), do: code |> to_source_file() |> run_check(NoCatchAllWithElse)
 
@@ -24,7 +24,7 @@ defmodule PhoenixGuardrails.Credo.NoCatchAllWithElseTest do
 
     code
     |> to_source_file()
-    |> run_check(CatchAllElse)
+    |> run_check(CatchAllElse, scope: :any)
     |> assert_issue(fn issue -> assert issue.line_no == 7 end)
   end
 
@@ -73,7 +73,7 @@ defmodule PhoenixGuardrails.Credo.NoCatchAllWithElseTest do
         else
           {:ok, %File.Stat{}} -> false
           # a failed stat means not persistent; the posix reason changes nothing for the caller.
-          # credo:disable-for-next-line PhoenixGuardrails.Credo.CatchAllElse
+          # credo:disable-for-next-line Buenzli.Credo.CatchAllElse
           _ -> false
         end
       end
@@ -91,7 +91,7 @@ defmodule PhoenixGuardrails.Credo.NoCatchAllWithElseTest do
           stat
         else
           :none -> false
-          # credo:disable-for-next-line PhoenixGuardrails.Credo.CatchAllElse
+          # credo:disable-for-next-line Buenzli.Credo.CatchAllElse
           _ -> false
         end
       end

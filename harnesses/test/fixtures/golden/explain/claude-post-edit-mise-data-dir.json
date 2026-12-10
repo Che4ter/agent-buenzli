@@ -1,0 +1,62 @@
+{
+  "name": "claude-post-edit-mise-data-dir",
+  "project": "path_rules",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "bin": "mise",
+      "script": "#!/bin/sh\n[ \"$1\" = ls ] && echo '[{\"version\":\"1.19\"}]' && exit 0\n[ \"$1\" = which ] && exit 0\ntouch '@HOME@/mise-ran-mix'\nexit 0\n"
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\n"
+    },
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    },
+    {
+      "write": "mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :one\n  def b, do: :new\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "mix root: @PROJECT@",
+            "would run: @BIN@/mise exec -- mix credo --strict --format json --mute-exit-status lib/demo_app/a.ex (runner mise; not run by explain)"
+          ],
+          "not_contains": [
+            "mise cannot resolve mix"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "files": {
+          "@HOME@/mix-ran": "absent",
+          "@HOME@/mise-ran-mix": "absent",
+          "@DATA@/shell-snapshots": "absent",
+          "@DATA@/spec-phase": "absent",
+          "@DATA@/flow-reminder": "absent",
+          "@DATA@/setup-declines.json": "absent"
+        }
+      }
+    }
+  ]
+}

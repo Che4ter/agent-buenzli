@@ -1,0 +1,25 @@
+defmodule MyAppWeb.NoteLive do
+  alias MyApp.Notes
+  alias MyApp.Repo
+  alias MyAppWeb.Helpers
+  alias MyApp.Chain.A, as: ChainA
+  alias MyApp.Cycle
+
+  def handle_info({:entry_events, :direct}, s), do: {:noreply, Repo.get(Note, s.id)} # expect: hit # hop: 0
+  def handle_info({:entry_events, :local}, s), do: {:noreply, local_read(s.id)} # expect: hit # hop: 0
+  def handle_info({:entry_events, :forbidden}, s), do: {:noreply, Notes.get_note(s.id)} # expect: hit # hop: 0
+  def handle_info({:entry_events, :helper}, s), do: {:noreply, Helpers.load(s.id)} # expect: hit # hop: 1
+  def handle_info({:entry_events, :private}, s), do: {:noreply, Helpers.load_via_private(s.id)} # expect: hit # hop: 1
+  def handle_info({:entry_events, :piped}, s), do: {:noreply, s.id |> Helpers.load()} # expect: hit # hop: 1
+  def handle_info({:entry_events, :two}, s), do: {:noreply, Notes.summary(s.id)} # expect: hit # hop: 2
+  def handle_info({:entry_events, :three}, s), do: {:noreply, ChainA.f(s.id)} # expect: hit # hop: 3
+  def handle_info({:entry_events, :pure}, s), do: {:noreply, Helpers.format(s.id)} # expect: none
+  def handle_info({:entry_events, :error_path}, s), do: {:noreply, Helpers.safe(s.id)} # expect: none
+  def handle_info({:entry_events, :nil_field}, s), do: {:noreply, Helpers.render_state(s)} # expect: none
+  def handle_info({:entry_events, :four}, s), do: {:noreply, ChainA.f4(s.id)} # expect: none
+  def handle_info({:entry_events, :cycle}, s), do: {:noreply, Cycle.A.f(s.id)} # expect: none
+  def handle_info({:entry_events, :unknown}, s), do: {:noreply, MyApp.Elsewhere.thing(s.id)} # expect: none
+  def handle_info({:entry_events, :marked}, s), do: {:noreply, Helpers.load(s.id)} # broadcast-read-ok: fixture exception # expect: none
+
+  defp local_read(id), do: Repo.get(Note, id)
+end

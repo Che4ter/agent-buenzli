@@ -1,0 +1,23 @@
+defmodule MyAppWeb.Helpers do
+  alias MyApp.Repo
+
+  def load(id), do: Repo.get(Note, id)
+
+  def load_via_private(id), do: fetch(id)
+
+  defp fetch(id), do: Repo.get(Note, id)
+
+  def format(id), do: "note #{id}"
+
+  def safe(id) do
+    case parse(id) do
+      {:ok, value} -> value
+      {:error, _} -> Repo.get(Note, id)
+    end
+  end
+
+  def render_state(%{content: nil} = s), do: Repo.get(Note, s.id)
+  def render_state(s), do: s
+
+  defp parse(id), do: {:ok, id}
+end

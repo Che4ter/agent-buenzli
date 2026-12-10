@@ -1,0 +1,50 @@
+{
+  "name": "spec-missing-section",
+  "dispatch": "spec-phase.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/core-spec.md",
+      "text": "---\npaths: []\n---\n# Specs for changes across screens\n\nSPEC-01 bundled text.\n"
+    },
+    {
+      "write": "docs/specs/a.md",
+      "text": "# Reading room hours\n\nNothing about screens.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/specs/a.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "docs/specs/a.md:1: SPEC-01: "
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Update File: docs/specs/a.md\n@@\n-a\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "docs/specs/a.md:1: SPEC-01: "
+          ]
+        }
+      }
+    }
+  ]
+}

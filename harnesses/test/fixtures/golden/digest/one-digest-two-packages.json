@@ -1,0 +1,203 @@
+{
+  "name": "one-digest-two-packages",
+  "from": [
+    "harnesses/test/test_conformance.py::test_core_and_elixir_packages_one_digest",
+    "harnesses/test/test_conformance.py::test_codex_packages_one_digest"
+  ],
+  "project": "mix_no_digest",
+  "dispatch": "digest-both.json",
+  "bundle": {
+    "elixir-digest.md": "elixir-digest.md"
+  },
+  "steps": [
+    {
+      "mkdir": "@HOME@/elsewhere"
+    },
+    {
+      "write": "@HOME@/outside_git/mix.exs",
+      "text": ""
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "cwd": "@HOME@/elsewhere"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/outside_git"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "env": {
+        "BUENZLI_DIGEST": "@HOME@/missing-digest.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nBünzli did not load a rule digest. Check that BUENZLI_DIGEST names a readable file, or unset it to use project discovery."
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@HOME@/elsewhere"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/outside_git"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "env": {
+        "BUENZLI_DIGEST": "@HOME@/missing-digest.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nBünzli did not load a rule digest. Check that BUENZLI_DIGEST names a readable file, or unset it to use project discovery."
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "cwd": "@HOME@/elsewhere"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/outside_git"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "env": {
+        "BUENZLI_DIGEST": "@HOME@/missing-digest.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nBünzli did not load a rule digest. Check that BUENZLI_DIGEST names a readable file, or unset it to use project discovery."
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "payload_set": {
+        "cwd": "@HOME@/elsewhere"
+      },
+      "env": {
+        "BUENZLI_PROJECT_ROOT": "@HOME@/outside_git"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "env": {
+        "BUENZLI_DIGEST": "@HOME@/missing-digest.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nBünzli did not load a rule digest. Check that BUENZLI_DIGEST names a readable file, or unset it to use project discovery."
+        }
+      }
+    }
+  ]
+}

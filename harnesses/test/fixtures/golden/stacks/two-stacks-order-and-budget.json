@@ -1,0 +1,67 @@
+{
+  "name": "two-stacks-order-and-budget",
+  "dispatch": "stacks-two.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    },
+    {
+      "write": "@PROJECT@/STACK_B",
+      "text": ""
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "core text\n\nelixir text\n\nother text"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SubagentStart",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "length_max_utf16": 10000,
+          "length_min_bytes": 9000,
+          "contains": [
+            "aaaa",
+            "bbbb",
+            "[buenzli: output cut to the Claude Code limit of 10000 characters; 1 later hook outputs dropped]"
+          ],
+          "not_contains": [
+            "cccc"
+          ]
+        }
+      }
+    }
+  ]
+}

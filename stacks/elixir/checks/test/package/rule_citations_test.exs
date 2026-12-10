@@ -1,9 +1,9 @@
-defmodule PhoenixGuardrails.Package.RuleCitationsTest do
+defmodule Buenzli.Package.RuleCitationsTest do
   # Keeps the check names cited by the rules honest (stacks/elixir/rules/README.md,
   # "Checks named in the rules"). Every `(check: X ...)`, `(checks: X, Y)` and
   # `(advisory check: X)` in rules/ and modules/
-  # must name a module of this package's `PhoenixGuardrails.Credo.*`, a Credo
-  # built-in (`Credo \`Readability.X\``) or a ratchet of `PhoenixGuardrails.Ratchets`
+  # must name a module of this package's `Buenzli.Credo.*`, a Credo
+  # built-in (`Credo \`Readability.X\``) or a ratchet of `Buenzli.Ratchets`
   # (`ratchet \`name\``). A check that does not exist yet is cited as
   # `(planned check: X, ...)`, which this test leaves alone.
   use ExUnit.Case, async: true
@@ -46,10 +46,10 @@ defmodule PhoenixGuardrails.Package.RuleCitationsTest do
     do: Code.ensure_loaded?(Module.concat(Credo.Check, name(item)))
 
   defp known?("ratchet `" <> _ = item),
-    do: name(item) in Enum.map(PhoenixGuardrails.Ratchets.counts(), &Atom.to_string/1)
+    do: name(item) in Enum.map(Buenzli.Ratchets.counts(), &Atom.to_string/1)
 
   defp known?(item) do
-    module = Module.concat(PhoenixGuardrails.Credo, name(item))
+    module = Module.concat(Buenzli.Credo, name(item))
     Code.ensure_loaded?(module) and function_exported?(module, :run, 2)
   end
 end

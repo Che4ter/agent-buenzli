@@ -1,0 +1,179 @@
+{
+  "name": "monorepo-backend-app",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/backend/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/backend/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/backend/.claude/rules/digest.md",
+      "text": "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n-->\n1. Example. (SEC-01)\n"
+    },
+    {
+      "write": "@PROJECT@/backend/.claude/rules/glob-table.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "@PROJECT@/backend/lib"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "jobs:\n  test:\n    steps:\n      - run: mix test\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            "No CI workflow runs mix buenzli.rules_sync --check",
+            "Add mix buenzli.rules_sync --check to the workflow that runs the tests",
+            "setup decline elixir.ci --root '@PROJECT@/backend'",
+            "setup decline core.config --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "core.team_settings"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/.github/workflows/ci.yml",
+          "text": "jobs:\n  test:\n    steps:\n      - run: mix deps.get\n      - run: mix buenzli.rules_sync --check\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "setup decline core.config --root @PROJECT_Q@"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/.github/workflows/ci.yml",
+          "text": "jobs:\n  test:\n    steps:\n      - run: mix test\n"
+        },
+        {
+          "write": "@PROJECT@/backend/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n# aliases: precommit: [\"buenzli.rules_sync --check\"]\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "setup decline elixir.ci --root '@PROJECT@/backend'"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/backend/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\ndefp aliases, do: [precommit: [\"buenzli.rules_sync --check\"]]\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "setup decline core.config --root @PROJECT_Q@"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/.github/workflows/ci.yml",
+          "text": "jobs:\n  test:\n    steps:\n      - run: mix test\n"
+        },
+        {
+          "write": "@PROJECT@/backend/.claude/buenzli-setup-check-off",
+          "text": ""
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

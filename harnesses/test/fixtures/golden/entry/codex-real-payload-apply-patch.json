@@ -1,0 +1,54 @@
+{
+  "name": "codex-real-payload-apply-patch",
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch_real.json",
+      "expect": {
+        "record": {
+          "kind": "post_edit",
+          "harness": "codex",
+          "cwd": "@PROJECT@",
+          "root": "@PROJECT@",
+          "session_id": "thr_real1",
+          "tool_use_id": "call_patch2",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            },
+            {
+              "path": "@PROJECT@/lib/demo_app/b.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch_real.json",
+      "payload_set": {
+        "tool_target_is_remote": true
+      },
+      "expect": {
+        "record": {
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            },
+            {
+              "path": "@PROJECT@/lib/demo_app/b.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

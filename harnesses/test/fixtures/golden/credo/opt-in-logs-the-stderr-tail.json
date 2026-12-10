@@ -1,0 +1,50 @@
+{
+  "name": "opt-in-logs-the-stderr-tail",
+  "from": [
+    "stacks/elixir/test/hooks/test_credo_changed.py::test_opt_in_logs_the_stderr_tail"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "env": {
+    "BUENZLI_CREDO_LOG_STDERR": "1"
+  },
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\necho \"** (Mix) boom\" >&2\nexit 1\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "outcome": "error",
+            "error": "no credo json",
+            "stderr": "** (Mix) boom\n"
+          }
+        ]
+      }
+    }
+  ]
+}

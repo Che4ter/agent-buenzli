@@ -1,0 +1,79 @@
+{
+  "name": "spec-gate-monorepo-elixir-root",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/backend/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/backend/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n\n[spec]\nspecs = [\"specs/*.md\"]\n"
+    },
+    {
+      "write": "@PROJECT@/backend/.claude/rules/digest.md",
+      "text": "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n-->\n1. Example. (SEC-01)\n"
+    },
+    {
+      "write": "@PROJECT@/backend/.claude/rules/glob-table.json",
+      "text": "{}\n"
+    },
+    {
+      "mkdir": "@PROJECT@/backend/lib"
+    },
+    {
+      "write": "@PROJECT@/backend/specs/lending.md",
+      "text": "# Lending desk\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: mix buenzli.rules_sync --check\n"
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/backend/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "no pre-commit gate that refuses a spec",
+            "Add the line (cd 'backend' && mix buenzli.spec_check --staged) || exit 1 exactly as given",
+            "setup decline core.spec_gate --root '@PROJECT@'"
+          ]
+        }
+      }
+    }
+  ]
+}

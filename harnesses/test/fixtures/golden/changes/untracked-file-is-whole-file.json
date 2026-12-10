@@ -1,0 +1,31 @@
+{
+  "name": "untracked-file-is-whole-file",
+  "from": [
+    "core/test/hooks/test_changes.py::test_untracked_file_is_whole_file"
+  ],
+  "project": "edit",
+  "dispatch": "lines.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/demo_app/new.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "lib/demo_app/new.ex: whole file"
+        }
+      }
+    }
+  ],
+  "steps": [
+    {
+      "write": "lib/demo_app/new.ex",
+      "text": "one\ntwo\n"
+    }
+  ]
+}

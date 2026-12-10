@@ -1,0 +1,168 @@
+"""The toolchain pins: .tool-versions, the Mix floor and the CI versions agree."""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def pins():
+    out = {}
+    for line in (ROOT / ".tool-versions").read_text().splitlines():
+        if line.strip():
+            name, version = line.split()
+            out[name] = version
+    return out
+
+
+def pinned_elixir():
+    return tuple(int(p) for p in pins()["elixir"].split("-")[0].split("."))
+
+
+def mix_floor():
+    text = (ROOT / "stacks/elixir/checks/mix.exs").read_text()
+    m = re.search(r'elixir:\s*"~>\s*(\d+)\.(\d+)"', text)
+    return int(m.group(1)), int(m.group(2))
+
+
+def ci_pairs(exclude_job=None):
+    """Every (otp-version, elixir-version) pair of ci.yml outside `exclude_job`."""
+    jobs = {}
+    current = None
+    in_jobs = False
+    for line in (ROOT / ".github/workflows/ci.yml").read_text().splitlines():
+        if re.match(r"^jobs:\s*$", line):
+            in_jobs = True
+        elif in_jobs and (m := re.match(r"^  ([\w-]+):\s*$", line)):
+            current = m.group(1)
+            jobs[current] = []
+        elif current:
+            jobs[current].append(line)
+    pairs = set()
+    for name, lines in jobs.items():
+        if name == exclude_job:
+            continue
+        otp = elixir = None
+        for line in lines:
+            if m := re.search(r'otp-version:\s*"?([\w.]+)"?', line):
+                otp = m.group(1)
+            if m := re.search(r'elixir-version:\s*"?([\w.]+)"?', line):
+                elixir = m.group(1)
+                if otp:
+                    pairs.add((otp, elixir))
+                    otp = elixir = None
+    return pairs
+
+
+def test_tool_versions_has_exactly_erlang_elixir_and_go():
+    assert pins() == {"erlang": "29.1.3", "elixir": "1.20.5-otp-29", "go": "1.27.5"}
+
+
+def test_mix_floor_accepts_the_pinned_elixir():
+    # `elixir: "~> 1.20"` in stacks/elixir/checks/mix.exs; the pinned minor is >= that floor
+    assert mix_floor() == (1, 20) and pinned_elixir()[:2] >= (1, 20)
+
+
+def test_ci_main_jobs_use_the_pins():
+    # every otp-version / elixir-version pair in ci.yml outside the job named `elixir-next`
+    assert ci_pairs(exclude_job="elixir-next") == {("29.1.3", "1.20.5")}
+
+
+def test_ci_go_version_is_the_pin():
+    # go-version of the go-checks job is the toolchain pin, not go.mod's floor
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    versions = set(re.findall(r'go-version:\s*"?([\d.]+)"?', text))
+    assert versions == {pins()["go"]}
+
+
+def test_every_setup_go_version_is_the_go_pin():
+    """setup-go does not read the `go` key of .tool-versions, so each workflow names the version; it must be the
+    pin (scripts/build-binary refuses any other Go, so a drift fails the first release)."""
+    pin = pins()["go"]
+    seen = 0
+    for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        text = wf.read_text()
+        assert not re.search(r"^\s+go-version-file:", text, re.M), (
+            f"{wf.name}: go-version-file does not read the go pin"
+        )
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if "uses: actions/setup-go@" not in line:
+                continue
+            step = []
+            for nxt in lines[i + 1 :]:
+                if re.match(r"\s+- ", nxt):
+                    break
+                step.append(nxt)
+            m = re.search(r'^\s+go-version:\s*"?([\w.]+)"?', "\n".join(step), re.M)
+            assert m, f"{wf.name}:{i + 1}: a setup-go step without go-version"
+            assert m.group(1) == pin, f"{wf.name}:{i + 1}: setup-go {m.group(1)} != .tool-versions go {pin}"
+            seen += 1
+    assert seen >= 7
+
+
+def requirement_pins():
+    out = {}
+    for line in (ROOT / "requirements-dev.txt").read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, version = line.split("==")
+            out[name.lower()] = version
+    return out
+
+
+def toolchain_rows():
+    rows = {}
+    for line in (ROOT / "harnesses/toolchains.txt").read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            parts = line.split()
+            rows[parts[0]] = parts[1:]
+    return rows
+
+
+def test_lint_tools_are_pinned_exactly():
+    pins = requirement_pins()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pins["ruff"]) and re.fullmatch(r"\d+\.\d+\.\d+", pins["pip-audit"])
+    assert "pytest" in pins
+
+
+def test_container_rows_are_tag_and_digest():
+    rows = toolchain_rows()
+    for name in ("actionlint", "shellcheck"):
+        image, digest = rows[name]
+        assert re.fullmatch(r"docker\.io/[\w./-]+:v?\d+\.\d+\.\d+", image), name
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest), name
+
+
+def test_psscriptanalyzer_row_is_a_version():
+    assert re.fullmatch(r"\d+\.\d+\.\d+", toolchain_rows()["psscriptanalyzer"][0])
+    assert len(toolchain_rows()["psscriptanalyzer"]) == 1
+
+
+def test_config_files_exist_with_their_pins():
+    assert 'target-version = "py312"' in (ROOT / "ruff.toml").read_text()
+    assert "external-sources=true" in (ROOT / ".shellcheckrc").read_text()
+    assert "'5.1', '7.0'" in (ROOT / "harnesses/PSScriptAnalyzerSettings.psd1").read_text()
+
+
+def test_pssa_settings_name_the_gates_severities():
+    """The settings file alone (an editor, a quick local run) keeps parse errors, as the gate's -Severity does (M8)."""
+    gate = re.search(r"-Severity ([\w, ]+)\)", (ROOT / "scripts/lint-powershell.ps1").read_text()).group(1)
+    settings = re.search(r"Severity\s*=\s*@\(([^)]*)\)", (ROOT / "harnesses/PSScriptAnalyzerSettings.psd1").read_text())
+    assert sorted(re.findall(r"'(\w+)'", settings.group(1))) == sorted(s.strip() for s in gate.split(","))
+
+
+# golang.org/x/vuln v1.10.0 is the latest release (https://proxy.golang.org/golang.org/x/vuln/@latest, read 2026-12-10).
+GOVULNCHECK = "v1.10.0"
+
+
+def test_govulncheck_pin_form():
+    assert re.fullmatch(r"v\d+\.\d+\.\d+", GOVULNCHECK)
+
+
+def test_govulncheck_pinned_once_in_check_and_ci():
+    """scripts/check and ci.yml run `go run golang.org/x/vuln/cmd/govulncheck@<GOVULNCHECK> ./...`, no other version."""
+    line = f"go run golang.org/x/vuln/cmd/govulncheck@{GOVULNCHECK} ./..."
+    for rel in ("scripts/check", ".github/workflows/ci.yml"):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert line in text, rel
+        assert set(re.findall(r"golang\.org/x/vuln/cmd/govulncheck@(v[\w.-]+)", text)) == {GOVULNCHECK}, rel

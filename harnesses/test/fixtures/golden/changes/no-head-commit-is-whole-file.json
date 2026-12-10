@@ -1,0 +1,42 @@
+{
+  "name": "no-head-commit-is-whole-file",
+  "from": [
+    "core/test/hooks/test_changes.py::test_no_head_commit_is_whole_file"
+  ],
+  "dispatch": "lines.json",
+  "steps": [
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "a.ex",
+      "text": "one\ntwo\n"
+    },
+    {
+      "git": [
+        "add",
+        "a.ex"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/a.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "a.ex: whole file"
+        }
+      }
+    }
+  ]
+}

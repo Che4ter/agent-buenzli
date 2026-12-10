@@ -1,0 +1,15 @@
+{
+  "session_id": "thr_real1",
+  "transcript_path": "/tmp/demo_app/transcript.jsonl",
+  "cwd": "/tmp/demo_app/apps/web",
+  "hook_event_name": "PostToolUse",
+  "model": "demo-model",
+  "permission_mode": "default",
+  "turn_id": "turn_3",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "mix test"
+  },
+  "tool_response": "ok\n",
+  "tool_use_id": "call_bash3"
+}

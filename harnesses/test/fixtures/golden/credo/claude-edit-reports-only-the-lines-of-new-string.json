@@ -1,0 +1,55 @@
+{
+  "name": "claude-edit-reports-only-the-lines-of-new-string",
+  "from": [
+    "stacks/elixir/test/hooks/test_credo_changed.py::test_claude_edit_reports_only_the_lines_of_new_string"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\necho '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":1,\"message\":\"at1\"},{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":2,\"message\":\"at2\"},{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":3,\"message\":\"at3\"},{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":4,\"message\":\"at4\"}]}'\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "l1\nl2\nl3\nl4\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.new_string": "l2"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "a.ex:2:"
+          ],
+          "not_contains": [
+            "a.ex:1:",
+            "a.ex:3:",
+            "a.ex:4:"
+          ]
+        }
+      }
+    }
+  ]
+}

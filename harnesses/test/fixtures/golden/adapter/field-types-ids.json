@@ -1,0 +1,125 @@
+{
+  "name": "field-types-ids",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_subagent_start_context_shape"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "session_id": 7,
+        "agent_id": 8,
+        "agent_type": 9,
+        "tool_use_id": 10
+      },
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": {
+          "session_id": null,
+          "agent_id": null,
+          "agent_type": null,
+          "tool_use_id": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "session_id": "",
+        "agent_id": "",
+        "agent_type": ""
+      },
+      "expect": {
+        "record": {
+          "session_id": null,
+          "agent_id": null,
+          "agent_type": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "session_id": null,
+        "agent_id": [],
+        "agent_type": {}
+      },
+      "expect": {
+        "record": {
+          "session_id": null,
+          "agent_id": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": 5
+      },
+      "expect": {
+        "record": {
+          "tool_use_id": null,
+          "session_id": "abc123"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_unset": [
+        "tool_use_id",
+        "session_id"
+      ],
+      "expect": {
+        "record": {
+          "tool_use_id": null
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "payload_set": {
+        "session_id": 7,
+        "tool_use_id": 8
+      },
+      "expect": {
+        "record": {
+          "session_id": null,
+          "tool_use_id": null
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": [
+          "compact"
+        ]
+      },
+      "expect": {
+        "record": {
+          "session_id": "thr_123",
+          "source": null
+        }
+      }
+    }
+  ]
+}

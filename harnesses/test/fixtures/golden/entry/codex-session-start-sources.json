@@ -1,0 +1,111 @@
+{
+  "name": "codex-session-start-sources",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_session_start_sources_passed_through"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "record": {
+          "source": "startup"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "resume"
+      },
+      "expect": {
+        "record": {
+          "source": "resume"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "clear"
+      },
+      "expect": {
+        "record": {
+          "source": "clear"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "compact"
+      },
+      "expect": {
+        "record": {
+          "source": "compact"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "fork"
+      },
+      "expect": {
+        "record": {
+          "source": "fork"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_compact.json",
+      "expect": {
+        "record": {
+          "source": "compact"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "payload_set": {
+        "source": "x"
+      },
+      "expect": {
+        "record": {
+          "source": null
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_unset": [
+        "source"
+      ],
+      "expect": {
+        "record": {
+          "source": null
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,324 @@
+defmodule Buenzli.Credo.Common.ErrorReason do
+  @moduledoc false
+  # Whether an error variable is proven to hold an atom (`:enoent`, `:timeout`), where printing it
+  # leaks no row data. Shared by NoRawErrorInLogger and the flash check.
+  #
+  # The innermost enclosing clause that binds the variable decides (a rebinding shadows an outer
+  # proof); no binding clause means not proven. A clause proves it by:
+  #
+  # - a guard `is_atom(v)`, `is_nil(v)`, `is_boolean(v)`, `v in [:a, :b]` or `v in ~w(a b)a`,
+  #   `v == :a` (`and` needs one side, `or` both sides),
+  # - a pattern `v = :a` or `:a = v`,
+  # - being a clause of `case v do` whose pattern is an atom literal (`:enoent ->`), or whose
+  #   pattern variable the guard proves (`other when is_atom(other) ->`).
+  #
+  # A `<-` clause of `with` and `for` binds for the clauses after it and the body (read as a
+  # nested clause, so a `<-` rebinding shadows a proof).
+  #
+  # Limit: a rebinding in a body (`v = expr`) is not seen.
+  #
+  # `safe_bound?/4` is the second proof: the variable's innermost binding clause binds it as
+  # `{:error, v}` and every call the clause matches against is a remote call to a module of the
+  # check's `safe_reason_calls:` (such as `File`, whose reasons are posix atoms). The calls a
+  # clause matches against: the subject of `case <call> do` (a pipe's last call), the right side
+  # of a `<-` generator of `with` (not `for`: its elements come from an enumerable), and for an
+  # `else` clause of `with` the right side of every `<-`. A `=` in the clause body that binds the
+  # variable again voids this proof.
+
+  alias Buenzli.Credo.Common.Calls
+
+  @defs [:def, :defp, :defmacro, :defmacrop]
+
+  @doc """
+  True when the innermost one of the `binders` (enclosing clauses, innermost first, as `reduce/3`
+  hands them over) that binds the variable `name`, or is a `case` clause on it, proves it an atom.
+  """
+  @spec atom_bound?([Macro.t()], atom()) :: boolean()
+  def atom_bound?(binders, name) when is_list(binders) and is_atom(name) do
+    Enum.find_value(binders, false, fn binder ->
+      case verdict(binder, name) do
+        :skip -> nil
+        :yes -> :proven
+        :no -> :not_proven
+      end
+    end) == :proven
+  end
+
+  @doc """
+  True when the innermost one of the `binders` that binds the variable `name` binds it as
+  `{:error, name}` and every call it matches against (see the module comment) is a remote call to
+  one of `modules` (full names; an entry also covers the modules under it, `File` covers
+  `File.Stream`, never `FileStore`). `aliases` is the file's table (`Aliases.aliases/1`).
+  """
+  @spec safe_bound?([Macro.t()], atom(), [String.t()], map()) :: boolean()
+  def safe_bound?(_binders, _name, [], _aliases), do: false
+
+  def safe_bound?(binders, name, modules, aliases) when is_list(binders) and is_atom(name) do
+    case Enum.find(binders, &binds_name?(&1, name)) do
+      {:->, meta, [args, body]} ->
+        {patterns, _guard} = split_guard(args)
+        sources = Keyword.get(meta, :error_source, [])
+
+        sources != [] and Enum.any?(patterns, &error_pair?(&1, name)) and
+          Enum.all?(sources, &safe_call?(&1, modules, aliases)) and
+          not rebinds?(body, name)
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
+  The `safe_reason_calls:` entries as full module names: a module atom (`File`) becomes its name
+  (`"File"`), a string stays; anything else raises an `ArgumentError` naming the param.
+  """
+  @spec safe_modules!(list()) :: [String.t()]
+  def safe_modules!(entries) when is_list(entries) do
+    Enum.map(entries, fn
+      entry when is_binary(entry) -> entry
+      entry when is_atom(entry) -> inspect(entry)
+      other -> raise ArgumentError, "safe_reason_calls: #{inspect(other)} is no module or string"
+    end)
+  end
+
+  def safe_modules!(other),
+    do: raise(ArgumentError, "safe_reason_calls: #{inspect(other)} is no list")
+
+  # A `name = expr` (or a pattern binding `name` on the left of `=`) anywhere in the clause body:
+  # the binding the proof is about may be shadowed, so the proof does not hold.
+  defp rebinds?(body, name) do
+    {_ast, found} =
+      Macro.prewalk(body, false, fn
+        {:=, _, [lhs, _rhs]} = node, acc -> {node, acc or name in Calls.pattern_vars(lhs)}
+        node, acc -> {node, acc}
+      end)
+
+    found
+  end
+
+  defp binds_name?({:->, _, [args, _body]}, name) when is_list(args) do
+    {patterns, _guard} = split_guard(args)
+    binds?(patterns, name)
+  end
+
+  defp binds_name?({kind, _, [head, _body]}, name) when kind in @defs do
+    {patterns, _guard} = split_head(head)
+    binds?(patterns, name)
+  end
+
+  defp binds_name?(_node, _name), do: false
+
+  defp error_pair?({:error, v}, name), do: var?(v, name)
+  defp error_pair?({:=, _, [l, r]}, name), do: error_pair?(l, name) or error_pair?(r, name)
+  defp error_pair?(_pattern, _name), do: false
+
+  defp safe_call?({:|>, _, [_lhs, rhs]}, modules, aliases), do: safe_call?(rhs, modules, aliases)
+
+  defp safe_call?(call, modules, aliases) do
+    case Calls.call_of(call, aliases) do
+      {:remote, module, _fun, _arity, _line} when is_binary(module) ->
+        Enum.any?(modules, &(module == &1 or String.starts_with?(module, &1 <> ".")))
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
+  Walks `ast` in order, calling `fun.(node, binders, acc)` (returns the new `acc`) for every node;
+  `binders` are the enclosing `->` clauses and function heads, innermost first.
+  """
+  @spec reduce(Macro.t(), acc, (Macro.t(), [Macro.t()], acc -> acc)) :: acc when acc: term()
+  def reduce(ast, acc, fun) do
+    {_ast, {_stack, acc}} =
+      Macro.traverse(
+        ast,
+        {[], acc},
+        fn node, {stack, acc} ->
+          node = node |> tag_case() |> nest_generators()
+          stack = if binder?(node), do: [node | stack], else: stack
+          {node, {stack, fun.(node, stack, acc)}}
+        end,
+        fn node, {stack, acc} ->
+          stack = if binder?(node), do: tl(stack), else: stack
+          {node, {stack, acc}}
+        end
+      )
+
+    acc
+  end
+
+  # The clauses of `case v do` carry the subject's name in their meta, so a clause is a binder
+  # that knows what it was matched against.
+  defp tag_case({:case, meta, [{name, _, ctx} = subject, [do: clauses]]})
+       when is_atom(name) and is_atom(ctx) and is_list(clauses) do
+    tagged =
+      Enum.map(clauses, fn
+        {:->, cmeta, [args, body]} ->
+          {:->, [{:case_subject, name}, {:error_source, [subject]} | cmeta], [args, body]}
+
+        other ->
+          other
+      end)
+
+    {:case, meta, [subject, [do: tagged]]}
+  end
+
+  defp tag_case({:case, meta, [subject, [do: clauses]]}) when is_list(clauses),
+    do: {:case, meta, [subject, [do: tag_clauses(clauses, [subject])]]}
+
+  defp tag_case(node), do: node
+
+  defp tag_clauses(clauses, sources) do
+    Enum.map(clauses, fn
+      {:->, cmeta, [args, body]} -> {:->, [{:error_source, sources} | cmeta], [args, body]}
+      other -> other
+    end)
+  end
+
+  # `with a <- x, b <- y do body else ... end` becomes `with (a -> [x, (b -> [y, body])]), else`
+  # so each `<-` is a binder over what follows it. `for` the same, its other options kept.
+  defp nest_generators({kind, meta, args} = node) when kind in [:with, :for] and is_list(args) do
+    {clauses, opts} = Enum.split(args, -1)
+
+    with [opts] when is_list(opts) <- opts,
+         true <- Keyword.keyword?(opts),
+         {:ok, body} <- Keyword.fetch(opts, :do) do
+      sources = for {:<-, _, [_pattern, rhs]} <- clauses, do: rhs
+      opts = Keyword.delete(opts, :do)
+
+      opts =
+        case Keyword.fetch(opts, :else) do
+          {:ok, else_clauses} when kind == :with and is_list(else_clauses) ->
+            Keyword.put(opts, :else, tag_clauses(else_clauses, sources))
+
+          _ ->
+            opts
+        end
+
+      {kind, meta, [nest(clauses, body, kind), opts]}
+    else
+      _ -> node
+    end
+  end
+
+  defp nest_generators(node), do: node
+
+  # A `with` generator matches its call's return; a `for` generator matches the elements of an
+  # enumerable, so only a `with` generator records the call as the clause's error source.
+  defp nest([], body, _kind), do: body
+
+  defp nest([{:<-, cmeta, [pattern, rhs]} | rest], body, kind) do
+    cmeta = if kind == :with, do: [{:error_source, [rhs]} | cmeta], else: cmeta
+    {:->, cmeta, [[pattern], {:__block__, [], [rhs, nest(rest, body, kind)]}]}
+  end
+
+  defp nest([other | rest], body, kind), do: {:__block__, [], [other, nest(rest, body, kind)]}
+
+  defp binder?({:->, _, [args, _body]}) when is_list(args), do: true
+  defp binder?({kind, _, [_head, _body]}) when kind in @defs, do: true
+  defp binder?(_), do: false
+
+  # :yes (proves), :no (binds it, does not prove), :skip (not about this variable).
+  defp verdict({:->, meta, [args, _body]}, name) do
+    {patterns, guard} = split_guard(args)
+
+    cond do
+      binds?(patterns, name) -> yes_no(guard_or_pattern?(patterns, guard, name))
+      meta[:case_subject] == name -> case_clause(patterns, guard)
+      true -> :skip
+    end
+  end
+
+  defp verdict({kind, _, [head, _body]}, name) when kind in @defs do
+    {patterns, guard} = split_head(head)
+    if binds?(patterns, name), do: yes_no(guard_or_pattern?(patterns, guard, name)), else: :skip
+  end
+
+  defp verdict(_other, _name), do: :skip
+
+  defp yes_no(true), do: :yes
+  defp yes_no(false), do: :no
+
+  defp guard_or_pattern?(patterns, guard, name),
+    do: guard_proves?(guard, name) or Enum.any?(patterns, &pattern_proves?(&1, name))
+
+  # A clause on `case v do`: an atom literal pattern, or a variable the guard proves.
+  defp case_clause([pattern], guard) do
+    cond do
+      is_atom(pattern) ->
+        :yes
+
+      match?({name, _, ctx} when is_atom(name) and is_atom(ctx), pattern) ->
+        var_case(pattern, guard)
+
+      true ->
+        :skip
+    end
+  end
+
+  defp case_clause(_patterns, _guard), do: :skip
+
+  defp var_case({var, _, _}, guard), do: if(guard_proves?(guard, var), do: :yes, else: :skip)
+
+  defp split_guard(args) do
+    case List.last(args) do
+      {:when, _, parts} when is_list(parts) ->
+        {patterns, [guard]} = Enum.split(parts, -1)
+        {Enum.drop(args, -1) ++ patterns, guard}
+
+      _ ->
+        {args, nil}
+    end
+  end
+
+  defp split_head({:when, _, [call, guard]}) do
+    {patterns, _} = split_head(call)
+    {patterns, guard}
+  end
+
+  defp split_head({_fun, _, args}) when is_list(args), do: {args, nil}
+  defp split_head(_other), do: {[], nil}
+
+  defp binds?(patterns, name), do: Enum.any?(patterns, &(name in Calls.pattern_vars(&1)))
+
+  # `v = :a` or `:a = v`, anywhere in the pattern.
+  defp pattern_proves?(pattern, name) do
+    {_ast, found} =
+      Macro.prewalk(pattern, false, fn
+        {:=, _, [l, r]} = node, acc -> {node, acc or atom_pair?(l, r, name)}
+        node, acc -> {node, acc}
+      end)
+
+    found
+  end
+
+  defp atom_pair?(l, r, name),
+    do: (var?(l, name) and is_atom(r)) or (var?(r, name) and is_atom(l))
+
+  defp guard_proves?(nil, _name), do: false
+
+  defp guard_proves?({fun, _, [v]}, name) when fun in [:is_atom, :is_nil, :is_boolean],
+    do: var?(v, name)
+
+  defp guard_proves?({:in, _, [v, list]}, name), do: var?(v, name) and atoms?(list)
+  defp guard_proves?({op, _, [l, r]}, name) when op in [:==, :===], do: atom_pair?(l, r, name)
+
+  defp guard_proves?({:and, _, [l, r]}, name),
+    do: guard_proves?(l, name) or guard_proves?(r, name)
+
+  defp guard_proves?({:or, _, [l, r]}, name),
+    do: guard_proves?(l, name) and guard_proves?(r, name)
+
+  defp guard_proves?({:when, _, [l, r]}, name),
+    do: guard_proves?(l, name) and guard_proves?(r, name)
+
+  defp guard_proves?(_other, _name), do: false
+
+  defp atoms?(list) when is_list(list), do: list != [] and Enum.all?(list, &is_atom/1)
+  defp atoms?({:sigil_w, _, [{:<<>>, _, _}, [?a]]}), do: true
+  defp atoms?(_), do: false
+
+  defp var?({name, _, ctx}, name) when is_atom(ctx), do: true
+  defp var?(_ast, _name), do: false
+end

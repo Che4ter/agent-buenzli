@@ -17,9 +17,14 @@ skipped) for lines that start `- **` (unindented) and checks:
 Usage: scripts/check-rule-lines [--root DIR]   (DIR defaults to the repo root)
 Exit 0 clean, 1 findings (file:line and the reason on stdout), 2 usage or read error.
 """
+
 import re
 import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True  # a run inside a clone must leave no __pycache__
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rule_files import ReadError, read_lines, registry, rule_files  # noqa: E402  # reason: the sibling module, found through the path set above
 
 LINE = re.compile(r"^- \*\*([^*]*)\*\*(.*)$")
 ID = re.compile(r"^([A-Z][A-Z0-9]*)-(\d{2,3})$")
@@ -29,27 +34,9 @@ START = re.compile(r"\*\((check|planned check|test|review): ")
 TRAILING = re.compile(r".*\*\((.*)\)\*\s*$")
 
 
-def rule_files(root):
-    for pattern in ("core/rules/*.md", "stacks/*/rules/*.md", "stacks/*/modules/*.md"):
-        for path in sorted(root.glob(pattern)):
-            if path.name != "README.md":
-                yield path
-
-
 def stack_of(root, path):
     parts = path.relative_to(root).parts
     return "core" if parts[0] == "core" else parts[1]
-
-
-def registry(root):
-    table = {}
-    for line in (root / "core" / "id-prefixes.txt").read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            fields = line.split()
-            if len(fields) >= 2:
-                table[fields[0]] = fields[1]
-    return table
 
 
 def squash(word):
@@ -69,7 +56,7 @@ def annotation_problem(rest):
         return None
     word = km.group(1)
     if word in KEYWORDS:
-        if not text[km.end():].strip():
+        if not text[km.end() :].strip():
             return f"empty `*({word}: ...)*` annotation"
         return None
     if squash(word) in {squash(k) for k in KEYWORDS}:
@@ -86,16 +73,20 @@ def main(argv):
         print("usage: check-rule-lines [--root DIR]", file=sys.stderr)
         return 2
     try:
-        table = registry(root)
-    except OSError as e:
-        print(f"cannot read core/id-prefixes.txt: {e.strerror}", file=sys.stderr)
+        return check(root)
+    except ReadError as e:
+        print(e, file=sys.stderr)
         return 2
+
+
+def check(root):
+    table = registry(root)
     findings = []
     seen = {}
     for path in rule_files(root):
         rel = path.relative_to(root)
         stack = stack_of(root, path)
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for n, line in enumerate(read_lines(root, path), 1):
             m = LINE.match(line)
             if not m:
                 continue

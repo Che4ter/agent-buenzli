@@ -1,8 +1,8 @@
-defmodule PhoenixGuardrails.Credo.CommonAliasTest do
+defmodule Buenzli.Credo.CommonAliasTest do
   use ExUnit.Case, async: true
 
-  alias PhoenixGuardrails.Credo.Common.Aliases
-  alias PhoenixGuardrails.Credo.Common.Calls
+  alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Calls
 
   defp ast(code), do: Code.string_to_quoted!(code)
 

@@ -1,0 +1,26 @@
+{
+  "name": "superpowers-codex-unknown-state-silent",
+  "dispatch": "setup-core-items-codex.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

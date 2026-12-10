@@ -1,0 +1,90 @@
+{
+  "plugin": "golden",
+  "stacks": [
+    {
+      "name": "elixir",
+      "detect": "elixir.mix_root",
+      "markers": [
+        "mix.exs"
+      ]
+    },
+    {
+      "name": "other",
+      "detect": "test.marker_root",
+      "markers": [
+        "STACK_B"
+      ]
+    }
+  ],
+  "hooks": [
+    {
+      "name": "core_start",
+      "call": "test.context",
+      "stack": "core",
+      "events": [
+        "session_start"
+      ],
+      "options": {
+        "text": "core text"
+      }
+    },
+    {
+      "name": "elixir_start",
+      "call": "test.context",
+      "stack": "elixir",
+      "events": [
+        "session_start"
+      ],
+      "options": {
+        "text": "elixir text"
+      }
+    },
+    {
+      "name": "other_start",
+      "call": "test.context",
+      "stack": "other",
+      "events": [
+        "session_start"
+      ],
+      "options": {
+        "text": "other text"
+      }
+    },
+    {
+      "name": "core_big",
+      "call": "test.context",
+      "stack": "core",
+      "events": [
+        "subagent_start"
+      ],
+      "options": {
+        "text": "a",
+        "repeat": 4000
+      }
+    },
+    {
+      "name": "elixir_big",
+      "call": "test.context",
+      "stack": "elixir",
+      "events": [
+        "subagent_start"
+      ],
+      "options": {
+        "text": "b",
+        "repeat": 7000
+      }
+    },
+    {
+      "name": "other_big",
+      "call": "test.context",
+      "stack": "other",
+      "events": [
+        "subagent_start"
+      ],
+      "options": {
+        "text": "c",
+        "repeat": 4000
+      }
+    }
+  ]
+}

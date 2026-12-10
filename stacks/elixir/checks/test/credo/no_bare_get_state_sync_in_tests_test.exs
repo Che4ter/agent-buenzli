@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoBareGetStateSyncInTestsTest do
+defmodule Buenzli.Credo.NoBareGetStateSyncInTestsTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoBareGetStateSyncInTests
+  alias Buenzli.Credo.NoBareGetStateSyncInTests
 
   defp run(code, params \\ []) do
     """

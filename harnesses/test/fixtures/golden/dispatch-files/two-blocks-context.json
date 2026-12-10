@@ -1,0 +1,8 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "blk1", "call": "test.block", "events": ["session_start", "subagent_start", "instructions_loaded", "pre_shell", "post_edit", "post_shell"], "options": {"text": "blocked one"}},
+    {"name": "blk2", "call": "test.block", "events": ["session_start", "subagent_start", "instructions_loaded", "pre_shell", "post_edit", "post_shell"], "options": {"text": "blocked two"}},
+    {"name": "ctx", "call": "test.context", "events": ["session_start", "subagent_start", "instructions_loaded", "pre_shell", "post_edit", "post_shell"], "options": {"text": "advice"}}
+  ]
+}

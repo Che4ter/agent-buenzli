@@ -63,7 +63,7 @@ This file explains why; it binds nothing. Each item cites the id'd rules that ho
 ## Time, ids, logs
 
 22. **Time that is domain logic is a value the caller can supply in tests.** How a project gets "now" is a house rule; one common choice is one `TimeSource` module for "now" outside pure folds, enforced by NoSystemClock with `# clock-ok: <reason>` for real-time reads. *(ELX-03)*
-23. **Parse ids from params with one bounded helper.** An unbounded `Integer.parse` reaches Postgres and returns a 500. *(SEC-10; UnboundedIdParse)*
+23. **Parse ids from params with one bounded helper.** An unbounded `Integer.parse` reaches Postgres and returns a 500. *(SEC-10; UnboundedIdParse, advisory)*
 24. **Never log tokens, capability URLs or a DB error's `detail`,** which can carry row content. *(FP-15; NoTokenInLog, NoRawErrorInLogger)*
 
 ## Tests

@@ -1,0 +1,55 @@
+{
+  "name": "walk-never-leaves-the-bound",
+  "from": [
+    "stacks/elixir/test/hooks/test_setup_check.py::test_walk_never_leaves_the_bound"
+  ],
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/inner"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\nend\n"
+        },
+        {
+          "mkdir": "@PROJECT@/inner"
+        },
+        {
+          "git": [
+            "-C",
+            "@PROJECT@/inner",
+            "init",
+            "-q"
+          ]
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "setup decline core.config --root '@PROJECT@/inner'"
+          ]
+        }
+      }
+    }
+  ]
+}

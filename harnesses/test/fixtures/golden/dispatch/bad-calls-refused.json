@@ -1,0 +1,87 @@
+{
+  "name": "bad-calls-refused",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_bad_calls_refused_and_logged"
+  ],
+  "project": "edit",
+  "dispatch": "bad-calls.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "fine"
+        },
+        "log": [
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad0",
+            "index": 1
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad1",
+            "index": 2
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad2",
+            "index": 3
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad3",
+            "index": 4
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad4",
+            "index": 5
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad5",
+            "index": 6
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad6",
+            "index": 7
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad7",
+            "index": 8
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad8",
+            "index": 9
+          },
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "name": "bad9",
+            "index": 10
+          }
+        ]
+      }
+    }
+  ]
+}

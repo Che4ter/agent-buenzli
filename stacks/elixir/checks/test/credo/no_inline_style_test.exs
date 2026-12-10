@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoInlineStyleTest do
+defmodule Buenzli.Credo.NoInlineStyleTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoInlineStyle
+  alias Buenzli.Credo.NoInlineStyle
 
   defp run(markup) do
     """
@@ -30,6 +30,14 @@ defmodule PhoenixGuardrails.Credo.NoInlineStyleTest do
     assert [_] = run(~s|<.chart style="height: 3px" data={@d} />|)
   end
 
+  test "a component attribute named style with a non-string value is not inline CSS" do
+    assert [] == run(~s|<.pill style={@style}>x</.pill>|)
+    assert [] == run(~s|<.badge style={:primary} />|)
+    assert [] == run(~s|<MyAppWeb.Card.card style={@variant} />|)
+    assert [_] = run(~s|<.chart style={"height: \#{@h}px"} />|)
+    assert [_] = run(~s|<div style={@style}>x</div>|)
+  end
+
   test "a class, a data-style attribute and a style mention in a value pass" do
     assert [] == run(~s|<div class="w-3" data-style="x" title="style=x">x</div>|)
     assert [] == run(~s|<style>.a { color: red }</style>|)
@@ -53,5 +61,13 @@ defmodule PhoenixGuardrails.Credo.NoInlineStyleTest do
 
     assert [issue] = NoInlineStyle.run(source_file, [])
     assert issue.line_no == 2
+  end
+
+  test "Phoenix passthrough components pass style on to an HTML element and report" do
+    assert [_] = run(~s|<.link navigate={~p"/"} style={@css}>x</.link>|)
+    assert [_] = run(~s|<.button style={@css}>x</.button>|)
+    assert [_] = run(~s|<.focus_wrap id="f" style={@css}>x</.focus_wrap>|)
+    assert [_] = run(~s|<.dynamic_tag tag_name="p" style={@css}>x</.dynamic_tag>|)
+    assert [_] = run(~s|<Phoenix.Component.link href="/" style={@css}>x</Phoenix.Component.link>|)
   end
 end

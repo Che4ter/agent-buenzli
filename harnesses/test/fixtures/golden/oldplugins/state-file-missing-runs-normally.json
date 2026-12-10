@@ -1,0 +1,26 @@
+{
+  "name": "state-file-missing-runs-normally",
+  "project": "edit",
+  "dispatch": "oldplugins.json",
+  "steps": [],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "normal run"
+        },
+        "log_absent": [
+          {}
+        ]
+      }
+    }
+  ]
+}

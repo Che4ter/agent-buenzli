@@ -1,0 +1,81 @@
+{
+  "name": "claude-shell-events-mapped",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_shell_events_mapped"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "expect": {
+        "record": {
+          "kind": "pre_shell",
+          "harness": "claude",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "tool_use_id": "toolu_pre1",
+          "edits": []
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "expect": {
+        "record": {
+          "kind": "post_shell",
+          "harness": "claude",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@",
+          "tool_use_id": "toolu_bash1",
+          "edits": []
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "steps": [
+        {
+          "mkdir": "apps"
+        }
+      ],
+      "payload_set": {
+        "tool_input.workdir": "@PROJECT@/apps"
+      },
+      "expect": {
+        "record": {
+          "kind": "post_shell",
+          "harness": "claude",
+          "cwd": "@PROJECT@",
+          "start": "@PROJECT@",
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "expect": {
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not this event",
+            "event": "pre_shell",
+            "tool_name": "Edit"
+          }
+        ],
+        "record": []
+      }
+    }
+  ]
+}

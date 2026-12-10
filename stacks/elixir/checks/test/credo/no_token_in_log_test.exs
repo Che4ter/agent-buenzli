@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoTokenInLogTest do
+defmodule Buenzli.Credo.NoTokenInLogTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoTokenInLog
+  alias Buenzli.Credo.NoTokenInLog
 
   defp check(code), do: code |> to_source_file() |> run_check(NoTokenInLog)
 

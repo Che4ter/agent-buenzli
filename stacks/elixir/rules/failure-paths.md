@@ -20,7 +20,7 @@ paths:
 
 ## Rescue, catch, let it crash
 
-- **FP-05** `(policy)` Rescue named exceptions only (`rescue e in [JSON.DecodeError, File.Error]`); a bare `rescue _ ->` or `catch kind, reason` only at a parser, NIF or job boundary, with `# rescue-ok: <boundary>: <reason>`. *prevents* swallowed `FunctionClauseError`/`MatchError` bugs. *(check: CatchAllRescue)*
+- **FP-05** `(policy)` Rescue named exceptions only (`rescue e in [JSON.DecodeError, File.Error]`); a bare `rescue _ ->` or `catch kind, reason` only at a parser, NIF or job boundary, with `# rescue-ok: <boundary>: <reason>`; a catch-all that ends by re-raising its exception (`reraise e, __STACKTRACE__`) hides nothing and needs no marker. *prevents* swallowed `FunctionClauseError`/`MatchError` bugs. *(check: CatchAllRescue)*
 - **FP-18** `(policy)` A boundary rescue (FP-05) logs and re-raises or returns a tagged error; it never returns a default value.
 - **FP-06** Prefer the non-raising API to a rescue (`File.read/1`, `Integer.parse/1`, `JSON.decode/1`).
 - **FP-07** `after` does not run when a linked process kills you; clean up across links with a monitor, `trap_exit` + `terminate/2`, or a supervised owner.

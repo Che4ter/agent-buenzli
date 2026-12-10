@@ -2,9 +2,9 @@
 
 Project-neutral rule texts, one file per layer, each with `paths:` frontmatter (only `digest.md` has none and is always loaded). House rules live in the project (overlays that append to the copied file, with their own ids); never edit the copy.
 
-**Getting them into a project.** Run `mix guardrails.rules_sync`, which writes `.claude/rules/*.md` (a versioned generated header, the `paths:` from your config, no `my_app` rewrite) and `glob-table.json` from the `:phoenix_guardrails` dependency; the contract and the options are in `core/process/rule-delivery.md`, section 5. The `rules:` key goes in the keyword list `project/0` returns in `mix.exs`; the complete config with every rule file and module is [checks/rules.config.exs.example](../checks/rules.config.exs.example), and a minimal block is in [README.md](../README.md), step 5 of "Adopt". The core rules (`core/rules/core-*.md`) are not delivered by the task yet; copy them by hand ([core/rules/README.md](../../../core/rules/README.md)).
+**Getting them into a project.** Run `mix buenzli.rules_sync`, which writes `.claude/rules/*.md` (a versioned generated header, the `paths:` from your config, no `my_app` rewrite) and `glob-table.json` from the `:buenzli_elixir` dependency; the contract and the options are in `core/process/rule-delivery.md`, section 5. The config is `buenzli.toml` at the project root; the complete config with every rule file and module is [checks/buenzli.toml.example](../checks/buenzli.toml.example), and a minimal block is in [README.md](../README.md), step 5 of "Adopt". The task also writes the core rules (`core/rules/core-*.md`) from the same checkout (Elixir mode, the package downloads and checks the `buenzli` binary, or `BUENZLI_BIN` names one); a hand copy of them is in [core/rules/README.md](../../../core/rules/README.md).
 
-Project overlays (house rules with their own ids) go in `rules/house/<file>` and are appended; `mix guardrails.rules_sync --check` belongs in CI. Never edit a generated file.
+Project overlays (house rules with their own ids) go in `rules/house/<file>` and are appended; `mix buenzli.rules_sync --check` belongs in CI. Never edit a generated file.
 
 **Fallback without the task: copy by hand** from the pinned SHA:
 

@@ -1,0 +1,16 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "ok", "call": "test.context", "events": ["post_edit"], "options": {"text": "fine"}},
+    {"name": "bad0", "call": "../outside.py:handle", "events": ["post_edit"]},
+    {"name": "bad1", "call": "/abs/say.py:handle", "events": ["post_edit"]},
+    {"name": "bad2", "call": "demo/../say.py:handle", "events": ["post_edit"]},
+    {"name": "bad3", "call": "os:system", "events": ["post_edit"]},
+    {"name": "bad4", "call": "Test.context", "events": ["post_edit"]},
+    {"name": "bad5", "call": "test.", "events": ["post_edit"]},
+    {"name": "bad6", "call": "test..context", "events": ["post_edit"]},
+    {"name": "bad7", "call": "test.context:handle", "events": ["post_edit"]},
+    {"name": "bad8", "call": "", "events": ["post_edit"]},
+    {"name": "bad9", "events": ["post_edit"]}
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "name": "bundled-digest-follows-the-detector-without-git",
+  "dispatch": "stacks-digest.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    },
+    {
+      "write": "@PROJECT@/proj/mix.exs",
+      "text": "defmodule P.MixProject do\nend\n"
+    },
+    {
+      "mkdir": "@PROJECT@/proj/lib"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/proj/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "Project rule digest (@HOOKS@/elixir-digest.md), binding:\n# Short bundled digest"
+          ],
+          "not_contains": [
+            "worktree"
+          ]
+        }
+      }
+    }
+  ]
+}

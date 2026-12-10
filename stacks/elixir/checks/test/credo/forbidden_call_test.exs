@@ -1,9 +1,9 @@
-defmodule PhoenixGuardrails.Credo.ForbiddenCallTest do
-  # Sets GUARDRAILS_BASELINE_FILE (a VM-wide env var read by Baseline.path/0) in one test, so
+defmodule Buenzli.Credo.ForbiddenCallTest do
+  # Sets BUENZLI_BASELINE_FILE (a VM-wide env var read by Baseline.path/0) in one test, so
   # no other test module may run at the same time.
   use Credo.Test.Case, async: false
 
-  alias PhoenixGuardrails.Credo.ForbiddenCall
+  alias Buenzli.Credo.ForbiddenCall
 
   @legacy %{
     id: "R-1",
@@ -139,13 +139,13 @@ defmodule PhoenixGuardrails.Credo.ForbiddenCallTest do
     File.mkdir_p!(dir)
     path = Path.join(dir, "baseline.exs")
     File.write!(path, ~s|%{"ForbiddenCall" => %{"lib/x.ex" => 3}}|)
-    System.put_env("GUARDRAILS_BASELINE_FILE", path)
+    System.put_env("BUENZLI_BASELINE_FILE", path)
 
     try do
       assert [issue] = lib(one_call("MyApp.Legacy.open(x)"))
       assert issue.message =~ "baseline"
     after
-      System.delete_env("GUARDRAILS_BASELINE_FILE")
+      System.delete_env("BUENZLI_BASELINE_FILE")
       File.rm_rf!(dir)
     end
   end

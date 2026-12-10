@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.LowTrustEventGateTest do
+defmodule Buenzli.Credo.LowTrustEventGateTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.LowTrustEventGate
+  alias Buenzli.Credo.LowTrustEventGate
 
   defp check(code), do: code |> to_source_file() |> run_check(LowTrustEventGate)
 

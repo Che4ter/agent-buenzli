@@ -1,0 +1,14 @@
+{
+  "session_id": "thr_123",
+  "transcript_path": "/tmp/demo_app/transcript.jsonl",
+  "cwd": "/tmp/demo_app",
+  "hook_event_name": "PreToolUse",
+  "model": "demo-model",
+  "permission_mode": "default",
+  "turn_id": "turn_1",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "mix test"
+  },
+  "tool_use_id": "call_pre1"
+}

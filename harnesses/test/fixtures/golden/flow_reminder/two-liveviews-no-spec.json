@@ -1,0 +1,98 @@
+{
+  "name": "two-liveviews-no-spec",
+  "dispatch": "flow-reminder.json",
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    },
+    {
+      "write": "lib/demo_app_web/live/desk_live.ex",
+      "text": "defmodule DemoAppWeb.DeskLive do\nend\n"
+    },
+    {
+      "write": "lib/demo_app/lending.ex",
+      "text": "defmodule DemoApp.Lending do\nend\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q",
+        "-b",
+        "main"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "-q",
+        "-b",
+        "feature"
+      ]
+    },
+    {
+      "write": "lib/demo_app_web/live/desk_live.ex",
+      "text": "defmodule DemoAppWeb.DeskLive do\n  # changed\nend\n"
+    },
+    {
+      "write": "lib/demo_app_web/live/guest/shelf_live.ex",
+      "text": "defmodule DemoAppWeb.Guest.ShelfLive do\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/demo_app_web/live/guest/shelf_live.ex"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "Flow | Screen | Actor | Reads from | Updated by",
+            "SPEC-01",
+            "desk_live.ex",
+            "shelf_live.ex"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/demo_app_web/live/guest/shelf_live.ex\n@@\n-a\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "Flow | Screen | Actor | Reads from | Updated by",
+            "SPEC-01",
+            "desk_live.ex",
+            "shelf_live.ex"
+          ]
+        }
+      }
+    }
+  ]
+}

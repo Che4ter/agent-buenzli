@@ -1,0 +1,8 @@
+{
+  "session_id": "thr_123",
+  "transcript_path": "/tmp/demo_app/transcript.jsonl",
+  "cwd": "/tmp/demo_app",
+  "hook_event_name": "SubagentStart",
+  "model": "demo-model",
+  "permission_mode": "default"
+}

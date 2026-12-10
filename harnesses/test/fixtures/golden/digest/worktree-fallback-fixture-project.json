@@ -1,0 +1,58 @@
+{
+  "name": "worktree-fallback-fixture-project",
+  "from": [
+    "harnesses/test/test_conformance.py::test_worktree_fallback_same"
+  ],
+  "project": "worktree",
+  "dispatch": "digest.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.worktrees/feature/.claude/rules/digest.md), binding:\n# Demo worktree digest\n\n- Rule one of the demo worktree digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.worktrees/feature/.claude/rules/digest.md), binding:\n# Demo worktree digest\n\n- Rule one of the demo worktree digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.worktrees/feature/.claude/rules/digest.md), binding:\n# Demo worktree digest\n\n- Rule one of the demo worktree digest (written for the conformance test)."
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.worktrees/feature/.claude/rules/digest.md), binding:\n# Demo worktree digest\n\n- Rule one of the demo worktree digest (written for the conformance test)."
+        }
+      }
+    }
+  ]
+}

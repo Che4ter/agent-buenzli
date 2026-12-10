@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.CatchAllRescueTest do
+defmodule Buenzli.Credo.CatchAllRescueTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.CatchAllRescue
+  alias Buenzli.Credo.CatchAllRescue
 
   defp check(code), do: code |> to_source_file() |> run_check(CatchAllRescue)
 
@@ -17,6 +17,64 @@ defmodule PhoenixGuardrails.Credo.CatchAllRescueTest do
     """
     |> check()
     |> assert_issue()
+  end
+
+  test "a rescue that ends by re-raising the same exception is not reported" do
+    """
+    defmodule Sample do
+      def a do
+        work()
+      rescue
+        e -> reraise e, __STACKTRACE__
+      end
+
+      def b do
+        work()
+      rescue
+        e ->
+          cleanup()
+          reraise(e, __STACKTRACE__)
+      end
+
+      def c do
+        work()
+      rescue
+        error ->
+          File.rm(tmp())
+          raise error
+      end
+    end
+    """
+    |> check()
+    |> refute_issues()
+  end
+
+  test "a rescue that raises something else, or re-raises before other work, is reported" do
+    assert [_, _, _] =
+             """
+             defmodule Sample do
+               def a do
+                 work()
+               rescue
+                 e -> raise ArgumentError, Exception.message(e)
+               end
+
+               def b do
+                 work()
+               rescue
+                 _ -> reraise RuntimeError, __STACKTRACE__
+               end
+
+               def c do
+                 work()
+               rescue
+                 e ->
+                   if bad?(), do: reraise(e, __STACKTRACE__)
+                   :ok
+               end
+             end
+             """
+             |> check()
   end
 
   test "flags rescue _" do

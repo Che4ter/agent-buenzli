@@ -1,5 +1,7 @@
 # Changelog: stacks/android
 
+> Frozen at 0.4.0: new entries go to the root [CHANGELOG.md](../../CHANGELOG.md).
+
 Every new or tightened rule or check with its expected effect.
 
 ## 0.1.0 — first public release (2026-12-01)

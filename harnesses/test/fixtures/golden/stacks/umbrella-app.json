@@ -1,0 +1,64 @@
+{
+  "name": "umbrella-app",
+  "dispatch": "stacks-two.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule U.MixProject do\n  def project, do: [apps_path: \"apps\"]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/apps/web/mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/apps/web"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "core text\n\nelixir text"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/docs"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "core text\n\nelixir text"
+        }
+      },
+      "steps": [
+        {
+          "mkdir": "@PROJECT@/docs"
+        }
+      ]
+    }
+  ]
+}

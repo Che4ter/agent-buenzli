@@ -1,0 +1,274 @@
+{
+  "plugin": "agent-buenzli",
+  "stacks": [
+    {
+      "name": "elixir",
+      "detect": "elixir.mix_root",
+      "markers": [
+        "mix.exs"
+      ]
+    }
+  ],
+  "hooks": [
+    {
+      "name": "setup_check",
+      "call": "core.setup_check",
+      "stack": "core",
+      "events": [
+        "session_start"
+      ],
+      "sources": [
+        "startup",
+        "clear"
+      ],
+      "guidance": true,
+      "options": {
+        "setup_items": [
+          {
+            "id": "core.superpowers",
+            "stack": "core",
+            "detect": "core.superpowers",
+            "scope": "machine",
+            "optional": false,
+            "requires": [],
+            "message": "The superpowers plugin (the planning, test-driven and review skills this workflow builds on) is not installed. It is recommended, not required: https://github.com/obra/superpowers",
+            "fix": "Run claude plugin marketplace add anthropics/claude-plugins-official (skip it if that marketplace is already added), then claude plugin install superpowers@claude-plugins-official, then restart Claude Code.",
+            "options": {}
+          },
+          {
+            "id": "core.rtk",
+            "stack": "core",
+            "detect": "core.rtk",
+            "scope": "machine",
+            "optional": true,
+            "requires": [],
+            "message": "rtk is not installed (optional, nothing in agent-buenzli needs it). Its hook rewrites Bash commands so their output is compressed; extra pipelines, the proxy and telemetry are separate opt-ins. Licence: the rtk CLI is Apache-2.0, the default download bundles BUSL-1.1 parts, and RTK_EDITION=oss gives a pure Apache-2.0 build. https://github.com/rtk-ai/rtk",
+            "fix": "Install rtk: on Linux or macOS with Homebrew run brew install rtk, otherwise run curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/tags/v1.3.0/install.sh | RTK_VERSION=v1.3.0 sh (add RTK_EDITION=oss for the pure Apache-2.0 build); on Windows run winget install rtk-ai.rtk. Then run rtk init -g and restart Claude Code. Check with rtk gain, which must show the savings dashboard (another crate named rtk exists).",
+            "options": {}
+          },
+          {
+            "id": "core.team_settings",
+            "stack": "core",
+            "detect": "core.team_settings",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "This project uses agent-buenzli but .claude/settings.json does not offer it to the team, so teammates are not prompted to install it.",
+            "fix": "Add to .claude/settings.json: extraKnownMarketplaces gets the entry agent-buenzli whose source is an object with the key source set to git and the key url set to https://github.com/Che4ter/agent-buenzli.git; enabledPlugins gets the key agent-buenzli@agent-buenzli set to true; keep every other key; then propose the commit. Each teammate still installs the plugin once, after trusting the folder.",
+            "options": {}
+          },
+          {
+            "id": "core.rule_header",
+            "stack": "core",
+            "detect": "core.rule_header",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "A generated rule file under .claude/rules has a header version this plugin does not read (it reads version 1), so it cannot check or refresh that file.",
+            "fix": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
+            "options": {}
+          },
+          {
+            "id": "core.rules_ref",
+            "stack": "core",
+            "detect": "core.rules_ref",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "{problem}",
+            "fix": "{fix}",
+            "options": {
+              "vars": [
+                "problem",
+                "fix"
+              ],
+              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
+              "update_codex": "Update the plugin: run codex plugin marketplace upgrade, then restart Codex."
+            }
+          },
+          {
+            "id": "core.hand_copy",
+            "stack": "core",
+            "detect": "core.hand_copy",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": ".claude/rules in {root} holds playbook rules copied by hand ({files}). agent-buenzli can manage them: it first compares which of your rule lines the playbook covers, and changes nothing before you agree.",
+            "fix": "Ask the user one question: switch to managed rules? Yes: run the rules-migrate skill (agent-buenzli:rules-migrate); it compares first, works on a branch and changes nothing before the user agrees to the table, then run this item's decline command so this machine is not asked again before the merge. No: run this item's decline command.",
+            "options": {
+              "vars": [
+                "files"
+              ]
+            }
+          },
+          {
+            "id": "core.config",
+            "stack": "core",
+            "detect": "core.config",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "This project has no buenzli.toml at its Git root: the one agent-buenzli config of a project (the core rules, its stacks, and the answers of the docs and spec format offers).",
+            "fix": "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml.",
+            "options": {}
+          },
+          {
+            "id": "core.docs",
+            "stack": "core",
+            "detect": "core.docs",
+            "scope": "project",
+            "optional": false,
+            "requires": [
+              "core.config"
+            ],
+            "message": "{offer}",
+            "fix": "Ask the user one question: migrate the docs to the agent-buenzli docs format, or keep the project's own style? Yes: run the docs-migrate skill (agent-buenzli:docs-migrate), which works in a branch and records choice = \"playbook\" there, then run this item's decline command so this machine is not asked again before the merge. No: write a [docs] table with choice = \"own\" and format = {format} into the buenzli.toml at {root}, keeping every other line, then propose the commit.",
+            "options": {
+              "vars": [
+                "offer",
+                "format"
+              ]
+            }
+          },
+          {
+            "id": "core.spec_format",
+            "stack": "core",
+            "detect": "core.spec_format",
+            "scope": "project",
+            "optional": false,
+            "requires": [
+              "core.config"
+            ],
+            "message": "{offer}",
+            "fix": "Ask the user one question: upgrade the open specs to the agent-buenzli spec format, or keep the project's own style? Yes: run the spec-upgrade skill (agent-buenzli:spec-upgrade), which works in a branch and records choice = \"playbook\" there, then run this item's decline command so this machine is not asked again before the merge. No: write choice = \"own\" and format = {format} into the [spec] table of the buenzli.toml at {root} (add the table when it is missing), keeping every other line, then propose the commit.",
+            "options": {
+              "vars": [
+                "offer",
+                "format"
+              ]
+            }
+          },
+          {
+            "id": "core.rules",
+            "stack": "core",
+            "detect": "core.rules",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "buenzli.toml configures the rules of this project but the generated rule files in .claude/rules (or glob-table.json) are missing.",
+            "fix": "Run {buenzli} fetch-rules --root {root}, then propose the commit of the generated .claude/rules files.",
+            "options": {}
+          },
+          {
+            "id": "core.ci",
+            "stack": "core",
+            "detect": "core.ci_command",
+            "scope": "project",
+            "optional": false,
+            "requires": [
+              "core.rules"
+            ],
+            "message": "No CI workflow runs buenzli fetch-rules --check, so the generated rule files can drift without a failing build.",
+            "fix": "Add the setup action and a step running buenzli fetch-rules --check to the workflow; the README section CI and machines without the plugin (https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin) gives the action form uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>, and for other CI the install script line.",
+            "options": {
+              "pattern": "fetch-rules --check",
+              "config_gate": true
+            }
+          },
+          {
+            "id": "core.spec_gate",
+            "stack": "core",
+            "detect": "core.spec_gate",
+            "scope": "project",
+            "optional": true,
+            "requires": [],
+            "message": "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional.",
+            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. The || exit 1 is what stops the commit, so keep it. Outside Elixir the buenzli binary must be on PATH: README section CI and machines without the plugin. Without a binary the hook refuses every commit: tell the user `git commit --no-verify` skips it for one commit, and BUENZLI_BIN names the binary for the Mix form.",
+            "options": {
+              "vars": [
+                "command",
+                "hook"
+              ]
+            }
+          },
+          {
+            "id": "elixir.package",
+            "stack": "elixir",
+            "detect": "elixir.package",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "This Elixir project has not adopted :buenzli_elixir (the Mix dependency that delivers the Credo checks and the generated .claude/rules).",
+            "fix": "Follow the adopt skill (agent-buenzli:adopt), steps 0 to 3: add the dependency at the newest release tag without -rc with depth: 1, run mix deps.get, add the Credo config, then create the baseline.",
+            "options": {}
+          },
+          {
+            "id": "elixir.config",
+            "stack": "elixir",
+            "detect": "elixir.config",
+            "scope": "project",
+            "optional": false,
+            "requires": [
+              "elixir.package"
+            ],
+            "message": "This project has no buenzli.toml, so no modules are chosen for its generated rules.",
+            "fix": "Run {buenzli} fetch-rules --init --root {root}, then pick the modules with the adopt skill (agent-buenzli:adopt), step 4.",
+            "options": {}
+          },
+          {
+            "id": "elixir.rules",
+            "stack": "elixir",
+            "detect": "elixir.rules",
+            "scope": "project",
+            "optional": false,
+            "requires": [
+              "elixir.config"
+            ],
+            "message": "The generated Elixir rules or .claude/rules/glob-table.json are missing (mix buenzli.rules_sync also writes the core rules and the table, so the table alone does not prove the Elixir files exist).",
+            "fix": "Run mix buenzli.rules_sync.",
+            "options": {}
+          },
+          {
+            "id": "elixir.ci",
+            "stack": "elixir",
+            "detect": "elixir.ci",
+            "scope": "project",
+            "optional": false,
+            "requires": [
+              "elixir.rules"
+            ],
+            "message": "No CI workflow runs mix buenzli.rules_sync --check, so the generated rule files can drift without a failing build.",
+            "fix": "Add mix buenzli.rules_sync --check to the workflow that runs the tests, after mix deps.get; Elixir needs no setup action.",
+            "options": {
+              "pattern": "buenzli.rules_sync --check",
+              "extra_files": [
+                "mix.exs"
+              ],
+              "stack": "elixir"
+            }
+          },
+          {
+            "id": "elixir.version",
+            "stack": "elixir",
+            "detect": "elixir.version",
+            "scope": "project",
+            "optional": false,
+            "requires": [
+              "elixir.package"
+            ],
+            "message": "{problem}",
+            "fix": "{fix}",
+            "options": {
+              "vars": [
+                "problem",
+                "fix"
+              ],
+              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
+              "update_codex": "Update the plugin: run codex plugin marketplace upgrade, then restart Codex."
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

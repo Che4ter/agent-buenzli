@@ -1,0 +1,47 @@
+{
+  "name": "invalid-utf8-replaced",
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_hex": "7b2273657373696f6e5f6964223a22e4227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": {
+          "kind": "session_start",
+          "session_id": "�"
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_hex": "7b2273657373696f6e5f6964223a22fffe227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": {
+          "kind": "session_start",
+          "session_id": "��"
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    }
+  ]
+}

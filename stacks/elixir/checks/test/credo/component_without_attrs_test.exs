@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.ComponentWithoutAttrsTest do
+defmodule Buenzli.Credo.ComponentWithoutAttrsTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.ComponentWithoutAttrs
+  alias Buenzli.Credo.ComponentWithoutAttrs
 
   defp check(source), do: source |> to_source_file() |> run_check(ComponentWithoutAttrs)
 
@@ -113,5 +113,59 @@ defmodule PhoenixGuardrails.Credo.ComponentWithoutAttrsTest do
     end
     """)
     |> assert_issue()
+  end
+
+  test "a component that assigns every key it reads itself is not reported" do
+    check("""
+    defmodule Sample do
+      use Phoenix.Component
+
+      def section(assigns) do
+        assigns = assign(assigns, title: "Buttons", rows: [1, 2])
+
+        ~H"<h1>{@title}</h1><p :for={r <- @rows}>{r}</p>"
+      end
+
+      def other(assigns) do
+        assigns = assigns |> assign(:label, "x")
+        ~H"<span>{@label}</span>"
+      end
+    end
+    """)
+    |> refute_issues()
+  end
+
+  test "a key the caller could pass is still reported" do
+    check("""
+    defmodule Sample do
+      use Phoenix.Component
+
+      def a(assigns) do
+        assigns = assign(assigns, :title, "x")
+        ~H"<h1>{@title}{@subtitle}</h1>"
+      end
+
+      def b(assigns) do
+        assigns = assign_new(assigns, :title, fn -> "x" end)
+        ~H"<h1>{@title}</h1>"
+      end
+
+      def c(assigns) do
+        assigns = assign(assigns, :title, assigns[:title] || "x")
+        ~H"<h1>{@title}</h1>"
+      end
+
+      def d(assigns) do
+        assigns = assign(assigns, :title, "x")
+        ~H"<.inner {assigns} />"
+      end
+
+      defp e(%{part: {:text, text}} = assigns) do
+        assigns = assign(assigns, :text, text)
+        ~H"{@text}"
+      end
+    end
+    """)
+    |> assert_issues(fn issues -> assert length(issues) == 5 end)
   end
 end

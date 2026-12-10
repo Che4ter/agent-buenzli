@@ -1,0 +1,700 @@
+package fetchrules
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+)
+
+const (
+	elixirCfg  = "stacks = [\"elixir\"]\notp_app = \"demo_app\"\n"
+	androidCfg = "repo = \"/nowhere\"\nref = \"v1\"\nstacks = [\"android\"]\n"
+	liveviewT  = "[[elixir.files]]\nname = \"liveview.md\"\nsources = [\"phoenix:liveview\"]\n"
+)
+
+func writeCfg(t *testing.T, root, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, ConfigName), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// refused writes text as the config and asserts Load refuses it, naming every needle.
+func refused(t *testing.T, text string, needles ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	writeCfg(t, root, text)
+	cfg, err := Load(root)
+	if err == nil {
+		t.Fatalf("config accepted: %q -> %+v", text, cfg)
+	}
+	for _, n := range needles {
+		if !strings.Contains(err.Error(), n) {
+			t.Errorf("%q: error %q lacks %q", text, err.Error(), n)
+		}
+	}
+	return err.Error()
+}
+
+func accepted(t *testing.T, text string) *Config {
+	t.Helper()
+	root := t.TempDir()
+	writeCfg(t, root, text)
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatalf("config refused: %q: %v", text, err)
+	}
+	return cfg
+}
+
+func TestRootConfigIsRead(t *testing.T) {
+	cfg := accepted(t, androidCfg)
+	if ConfigName != "buenzli.toml" || !reflect.DeepEqual(cfg.Stacks, []string{"android"}) || !cfg.Core || cfg.Elixir != nil {
+		t.Errorf("unexpected config %+v", cfg)
+	}
+}
+
+func TestCoreStackRefused(t *testing.T) {
+	refused(t, "repo = \"/nowhere\"\nref = \"v1\"\nstacks = []\ncore_stack = \"elixir\"\notp_app = \"demo_app\"\n", "core_stack", "0.4.0 entry of CHANGELOG.md")
+}
+
+func TestElixirNeedsOtpApp(t *testing.T) {
+	refused(t, "stacks = [\"elixir\"]\n", "otp_app")
+	for _, bad := range []string{"Demo", "1app", "demo-app", "", "demo app", "_demo"} {
+		refused(t, "stacks = [\"elixir\"]\notp_app = \""+bad+"\"\n", "otp_app")
+	}
+	refused(t, "stacks = [\"elixir\"]\notp_app = 1\n", "otp_app")
+	for _, good := range []string{"demo_app", "a", "app2", "my_app_web"} {
+		cfg := accepted(t, "stacks = [\"elixir\"]\notp_app = \""+good+"\"\n")
+		if cfg.OtpApp == nil || *cfg.OtpApp != good {
+			t.Errorf("otp_app %q read as %v", good, cfg.OtpApp)
+		}
+	}
+	if accepted(t, "stacks = [\"elixir\"]\ncore = false\n").Core { // no core rules: no globs to fill
+		t.Error("core = false read as true")
+	}
+	refused(t, "stacks = [\"elixir\"]\ncore = false\notp_app = \"Bad-Name\"\n", "otp_app") // checked without core too
+	refused(t, androidCfg+"otp_app = \"demo_app\"\n", "otp_app", `"elixir"`)
+}
+
+func TestElixirRefusesRepoAndRef(t *testing.T) {
+	for _, key := range []string{"repo", "ref"} {
+		refused(t, elixirCfg+key+" = \"x\"\n", "`"+key+"`", "mix.lock")
+	}
+	refused(t, "stacks = [\"android\"]\n", "`repo`") // still required without elixir
+}
+
+func TestElixirTableWithoutElixirStackRefused(t *testing.T) {
+	refused(t, androidCfg+"[elixir]\nhouse_dir = \"rules/house\"\n", "[elixir]", `"elixir"`)
+	refused(t, androidCfg+liveviewT, "[elixir]")
+}
+
+func TestModulesElixirRefused(t *testing.T) {
+	refused(t, elixirCfg+"[modules]\nelixir = [\"oban\"]\n", "[modules]", "elixir", "[[elixir.files]]")
+}
+
+func TestFileNameRules(t *testing.T) {
+	files := func(names ...string) string {
+		var b strings.Builder
+		for _, n := range names {
+			b.WriteString("[[elixir.files]]\nname = \"" + n + "\"\nsources = [\"x\"]\n")
+		}
+		return b.String()
+	}
+	refused(t, elixirCfg+files("core-x.md"), "core-x.md")
+	refused(t, "stacks = [\"elixir\", \"android\"]\notp_app = \"demo_app\"\n"+files("android-x.md"), "android-x.md")
+	if got := accepted(t, elixirCfg+files("android-x.md")).Elixir.Files[0].Name; got != "android-x.md" { // android not listed: no collision
+		t.Errorf("name %q", got)
+	}
+	refused(t, elixirCfg+files("liveview.md", "liveview.md"), "liveview.md", "duplicate")
+	for _, bad := range []string{"Bad.md", "x.txt", ".md", "-x.md", "a/b.md", "../x.md", "x y.md", "glob-table.json"} {
+		refused(t, elixirCfg+files(bad), "name")
+	}
+	refused(t, elixirCfg+"[[elixir.files]]\nsources = [\"x\"]\n", "name")
+	refused(t, elixirCfg+"[[elixir.files]]\nname = 1\nsources = [\"x\"]\n", "name")
+	for _, good := range []string{"liveview.md", "a.md", "0x.md", "ecto_queries.md", "oban-workers.md", "v1.2.md"} {
+		cfg := accepted(t, elixirCfg+files(good))
+		if len(cfg.Elixir.Files) != 1 || cfg.Elixir.Files[0].Name != good {
+			t.Errorf("good name %q read as %+v", good, cfg.Elixir.Files)
+		}
+	}
+}
+
+func TestSourcesNonEmpty(t *testing.T) {
+	refused(t, elixirCfg+"[[elixir.files]]\nname = \"a.md\"\n", "sources", "a.md")
+	refused(t, elixirCfg+"[[elixir.files]]\nname = \"a.md\"\nsources = []\n", "sources")
+	refused(t, elixirCfg+"[[elixir.files]]\nname = \"a.md\"\nsources = \"x\"\n", "sources")
+	refused(t, elixirCfg+"[[elixir.files]]\nname = \"a.md\"\nsources = [1]\n", "sources")
+}
+
+func TestOverrideOfElixirFileRefused(t *testing.T) {
+	refused(t, elixirCfg+liveviewT+"[overrides.\"liveview.md\"]\nskip = true\n", "liveview.md", "[overrides")
+	cfg := accepted(t, elixirCfg+liveviewT+"[overrides.\"core-time.md\"]\npaths = [\"lib/demo_app/**\"]\n")
+	want := map[string]Override{"core-time.md": {Paths: []string{"lib/demo_app/**"}, HasPaths: true}}
+	if !reflect.DeepEqual(cfg.Overrides, want) {
+		t.Errorf("overrides %+v", cfg.Overrides)
+	}
+}
+
+func TestOverridesMustBeATable(t *testing.T) {
+	for _, v := range []string{`"x"`, "1"} {
+		refused(t, androidCfg+"overrides = "+v+"\n", "[overrides]", "maps an output name")
+	}
+}
+
+func TestHouseDirOutsideRootRefused(t *testing.T) {
+	for _, bad := range []string{"../x", "/abs/house", "rules/../../x", "rules/my house", `rules\thouse`, ""} {
+		refused(t, elixirCfg+"[elixir]\nhouse_dir = \""+bad+"\"\n", "house_dir")
+	}
+	cfg := accepted(t, elixirCfg+"[elixir]\nhouse_dir = \"priv/rules/../house\"\n") // stays inside
+	if cfg.Elixir.HouseDir != "priv/rules/../house" {
+		t.Errorf("house_dir %q", cfg.Elixir.HouseDir)
+	}
+}
+
+func TestUnknownKeyInElixirFileRefused(t *testing.T) {
+	refused(t, elixirCfg+liveviewT+"globs = [\"x\"]\n", "globs", "liveview.md")
+	refused(t, elixirCfg+"[elixir]\nout_dir = \".claude/rules\"\n", "out_dir")
+	refused(t, elixirCfg+"[elixir]\nplaybook = \"deps/x\"\n", "playbook")
+	for _, v := range []string{`"x"`, "1"} {
+		refused(t, elixirCfg+"elixir = "+v+"\n", "must be the [elixir] table")
+	}
+	refused(t, elixirCfg+"[elixir]\nfiles = \"x\"\n", "files")
+	refused(t, elixirCfg+"[elixir]\nfiles = [\"x\"]\n", "files")
+}
+
+func TestElixirFieldTypes(t *testing.T) {
+	base := "[[elixir.files]]\nname = \"a.md\"\nsources = [\"x\"]\n"
+	for _, c := range [][2]string{{`paths = "x"`, "paths"}, {"paths = [1]", "paths"}, {"house = 1", "house"}} {
+		refused(t, elixirCfg+base+c[0]+"\n", "`"+c[1]+"`")
+	}
+	for _, c := range [][2]string{{"house_dir = []", "house_dir"}, {"edits_file = 1", "edits_file"}} {
+		refused(t, elixirCfg+"[elixir]\n"+c[0]+"\n", "`"+c[1]+"`")
+	}
+}
+
+func TestUnknownPathsShorthandRefused(t *testing.T) {
+	base := elixirCfg + "[[elixir.files]]\nname = \"a.md\"\nsources = [\"x\"]\n"
+	refused(t, base+"paths = [\"lib/**\", \":foo\"]\n", ":foo")
+	cfg := accepted(t, base+"paths = [\"lib/demo_app_web/**\", \":oban_workers\"]\n")
+	if got := cfg.Elixir.Files[0].Paths; !reflect.DeepEqual(got, []string{"lib/demo_app_web/**", ":oban_workers"}) {
+		t.Errorf("paths %v", got)
+	}
+}
+
+func elixirJSON(t *testing.T, text string) (string, map[string]any) {
+	t.Helper()
+	out, err := ElixirConfigJSON(accepted(t, text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(out), &obj); err != nil {
+		t.Fatalf("not JSON: %q", out)
+	}
+	return out, obj
+}
+
+func TestElixirConfigJsonDefaults(t *testing.T) {
+	out, obj := elixirJSON(t, elixirCfg+liveviewT)
+	want := `{"version": 1, "otp_app": "demo_app", "house_dir": "rules/house", "edits_file": "rules/upstream_edits.exs", ` +
+		`"files": [{"name": "liveview.md", "sources": ["phoenix:liveview"], "paths": [], "house": null}]}`
+	if out != want {
+		t.Errorf("got  %s\nwant %s", out, want)
+	}
+	_ = obj
+	_, obj = elixirJSON(t, "stacks = [\"elixir\"]\ncore = false\n")
+	if obj["otp_app"] != nil || len(obj["files"].([]any)) != 0 {
+		t.Errorf("core = false: %v", obj)
+	}
+	_, obj = elixirJSON(t, "stacks = [\"elixir\"]\ncore = false\notp_app = \"demo_app\"\n") // no core: the name stays out
+	if obj["otp_app"] != nil {
+		t.Errorf("otp_app %v", obj["otp_app"])
+	}
+}
+
+// The expected line was written by the 0.4.0 Python script (json.dumps, ensure_ascii=False):
+// non-ASCII kept, quote, backslash and tab escaped, ", " and ": " separators.
+func TestElixirConfigJsonByteEqualToZeroFour(t *testing.T) {
+	text := elixirCfg + "[elixir]\nhouse_dir = \"priv/häus\\\"x\"\nedits_file = \"priv/e.exs\"\n" +
+		"[[elixir.files]]\nname = \"testing.md\"\nsources = [\"a/ü\\\\b\", \"tab\\there\"]\npaths = [\"test/**\", \":oban_workers\"]\nhouse = \"shared.md\"\n" +
+		liveviewT
+	want := `{"version": 1, "otp_app": "demo_app", "house_dir": "priv/häus\"x", "edits_file": "priv/e.exs", "files": ` +
+		`[{"name": "testing.md", "sources": ["a/ü\\b", "tab\there"], "paths": ["test/**", ":oban_workers"], "house": "shared.md"}, ` +
+		`{"name": "liveview.md", "sources": ["phoenix:liveview"], "paths": [], "house": null}]}`
+	out, _ := elixirJSON(t, text)
+	if out != want {
+		t.Errorf("got  %s\nwant %s", out, want)
+	}
+}
+
+func TestElixirConfigNeedsElixir(t *testing.T) {
+	if _, err := ElixirConfigJSON(accepted(t, androidCfg)); err == nil || !strings.Contains(err.Error(), "--elixir-config needs") {
+		t.Errorf("err %v", err)
+	}
+}
+
+// Python's repr quoting in the messages, sorted unknown keys (0.4.0 answers written by the reference).
+func TestUnknownKeysSortedWithPythonRepr(t *testing.T) {
+	got := refused(t, "stacks = [\"a\"]\nrepo = \"x\"\nref = \"v\"\nzz = 1\nAa = 2\n\"ü\" = 3\n\"a\\u00a0b\" = 1\n")
+	want := "buenzli.toml: unknown key(s) 'Aa', 'a\\xa0b', 'zz', 'ü'; allowed: core, docs, elixir, modules, otp_app, overrides, ref, repo, spec, stacks"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestMessagesByteEqualToZeroFour(t *testing.T) {
+	cases := []struct{ text, want string }{
+		{"stacks = [\"it's\"]\n", `buenzli.toml: invalid stack name "it's"`},
+		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[modules]\na=[\"ok\", 1, \"B\"]\n", "buenzli.toml: invalid module name 1 for stack 'a' (a-z, 0-9, _ and -)"},
+		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[modules]\na=[\"ok\", 1.5e-7, \"B\"]\n", "buenzli.toml: invalid module name 1.5e-07 for stack 'a' (a-z, 0-9, _ and -)"},
+		{elixirCfg + "[[elixir.files]]\nname = 1.5e20\nsources=[\"x\"]\n", "buenzli.toml: [[elixir.files]] #1: `name` must be a file name such as liveview.md (a-z, 0-9, then also _ . -, ending .md), got 1.5e+20"},
+		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[overrides.\"zz.md\"]\npaths=[\"a\"]\n[overrides.\"aa.md\"]\nbad=1\n", "buenzli.toml: [overrides.\"aa.md\"] allows only `paths` and `skip`"},
+		{elixirCfg + "[elixir]\nhouse_dir = \"a b\"\n", "buenzli.toml: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got 'a b'; the header names it)"},
+	}
+	for _, c := range cases {
+		if got := refused(t, c.text); got != c.want {
+			t.Errorf("%q\ngot  %s\nwant %s", c.text, got, c.want)
+		}
+	}
+}
+
+func TestOverridesKeepDocumentOrder(t *testing.T) {
+	cfg := accepted(t, androidCfg+"[overrides.\"zz-a.md\"]\nskip = true\n[overrides.\"aa-b.md\"]\npaths = []\n")
+	if !reflect.DeepEqual(cfg.OverrideNames, []string{"zz-a.md", "aa-b.md"}) {
+		t.Errorf("order %v", cfg.OverrideNames)
+	}
+	if !Truthy(cfg.Overrides["zz-a.md"].Skip) || cfg.Overrides["aa-b.md"].HasSkip {
+		t.Errorf("skip %+v", cfg.Overrides)
+	}
+}
+
+func TestTomlSyntaxErrorKeepsThePrefix(t *testing.T) {
+	// The parser detail differs between tomllib and BurntSushi: only the 0.4.0 prefix is pinned.
+	got := refused(t, "stacks = [\n")
+	if !strings.HasPrefix(got, "buenzli.toml: ") || len(got) <= len("buenzli.toml: ") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestOldLocationAndMissing(t *testing.T) {
+	root := t.TempDir()
+	_, err := Load(root)
+	if err == nil || err.Error() != "buenzli.toml not found under "+root {
+		t.Errorf("missing: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".claude", "buenzli.toml"), []byte(androidCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeCfg(t, root, androidCfg) // both files: still refused
+	_, err = Load(root)
+	if err == nil || !strings.Contains(err.Error(), ".claude/buenzli.toml") || !strings.Contains(err.Error(), "0.4.0 entry of CHANGELOG.md") {
+		t.Errorf("old location: %v", err)
+	}
+}
+
+func TestUnexpectedReadFailuresAnswerLikeZeroFour(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ConfigName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := Main([]string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
+		t.Fatalf("code %d stderr %q", code, errb.String())
+	}
+	msg := "fetch-rules: unexpected IsADirectoryError: [Errno 21] Is a directory: " + pyReprStr(filepath.Join(root, ConfigName))
+	want := `{"error": ` + pycompat.JSONString(msg) + `, "kind": "config"}` + "\n"
+	if out.String() != want {
+		t.Errorf("got  %s\nwant %s", out.String(), want)
+	}
+	root = t.TempDir()
+	for data, want := range map[string]string{
+		"\xff":       "unexpected UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte",
+		"ab\xe2\x82": "unexpected UnicodeDecodeError: 'utf-8' codec can't decode bytes in position 2-3: unexpected end of data",
+		"a\xe2(":     "unexpected UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe2 in position 1: invalid continuation byte",
+	} {
+		writeCfg(t, root, data)
+		out.Reset()
+		Main([]string{"--root", root, "--elixir-config"}, &out, &errb)
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q: got %s", data, out.String())
+		}
+	}
+}
+
+func TestElixirConfigFloorIsJson(t *testing.T) {
+	// 0.4.0 answered {"kind": "python"} below Python 3.11.4; the binary has no floor: every
+	// machine-mode answer is a config answer.
+	root := t.TempDir()
+	for _, args := range [][]string{{"--elixir-config", "--bogus"}, {"--elixir-config", "--check"}, {"--elixir-config"}} {
+		var out, errb bytes.Buffer
+		if code := Main(append([]string{"--root", root}, args...), &out, &errb); code != 2 || errb.Len() != 0 {
+			t.Fatalf("%v: code %d stderr %q", args, code, errb.String())
+		}
+		var obj map[string]string
+		if err := json.Unmarshal(out.Bytes(), &obj); err != nil || obj["kind"] != "config" || !strings.HasPrefix(obj["error"], "fetch-rules: ") {
+			t.Errorf("%v: %s", args, out.String())
+		}
+	}
+}
+
+func TestElixirConfigUnexpectedExceptionIsJson(t *testing.T) {
+	root := t.TempDir()
+	writeCfg(t, root, elixirCfg)
+	defer func(old func(string) (*Config, error)) { loadConfig = old }(loadConfig)
+	loadConfig = func(string) (*Config, error) { panic("synthetic") }
+	var out, errb bytes.Buffer
+	if code := Main([]string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
+		t.Fatalf("code %d stderr %q", code, errb.String())
+	}
+	var obj map[string]string
+	if err := json.Unmarshal(out.Bytes(), &obj); err != nil || obj["kind"] != "config" ||
+		!strings.HasPrefix(obj["error"], "fetch-rules: ") || !strings.Contains(obj["error"], "synthetic") {
+		t.Errorf("%s", out.String())
+	}
+}
+
+func TestMainUsageAndModes(t *testing.T) {
+	root := t.TempDir()
+	writeCfg(t, root, elixirCfg+liveviewT)
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := Main(append([]string{"--root", root}, args...), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	if code, out, errs := run("--elixir-conf"); code != 2 || out != "" || !strings.Contains(errs, "unrecognized arguments: --elixir-conf") || !strings.HasPrefix(errs, "usage: fetch-rules") {
+		t.Errorf("abbreviation: %d %q %q", code, out, errs)
+	}
+	if code, out, _ := run("--elixir-config", "--root"); code != 2 || !strings.Contains(out, "argument --root: expected one argument") {
+		t.Errorf("missing value: %d %q", code, out)
+	}
+	if code, out, _ := run("--elixir-config", "--checkout", "x", "--sha", "y"); code != 2 || !strings.Contains(out, "takes no --check, --checkout or --sha") {
+		t.Errorf("flags: %d %q", code, out)
+	}
+	for _, args := range [][]string{{}, {"--check"}} {
+		if code, _, errs := run(args...); code != 2 || !strings.HasPrefix(errs, "fetch-rules: ") || !strings.Contains(errs, "mix buenzli.rules_sync") {
+			t.Errorf("plain run %v: %d %q", args, code, errs)
+		}
+	}
+	if code, _, errs := run("--checkout", "x"); code != 2 || !strings.Contains(errs, "go together") {
+		t.Errorf("checkout alone: %d %q", code, errs)
+	}
+	if code, _, errs := run("--checkout", "x", "--sha", "abc"); code != 2 || !strings.Contains(errs, "40-character") {
+		t.Errorf("short sha: %d %q", code, errs)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".claude")); err == nil {
+		t.Error("a refused run wrote .claude")
+	}
+	if code, out, _ := run("--help"); code != 0 || !strings.HasPrefix(out, "usage: fetch-rules") {
+		t.Errorf("help: %d %q", code, out)
+	}
+}
+
+func TestPyRepr(t *testing.T) {
+	for _, c := range []struct {
+		in   any
+		want string
+	}{
+		{"plain", "'plain'"}, {"it's", `"it's"`}, {`a"b'c`, `'a"b\'c'`}, {"tab\t", `'tab\t'`}, {"\x01", `'\x01'`},
+		{"é", "'é'"}, {"\u00a0", `'\xa0'`}, {"\u2028", `'\u2028'`}, {"\U0001F600", "'\U0001F600'"},
+		{nil, "None"}, {true, "True"}, {false, "False"}, {int64(-3), "-3"},
+		{1.5e20, "1.5e+20"}, {0.5, "0.5"}, {100.0, "100.0"}, {1e16, "1e+16"}, {1e-5, "1e-05"}, {123456789012345.0, "123456789012345.0"},
+		{[]any{"a", int64(1)}, "['a', 1]"},
+	} {
+		if got := pyRepr(c.in); got != c.want {
+			t.Errorf("pyRepr(%#v) = %s, want %s", c.in, got, c.want)
+		}
+	}
+}
+
+func TestLeadingBomIsRefusedLikeTomllib(t *testing.T) {
+	// BurntSushi strips a BOM silently; tomllib refuses it.
+	got := refused(t, "\ufeff"+androidCfg)
+	if got != "buenzli.toml: Invalid statement (at line 1, column 1)" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestHelpIsAnsweredAsSoonAsSeen(t *testing.T) {
+	for _, args := range [][]string{{"-h", "--bogus"}, {"-h", "--root"}, {"--help", "--check=x"}, {"--bogus", "-h"}, {"--elixir-config", "-h", "--sha"}} {
+		var out, errb bytes.Buffer
+		if code := Main(args, &out, &errb); code != 0 || !strings.HasPrefix(out.String(), "usage: fetch-rules") || errb.Len() != 0 {
+			t.Errorf("%v: %d %q %q", args, code, out.String(), errb.String())
+		}
+	}
+	// an error before the help still wins, as in argparse
+	for _, args := range [][]string{{"--root", "-h"}, {"--check=x", "-h"}} {
+		var out, errb bytes.Buffer
+		if code := Main(args, &out, &errb); code != 2 {
+			t.Errorf("%v: %d %q", args, code, out.String())
+		}
+	}
+}
+
+func TestReprOfDatesAndTablesFollowsPython(t *testing.T) {
+	for value, want := range map[string]string{
+		"2020-01-01":                  "datetime.date(2020, 1, 1)",
+		"2020-01-01T10:20:30":         "datetime.datetime(2020, 1, 1, 10, 20, 30)",
+		"2020-01-01T10:20:00":         "datetime.datetime(2020, 1, 1, 10, 20)",
+		"2020-01-01T10:20:30.5":       "datetime.datetime(2020, 1, 1, 10, 20, 30, 500000)",
+		"2020-01-01T10:20:30Z":        "datetime.datetime(2020, 1, 1, 10, 20, 30, tzinfo=datetime.timezone.utc)",
+		"2020-01-01T10:20:30+01:00":   "datetime.datetime(2020, 1, 1, 10, 20, 30, tzinfo=datetime.timezone(datetime.timedelta(seconds=3600)))",
+		"2020-01-01T10:20:30-01:00":   "datetime.datetime(2020, 1, 1, 10, 20, 30, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=82800)))",
+		"10:20:30.000001":             "datetime.time(10, 20, 30, 1)",
+		"10:20":                       "datetime.time(10, 20)",
+		"{ b = 1, a = [2020-01-01] }": "{'b': 1, 'a': [datetime.date(2020, 1, 1)]}",
+	} {
+		got := refused(t, "repo = \"r\"\nref = \"v\"\nstacks = [\"android\"]\n[modules]\nandroid = ["+value+"]\n", "invalid module name "+want+" for stack 'android'")
+		_ = got
+	}
+	refused(t, elixirCfg+"[[elixir.files]]\nname = 2020-01-01\nsources = [\"a\"]\n", "got datetime.date(2020, 1, 1)")
+}
+
+func TestConfigSpecTable(t *testing.T) {
+	cfg := accepted(t, androidCfg+"[spec]\nspecs = [\"specs/*.md\"]\nplans = [\"plans/*.md\"]\ngate_allow = [\"docs/**\", \"fixtures/**\"]\n")
+	if cfg.Spec == nil || !reflect.DeepEqual(cfg.Spec.Specs, []string{"specs/*.md"}) ||
+		!reflect.DeepEqual(cfg.Spec.Plans, []string{"plans/*.md"}) ||
+		!reflect.DeepEqual(cfg.Spec.GateAllow, []string{"docs/**", "fixtures/**"}) {
+		t.Fatalf("spec table: %+v", cfg.Spec)
+	}
+	if cfg := accepted(t, androidCfg+"[spec]\nplans = [\"p/*.md\"]\n"); cfg.Spec == nil || cfg.Spec.Specs != nil || cfg.Spec.Plans == nil {
+		t.Fatalf("partial table keeps unset keys nil: %+v", cfg.Spec)
+	}
+	if cfg := accepted(t, androidCfg); cfg.Spec != nil {
+		t.Fatalf("absent table: %+v", cfg.Spec)
+	}
+	refused(t, androidCfg+"[spec]\nspecz = [\"a\"]\n", "[spec]: unknown key(s) 'specz'", "allowed: choice, format, gate_allow, plans, specs")
+	refused(t, androidCfg+"[spec]\nspecs = []\n", "[spec] `specs` must be a non-empty list of strings")
+	refused(t, androidCfg+"[spec]\nplans = \"docs/*.md\"\n", "[spec] `plans` must be a non-empty list of strings")
+	refused(t, androidCfg+"[spec]\ngate_allow = [1]\n", "[spec] `gate_allow` must be a non-empty list of strings")
+	refused(t, androidCfg+"[spec]\nspecs = [\"\"]\n", "[spec] `specs` must be a non-empty list of strings")
+	refused(t, androidCfg+"spec = 3\n", "`spec` must be the [spec] table")
+}
+
+func TestLoadSpecIndependentOfRuleConfig(t *testing.T) {
+	load := func(text string) (*SpecTable, error) {
+		root := t.TempDir()
+		writeCfg(t, root, text)
+		return LoadSpec(root)
+	}
+	// only [spec]: no stacks, no repo
+	if st, err := load("[spec]\nspecs = [\"s/*.md\"]\n"); err != nil || st == nil || st.Specs[0] != "s/*.md" || st.Plans != nil {
+		t.Fatalf("%+v %v", st, err)
+	}
+	// an unrelated refusal of Load (bad module name) does not stop LoadSpec
+	if st, err := load(androidCfg + "[modules]\nandroid = [\"Bad Name\"]\n[spec]\nplans = [\"p/*.md\"]\n"); err != nil || st.Plans[0] != "p/*.md" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	// no [spec] table
+	if st, err := load(androidCfg); err != nil || st != nil {
+		t.Fatalf("%+v %v", st, err)
+	}
+	// an absent file
+	if st, err := LoadSpec(t.TempDir()); err != nil || st != nil {
+		t.Fatalf("%+v %v", st, err)
+	}
+	// still refused: unknown top key, invalid [spec], unparsable file
+	for _, text := range []string{"[spec]\nspecs = []\n", "[spec]\nzz = [\"a\"]\n", "bogus = 1\n[spec]\nspecs = [\"a\"]\n", "[spec\n"} {
+		if _, err := load(text); err == nil {
+			t.Fatalf("accepted %q", text)
+		}
+	}
+}
+
+func loadChoices(t *testing.T, text string) (Choices, error) {
+	t.Helper()
+	root := t.TempDir()
+	writeCfg(t, root, text)
+	return choicesOf(root)
+}
+
+func TestDocsTableAccepted(t *testing.T) {
+	got, err := loadChoices(t, androidCfg+"[docs]\nchoice = \"own\"\nformat = 1\n")
+	if err != nil || got.Docs != (Choice{Value: "own", Format: 1, Set: true}) || got.Spec.Set {
+		t.Fatalf("%+v %v", got, err)
+	}
+	accepted(t, androidCfg+"[docs]\nchoice = \"playbook\"\nformat = 2\n")
+	if got, err := choicesOf(t.TempDir()); err != nil || got != (Choices{}) {
+		t.Fatalf("absent file: %+v %v", got, err)
+	}
+}
+
+func TestSpecChoiceKeysAccepted(t *testing.T) {
+	text := androidCfg + "[spec]\nchoice = \"playbook\"\nformat = 1\nspecs = [\"s/*.md\"]\n"
+	got, err := loadChoices(t, text)
+	if err != nil || got.Spec != (Choice{Value: "playbook", Format: 1, Set: true}) || got.Docs.Set {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if cfg := accepted(t, text); cfg.Spec.Choice.Value != "playbook" {
+		t.Fatalf("%+v", cfg.Spec)
+	}
+	root := t.TempDir()
+	writeCfg(t, root, text)
+	if st, err := LoadSpec(root); err != nil || st == nil || st.Specs[0] != "s/*.md" {
+		t.Fatalf("LoadSpec %+v %v", st, err)
+	}
+}
+
+func TestChoiceInvalid(t *testing.T) {
+	for _, c := range []struct{ body, table, key string }{
+		{"[docs]\nchoice = \"mine\"\n", "[docs]", "`choice`"},
+		{"[docs]\nchoice = 1\n", "[docs]", "`choice`"},
+		{"[docs]\nformat = 0\n", "[docs]", "`format`"},
+		{"[docs]\nformat = -1\n", "[docs]", "`format`"},
+		{"[docs]\nformat = \"1\"\n", "[docs]", "`format`"},
+		{"[docs]\nextra = 1\n", "[docs]", "extra"},
+		{"docs = 3\n", "[docs]", "docs"},
+		{"[spec]\nchoice = \"mine\"\n", "[spec]", "`choice`"},
+		{"[spec]\nformat = 1.5\n", "[spec]", "`format`"},
+		{"[spec]\nformat = \"1\"\n", "[spec]", "`format`"},
+	} {
+		text := androidCfg + c.body
+		_, err := loadChoices(t, text)
+		var e *Error
+		if !errors.As(err, &e) || !strings.Contains(err.Error(), c.table) || !strings.Contains(err.Error(), c.key) {
+			t.Errorf("Choices %q: %v", c.body, err)
+		}
+		refused(t, text, c.table, c.key)
+	}
+	// LoadSpec refuses an invalid [spec] choice too
+	root := t.TempDir()
+	writeCfg(t, root, androidCfg+"[spec]\nchoice = \"mine\"\n")
+	if _, err := LoadSpec(root); err == nil {
+		t.Error("LoadSpec accepted choice = mine")
+	}
+}
+
+func TestEmptyStacksValid(t *testing.T) {
+	cfg := accepted(t, "repo = \"/nowhere\"\nref = \"v1\"\nstacks = []\n")
+	if len(cfg.Stacks) != 0 || !cfg.Core {
+		t.Fatalf("%+v", cfg)
+	}
+	refused(t, "repo = \"/nowhere\"\nref = \"v1\"\nstacks = \"x\"\n", "`stacks` must be a list")
+}
+
+// TestChoiceFormatWithoutChoiceIsError: `format` alone in [docs] or [spec] is a config error naming
+// the missing `choice` key, through every reader (owner ruling O3, N10).
+func TestChoiceFormatWithoutChoiceIsError(t *testing.T) {
+	for _, table := range []string{"docs", "spec"} {
+		text := androidCfg + "[" + table + "]\nformat = 1\n"
+		want := "[" + table + "] choice"
+		refused(t, text, want)
+		_, err := loadChoices(t, text)
+		var e *Error
+		if !errors.As(err, &e) || !strings.Contains(err.Error(), want) {
+			t.Errorf("Choices %q: %v, want an *Error naming %q", text, err, want)
+		}
+		root := t.TempDir()
+		writeCfg(t, root, text)
+		_, err = LoadSpec(root)
+		if table == "spec" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("LoadSpec %q: %v, want an error naming %q", text, err, want)
+		}
+		if table == "docs" && err != nil {
+			t.Errorf("LoadSpec reads [spec] only: %q: %v", text, err)
+		}
+	}
+}
+
+// TestChoiceWithoutFormatValid: `choice` alone is an answer without a format version.
+func TestChoiceWithoutFormatValid(t *testing.T) {
+	for _, table := range []string{"docs", "spec"} {
+		text := androidCfg + "[" + table + "]\nchoice = \"own\"\n"
+		accepted(t, text)
+		got, err := loadChoices(t, text)
+		want := Choice{Value: "own", Set: true}
+		if err != nil || (table == "docs" && got.Docs != want) || (table == "spec" && got.Spec != want) {
+			t.Errorf("%s: %+v %v", table, got, err)
+		}
+	}
+}
+
+// TestUnknownTopKeyOnce: one top-level key check, so validate, LoadSpec and Choices refuse an
+// unknown key (and the removed `core_stack`) with the same message.
+func TestUnknownTopKeyOnce(t *testing.T) {
+	for _, text := range []string{androidCfg + "bogus = 1\n[spec]\nspecs = [\"a\"]\n", androidCfg + "core_stack = \"elixir\"\n"} {
+		root := t.TempDir()
+		writeCfg(t, root, text)
+		_, errLoad := Load(root)
+		_, errSpec := LoadSpec(root)
+		_, errChoices := choicesOf(root)
+		if errLoad == nil || errSpec == nil || errChoices == nil {
+			t.Fatalf("%q: accepted: %v / %v / %v", text, errLoad, errSpec, errChoices)
+		}
+		if errLoad.Error() != errSpec.Error() || errLoad.Error() != errChoices.Error() {
+			t.Errorf("%q: messages differ:\n%s\n%s\n%s", text, errLoad, errSpec, errChoices)
+		}
+	}
+}
+
+// TestParseConfigOnBytes: the one parse is callable on given bytes (no file), and its methods read
+// the same tables as the file readers.
+func TestParseConfigOnBytes(t *testing.T) {
+	pc, err := ParseConfig([]byte(androidCfg+"[docs]\nchoice = \"own\"\nformat = 1\n[spec]\nspecs = [\"s/*.md\"]\n"), "x/buenzli.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := pc.Validate(); err != nil || cfg.Stacks[0] != "android" {
+		t.Fatalf("Validate %+v %v", cfg, err)
+	}
+	if st, err := pc.Spec(); err != nil || st.Specs[0] != "s/*.md" {
+		t.Fatalf("Spec %+v %v", st, err)
+	}
+	if c, err := pc.Choices(); err != nil || c.Docs != (Choice{Value: "own", Format: 1, Set: true}) {
+		t.Fatalf("Choices %+v %v", c, err)
+	}
+	if _, err := ParseConfig([]byte("[spec\n"), "buenzli.toml"); err == nil {
+		t.Fatal("unparsable text accepted")
+	}
+	var none *ParsedConfig // an absent file: no tables, no answers, and Validate refuses it
+	var e *Error
+	if cfg, err := none.Validate(); cfg != nil || !errors.As(err, &e) || !strings.Contains(err.Error(), "buenzli.toml not found") {
+		t.Fatalf("nil Validate %+v %v", cfg, err)
+	}
+	if st, err := none.Spec(); st != nil || err != nil {
+		t.Fatalf("nil Spec %+v %v", st, err)
+	}
+	if c, err := none.Choices(); c != (Choices{}) || err != nil {
+		t.Fatalf("nil Choices %+v %v", c, err)
+	}
+}
+
+// TestConfigOverTheCapIsRefused: buenzli.toml is read with a cap (INPUT-03) and only as a
+// regular file (GO-3); a folder still answers as 0.4.0 did (TestUnexpectedReadFailuresAnswerLikeZeroFour).
+func TestConfigOverTheCapIsRefused(t *testing.T) {
+	root := t.TempDir()
+	writeCfg(t, root, "# "+strings.Repeat("x", MaxReadBytes)+"\n")
+	if _, err := Load(root); err == nil || err.Error() != "buenzli.toml is larger than 1048576 bytes" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// choicesOf is ReadConfig, then ParsedConfig.Choices: the reading the live callers make (the
+// exported LoadChoices had no caller outside this test; GO-7).
+func choicesOf(root string) (Choices, error) {
+	pc, err := ReadConfig(root)
+	if err != nil {
+		return Choices{}, err
+	}
+	return pc.Choices()
+}
+
+// The folder answer carries Python's EISDIR number 21 on every OS: on Windows Go's syscall.EISDIR
+// is an invented number (it leaked as "[Errno 536870954]" when the read went through fileio).
+func TestFolderAnswerIsErrnoTwentyOneOnEveryOS(t *testing.T) {
+	name, text, ok := pyExceptionText(&pyOSError{path: "x", err: syscall.EISDIR})
+	if !ok || name != "IsADirectoryError" || text != "[Errno 21] Is a directory: 'x'" {
+		t.Fatalf("%v %q %q", ok, name, text)
+	}
+}

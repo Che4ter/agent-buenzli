@@ -1,0 +1,10 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "b", "call": "test.context", "events": ["post_edit"], "options": {"text": "second"}},
+    {"name": "a", "call": "test.context", "events": ["post_edit"], "options": {"text": "first"}},
+    {"name": "s", "call": "test.context", "events": ["session_start"], "options": {"text": "start"}},
+    {"name": "x", "call": "test.context", "events": ["post_edit"], "harnesses": ["codex"],
+     "options": {"text": "codex only"}}
+  ]
+}

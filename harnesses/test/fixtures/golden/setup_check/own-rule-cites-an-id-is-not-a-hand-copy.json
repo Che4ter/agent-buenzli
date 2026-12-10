@@ -1,0 +1,51 @@
+{
+  "name": "own-rule-cites-an-id-is-not-a-hand-copy",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/own.md",
+      "text": "# Our rules\n\n- **APP-01** Keep it short, as SEC-01 says.\n\nSee ECTO-11 (TEST-01).\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "core.config --root"
+          ],
+          "not_contains": [
+            "core.hand_copy",
+            "copied by hand"
+          ]
+        }
+      }
+    }
+  ]
+}

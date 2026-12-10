@@ -1,0 +1,87 @@
+---
+name: adopt
+description: Use when a project has the agent-buenzli plugin but not the Mix dependency :buenzli_elixir (the session-start setup check says so), or when the user asks to set up the guardrails, Credo checks or generated .claude/rules in an Elixir project. A checklist with the exact commands; confirms with the user before it touches mix.exs.
+---
+
+# Adopt :buenzli_elixir
+
+The steps are the "Adopt" section of `stacks/elixir/README.md` in the agent-buenzli repository (https://github.com/Che4ter/agent-buenzli); this is the checklist for an agent. Details live there, not here: [Adopt](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/README.md#adopt), [package README](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/README.md#install).
+
+## 0. Confirm first
+
+Tell the user everything the later steps change and wait for a yes: `mix.exs` and `mix.lock`, the config files (`config/.credo.exs`, `config/buenzli_baseline.exs`), `buenzli.toml` at the project root, the generated `.claude/rules/` (the core rules too: `mix buenzli.rules_sync` writes them, nothing is copied by hand and no clone of the playbook is made), CI, the setup for the current host (step 7, including plugin scope and any settings edits) and any commits. Each commit and the plugin install are done only after the user says yes to that one. Work on a branch. Do not touch anything on a no; offer to silence the session check instead: record the no with the decline command the setup check printed for the item (`buenzli setup decline <item> --root <root>`; it writes the plugin's data folder, so the shell may ask for permission), or set `BUENZLI_SETUP_CHECK=off`, or create an empty file `.claude/buenzli-setup-check-off`. The setup check drives the order: it lists `elixir.package` first (steps 0 to 3), then `elixir.config` (step 4), `elixir.rules` (step 5), `elixir.ci` (step 5, CI) and `elixir.version`; do the step of the item it lists. Resume at the first step whose output is missing when the project is half-way: the dependency is in `mix.exs` (step 1), `config/.credo.exs` exists (step 2), `config/buenzli_baseline.exs` exists (step 3), `buenzli.toml` exists at the root (step 4), the configured Elixir rule files have a `GENERATED v1 by mix buenzli.rules_sync` header and `.claude/rules/glob-table.json` exists (step 5). The table can exist without the Elixir files (the core rules also write it), so check the Elixir files themselves before skipping step 5. Step 5 needs the `buenzli` binary: the package downloads and checks it on first use, so tell the user it needs network once (`HTTPS_PROXY` and `NO_PROXY` are honoured). If `BUENZLI_BIN` is set, it must be an absolute path to an executable file that matches `SHA256SUMS`; say so before anything changes.
+
+## 1. Dependency
+
+Find the newest release tag (the pin), skipping every pre-release (a tag with a `-` such as `v0.5.0-rc.2`), by sorting the stable tags as versions:
+
+```sh
+git ls-remote --tags --refs https://github.com/Che4ter/agent-buenzli.git 'v*' | grep -v -- '-' | sort -t/ -k3 -V | tail -n 1
+```
+
+(the third `/`-separated field is the tag name; the `grep -v -- '-'` runs on the whole line and works because a commit sha and `refs/tags/` hold no `-`.)
+
+Add the dependency to `deps/0` in `mix.exs` with that tag as `tag: "v<version>"` and `depth: 1`: take the spec, with its `subdir:` option and the `:credo` line, from [checks/README.md#install](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/README.md#install), the only copy of the pin; do not retype it from memory. Then fetch:
+
+```sh
+mix deps.get
+```
+
+(Keep an existing `:credo` entry; the package needs `~> 1.7` and Elixir `~> 1.20`.) For an umbrella, put it in the root `mix.exs`.
+
+## 2. Credo config
+
+Copy `deps/buenzli_elixir/stacks/elixir/checks/config.credo.exs.example` (the git dependency is a full checkout, so the whole repo layout including `core/` sits under `deps/buenzli_elixir/`) to `config/.credo.exs`, replace `MyApp`/`my_app` with the project's names, and keep only the checks that fit (a check that is not enabled reports nothing, also in the hook); ask the user which fit. Every placeholder name in the file (for example `MyApp.TimeSource.utc_now`, `MyApp.Accounts.display_name`) must become a real module or function of the project, or the line is removed: never a mechanical `MyApp` rename. In an umbrella the globs refer to each app's paths (`apps/<app>/lib/...`).
+
+## 3. Baseline
+
+```sh
+mix buenzli.credo_baseline --write
+```
+
+Existing sites go into `config/buenzli_baseline.exs`; its counts only fall from then on.
+
+## 4. Modules and rules config
+
+Read `modules/README.md` of the stack (https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/modules/README.md) and pick the opt-in modules with the user (exactly one pubsub module). Create `buenzli.toml` with `buenzli fetch-rules --init --root <project root>` (the binary is the one of the plugin, the exact command is in the setup item `elixir.config`; it writes a first file from the detected stacks and never overwrites an existing one, exit 2), then edit it for the chosen modules, not a `rules:` key in `mix.exs`: the minimal form is in the README's Adopt step 5, and the full list of rule files with their globs is `deps/buenzli_elixir/stacks/elixir/checks/buenzli.toml.example` (copy it, set `otp_app`, replace `demo_app` in the globs; no `repo`, `ref` or `playbook` key: `mix.lock` pins the dependency). The same rule as step 2 applies to every name and glob copied from the examples: real names only, and in an umbrella paths as `apps/<app>/lib/**`.
+
+## 5. Generate the rules
+
+Prerequisite: the `buenzli` binary. The task downloads the one of the pinned version, checks it against `SHA256SUMS` and caches it in `_build/<env>/buenzli/<version>/`. `BUENZLI_BIN` (an absolute path) overrides it and is checked too; a failure is one line naming the cause and `BUENZLI_BIN`, and nothing is written.
+
+```sh
+mix buenzli.rules_sync
+```
+
+It writes `.claude/rules/*.md` (the Elixir files and the `core-*.md` files) and `glob-table.json`; propose the commit to the user and make it only after a yes. When the project has CI, add `mix buenzli.rules_sync --check` to it (run from the project root; exit 1 is drift, exit 2 a config error).
+
+## 6. Core rules
+
+Written by step 5 from the same dependency checkout; nothing to copy and no clone to make. `core = false` in `buenzli.toml` leaves them out.
+
+## 7. Plugins
+
+For Codex adoption, use the [Codex packaging and hook setup](https://github.com/Che4ter/agent-buenzli/blob/main/harnesses/codex/README.md). Start Codex in the target worktree and review its hook trust prompts. The Codex package `agent-buenzli` sends the digest at session start and for subagents, and after an `apply_patch` the rule files that `.claude/rules/glob-table.json` matches for the patched file (no runtime besides the shipped `buenzli` binary; the delivery per harness is in [core/process/rule-delivery.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/process/rule-delivery.md)). When you work on the playbook itself, build the plugin into a folder with `scripts/build-local <out>` (nothing is committed).
+
+In Claude Code, follow the steps below. Install `agent-buenzli` when it is missing, after asking the user (scope and the `.claude/settings.json` edit included). The commands, from the [root README install section](https://github.com/Che4ter/agent-buenzli#install):
+
+```sh
+claude plugin marketplace add Che4ter/agent-buenzli
+claude plugin install agent-buenzli@agent-buenzli --scope project
+```
+
+and, to commit for every checkout, `extraKnownMarketplaces` (`agent-buenzli`, source github `Che4ter/agent-buenzli`) and `enabledPlugins` (`agent-buenzli@agent-buenzli`) in `.claude/settings.json`; propose that commit. The plugin carries the `instructions-log` hook that step 8 uses.
+
+## 8. Verify
+
+```sh
+mix compile --warnings-as-errors
+mix credo --strict
+mix test --warnings-as-errors
+```
+
+A warning fails both compile and test (ELX-01).
+
+Credo stays silent on a configured module or function name that matches nothing, so check each name copied into `config/.credo.exs` and the `paths` globs of `buenzli.toml` yourself: grep the project for the module (for example `grep -rn 'defmodule MyModule' lib`) and for each glob that it matches files.
+
+Until `MyApp`/`my_app` is replaced in `config/.credo.exs`, "still the placeholder" issues are expected; they name the param to set. In Claude Code, start a fresh session and use the `instructions-log` hook (step 7) to confirm delivery of the rule files for each layer. In Codex, confirm the digest delivery in the instruction log, and after an `apply_patch` on a matching file check that the matched rule file arrived; until that is confirmed on your install, also have the agent read the matching path-scoped rule files explicitly. For generated Elixir rules, the setup check expects the dependency, generated files and `.claude/rules/glob-table.json`.

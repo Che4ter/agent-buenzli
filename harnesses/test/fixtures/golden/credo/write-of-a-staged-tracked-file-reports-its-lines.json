@@ -1,0 +1,66 @@
+{
+  "name": "write-of-a-staged-tracked-file-reports-its-lines",
+  "from": [
+    "stacks/elixir/test/hooks/test_credo_changed.py::test_write_of_a_staged_tracked_file_reports_its_lines"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\necho '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":1,\"message\":\"m\"},{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":2,\"message\":\"m\"},{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":3,\"message\":\"m\"},{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":4,\"message\":\"m\"}]}'\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+    },
+    {
+      "git": [
+        "add",
+        "lib/demo_app/a.ex"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "lib/demo_app/a.ex:2: [Other] m",
+            "lib/demo_app/a.ex:3: [Other] m"
+          ],
+          "not_contains": [
+            "a.ex:1:",
+            "a.ex:4:"
+          ]
+        },
+        "log": [
+          {
+            "hook": "buenzli_hooks",
+            "file": "lib/demo_app/a.ex",
+            "outcome": "checked",
+            "runner": "mix",
+            "issues": 2
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "tree-harness-limits-every-entry",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_tree_harness_limits_every_entry"
+  ],
+  "project": "edit",
+  "dispatch": "tree-harness-claude.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "claude tree"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        }
+      }
+    }
+  ]
+}

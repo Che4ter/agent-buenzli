@@ -1,0 +1,140 @@
+{
+  "name": "invalid-utf8",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_malformed_payload_exit_0_logged",
+    "harnesses/claude/test/test_claude_facts.py::test_entry_error_fails_open_and_logs",
+    "harnesses/codex/test/test_codex_facts.py::test_entry_error_fails_open_and_logs"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_hex": "7b22637764223a22fffe227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_hex": "7b2273657373696f6e5f6964223a22e4227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_hex": "7b22637764223a22fffe227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_hex": "7b2273657373696f6e5f6964223a22e4227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_hex": "7b22637764223a22fffe227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_hex": "7b2273657373696f6e5f6964223a22e4227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_hex": "7b22637764223a22fffe227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_hex": "7b2273657373696f6e5f6964223a22e4227d",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {
+            "outcome": "error"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "name": "bundled-silent-with-override",
+  "from": [
+    "core/test/hooks/test_digest.py::test_bundled_silent_with_override"
+  ],
+  "dispatch": "digest-bundled.json",
+  "bundle": {
+    "elixir-digest.md": "elixir-digest.md"
+  },
+  "project_git": false,
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "write": "@HOME@/explicit.md",
+      "text": "EXPLICIT\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "env": {
+        "BUENZLI_DIGEST": "@HOME@/missing.md"
+      },
+      "expect": {
+        "exit": 0,
+        "instructions_log": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "env": {
+        "BUENZLI_DIGEST": "@HOME@/explicit.md"
+      },
+      "expect": {
+        "exit": 0,
+        "instructions_log": []
+      }
+    }
+  ]
+}

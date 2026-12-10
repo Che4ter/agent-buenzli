@@ -1,0 +1,183 @@
+package setupcheck
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/Che4ter/agent-buenzli/core/go/versions"
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
+)
+
+// The setup detectors of the Elixir items (stacks/elixir/stack.toml [[setup]]). Each answers for the
+// Mix root of the session; they only read and fail open (INPUT-01: an error is returned, the hook
+// logs it and skips the item). Sizes (INPUT-03): mix.lock and the checkout's mix.exs are read up to
+// setup.MaxFileBytes.
+
+// RegisterDetectors registers the five detectors; the binary calls it once at start.
+func RegisterDetectors() {
+	setup.Register("elixir.package", detectPackage)
+	setup.Register("elixir.config", detectConfig)
+	setup.Register("elixir.rules", detectRules)
+	setup.Register("elixir.version", detectVersion)
+	setup.Register("elixir.ci", detectCI)
+}
+
+// itemRoot is the Mix root of the probe, "" when there is none (or its mix.exs cannot be read: no
+// item then, nothing is guessed). The error is a stat error MixRoot could not get past.
+func itemRoot(p setup.Probe) (string, error) {
+	root, err := MixRoot(p.Start, p.Top)
+	if err != nil || root == "" || !readable(filepath.Join(root, "mix.exs")) {
+		return "", err
+	}
+	return root, nil
+}
+
+// applies is the root of an item that has something to say: a Mix root that is not a hand-copy project.
+// The answer is computed once per setup run and shared by the five detectors (setup.Probe.Memo;
+// GO-22: each walked the root and read every rule file again).
+func applies(p setup.Probe) (string, error) {
+	v, err := p.Memo("elixir.applies\x00"+p.Start+"\x00"+p.Top, func() (any, error) {
+		root, err := itemRoot(p)
+		if err != nil || root == "" || handCopy(p, root) {
+			return "", err
+		}
+		return root, nil
+	})
+	root, _ := v.(string)
+	return root, err
+}
+
+// generated is generatedElixir(root), once per setup run.
+func generated(p setup.Probe, root string) bool {
+	v, _ := p.Memo("elixir.generated\x00"+root, func() (any, error) { return generatedElixir(root), nil })
+	return v.(bool)
+}
+
+// detectPackage: no {:buenzli_elixir tuple in the root mix.exs or an app's mix.exs.
+func detectPackage(_ context.Context, p setup.Probe) (setup.Result, error) {
+	root, err := applies(p)
+	if root == "" {
+		return setup.Result{}, err
+	}
+	return setup.Result{Missing: !hasDependency(root), Root: root}, nil
+}
+
+// detectCI: the shared CI-command check (core.ci_command logic), silent where the other Elixir items are.
+func detectCI(ctx context.Context, p setup.Probe) (setup.Result, error) {
+	root, err := applies(p)
+	if root == "" {
+		return setup.Result{}, err
+	}
+	return setup.CICommand(ctx, p)
+}
+
+// detectConfig: no buenzli.toml at the Mix root.
+func detectConfig(_ context.Context, p setup.Probe) (setup.Result, error) {
+	root, err := applies(p)
+	if root == "" {
+		return setup.Result{}, err
+	}
+	if _, err := os.Stat(filepath.Join(root, "buenzli.toml")); errors.Is(err, os.ErrNotExist) {
+		return setup.Result{Missing: true, Root: root}, nil
+	} else if err != nil {
+		return setup.Result{}, err
+	}
+	return setup.Result{Root: root}, nil
+}
+
+// detectRules: no generated Elixir rule file, or no glob-table.json (the table alone does not prove
+// the Elixir files exist: mix buenzli.rules_sync also writes it for the core rules).
+func detectRules(_ context.Context, p setup.Probe) (setup.Result, error) {
+	root, err := applies(p)
+	if root == "" {
+		return setup.Result{}, err
+	}
+	missing := !generated(p, root) || !pycompat.IsFile(filepath.Join(root, ".claude", "rules", "glob-table.json"))
+	return setup.Result{Missing: missing, Root: root}, nil
+}
+
+var (
+	lockTag     = regexp.MustCompile(`^\s*"buenzli_elixir":.*\btag:\s*"([^"]*)"`)
+	lockEntry   = regexp.MustCompile(`^\s*"buenzli_elixir":`)
+	mixVersion  = regexp.MustCompile(`(?m)^\s*@version\s+"([^"]*)"`)
+	checkoutRel = filepath.Join("buenzli_elixir", "stacks", "elixir", "checks", "mix.exs")
+)
+
+// PinnedVersion is the version the project pins: the tag of the mix.lock entry, else (a sha or branch
+// pin, how 0.4 consumers pin) the @version of the checkout in the deps folder (MIX_DEPS_PATH honoured).
+// "" when neither is readable.
+func PinnedVersion(root string) (string, error) {
+	lock, err := mixscan.ReadCapped(filepath.Join(root, "mix.lock"))
+	switch {
+	case err == nil:
+		for _, line := range strings.Split(string(lock), "\n") {
+			if m := lockTag.FindStringSubmatch(line); m != nil {
+				return m[1], nil
+			}
+			if lockEntry.MatchString(line) {
+				break
+			}
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return "", err
+	}
+	deps := os.Getenv("MIX_DEPS_PATH")
+	if deps == "" {
+		deps = "deps"
+	}
+	if !filepath.IsAbs(deps) {
+		deps = filepath.Join(root, deps)
+	}
+	data, err := mixscan.ReadCapped(filepath.Join(deps, checkoutRel))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if m := mixVersion.FindSubmatch(data); m != nil {
+		return string(m[1]), nil
+	}
+	return "", nil
+}
+
+// detectVersion: the pinned version lies outside the supported range. A pin that is not a version
+// (a tag like "nightly") and a pin that cannot be read are silent.
+func detectVersion(_ context.Context, p setup.Probe) (setup.Result, error) {
+	root, err := applies(p)
+	if root == "" {
+		return setup.Result{}, err
+	}
+	pin, err := PinnedVersion(root)
+	if err != nil || pin == "" {
+		return setup.Result{}, err
+	}
+	v, err := versions.Parse(pin)
+	if err != nil {
+		return setup.Result{}, nil
+	}
+	switch versions.Check(v) {
+	case versions.ProjectOlder:
+		return setup.Result{Missing: true, Root: root, Vars: map[string]string{
+			"problem": fmt.Sprintf("buenzli_elixir is pinned to %s; this plugin supports %s.", pin, versions.RangeText()),
+			"fix":     "Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync.",
+		}}, nil
+	case versions.ProjectNewer:
+		update, _ := p.Options["update_"+p.Harness].(string)
+		if update == "" {
+			return setup.Result{}, fmt.Errorf("elixir.version has no update_%s option", p.Harness)
+		}
+		return setup.Result{Missing: true, Root: root, Vars: map[string]string{
+			"problem": fmt.Sprintf("buenzli_elixir is pinned to %s, which is newer than this plugin supports (%s).", pin, versions.RangeText()),
+			"fix":     update,
+		}}, nil
+	}
+	return setup.Result{Root: root}, nil
+}

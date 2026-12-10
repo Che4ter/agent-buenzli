@@ -1,0 +1,77 @@
+{
+  "name": "config-missing-offers-init",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "This project has no buenzli.toml at its Git root",
+            "run @LAUNCHER_Q@ fetch-rules --init --root @PROJECT_Q@, adding one --stack <name>",
+            "Globs per stack",
+            "@LAUNCHER_Q@ setup decline core.config --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "core.docs",
+            "core.spec_format"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "sh": "@LAUNCHER_Q@ fetch-rules --init --root @PROJECT_Q@"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "core.rules --root",
+            "no docs in the agent-buenzli docs format yet",
+            "@LAUNCHER_Q@ setup decline core.docs --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "core.config"
+          ]
+        }
+      }
+    }
+  ]
+}

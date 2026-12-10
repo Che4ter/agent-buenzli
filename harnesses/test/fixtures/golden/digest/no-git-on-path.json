@@ -1,0 +1,50 @@
+{
+  "name": "no-git-on-path",
+  "from": [
+    "core/test/hooks/test_digest.py::test_git_missing_or_failing_is_no_root"
+  ],
+  "project": "digest",
+  "dispatch": "digest.json",
+  "steps": [
+    {
+      "path_only": []
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\n# Demo project digest\n\n- Rule one of the demo project digest (written for the conformance test)."
+        },
+        "instructions_log": [
+          {
+            "outcome": "delivered",
+            "project_root": "@PROJECT@"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "subagent_start",
+      "payload_file": "codex/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "outcome": "no_digest",
+            "project_root": "@PROJECT@/lib"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+> **Status (2026-12-10):** current — the decision log index (MADR, https://adr.github.io/madr/).
+
+# Decisions
+
+One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.md). Numbers are monotonic and never reused; a changed decision gets a new record and the old one stays with `status: superseded by ADR-NNNN`. Reviewers read this index before reporting a finding: a finding that contradicts a record is not a finding unless it gives a "revisit if" reason.
+
+| ADR | Title | Category | Status | Date |
+|---|---|---|---|---|
+| ADR-0001 | [One rule config at the consumer root](0001-one-rule-config.md) | architecture | accepted | 2026-12-08 |
+| ADR-0002 | [One hook implementation for both harnesses](0002-one-hook-implementation.md) | architecture | superseded by ADR-0006 | 2026-12-08 |
+| ADR-0003 | [The export log is kept in the maintainers' repo](0003-export-log-in-the-maintainers-repo.md) | process | accepted | 2026-12-08 |
+| ADR-0004 | [Hooks in Go from 0.5.0](0004-hooks-in-go-from-0-5-0.md) | architecture | accepted | 2026-12-08 |
+| ADR-0005 | [0.4.0 ships after the Elixir currency plan; the spec phase moves out](0005-0-4-0-ships-after-p4.md) | process | accepted | 2026-12-08 |
+| ADR-0006 | [One Go binary runs the hooks and `fetch-rules`](0006-one-go-binary.md) | architecture | accepted | 2026-12-09 |
+| ADR-0007 | [The release builds the binaries once; a separate repo is the install source](0007-release-pipeline-and-install-source.md) | process | accepted | 2026-12-09 |
+| ADR-0008 | [Hooks run the plugin's binary; every gate runs the binary the project pins](0008-gates-run-the-project-pinned-binary.md) | architecture | accepted | 2026-12-10 |
+| ADR-0009 | [The binary supports the last two minor releases and names the fix outside them](0009-supported-version-range.md) | architecture | accepted | 2026-12-10 |
+
+**Category legend** (every category a record uses is listed here; extend as needed): `architecture`, `process`.

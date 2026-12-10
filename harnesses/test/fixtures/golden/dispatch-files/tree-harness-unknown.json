@@ -1,0 +1,7 @@
+{
+  "plugin": "golden",
+  "harness": "codexx",
+  "hooks": [
+    {"name": "a", "call": "test.context", "events": ["post_edit"], "options": {"text": "never"}}
+  ]
+}

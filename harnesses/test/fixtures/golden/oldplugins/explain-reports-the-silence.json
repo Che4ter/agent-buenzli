@@ -1,0 +1,56 @@
+{
+  "name": "explain-reports-the-silence",
+  "project": "edit",
+  "dispatch": "oldplugins.json",
+  "steps": [
+    {
+      "write": "@HOME@/.claude/plugins/installed_plugins.json",
+      "text": "{\"version\": 2, \"plugins\": {\"buenzli-core@m\": [{\"scope\": \"user\"}]}}"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "project_unchanged": true,
+        "stdout_text": {
+          "contains": [
+            "migration\n  silent: agent-buenzli is installed next to buenzli-core"
+          ],
+          "not_contains": [
+            "rec (test.record"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "steps": [
+        {
+          "remove": "@HOME@/.claude"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "stdout_text": {
+          "contains": [
+            "migration\n  no old plugin installed: not silent"
+          ]
+        }
+      }
+    }
+  ]
+}

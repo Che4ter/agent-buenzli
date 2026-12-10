@@ -1,0 +1,36 @@
+{
+  "name": "guidance-first-uncut",
+  "project": "mix_no_digest",
+  "dispatch": "budget-real.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    },
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli setup check for @PROJECT@: 1 missing. Ask the user before each item that changes something (one yes per item, or one yes for all if the user offers it). On a no, change nothing and run the item's decline command, so the check stops listing it (it writes the plugin's data folder, so the shell may ask for permission). Items that need a restart apply from the next session.\n1. This Elixir project has not adopted :buenzli_elixir (the Mix dependency that delivers the Credo checks and the generated .claude/rules). Fix: Follow the adopt skill (agent-buenzli:adopt), steps 0 to 3: add the dependency at the newest release tag without -rc with depth: 1, run mix deps.get, add the Credo config, then create the baseline. Decline: @LAUNCHER_Q@ setup decline elixir.package --root @PROJECT_Q@ --data-dir @DATA_Q@\nSilence this check: BUENZLI_SETUP_CHECK=off, or an empty file .claude/buenzli-setup-check-off.\n\nRead the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Short bundled digest\n- One rule line."
+        }
+      }
+    }
+  ]
+}

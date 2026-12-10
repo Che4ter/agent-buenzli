@@ -1,7 +1,8 @@
-defmodule PhoenixGuardrails.Credo.ForWithoutKeyTest do
+defmodule Buenzli.Credo.ForWithoutKeyTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.ForWithoutKey
+  alias Buenzli.Credo.Common
+  alias Buenzli.Credo.ForWithoutKey
 
   defp check(heex) do
     """
@@ -337,7 +338,7 @@ defmodule PhoenixGuardrails.Credo.ForWithoutKeyTest do
       """)
       |> assert_issue()
 
-      assert PhoenixGuardrails.Credo.Common.marked?(
+      assert Common.marked?(
                [{1, "# static-for: stream: rows"}, {2, "x"}],
                2,
                ["for-key"]

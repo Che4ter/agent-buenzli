@@ -1,0 +1,218 @@
+# The `buenzli.toml` of an Elixir project for `mix buenzli.rules_sync`, with every rule file and
+# module of the playbook. Copy it to the project root as `buenzli.toml` and edit it:
+#
+# - `otp_app` replaces `demo_app` in the core rules' globs; use the app's name.
+# - In the `paths` globs replace `demo_app` with the app's directory name
+#   (`lib/demo_app/**`, `lib/demo_app_web/**`); in an umbrella use `apps/<app>/lib/**`.
+# - The playbook is the `:buenzli_elixir` git dependency; mix.lock pins its sha, so there is no
+#   `repo` or `ref` key and no `playbook:` key.
+#
+# The package test `test/mix/buenzli_toml_example_test.exs` keeps this file in step with the files
+# under `stacks/elixir/rules/` and `stacks/elixir/modules/` and their frontmatter globs, and runs
+# it through `fetch-rules --elixir-config`.
+#
+# Rule files come first and are the default set. The modules after them are opt-in: delete the
+# entries of the modules the project does not use. To add the upstream text of another package
+# (for example Phoenix' own `usage-rules/liveview.md`), put `"phoenix:liveview"` before the
+# playbook source in that file's `sources`. The `oban.md` module also applies to worker files
+# elsewhere: add `":oban_workers"` to its `paths` (every `lib/**/*.ex` with `use Oban.Worker`).
+
+stacks  = ["elixir"]
+otp_app = "demo_app"
+
+# Optional: where `buenzli spec-check` and the spec hook look (these are the defaults; each key is a
+# non-empty list of globs). `gate_allow` is what a spec commit may carry besides the spec.
+# [spec]
+# specs      = ["docs/**/specs/*.md"]
+# plans      = ["docs/**/plans/*.md"]
+# gate_allow = ["docs/**", "test/fixtures/**", "**/testdata/**"]
+
+[elixir]
+
+# --- rules ---
+
+[[elixir.files]]
+name    = "assets-js.md"
+sources = ["stacks/elixir/rules/assets-js.md"]
+paths   = [
+  "assets/js/**",
+]
+
+[[elixir.files]]
+name    = "choosing-the-tool.md"
+sources = ["stacks/elixir/rules/choosing-the-tool.md"]
+paths   = [
+  "docs/**/specs/**",
+  "docs/**/plans/**",
+  "lib/demo_app/application.ex",
+  "lib/**/*supervisor*.ex",
+]
+
+[[elixir.files]]
+name    = "digest.md"
+sources = ["stacks/elixir/rules/digest.md"]
+paths   = []
+
+[[elixir.files]]
+name    = "ecto.md"
+sources = ["stacks/elixir/rules/ecto.md"]
+paths   = [
+  "lib/demo_app/**",
+  "priv/repo/seeds.exs",
+  "priv/repo/seeds/**",
+  "test/support/fixtures/**",
+]
+
+[[elixir.files]]
+name    = "elixir.md"
+sources = ["stacks/elixir/rules/elixir.md"]
+paths   = [
+  "lib/**",
+  "test/**",
+  "config/**",
+  "priv/repo/**",
+  "mix.exs",
+]
+
+[[elixir.files]]
+name    = "failure-paths.md"
+sources = ["stacks/elixir/rules/failure-paths.md"]
+paths   = [
+  "lib/**",
+]
+
+[[elixir.files]]
+name    = "liveview.md"
+sources = ["stacks/elixir/rules/liveview.md"]
+paths   = [
+  "lib/demo_app_web/**",
+]
+
+[[elixir.files]]
+name    = "migrations.md"
+sources = ["stacks/elixir/rules/migrations.md"]
+paths   = [
+  "priv/repo/migrations/**",
+]
+
+[[elixir.files]]
+name    = "otp.md"
+sources = ["stacks/elixir/rules/otp.md"]
+paths   = [
+  "lib/demo_app/**",
+  "lib/mix/tasks/**",
+  "lib/demo_app_web/channels/**",
+  "lib/demo_app_web/{presence,telemetry,endpoint}.ex",
+]
+
+[[elixir.files]]
+name    = "pubsub.md"
+sources = ["stacks/elixir/rules/pubsub.md"]
+paths   = [
+  "lib/**",
+]
+
+[[elixir.files]]
+name    = "security-config.md"
+sources = ["stacks/elixir/rules/security-config.md"]
+paths   = [
+  "config/**",
+  "rel/**",
+  "mix.exs",
+  "lib/demo_app_web/endpoint.ex",
+  "lib/demo_app_web/router.ex",
+]
+
+[[elixir.files]]
+name    = "security-web.md"
+sources = ["stacks/elixir/rules/security-web.md"]
+paths   = [
+  "lib/demo_app_web/**",
+]
+
+[[elixir.files]]
+name    = "security.md"
+sources = ["stacks/elixir/rules/security.md"]
+paths   = [
+  "lib/demo_app/**",
+]
+
+[[elixir.files]]
+name    = "testing.md"
+sources = ["stacks/elixir/rules/testing.md"]
+paths   = [
+  "test/**",
+  "config/test.exs",
+]
+
+[[elixir.files]]
+name    = "unsafe-apis.md"
+sources = ["stacks/elixir/rules/unsafe-apis.md"]
+paths   = [
+  "lib/**",
+  "priv/repo/**",
+  "test/support/**",
+]
+
+[[elixir.files]]
+name    = "writing-better-phoenix-code.md"
+sources = ["stacks/elixir/rules/writing-better-phoenix-code.md"]
+paths   = [
+  "lib/demo_app_web/live/**",
+]
+
+# --- modules (opt-in) ---
+
+[[elixir.files]]
+name    = "accessibility.md"
+sources = ["stacks/elixir/modules/accessibility.md"]
+paths   = [
+  "lib/demo_app_web/**",
+  "assets/css/**",
+  "assets/js/**",
+]
+
+[[elixir.files]]
+name    = "gen-auth-exceptions.md"
+sources = ["stacks/elixir/modules/gen-auth-exceptions.md"]
+paths   = [
+  "lib/demo_app_web/user_auth.ex",
+  "lib/demo_app_web/live/user_live/**",
+  "lib/demo_app_web/controllers/user_*",
+  "lib/demo_app_web/controllers/user_*/**",
+  "lib/demo_app/accounts/**",
+  "lib/demo_app/accounts.ex",
+]
+
+[[elixir.files]]
+name    = "i18n.md"
+sources = ["stacks/elixir/modules/i18n.md"]
+paths   = [
+  "lib/demo_app_web/**",
+  "lib/demo_app/**",
+  "priv/gettext/**",
+]
+
+[[elixir.files]]
+name    = "oban.md"
+sources = ["stacks/elixir/modules/oban.md"]
+paths   = [
+  "lib/**/workers/**",
+  "config/config.exs",
+  "test/**/workers/**",
+  "config/test.exs",
+]
+
+[[elixir.files]]
+name    = "pubsub-payload.md"
+sources = ["stacks/elixir/modules/pubsub-payload.md"]
+paths   = [
+  "lib/**",
+]
+
+[[elixir.files]]
+name    = "pubsub-ping-reread.md"
+sources = ["stacks/elixir/modules/pubsub-ping-reread.md"]
+paths   = [
+  "lib/**",
+]

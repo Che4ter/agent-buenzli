@@ -1,0 +1,69 @@
+{
+  "name": "post-edit-block-exit-2-stderr",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_post_edit_block_exit_2_stderr",
+    "harnesses/codex/test/test_codex_facts.py::test_post_edit_block_exit_2_stderr",
+    "harnesses/test/test_conformance.py::test_post_edit_block_same"
+  ],
+  "project": "edit",
+  "dispatch": "all.json",
+  "options": {
+    "blk": {
+      "text": "Credo: fix line 3"
+    }
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 2,
+        "stderr": {
+          "equals": "Credo: fix line 3\n"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "exit": 2,
+        "stderr": {
+          "equals": "Credo: fix line 3\n"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Credo: fix line 3"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Credo: fix line 3"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "session_id": "abc123",
+  "transcript_path": "/tmp/demo_app/transcript.jsonl",
+  "cwd": "/tmp/demo_app",
+  "hook_event_name": "PostToolUse",
+  "permission_mode": "default",
+  "tool_name": "MultiEdit",
+  "tool_input": {
+    "file_path": "/tmp/demo_app/lib/demo_app/a.ex",
+    "edits": [
+      {
+        "old_string": ":old",
+        "new_string": ":new"
+      },
+      {
+        "old_string": ":a",
+        "new_string": ":b"
+      }
+    ]
+  },
+  "tool_use_id": "toolu_multi1"
+}

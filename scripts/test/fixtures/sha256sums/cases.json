@@ -1,0 +1,257 @@
+[
+ {
+  "name": "six valid lines",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": "ok",
+  "entries": {
+   "buenzli-darwin-amd64": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115",
+   "buenzli-darwin-arm64": "e95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1",
+   "buenzli-linux-amd64": "430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6",
+   "buenzli-linux-arm64": "7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7",
+   "buenzli-windows-amd64.exe": "d0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6",
+   "buenzli-windows-arm64.exe": "497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a"
+  }
+ },
+ {
+  "name": "star markers",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115 *buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1 *buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6 *buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7 *buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6 *buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a *buenzli-windows-arm64.exe\n",
+  "expect": "ok",
+  "entries": {
+   "buenzli-darwin-amd64": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115",
+   "buenzli-darwin-arm64": "e95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1",
+   "buenzli-linux-amd64": "430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6",
+   "buenzli-linux-arm64": "7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7",
+   "buenzli-windows-amd64.exe": "d0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6",
+   "buenzli-windows-arm64.exe": "497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a"
+  }
+ },
+ {
+  "name": "CRLF line ends",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\r\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\r\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\r\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\r\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\r\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\r\n",
+  "expect": "ok",
+  "entries": {
+   "buenzli-darwin-amd64": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115",
+   "buenzli-darwin-arm64": "e95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1",
+   "buenzli-linux-amd64": "430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6",
+   "buenzli-linux-arm64": "7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7",
+   "buenzli-windows-amd64.exe": "d0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6",
+   "buenzli-windows-arm64.exe": "497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a"
+  }
+ },
+ {
+  "name": "no final newline",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe",
+  "expect": "ok",
+  "entries": {
+   "buenzli-darwin-amd64": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115",
+   "buenzli-darwin-arm64": "e95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1",
+   "buenzli-linux-amd64": "430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6",
+   "buenzli-linux-arm64": "7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7",
+   "buenzli-windows-amd64.exe": "d0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6",
+   "buenzli-windows-arm64.exe": "497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a"
+  }
+ },
+ {
+  "name": "empty file",
+  "text": "",
+  "expect": "ok",
+  "entries": {}
+ },
+ {
+  "name": "host asset only",
+  "text": "430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n",
+  "expect": "ok",
+  "entries": {
+   "buenzli-linux-amd64": "430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6"
+  }
+ },
+ {
+  "name": "one 63-hex line",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n30cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 3
+  }
+ },
+ {
+  "name": "uppercase hex",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\nE95D3B22B8FD8E0F1214D97077DC673371386C8BB6BC20F2D45F17B1A89DB8F1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 2
+  }
+ },
+ {
+  "name": "tab separator",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7\tbuenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 4
+  }
+ },
+ {
+  "name": "single space separator",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115 buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 1
+  }
+ },
+ {
+  "name": "duplicate name",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\nb37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\n",
+  "expect": {
+   "error_line": 7
+  }
+ },
+ {
+  "name": "duplicate name with other marker",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a *buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 7
+  }
+ },
+ {
+  "name": "unknown arch riscv64",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  buenzli-linux-riscv64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 3
+  }
+ },
+ {
+  "name": "windows without .exe",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  buenzli-windows-amd64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 3
+  }
+ },
+ {
+  "name": "linux with .exe",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  buenzli-linux-amd64.exe\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 3
+  }
+ },
+ {
+  "name": "path in name",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  bin/buenzli-linux-amd64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 3
+  }
+ },
+ {
+  "name": "parent path in name",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ../buenzli-linux-amd64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 3
+  }
+ },
+ {
+  "name": "name with trailing space",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  buenzli-linux-amd64 \n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 3
+  }
+ },
+ {
+  "name": "empty middle line",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 4
+  }
+ },
+ {
+  "name": "blank final line",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n\n",
+  "expect": {
+   "error_line": 7
+  }
+ },
+ {
+  "name": "only a newline",
+  "text": "\n",
+  "expect": {
+   "error_line": 1
+  }
+ },
+ {
+  "name": "form feed inside a line",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1\fbuenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 2
+  }
+ },
+ {
+  "name": "form feed after a line",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\f\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 3
+  }
+ },
+ {
+  "name": "U+2028 inside a line",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\u2028497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 5
+  }
+ },
+ {
+  "name": "U+2028 as a line end",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\u2028e95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n",
+  "expect": {
+   "error_line": 1
+  }
+ },
+ {
+  "name": "CR in the middle",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1\r buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 2
+  }
+ },
+ {
+  "name": "two CR at the end",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\r\r\n",
+  "expect": {
+   "error_line": 1
+  }
+ },
+ {
+  "name": "trailing space",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64 \n",
+  "expect": {
+   "error_line": 1
+  }
+ },
+ {
+  "name": "leading space",
+  "text": " b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\n",
+  "expect": {
+   "error_line": 1
+  }
+ },
+ {
+  "name": "three spaces",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115   buenzli-darwin-amd64\n",
+  "expect": {
+   "error_line": 1
+  }
+ },
+ {
+  "name": "no name",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  \n",
+  "expect": {
+   "error_line": 1
+  }
+ },
+ {
+  "name": "comment line",
+  "text": "# release sums\nb37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\ne95d3b22b8fd8e0f1214d97077dc673371386c8bb6bc20f2d45f17b1a89db8f1  buenzli-darwin-arm64\n430cffd25afea5d44263e8cd376004917a95aceef23a7347b2f91a8e6b4900e6  buenzli-linux-amd64\n7f7c3a17327d940aa57f67223ddb50889aad25075d09f98bc1738f5143dbfce7  buenzli-linux-arm64\nd0595af5ac359617e38101586d645b08599f69e59abd9980bc840895514527c6  buenzli-windows-amd64.exe\n497fb99acbf0d3677ecb86c2c72d78cf0ec44ef0b4a7b3aaf18ab9a02c2d011a  buenzli-windows-arm64.exe\n",
+  "expect": {
+   "error_line": 1
+  }
+ },
+ {
+  "name": "nul byte",
+  "text": "b37e12311923233aa71ba0a4a5af98bb21e359b053d233f54b0ec624e3ede115  buenzli-darwin-amd64\n\u0000\n",
+  "expect": {
+   "error": "contains a NUL byte"
+  }
+ }
+]

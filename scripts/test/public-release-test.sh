@@ -1,9 +1,11 @@
 #!/bin/sh
 # Tests for scripts/public-release (core/process/public-release.md sections 4, 5).
 # Builds a throwaway private repo with the scripts, a repo list, an allow-list,
-# two invented plugins, and a public clone of a local bare repo; no real list
+# two invented plugins (one release version, `VERSION`), and a public clone of a local bare repo; no real list
 # is read (BUENZLI_DENYLIST_LOCAL, BUENZLI_PUBLIC_IDENTITY and BUENZLI_EXPORT_LOG
-# point at temp files) and `claude` is a stub (BUENZLI_CLAUDE).
+# point at temp files).
+# Cases added for the stamp and the one release tag say what they fail on with
+# the change reverted ("revert:").
 # Every case runs in a subshell on its own copy of one of two templates
 # ("base": nothing released; "released": the first release made and pushed),
 # so one regression does not cascade; each line names its case.
@@ -17,33 +19,45 @@ case=setup
 ok() { echo "ok   [$case] $1"; }
 bad() { echo "FAIL [$case] $1"; echo x >> "$tmp/failed"; }
 
-mkdir -p "$tmp/bin"
-printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/claude-ok"
-printf '#!/bin/sh\necho refused\nexit 1\n' > "$tmp/bin/claude-no"
-chmod +x "$tmp/bin/claude-ok" "$tmp/bin/claude-no"
 printf 'name-one\nname-two\nbuenzli-denylist-canary\n' > "$tmp/local.txt"
 printf 'Public Bot\nbot@example.invalid\n' > "$tmp/ident"
-export BUENZLI_DENYLIST_LOCAL="$tmp/local.txt" BUENZLI_PUBLIC_IDENTITY="$tmp/ident" BUENZLI_CLAUDE="$tmp/bin/claude-ok"
+export BUENZLI_DENYLIST_LOCAL="$tmp/local.txt" BUENZLI_PUBLIC_IDENTITY="$tmp/ident"
 ev=evidence
 
 # --- the "base" template: private repo, empty bare remote, empty clone -------
 d="$tmp/base"; repo="$d/repo"
 mkdir -p "$repo/scripts" "$repo/$ev/denylist" "$repo/export" "$repo/docs" "$repo/.claude-plugin" \
-  "$repo/pa/.claude-plugin" "$repo/pb/.claude-plugin"
-cp "$here/denylist-scan" "$here/export-stage" "$here/check-plugin-version" "$here/public-release" "$repo/scripts/"
+  "$repo/pa/.claude-plugin" "$repo/pb/.claude-plugin" "$repo/stacks/elixir/checks"
+cp "$here/denylist-scan" "$here/export-stage" "$here/check-plugin-version" "$here/held_back.py" "$here/public-release" "$repo/scripts/"
+# stand-in for scripts/build-binaries (the real one builds six Go targets): its SHA256SUMS is the file
+# binaries-src of the repo, so a case changes "the binaries" by editing that file
+cat > "$repo/scripts/build-binaries" <<'S'
+#!/bin/sh
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$1" && cp "$root/binaries-src" "$1/SHA256SUMS"
+S
+chmod +x "$repo/scripts/build-binaries"
 git -C "$repo" init -q
 git -C "$repo" config user.name "Repo Author"
 git -C "$repo" config user.email "author@example.invalid"
 printf '# private-repo: acme-vault\ncanary-zq7x\n' > "$repo/$ev/denylist/repo-list.txt"
-printf 'docs/*\n.claude-plugin/*\npa/*\npb/*\n' > "$repo/export/allow-list.txt"
+printf 'docs/*\n.claude-plugin/*\npa/*\npb/*\nVERSION\nREADME.md\nCHANGELOG.md\nSHA256SUMS\nstacks/elixir/checks/mix.exs\n' > "$repo/export/allow-list.txt"
 cat > "$repo/.claude-plugin/marketplace.json" <<'J'
 { "name": "m", "owner": { "name": "o" },
   "plugins": [ { "name": "pa", "source": "./pa" }, { "name": "pb", "source": "./pb" } ] }
 J
 ver() { printf '{ "name": "%s", "version": "%s" }\n' "$1" "$2" > "$repo/$1/.claude-plugin/plugin.json"; }
+# bump X.Y.Z: the one release version in every source (VERSION, both manifests, @version, heading, status line)
+bump() {
+  printf '%s\n' "$1" > "$repo/VERSION"; ver pa "$1"; ver pb "$1"
+  printf '  @version "%s"\n' "$1" > "$repo/stacks/elixir/checks/mix.exs"
+  printf '# Changelog\n\n## v%s (2026-12-05)\n' "$1" > "$repo/CHANGELOG.md"
+  printf '> **Status (2026-12-05):** current: release v%s.\n' "$1" > "$repo/README.md"
+}
 commit() { git -C "$repo" add -A && git -C "$repo" commit -qm "$1" >/dev/null 2>&1; true; }
 regen() { "$repo/scripts/export-stage" --update-manifest >/dev/null 2>&1; commit "manifest $1"; }
-ver pa 0.1.0; ver pb 0.1.0
+bump 0.4.0
+printf 'sums-one\n' > "$repo/binaries-src"; cp "$repo/binaries-src" "$repo/SHA256SUMS"
 echo 'hook a' > "$repo/pa/hook.sh"; echo 'hook b' > "$repo/pb/hook.sh"
 echo 'first doc' > "$repo/docs/a.md"; echo 'old doc' > "$repo/docs/old.md"
 commit base; regen base
@@ -70,197 +84,400 @@ clean() { [ -z "$(git -C "$pub" status --porcelain --ignored -uall)" ]; }
 
 # --- the "released" template: first release made and pushed ----------------
 use mk-released base
-rel --first-release "$pub" >/dev/null 2>&1 || { echo "FAIL template: first release"; exit 1; }
+rel "$pub" >/dev/null 2>&1 || { echo "FAIL template: first release"; exit 1; }
 git -C "$pub" push -q origin main --tags 2>/dev/null; git -C "$pub" fetch -q origin
 mv "$d" "$tmp/released"
 
 # ============================================================================
 ( use dry-first base
 before=$(state)
-out=$(rel --dry-run --first-release "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q 'would tag: pa--v0.1.0 pb--v0.1.0' && ok "dry run passes and names the tags" || bad "$rc $out"
-echo "$out" | grep -q "push origin refs/tags/pa--v0.1.0 refs/tags/pb--v0.1.0$" && ok "dry run lists the tag push" || bad "tag push line: $out"
-[ "$before" = "$(state)" ] && [ ! -e "$BUENZLI_EXPORT_LOG" ] && ok "changes nothing, writes no log" || bad "changed"
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'would tag: v0.4.0'; then ok "dry run passes and names the tags"; else bad "$rc $out"; fi
+if echo "$out" | grep -q "push origin refs/tags/v0.4.0$"; then ok "dry run lists the tag push"; else bad "tag push line: $out"; fi
+if [ "$before" = "$(state)" ] && [ ! -e "$BUENZLI_EXPORT_LOG" ]; then ok "changes nothing, writes no log"; else bad "changed"; fi
 )
 ( use mid-fail base
+# README.md is not exported: step 1 passes in the private checkout, step 5 cannot read the clone's status line
+sed -i '/^README.md$/d' "$repo/export/allow-list.txt"; commit noreadme; regen noreadme
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'check-plugin-version: exit 2' && ok "a failing mid step stops with its status, naming the step" || bad "$rc $out"
-[ "$(ntags)" = 0 ] && [ "$(ncommits)" = 0 ] && [ -z "$(ls -A "$pub" | grep -v '^\.git$')" ] && ok "no tag, no commit, no file left" || bad "left: $(ntags) $(ncommits) $(ls -A "$pub")"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'check-plugin-version: exit 2'; then ok "a failing mid step stops with its status, naming the step"; else bad "$rc $out"; fi
+if [ "$(ntags)" = 0 ] && [ "$(ncommits)" = 0 ] && [ "$(ls -A "$pub")" = .git ]; then ok "no tag, no commit, no file left"; else bad "left: $(ntags) $(ncommits) $(ls -A "$pub")"; fi
 )
 ( use first base
-out=$(rel --first-release "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(ncommits)" = 1 ] && ok "one commit" || bad "$rc $(ncommits) $out"
+priv_head=$(git -C "$repo" rev-parse HEAD)
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ "$(ncommits)" = 1 ]; then ok "one commit"; else bad "$rc $(ncommits) $out"; fi
 who=$(git -C "$pub" log -1 --format='%an|%ae|%cn|%ce')
-[ "$who" = "Public Bot|bot@example.invalid|Public Bot|bot@example.invalid" ] && ok "author and committer are the public identity" || bad "identity: $who"
-[ "$(git -C "$pub" tag --list | tr '\n' ' ')" = "pa--v0.1.0 pb--v0.1.0 " ] && ok "a tag per plugin" || bad "tags: $(git -C "$pub" tag --list)"
+if [ "$who" = "Public Bot|bot@example.invalid|Public Bot|bot@example.invalid" ]; then ok "author and committer are the public identity"; else bad "identity: $who"; fi
+# revert: the per-plugin loop tags pa--v0.4.0 and pb--v0.4.0
+if [ "$(git -C "$pub" tag --list | tr '\n' ' ')" = "v0.4.0 " ]; then ok "one release tag v0.4.0"; else bad "tags: $(git -C "$pub" tag --list)"; fi
+if [ "$(git -C "$pub" rev-parse 'v0.4.0^{commit}')" = "$(git -C "$pub" rev-parse HEAD)" ]; then ok "the tag is on HEAD"; else bad "tag target"; fi
+# revert: no stamp step leaves nothing to check here; with it, a consistent checkout passes step 1 untouched
+if [ -z "$(git -C "$repo" status --porcelain)" ] && [ "$(git -C "$repo" rev-parse HEAD)" = "$priv_head" ]; then ok "a committed, consistent private checkout passes step 1 unchanged"; else bad "private: $(git -C "$repo" status --porcelain)"; fi
 tg=$(git -C "$pub" for-each-ref refs/tags --format='%(objecttype) %(taggername) %(taggeremail)' | sort -u)
-[ "$tg" = "tag Public Bot <bot@example.invalid>" ] && ok "annotated tags, public tagger" || bad "tagger: $tg"
-echo "$out" | grep -q "git -C '$pub' push origin main$" && echo "$out" | grep -q "git -C '$pub' push origin refs/tags/pa--v0.1.0 refs/tags/pb--v0.1.0$" \
-  && ok "prints the branch and tag push commands, path quoted" || bad "push lines: $out"
-echo "$out" | grep -q 'origin has no branch main yet (as of fetch at ' && ok "names the upstream state and the fetch time" || bad "upstream line: $out"
-[ -z "$(git -C "$remote" for-each-ref)" ] && clean && ok "nothing pushed, clone clean" || bad "pushed or dirty"
+if [ "$tg" = "tag Public Bot <bot@example.invalid>" ]; then ok "annotated tags, public tagger"; else bad "tagger: $tg"; fi
+if echo "$out" | grep -q "git -C '$pub' push origin main$" && echo "$out" | grep -q "git -C '$pub' push origin refs/tags/v0.4.0$"; then ok "prints the branch and tag push commands, path quoted"; else bad "push lines: $out"; fi
+if echo "$out" | grep -q 'origin has no branch main yet (as of fetch at '; then ok "names the upstream state and the fetch time"; else bad "upstream line: $out"; fi
+if [ -z "$(git -C "$remote" for-each-ref)" ] && clean; then ok "nothing pushed, clone clean"; else bad "pushed or dirty"; fi
 )
 ( use identity base
-out=$(BUENZLI_PUBLIC_IDENTITY="$d/none" rel --dry-run --first-release "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'identity: ' && ok "a missing public identity is refused" || bad "$rc $out"
+out=$(BUENZLI_PUBLIC_IDENTITY="$d/none" rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'identity: '; then ok "a missing public identity is refused"; else bad "$rc $out"; fi
 )
 ( use gitfile base
 rm -rf "$pub"; git -c init.defaultBranch=main clone -q --separate-git-dir "$d/sep.git" "$remote" "$pub" 2>/dev/null
 before=$(git -C "$pub" for-each-ref; ls "$d/sep.git/refs/heads" "$d/sep.git/refs/tags")
-out=$(rel --dry-run --first-release "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q "must be its own folder" && [ "$before" = "$(git -C "$pub" for-each-ref; ls "$d/sep.git/refs/heads" "$d/sep.git/refs/tags")" ] \
-  && ok "a clone whose .git is a file is refused; its git dir is untouched" || bad "$rc $out"
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q "must be its own folder" && [ "$before" = "$(git -C "$pub" for-each-ref; ls "$d/sep.git/refs/heads" "$d/sep.git/refs/tags")" ]; then ok "a clone whose .git is a file is refused; its git dir is untouched"; else bad "$rc $out"; fi
 )
 ( use noremote base
 git -C "$pub" remote remove origin
-out=$(rel --first-release "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q 'no remote configured' && ! echo "$out" | grep -q 'git -C .* push' && [ "$(ntags)" = 2 ] \
-  && ok "no remote: release made, push lines left out with a note" || bad "$rc $out"
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'no remote configured' && ! echo "$out" | grep -q 'git -C .* push' && [ "$(ntags)" = 1 ]; then ok "no remote: release made, push lines left out with a note"; else bad "$rc $out"; fi
 )
 ( use tree-not-logged base
 mv "$repo/scripts/export-stage" "$repo/scripts/export-stage.real"
+# shellcheck disable=SC2016 # reason: writes a script; its $0, $@ and $? must stay literal
 printf '#!/bin/sh\n"$(dirname "$0")/export-stage.real" "$@" || exit $?\n: > "$BUENZLI_EXPORT_LOG"\n' > "$repo/scripts/export-stage"
 chmod +x "$repo/scripts/export-stage"; commit wrapper
-out=$(rel --first-release "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'committed tree is not a logged tree' && [ "$(ncommits)" = 0 ] && [ "$(ntags)" = 0 ] \
-  && ok "a committed tree missing from the log stops the run, commit undone" || bad "$rc $out"
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'committed tree is not a logged tree' && [ "$(ncommits)" = 0 ] && [ "$(ntags)" = 0 ]; then ok "a committed tree missing from the log stops the run, commit undone"; else bad "$rc $out"; fi
 )
 ( use private-dirty base
 echo edit >> "$repo/docs/a.md"
-out=$(rel --dry-run --first-release "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'private: .*uncommitted' && ok "uncommitted private changes are refused" || bad "$rc $out"
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'private: .*uncommitted'; then ok "uncommitted private changes are refused"; else bad "$rc $out"; fi
 )
 ( use commit-flag released
 out=$(rel --commit HEAD~1 "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'HEAD is not --commit' && ok "--commit refuses another HEAD" || bad "$rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'HEAD is not --commit'; then ok "--commit refuses another HEAD"; else bad "$rc $out"; fi
 out=$(rel --commit "$(git -C "$repo" rev-parse HEAD)" "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q 'nothing to release' && ok "--commit with the HEAD sha passes" || bad "$rc $out"
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'nothing to release'; then ok "--commit with the HEAD sha passes"; else bad "$rc $out"; fi
 )
 # ============================================================================
 ( use noop released
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q 'nothing to release' && [ "$(ncommits)" = 1 ] && [ "$(ntags)" = 2 ] && ok "a re-run with nothing new is a no-op" || bad "$rc $out"
-echo "$out" | grep -q 'upstream origin/main at .* (as of fetch at ' && echo "$out" | grep -q 'pa--v0.1.0 is on the remote' && ok "names the upstream sha and the remote's tags" || bad "report: $out"
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'nothing to release' && [ "$(ncommits)" = 1 ] && [ "$(ntags)" = 1 ]; then ok "a re-run with nothing new is a no-op"; else bad "$rc $out"; fi
+if echo "$out" | grep -q 'upstream origin/main at .* (as of fetch at ' && echo "$out" | grep -q 'release tag v0.4.0 is on the remote'; then ok "names the upstream sha and the remote's tags"; else bad "report: $out"; fi
 )
 ( use next released
-git -C "$repo" rm -q docs/old.md; echo 'hook a2' > "$repo/pa/hook.sh"; ver pa 0.2.0; commit next; regen next
+git -C "$repo" rm -q docs/old.md; echo 'hook a2' > "$repo/pa/hook.sh"; bump 0.4.1; commit next; regen next
 before=$(state)
 out=$(rel --dry-run "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q 'would tag: pa--v0.2.0$' && echo "$out" | grep -q 'push origin refs/tags/pa--v0.2.0$' && [ "$before" = "$(state)" ] \
-  && ok "dry run names one tag and its push, changes nothing" || bad "$rc $out"
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'would tag: v0.4.1$' && echo "$out" | grep -q 'push origin refs/tags/v0.4.1$' && [ "$before" = "$(state)" ]; then ok "dry run names one tag and its push, changes nothing"; else bad "$rc $out"; fi
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(ncommits)" = 2 ] && ok "one more commit" || bad "$rc $out"
-[ ! -e "$pub/docs/old.md" ] && ! git -C "$pub" cat-file -e HEAD:docs/old.md 2>/dev/null && ok "a deleted file is removed" || bad "old.md"
-git -C "$pub" rev-parse -q --verify refs/tags/pa--v0.2.0 >/dev/null && [ "$(git -C "$pub" tag --list 'pb--*' | wc -l | tr -d ' ')" = 1 ] \
-  && ok "the bumped plugin is tagged, the unchanged one is not" || bad "tags: $(git -C "$pub" tag --list)"
-echo "$out" | grep -q "diff --stat origin/main HEAD" && ok "review line diffs against the upstream" || bad "review: $out"
+if [ "$rc" = 0 ] && [ "$(ncommits)" = 2 ]; then ok "one more commit"; else bad "$rc $out"; fi
+if [ ! -e "$pub/docs/old.md" ] && ! git -C "$pub" cat-file -e HEAD:docs/old.md 2>/dev/null; then ok "a deleted file is removed"; else bad "old.md"; fi
+if [ "$(git -C "$pub" tag --list | tr '\n' ' ')" = "v0.4.0 v0.4.1 " ] && [ "$(git -C "$pub" rev-parse 'v0.4.1^{commit}')" = "$(git -C "$pub" rev-parse HEAD)" ]; then ok "one version: v0.4.1 on HEAD, v0.4.0 kept"; else bad "tags: $(git -C "$pub" tag --list)"; fi
+if echo "$out" | grep -q "diff --stat origin/main HEAD"; then ok "review line diffs against the upstream"; else bad "review: $out"; fi
 )
 ( use unpushed-tag released
-echo 'hook a2' > "$repo/pa/hook.sh"; ver pa 0.2.0; commit bump; rel "$pub" >/dev/null 2>&1
+echo 'hook a2' > "$repo/pa/hook.sh"; bump 0.4.1; commit bump; rel "$pub" >/dev/null 2>&1
 git -C "$pub" push -q origin main 2>/dev/null
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q 'pa--v0.2.0: the remote lacks it (never pushed' && echo "$out" | grep -q 'push origin refs/tags/pa--v0.2.0$' \
-  && ! echo "$out" | grep -q 'push origin main$' && ok "a local tag the remote lacks gets a push line, the pushed branch none" || bad "$rc $out"
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'release tag v0.4.1: the remote lacks it (never pushed' && echo "$out" | grep -q 'push origin refs/tags/v0.4.1$' \
+  && ! echo "$out" | grep -q 'push origin main$'; then ok "local tags the remote lacks get a push line, the pushed branch none"; else bad "$rc $out"; fi
 )
-( use nobump released
-echo 'hook b2' > "$repo/pb/hook.sh"; commit nobump
-head=$(git -C "$pub" rev-parse HEAD); before=$(git -C "$pub" for-each-ref)
+( use stamp released
+# revert: without the stamp step the stale manifest is exported and step 5 fails after staging, the private checkout unstamped
+echo 'doc 2' > "$repo/docs/a.md"; ver pb 0.4.2; commit stale
+before=$(state)
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 1 ] && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] && [ "$before" = "$(git -C "$pub" for-each-ref)" ] && clean && grep -q 'hook b$' "$pub/pb/hook.sh" \
-  && ok "a missing bump stops (exit 1) and restores HEAD, refs and files" || bad "$rc $out"
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'check-plugin-version --stamp: .*pb/.claude-plugin/plugin.json.*commit the stamp, then rerun'; then ok "a stale plugin.json is stamped and the run stops (exit 1), naming the file"; else bad "$rc $out"; fi
+if grep -q '"version": "0.4.0"' "$repo/pb/.claude-plugin/plugin.json" && [ "$(git -C "$repo" status --porcelain)" = " M pb/.claude-plugin/plugin.json" ]; then ok "the stamp is left uncommitted in the private checkout"; else bad "private: $(git -C "$repo" status --porcelain)"; fi
+if [ "$before" = "$(state)" ]; then ok "before staging and logging: clone and log untouched"; else bad "clone or log changed"; fi
+git -C "$repo" commit -qam stamp; regen stamp
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ "$(ncommits)" = 2 ]; then ok "after the owner commits the stamp, the rerun releases"; else bad "rerun: $rc $out"; fi
+)
+( use stamp-space released
+# revert: the list cut from `git status --porcelain` shows the path quoted ("p c/.claude-plugin/plugin.json")
+mkdir -p "$repo/p c/.claude-plugin"; printf '{ "name": "pc", "version": "0.3.0" }\n' > "$repo/p c/.claude-plugin/plugin.json"
+cat > "$repo/.claude-plugin/marketplace.json" <<'J'
+{ "name": "m", "owner": { "name": "o" },
+  "plugins": [ { "name": "pa", "source": "./pa" }, { "name": "pb", "source": "./pb" }, { "name": "pc", "source": "./p c" } ] }
+J
+commit spaced
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'check-plugin-version --stamp: stamped p c/.claude-plugin/plugin.json; commit the stamp'; then ok "a stamped path with a space is named unquoted"; else bad "$rc $out"; fi
+)
+( use stamp-dry released
+# revert: without the dry-run check the stale manifest reaches the clone copy and step 5 names it there; with --stamp on a dry run the private file changes
+ver pb 0.4.2; commit stale
+before=$(state); pbefore=$(cat "$repo/pb/.claude-plugin/plugin.json")
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'dry run: the stamp would change' && echo "$out" | grep -q 'pb/.claude-plugin/plugin.json: 0.4.2 != 0.4.0'; then ok "dry run reports what the stamp would change (exit 1)"; else bad "$rc $out"; fi
+if [ -z "$(git -C "$repo" status --porcelain)" ] && [ "$pbefore" = "$(cat "$repo/pb/.claude-plugin/plugin.json")" ] && [ "$before" = "$(state)" ]; then ok "dry run writes nothing in the private checkout, the clone or the log"; else bad "changed: $(git -C "$repo" status --porcelain)"; fi
+)
+( use unreleased-heading base
+printf '# Changelog\n\n## v0.4.0 (unreleased)\n' > "$repo/CHANGELOG.md"; commit unreleased; regen unreleased
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'still (unreleased)' && [ "$(ntags)" = 0 ] && [ "$(ncommits)" = 0 ]; then ok "an (unreleased) heading in the clone stops step 5 (exit 1), no tag, no commit"; else bad "$rc $out"; fi
+)
+( use unstampable base
+printf '> **Status (2026-12-05):** current: release v0.3.9.\n' > "$repo/README.md"; commit readme; regen readme
+before=$(state)
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'README.md: 0.3.9 != 0.4.0' && echo "$out" | grep -q 'check-plugin-version --stamp: exit 1' \
+  && [ -z "$(git -C "$repo" status --porcelain)" ] && [ "$before" = "$(state)" ]; then ok "a source the stamp does not write stops step 1 (exit 1), nothing staged"; else bad "$rc $out"; fi
 )
 ( use restore-keeps released
 echo 'doc 2' > "$repo/docs/a.md"; commit doc2; rel "$pub" >/dev/null 2>&1
 head=$(git -C "$pub" rev-parse HEAD)
-echo 'hook b2' > "$repo/pb/hook.sh"; commit nobump
+echo 'doc 3' > "$repo/docs/a.md"; printf '# Changelog\n\n## v0.4.0 (unreleased)\n' > "$repo/CHANGELOG.md"; commit unreleased
 rel "$pub" >/dev/null 2>&1; rc=$?
-[ "$rc" = 1 ] && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] && [ "$(ncommits)" = 2 ] && ok "restore keeps an unpushed export commit" || bad "$rc $(ncommits)"
+if [ "$rc" = 1 ] && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] && [ "$(ncommits)" = 2 ]; then ok "restore keeps an unpushed export commit"; else bad "$rc $(ncommits)"; fi
 )
-( use claude-no released
-ver pb 0.1.1; echo 'hook b2' > "$repo/pb/hook.sh"; commit bump-pb
+( use version-guard released
+# revert: M7 (the step-6 regex loosened to `grep -Eq '.*'`) tags "v0.4.1 x"; M14 (`|| true` on the read) tags "v"
+# Step 1 and step 5 are stubbed to pass, so only step 6 stands between a bad VERSION and the tag name.
+mv "$repo/scripts/check-plugin-version" "$repo/scripts/check-plugin-version.real"
+printf '#!/bin/sh\nexit 0\n' > "$repo/scripts/check-plugin-version"
+chmod +x "$repo/scripts/check-plugin-version"
+echo 'hook b2' > "$repo/pb/hook.sh"; printf '0.4.1 x\n' > "$repo/VERSION"; commit badver; regen badver
 head=$(git -C "$pub" rev-parse HEAD)
-out=$(BUENZLI_CLAUDE="$tmp/bin/claude-no" rel "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'claude plugin tag --dry-run' && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] && [ "$(ntags)" = 2 ] \
-  && ok "a refused tag check stops (exit 2), no tag, no commit" || bad "$rc $out"
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'tags: VERSION in the clone is not X.Y.Z\[-pre\]' && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] \
+  && [ "$(git -C "$pub" tag --list | tr '\n' ' ')" = "v0.4.0 " ] && clean; then ok "a malformed VERSION in the clone is refused (exit 2), no tag, HEAD restored"; else bad "$rc $(git -C "$pub" tag --list) $out"; fi
+: > "$repo/VERSION"; commit emptyver; regen emptyver
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'tags: cannot read VERSION in the clone' && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] \
+  && [ "$(git -C "$pub" tag --list | tr '\n' ' ')" = "v0.4.0 " ] && clean; then ok "an empty VERSION in the clone is refused (exit 2), no tag, HEAD restored"; else bad "$rc $(git -C "$pub" tag --list) $out"; fi
+)
+( use tag-rollback released
+# revert: the old per-plugin loop creates pa--v0.4.1/pb--v0.4.1, never v0.4.1, so the scan wrapper never fails
+mv "$repo/scripts/denylist-scan" "$repo/scripts/denylist-scan.real"
+# shellcheck disable=SC2016 # reason: writes a script; its $2 and $0 must stay literal
+printf '#!/bin/sh\n[ -z "$(git -C "$2" tag -l v0.4.1)" ] || { echo "stub hit"; exit 1; }\nexec "$(dirname "$0")/denylist-scan.real" "$@"\n' > "$repo/scripts/denylist-scan"
+chmod +x "$repo/scripts/denylist-scan"
+bump 0.4.1; echo 'hook b2' > "$repo/pb/hook.sh"; commit bump; regen bump
+head=$(git -C "$pub" rev-parse HEAD)
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'denylist-scan --public-repo (tags): exit 1' && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] \
+  && [ "$(git -C "$pub" tag --list | tr '\n' ' ')" = "v0.4.0 " ] && clean; then ok "a failure after the tag deletes this run's tag only, HEAD restored"; else bad "$rc $(git -C "$pub" tag --list) $out"; fi
 )
 ( use dirty-clone released
 echo stray > "$pub/stray.txt"
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'clone: .*untracked or ignored' && [ -e "$pub/stray.txt" ] && ok "a dirty clone is refused" || bad "$rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'clone: .*untracked or ignored' && [ -e "$pub/stray.txt" ]; then ok "a dirty clone is refused"; else bad "$rc $out"; fi
 )
 ( use stale-ref released
 echo 'doc 2' > "$repo/docs/a.md"; commit doc2; rel "$pub" >/dev/null 2>&1; git -C "$pub" push -q origin main 2>/dev/null
 git -C "$pub" reset -q --hard HEAD~1; git -C "$pub" update-ref refs/remotes/origin/main HEAD
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'upstream: .*pull --ff-only' && ok "the fetch shows the remote is ahead: refused" || bad "$rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'upstream: .*pull --ff-only'; then ok "the fetch shows the remote is ahead: refused"; else bad "$rc $out"; fi
 git -C "$pub" update-ref refs/remotes/origin/main HEAD
 out=$(rel --dry-run --no-fetch "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q '(as of the last fetch (--no-fetch))' && ok "--no-fetch says its upstream is as of the last fetch" || bad "$rc $out"
+if [ "$rc" = 0 ] && echo "$out" | grep -q '(as of the last fetch (--no-fetch))'; then ok "--no-fetch says its upstream is as of the last fetch"; else bad "$rc $out"; fi
 )
 ( use missing-ref released
 git -C "$pub" update-ref -d refs/remotes/origin/main
 out=$(rel --no-fetch "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'run git fetch origin first' && ok "--no-fetch with no tracking ref: a real run refuses" || bad "$rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'run git fetch origin first'; then ok "--no-fetch with no tracking ref: a real run refuses"; else bad "$rc $out"; fi
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q 'nothing to release' && ok "with the fetch the ref is back and the run is a no-op" || bad "$rc $out"
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'nothing to release'; then ok "with the fetch the ref is back and the run is a no-op"; else bad "$rc $out"; fi
 )
 ( use l12-remote released
 git clone -q "$remote" "$d/other" 2>/dev/null; echo extra > "$d/other/extra.md"; git -C "$d/other" add extra.md
 git -C "$d/other" -c user.name=Host -c user.email=host@example.invalid commit -qm extra; git -C "$d/other" push -q origin main 2>/dev/null
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'refs/remotes/origin/main: it is on the remote' && ! echo "$out" | grep -q 'update-ref -d' \
-  && ok "a non-export commit on the remote is refused: port it, not hide it" || bad "$rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'refs/remotes/origin/main: it is on the remote' && ! echo "$out" | grep -q 'update-ref -d'; then ok "a non-export commit on the remote is refused: port it, not hide it"; else bad "$rc $out"; fi
 )
 ( use l12-local released
 c=$(git -C "$pub" commit-tree "$(git -C "$pub" mktree </dev/null)" -p HEAD -m x)
 git -C "$pub" tag foreign "$c"
 out=$(rel --dry-run "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'refs/tags/foreign: a tag not made by an export' && ok "a tag reaching a non-export commit is refused" || bad "tag: $rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'refs/tags/foreign: a tag not made by an export'; then ok "a tag reaching a non-export commit is refused"; else bad "tag: $rc $out"; fi
 git -C "$pub" tag -d foreign >/dev/null; git -C "$pub" branch side "$c"
 out=$(rel --dry-run "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'refs/heads/side: a local branch' && ok "a local branch reaching one is refused" || bad "branch: $rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'refs/heads/side: a local branch'; then ok "a local branch reaching one is refused"; else bad "branch: $rc $out"; fi
 git -C "$pub" branch -D side >/dev/null; git -C "$pub" reset -q --hard "$c"
 out=$(rel --dry-run "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'checked-out branch is not an export' && ! echo "$out" | grep -q 'branch -D main' && ok "a hand commit on the checked-out branch: save and reset, never delete" || bad "head: $rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'checked-out branch is not an export' && ! echo "$out" | grep -q 'branch -D main'; then ok "a hand commit on the checked-out branch: save and reset, never delete"; else bad "head: $rc $out"; fi
 git -C "$pub" reset -q --hard HEAD~1; git -C "$pub" tag treetag "$(git -C "$pub" rev-parse 'HEAD^{tree}')"
 out=$(rel --dry-run "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'refs/tags/treetag does not point at a commit' && ok "a tag on a non-commit is refused" || bad "treetag: $rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'refs/tags/treetag does not point at a commit'; then ok "a tag on a non-commit is refused"; else bad "treetag: $rc $out"; fi
 )
 ( use fetch-fails released
 git -C "$pub" remote set-url origin "$d/gone.git"
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'fetch: fetch from origin failed; rerun when it works, or pass --no-fetch' && ok "a failed fetch refuses a real run" || bad "$rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'fetch: fetch from origin failed; rerun when it works, or pass --no-fetch'; then ok "a failed fetch refuses a real run"; else bad "$rc $out"; fi
 out=$(rel --dry-run "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q 'warning: fetch from origin failed' && echo "$out" | grep -q 'push state unknown: as of the last fetch at [0-9a-f]\{12\}$' \
-  && ok "a dry run warns and says the push state is unknown" || bad "dry: $rc $out"
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'warning: fetch from origin failed' && echo "$out" | grep -q 'push state unknown: as of the last fetch at [0-9a-f]\{12\}$'; then ok "a dry run warns and says the push state is unknown"; else bad "dry: $rc $out"; fi
 )
 ( use no-fetch released
 out=$(rel --no-fetch "$pub" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q 'nothing to release: .*push state unknown: as of the last fetch at [0-9a-f]\{12\}$' \
-  && ! echo "$out" | grep -q 'nothing is waiting to be pushed' && echo "$out" | grep -q 'pa--v0.1.0 has a local tag; on the remote: not checked' \
-  && ok "--no-fetch: verdict says push state unknown, tags not checked" || bad "$rc $out"
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'nothing to release: .*push state unknown: as of the last fetch at [0-9a-f]\{12\}$' \
+  && ! echo "$out" | grep -q 'nothing is waiting to be pushed' && echo "$out" | grep -q 'release tag v0.4.0 has a local tag; on the remote: not checked'; then ok "--no-fetch: verdict says push state unknown, tags not checked"; else bad "$rc $out"; fi
 )
 ( use tags-remote released
 git -C "$pub" fetch -q origin; git clone -q "$remote" "$d/other" 2>/dev/null
-git -C "$d/other" -c user.name="Public Bot" -c user.email=bot@example.invalid tag -a pa--v0.2.0 -m "pa 0.2.0" HEAD
-git -C "$d/other" push -q origin refs/tags/pa--v0.2.0 2>/dev/null
-echo 'hook a2' > "$repo/pa/hook.sh"; ver pa 0.2.0; commit bump
+git -C "$d/other" -c user.name="Public Bot" -c user.email=bot@example.invalid tag -a v0.4.1 -m "v0.4.1" HEAD
+git -C "$d/other" push -q origin refs/tags/v0.4.1 2>/dev/null
+echo 'hook a2' > "$repo/pa/hook.sh"; bump 0.4.1; commit bump
 head=$(git -C "$pub" rev-parse HEAD)
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'the remote has pa--v0.2.0 but the clone does not' && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] \
-  && ! git -C "$pub" rev-parse -q --verify refs/tags/pa--v0.2.0 >/dev/null && ok "the fetch brings no tags; a remote-only current tag is refused" || bad "remote-only: $rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'the remote has release tag v0.4.1 but the clone does not' && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] \
+  && ! git -C "$pub" rev-parse -q --verify refs/tags/v0.4.1 >/dev/null; then ok "the fetch brings no tags; a remote-only current tag is refused"; else bad "remote-only: $rc $out"; fi
 )
 ( use tags-differ released
-git -C "$pub" -c user.name="Public Bot" -c user.email=bot@example.invalid tag -f -a pa--v0.1.0 -m "pa again" HEAD >/dev/null
+git -C "$pub" -c user.name="Public Bot" -c user.email=bot@example.invalid tag -f -a v0.4.0 -m "again" HEAD >/dev/null
 out=$(rel "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'pa--v0.1.0 differs between the clone and the remote' && ok "a tag that differs from the remote's is refused" || bad "$rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'release tag v0.4.0 differs between the clone and the remote'; then ok "a tag that differs from the remote's is refused"; else bad "$rc $out"; fi
 )
 ( use l12-two released
 t=$(git -C "$pub" mktree </dev/null)
 c1=$(git -C "$pub" commit-tree "$t" -m one); c2=$(git -C "$pub" commit-tree "$t" -m two)
 git -C "$pub" branch side1 "$c1"; git -C "$pub" tag stray2 "$c2"
 out=$(rel --dry-run "$pub" 2>&1); rc=$?
-[ "$rc" = 2 ] && echo "$out" | grep -q 'refs/heads/side1: ' && echo "$out" | grep -q 'refs/tags/stray2: ' && ok "two unrelated bad commits: both refs named" || bad "$rc $out"
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'refs/heads/side1: ' && echo "$out" | grep -q 'refs/tags/stray2: '; then ok "two unrelated bad commits: both refs named"; else bad "$rc $out"; fi
+)
+
+# --- the export log is the private repo's own export/exports.log -------------
+# Each case unsets the override and gives HOME to a temp folder, so the real old log is never read.
+repolog() { unset BUENZLI_EXPORT_LOG; HOME="$d/home"; export HOME; mkdir -p "$HOME/.config/agent-buenzli"; rlog="$repo/export/exports.log"; }
+phead() { git -C "$repo" rev-parse HEAD; }
+( use log-committed base; repolog
+before=$(phead)
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ "$(wc -l < "$rlog")" = 1 ] && git -C "$repo" log -1 --format=%s | grep -q '^export log: ' \
+  && [ "$(git -C "$repo" show --name-only --format= HEAD)" = "export/exports.log" ] && [ "$(git -C "$repo" rev-list --count "$before..HEAD")" = 1 ] \
+  && [ -z "$(git -C "$repo" status --porcelain)" ]; then ok "log committed: one commit holding only export/exports.log"; else bad "$rc $out"; fi
+)
+( use dirty-log base; repolog
+rel "$pub" >/dev/null 2>&1; echo 'junk' >> "$rlog"
+h=$(git -C "$pub" rev-parse HEAD); ph=$(phead)
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'export log: uncommitted changes in export/exports.log; commit or restore it first' \
+  && [ "$(git -C "$pub" rev-parse HEAD)" = "$h" ] && clean && [ "$(phead)" = "$ph" ]; then ok "dirty log refused, clone untouched"; else bad "$rc $out"; fi
+)
+( use dry-log base; repolog
+rel "$pub" >/dev/null 2>&1; echo 'doc 2' > "$repo/docs/a.md"; commit doc2
+ph=$(phead); sum=$(cksum < "$rlog")
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'would commit export/exports.log' && [ "$(phead)" = "$ph" ] && [ "$sum" = "$(cksum < "$rlog")" ] \
+  && [ -z "$(git -C "$repo" status --porcelain)" ]; then ok "dry run commits nothing and leaves the log bytes"; else bad "$rc $out"; fi
+)
+( use log-fail-later base; repolog
+printf '# Changelog\n\n## v0.4.0 (unreleased)\n' > "$repo/CHANGELOG.md"; commit unreleased; regen unreleased
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && git -C "$repo" log -1 --format=%s | grep -q '^export log: ' && [ "$(ncommits)" = 0 ] && [ "$(ntags)" = 0 ] && clean; then ok "a failure after staging keeps the log commit; the clone is back at its old HEAD"; else bad "$rc $out"; fi
+bump 0.4.0; commit fixed; regen fixed
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ "$(ncommits)" = 1 ] && [ -z "$(git -C "$repo" status --porcelain)" ]; then ok "the rerun without the fault passes"; else bad "rerun: $rc $out"; fi
+)
+( use old-log-merge released; repolog
+# the clone's tree is only in the old per-machine log (a release made elsewhere)
+cp "$d/exports.log" "$HOME/.config/agent-buenzli/exports.log"
+echo 'doc 2' > "$repo/docs/a.md"; commit doc2
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'merged 1 row(s)' && [ "$(ncommits)" = 2 ] && [ -z "$(git -C "$repo" status --porcelain)" ]; then ok "old log rows are merged before the history check, so the clone passes"; else bad "$rc $out"; fi
+)
+( use old-log-dry released; repolog
+# a dry run merges the old log into its COPY, so its history check sees what the real run would
+cp "$d/exports.log" "$HOME/.config/agent-buenzli/exports.log"
+echo 'doc 2' > "$repo/docs/a.md"; commit doc2
+ph=$(phead); h=$(git -C "$pub" rev-parse HEAD)
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'merged 1 row(s)' && [ ! -e "$rlog" ] && [ "$(phead)" = "$ph" ] && [ "$(git -C "$pub" rev-parse HEAD)" = "$h" ] \
+  && [ -z "$(git -C "$repo" status --porcelain)" ]; then ok "a dry run merges the old log into its copy: exit 0, repo log and HEADs unchanged"; else bad "$rc $out"; fi
+)
+( use commit-fails base; repolog
+printf '#!/bin/sh\nexit 1\n' > "$repo/.git/hooks/pre-commit"; chmod +x "$repo/.git/hooks/pre-commit"
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'cannot commit export/exports.log' && [ -z "$(git -C "$repo" status --porcelain -- export/exports.log)" ] && [ ! -e "$rlog" ]; then ok "a failed log commit leaves nothing staged"; else bad "$rc $out $(git -C "$repo" status --porcelain)"; fi
+rm -f "$repo/.git/hooks/pre-commit"
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ]; then ok "the rerun is not refused for the earlier failure"; else bad "rerun: $rc $out"; fi
+)
+( use noop-rerun base; repolog
+rel "$pub" >/dev/null 2>&1
+ph=$(phead); sum=$(cksum < "$rlog")
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ "$(phead)" = "$ph" ] && [ "$sum" = "$(cksum < "$rlog")" ] && [ -z "$(git -C "$repo" status --porcelain)" ]; then ok "a rerun with nothing new adds no log row and no private commit"; else bad "$rc $out"; fi
+)
+( use fail-before-commit released; repolog
+cp "$d/exports.log" "$HOME/.config/agent-buenzli/exports.log"
+echo stray > "$pub/stray.txt"
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && [ ! -e "$rlog" ]; then ok "a refusal before the log commit leaves no merged log behind"; else bad "$rc $out"; fi
+)
+
+# --- SHA256SUMS in the stamp, the placeholder refusal (ADR 0007) -------------
+( use sums-stage base
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ]; then ok "dry run with matching SHA256SUMS passes"; else bad "$rc $out"; fi
+rel "$pub" >/dev/null 2>&1
+if [ "$(git -C "$pub" show HEAD:SHA256SUMS)" = "sums-one" ]; then ok "SHA256SUMS is exported to the root of the clone"; else bad "not in the export"; fi
+)
+( use sums-stale base
+printf 'sums-two\n' > "$repo/binaries-src"; commit newsums
+before=$(state)
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'SHA256SUMS differs from a fresh build' && [ "$before" = "$(state)" ] && [ "$(cat "$repo/SHA256SUMS")" = "sums-one" ]; then ok "dry run: a stale SHA256SUMS exits 1 and writes nothing"; else bad "$rc $out"; fi
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'stamped SHA256SUMS; commit the stamp, then rerun' && [ "$(cat "$repo/SHA256SUMS")" = "sums-two" ] \
+  && [ "$(ncommits)" = 0 ] && [ ! -e "$BUENZLI_EXPORT_LOG" ]; then ok "a stale SHA256SUMS is stamped, then exit 1 before anything is staged or logged"; else bad "$rc $out"; fi
+commit stamp; regen stamp
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ]; then ok "after the stamp is committed the run goes through"; else bad "$rc $out"; fi
+)
+( use sums-missing base
+git -C "$repo" rm -q SHA256SUMS; commit nosums
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'SHA256SUMS'; then ok "a missing SHA256SUMS exits 1"; else bad "$rc $out"; fi
+)
+( use sums-untracked base
+git -C "$repo" rm -q --cached SHA256SUMS; git -C "$repo" commit -qm untrack
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'not committed'; then ok "an untracked SHA256SUMS (not exported) is refused"; else bad "$rc $out"; fi
+)
+( use placeholder released
+cp "$pub/.claude-plugin/marketplace.json" "$d/catalogue.before"
+cat > "$repo/.claude-plugin/marketplace.json" <<'J'
+{ "name": "m", "owner": { "name": "o" }, "renames": { "old": "pa" },
+  "plugins": [ { "name": "pa", "source": { "source": "git-subdir", "url": "https://example.invalid/x.git", "path": "p", "ref": "main",
+  "sha": "0000000000000000000000000000000000000000" } } ] }
+J
+echo 'more' >> "$repo/docs/a.md"
+# the release is a new version, and 0.5 no longer carries the 0.4 plugin folders the kept catalogue points at: those
+# stay at 0.4.0 in the clone (step 5's version check must skip exactly them); the README has an Install section
+bump 0.5.0
+mkdir -p "$repo/harnesses"; printf '{ "sha": "0000000000000000000000000000000000000000" }\n' > "$repo/harnesses/install-source.json"
+printf 'harnesses/install-source.json\n' >> "$repo/export/allow-list.txt"
+git -C "$repo" rm -rqf pa pb; sed -i '/^pa\/\*$/d;/^pb\/\*$/d' "$repo/export/allow-list.txt"
+printf '\n## Install\n\nclaude plugin install agent-buenzli\n' >> "$repo/README.md"
+commit placeholder; regen placeholder
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q "placeholder pin: the public clone's own file is kept"; then ok "dry run keeps the clone's catalogue and says so"; else bad "$rc $out"; fi
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && cmp -s "$d/catalogue.before" "$pub/.claude-plugin/marketplace.json" && ! grep -q renames "$pub/.claude-plugin/marketplace.json" \
+  && git -C "$pub" diff --quiet HEAD; then ok "a placeholder pin: the clone's catalogue is byte-unchanged after the export, the rest is exported"; else bad "$rc $out"; fi
+if git -C "$pub" show HEAD:docs/a.md | grep -q more; then ok "the other files are exported"; else bad "docs not exported"; fi
+if [ "$(git -C "$pub" show HEAD:pa/hook.sh)" = "hook a" ] && [ "$(git -C "$pub" show HEAD:pb/hook.sh)" = "hook b" ]; then ok "the 0.4 plugin folders the kept catalogue points at stay in the export (taken from the clone's HEAD)"; else bad "0.4 folders gone"; fi
+# end to end of the step-5 check on that clone: the kept folders are still 0.4.0 next to VERSION 0.5.0
+out=$("$repo/scripts/check-plugin-version" --release "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ]; then ok "step 5's version check passes on the held-back clone (the kept 0.4 folders are skipped)"; else bad "version check on the held-back clone: $rc $out"; fi
+# with a real pin nothing is skipped: the same clone fails on the kept folders
+sed -i 's/0000000000000000000000000000000000000000/1111111111111111111111111111111111111111/' "$pub/harnesses/install-source.json"
+out=$("$repo/scripts/check-plugin-version" --release "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'pa/.claude-plugin/plugin.json: 0.4.0 != 0.5.0'; then ok "with a real pin the kept folders are checked again (nothing is skipped)"; else bad "real pin: $rc $out"; fi
+git -C "$pub" checkout -q -- harnesses/install-source.json
+if git -C "$pub" show HEAD:README.md | grep -q 'agent-buenzli is not installable yet'; then ok "the exported README says agent-buenzli is not installable yet while the catalogue is held back"; else bad "no README notice"; fi
+)
+( use placeholder-empty base
+cat > "$repo/.claude-plugin/marketplace.json" <<'J'
+{ "name": "m", "owner": { "name": "o" }, "plugins": [ { "name": "pa", "source": { "source": "git-subdir", "url": "https://example.invalid/x.git", "path": "p", "ref": "main",
+  "sha": "0000000000000000000000000000000000000000" } } ] }
+J
+commit placeholder; regen placeholder
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'placeholder pin and the public clone has no' && [ "$(ncommits)" = 0 ]; then ok "a clone without a catalogue is refused"; else bad "$rc $out"; fi
+)
+( use untracked-go base
+mkdir -p "$repo/core"; echo 'package x' > "$repo/core/x.go"
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'untracked Go source'; then ok "an untracked Go file is refused before the build"; else bad "$rc $out"; fi
 )
 
 n=$(wc -l < "$tmp/failed" | tr -d ' ')

@@ -1,0 +1,479 @@
+{
+  "name": "malformed-payload-exit-0-logged",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_malformed_payload_exit_0_logged",
+    "core/test/hooks/test_model.py::test_event_rejects_unknown_kind_and_harness"
+  ],
+  "project": "edit",
+  "dispatch": "all.json",
+  "options": {
+    "blk": {
+      "text": "never"
+    },
+    "ctx": {
+      "text": "never"
+    }
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_raw": "not json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_raw": "[1, 2]",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not a JSON object",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_raw": "",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_raw": "null",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not a JSON object",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_raw": "\"text\"",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not a JSON object",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_raw": "7",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not a JSON object",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_raw": "{}x",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_raw": "{\"cwd\": ",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_raw": "not json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_raw": "[1, 2]",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not a JSON object",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_raw": "",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_raw": "null",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not a JSON object",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_raw": "\"text\"",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not a JSON object",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_raw": "7",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not a JSON object",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_raw": "{}x",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_raw": "{\"cwd\": ",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "payload is not JSON",
+            "event": "post_edit"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_everything",
+      "payload_raw": "{}",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "no such event",
+            "event": "post_everything"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "",
+      "payload_raw": "{}",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "no such event",
+            "event": ""
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "SessionStart",
+      "payload_raw": "{}",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "skipped",
+            "reason": "no such event",
+            "event": "SessionStart"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_everything",
+      "payload_raw": "{}",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "no such event",
+            "event": "post_everything"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "",
+      "payload_raw": "{}",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "no such event",
+            "event": ""
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "SessionStart",
+      "payload_raw": "{}",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "no such event",
+            "event": "SessionStart"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "instructions_loaded",
+      "payload_raw": "{}",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": [],
+        "log": [
+          {
+            "hook": "codex_entry",
+            "outcome": "skipped",
+            "reason": "no such event",
+            "event": "instructions_loaded"
+          }
+        ]
+      }
+    }
+  ]
+}

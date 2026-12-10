@@ -1,0 +1,34 @@
+{
+  "name": "post-edit-block-keeps-context-on-stderr",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_post_edit_block_keeps_context_on_stderr",
+    "harnesses/codex/test/test_codex_facts.py::test_post_edit_block_keeps_context_on_stderr",
+    "harnesses/test/test_conformance.py::test_post_edit_block_same"
+  ],
+  "project": "edit",
+  "dispatch": "two-blocks-context.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 2,
+        "stderr": {
+          "equals": "blocked one\n\nblocked two\n\nadvice\n"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "exit": 2,
+        "stderr": {
+          "equals": "blocked one\n\nblocked two\n\nadvice\n"
+        }
+      }
+    }
+  ]
+}

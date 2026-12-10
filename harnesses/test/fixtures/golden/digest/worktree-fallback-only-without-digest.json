@@ -1,0 +1,73 @@
+{
+  "name": "worktree-fallback-only-without-digest",
+  "from": [
+    "core/test/hooks/test_digest.py::test_worktree_fallback_only_without_digest"
+  ],
+  "dispatch": "digest.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": ".worktrees/branch-a/.claude/rules/digest.md",
+      "text": "FROM WORKTREE\n"
+    },
+    {
+      "write": ".worktrees/branch-a/.claude/rules/android-digest.md",
+      "text": "WORKTREE ANDROID\n"
+    },
+    {
+      "write": ".worktrees/.hidden/.claude/rules/digest.md",
+      "text": "HIDDEN WORKTREE\n"
+    },
+    {
+      "write": "old-layout/.claude/worktrees/b/.claude/rules/digest.md",
+      "text": "OLD LAYOUT\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.worktrees/branch-a/.claude/rules/android-digest.md), binding:\nWORKTREE ANDROID\n\nProject rule digest (@PROJECT@/.worktrees/branch-a/.claude/rules/digest.md), binding:\nFROM WORKTREE"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "steps": [
+        {
+          "write": ".claude/rules/digest.md",
+          "text": "OWN CWD\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.claude/rules/digest.md), binding:\nOWN CWD"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "payload_set": {
+        "cwd": "@PROJECT@/old-layout"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/old-layout/.claude/worktrees/b/.claude/rules/digest.md), binding:\nOLD LAYOUT"
+        }
+      }
+    }
+  ]
+}

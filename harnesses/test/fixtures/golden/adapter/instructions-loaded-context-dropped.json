@@ -1,0 +1,37 @@
+{
+  "name": "instructions-loaded-context-dropped",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_instructions_loaded_record_kept"
+  ],
+  "project": "edit",
+  "dispatch": "block-context.json",
+  "options": {
+    "blk": {
+      "text": "never"
+    },
+    "ctx": {
+      "text": "dropped: InstructionsLoaded takes no additionalContext"
+    }
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "instructions_loaded",
+      "payload_file": "claude/instructions_loaded.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log": [
+          {
+            "hook": "claude_entry",
+            "outcome": "dropped",
+            "event": "instructions_loaded",
+            "reason": "harness event takes no additionalContext"
+          }
+        ]
+      }
+    }
+  ]
+}

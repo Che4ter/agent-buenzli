@@ -1,0 +1,46 @@
+{
+  "name": "explain",
+  "dispatch": "spec-phase.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/core-spec.md",
+      "text": "---\npaths: []\n---\n# Specs for changes across screens\n\nSPEC-01 bundled text.\n"
+    },
+    {
+      "write": "docs/specs/a.md",
+      "text": "# Reading room hours\n\nNothing about screens.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/specs/a.md"
+      },
+      "subcommand": "explain",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain claude post_edit\n",
+            "spec: docs/specs/a.md",
+            "SPEC-01",
+            "would send the bundled rules"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "files": {
+          "@DATA@/spec-phase": "absent"
+        }
+      }
+    }
+  ]
+}

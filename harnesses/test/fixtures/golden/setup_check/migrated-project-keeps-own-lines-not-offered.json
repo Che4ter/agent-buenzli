@@ -1,0 +1,63 @@
+{
+  "name": "migrated-project-keeps-own-lines-not-offered",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo   = \"https://github.com/Che4ter/agent-buenzli.git\"\nref    = \"v0.5.0\"\nstacks = [\"android\"]\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/android-testing.md",
+      "text": "---\npaths:\n  - \"**/*.kt\"\n---\n<!-- GENERATED v1 by core/scripts/fetch-rules; ref=v0.5.0; do not edit -->\n- **KTTEST-01** Stub rule.\n- **KTTEST-02** Stub rule.\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/project-android-testing.md",
+      "text": "# Our testing rules\n\n- **KTTEST-02** Our own wording, kept as an own rule.\n- **KTTEST-90** A retired line, kept.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "docs-migrate"
+          ],
+          "not_contains": [
+            "core.hand_copy",
+            "copied by hand"
+          ]
+        }
+      }
+    }
+  ]
+}

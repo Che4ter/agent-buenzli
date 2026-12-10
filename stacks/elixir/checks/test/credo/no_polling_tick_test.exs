@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoPollingTickTest do
+defmodule Buenzli.Credo.NoPollingTickTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoPollingTick
+  alias Buenzli.Credo.NoPollingTick
 
   test "flags a self-rescheduling handle_info" do
     """

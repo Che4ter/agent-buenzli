@@ -27,11 +27,11 @@
 23. Every user-facing string goes through Gettext; dates are stored in UTC and shown through one formatting module. (I18N-01, I18N-07)
 24. Tests: no sleeps or real-time waits; sync with the barrier helper, `assert_receive` or `render_async` (a bare `:sys.get_state` only for one hop); forms through `form/3`; workers through `perform_job/3`. Test browser timing, focus and selection with real browser input. (TEST-01, TEST-02, TEST-16, TEST-13, TEST-26)
 25. Time that is domain logic is a value the caller can supply in tests; new schemas use `:utc_datetime_usec`. (ELX-03, ECTO-27)
-26. No new dependency, cache or scheduler without a recorded decision; a compiler or type warning is a bug. (CFG-15, ELX-01)
+26. No new dependency, cache or scheduler without a recorded decision; a compiler or type warning is a bug; Dialyzer stays in the gate while `@spec`s carry contracts the type checker does not check. (CFG-15, ELX-01, ELX-06)
 27. Markers: `# unsafe-ok: <category>: <reason>` (categories `sql atom term eval cmd html path redirect ssrf timing regex weak-hash decompression`), `# rescue-ok: <boundary>: <reason>` (two slots, FP-05) and `# <kind>-ok: <reason>` (kinds include `nav init-io infinity ets pterm task-loss tick debounce expiry changeset raw-form clock`; some checks accept aliases; the authoritative list for a check is `mix credo explain <Check>`); no reason, no exemption; baselines only fall. (UNSAFE-02)
 
 For X read Y:
 - Designing a process, cache, job, supervisor or UI building block: `choosing-the-tool.md`
 - Migrations: `migrations.md`; Oban: `oban.md` (module)
 - Project conventions, test strategy and recorded decisions: the project's own docs and rule overlays
-- LiveView data flow and the self-review checklist: the `phoenix-liveview-dataflow` skill (plugin `buenzli-elixir`), and the project's own LiveView skill if it has one
+- LiveView data flow and the self-review checklist: the `phoenix-liveview-dataflow` skill (plugin `agent-buenzli`), and the project's own LiveView skill if it has one

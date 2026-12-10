@@ -1,0 +1,115 @@
+{
+  "name": "large-payload",
+  "from": [
+    "harnesses/codex/test/test_codex_facts.py::test_malformed_payload_exit_0_logged"
+  ],
+  "project": "edit",
+  "dispatch": "all.json",
+  "options": {
+    "ctx": {
+      "text": "big ok"
+    }
+  },
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_size": 200000,
+      "payload_set": {
+        "session_id": "séssion-ä"
+      },
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "big ok"
+        },
+        "record": {
+          "kind": "session_start",
+          "harness": "claude",
+          "session_id": "séssion-ä",
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_size": 200000,
+      "payload_set": {
+        "session_id": "séssion-ä"
+      },
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "big ok"
+        },
+        "record": {
+          "kind": "session_start",
+          "harness": "codex",
+          "session_id": "séssion-ä",
+          "root": "@PROJECT@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_size": 200000,
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "big ok"
+        },
+        "record": {
+          "kind": "post_edit",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_size": 200000,
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "big ok"
+        },
+        "record": {
+          "kind": "post_edit",
+          "edits": [
+            {
+              "path": "@PROJECT@/lib/demo_app/a.ex",
+              "new_texts": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,7 +1,10 @@
-defmodule PhoenixGuardrails.Credo.NoReadInBroadcastHandlerTest do
+defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoReadInBroadcastHandler
+  alias Buenzli.Credo.Common.ProjectIndex
+  alias Buenzli.Credo.NoReadInBroadcastHandler
+  alias Credo.Execution
+  alias Credo.Execution.ExecutionIssues
 
   # A project's vocabulary: the reads and the page modules it names.
   @params [
@@ -279,6 +282,154 @@ defmodule PhoenixGuardrails.Credo.NoReadInBroadcastHandlerTest do
       """
       |> check()
       |> refute_issues()
+    end
+  end
+
+  describe "across modules" do
+    @fixture_dir Path.join(__DIR__, "../fixtures/no_read_in_broadcast_handler")
+
+    defp fixture_files do
+      @fixture_dir
+      |> File.ls!()
+      |> Enum.sort()
+      |> Enum.map(fn name ->
+        text = File.read!(Path.join(@fixture_dir, name))
+        to_source_file(text, "lib/" <> String.replace_suffix(name, ".txt", ""))
+      end)
+    end
+
+    defp live_file, do: Enum.find(fixture_files(), &(&1.filename == "lib/live.ex"))
+
+    defp run_fixtures(opts),
+      do:
+        run_check(
+          fixture_files(),
+          NoReadInBroadcastHandler,
+          @params ++ [placeholders: :allow] ++ opts
+        )
+
+    defp reported_lines(issues) do
+      assert Enum.all?(issues, &(&1.filename == "lib/live.ex"))
+      issues |> Enum.map(& &1.line_no) |> Enum.sort()
+    end
+
+    defp expected_lines(kind, opts \\ []) do
+      max_hop = Keyword.get(opts, :max_hop, 99)
+      expect = "# expect: " <> Atom.to_string(kind)
+
+      File.read!(Path.join(@fixture_dir, "live.ex.txt"))
+      |> String.split("\n")
+      |> Enum.with_index(1)
+      |> Enum.filter(fn {line, _no} ->
+        String.contains?(line, expect) and hop(line) <= max_hop
+      end)
+      |> Enum.map(&elem(&1, 1))
+    end
+
+    defp hop(line) do
+      case Regex.run(~r/# hop: (\d+)/, line) do
+        [_, n] -> String.to_integer(n)
+        nil -> 0
+      end
+    end
+
+    test "precision fixtures: exactly the expect: hit handlers are reported (remote_depth 3)" do
+      assert reported_lines(run_fixtures(remote_depth: 3)) == expected_lines(:hit)
+    end
+
+    test "precision fixtures with remote_depth 0: only the hop-0 hits (today's behaviour)" do
+      lines = reported_lines(run_fixtures(remote_depth: 0))
+      assert lines == expected_lines(:hit, max_hop: 0)
+      assert length(lines) == 3
+    end
+
+    test "the default remote_depth is 0: the precision fixtures report only the hop-0 hits" do
+      assert reported_lines(run_fixtures([])) == expected_lines(:hit, max_hop: 0)
+    end
+
+    for bad <- [nil, "3", :three] do
+      test "a non-integer remote_depth (#{inspect(bad)}) behaves as 0 and does not crash" do
+        assert reported_lines(run_fixtures(remote_depth: unquote(bad))) ==
+                 expected_lines(:hit, max_hop: 0)
+      end
+    end
+
+    test "a forbidden remote call names one read and is not walked into" do
+      [issue] =
+        run_fixtures(remote_depth: 3)
+        |> Enum.filter(&(&1.message =~ "get_note"))
+
+      assert issue.message =~ "reaches MyApp.Notes.get_note:"
+      refute issue.message =~ "Repo"
+    end
+
+    test "the index covers files outside source_files (the check's files: scope)" do
+      live = live_file()
+      helpers = Enum.find(fixture_files(), &(&1.filename == "lib/helpers.ex"))
+      exec = Execution.build() |> Execution.put_source_files([live, helpers])
+      params = @params ++ [placeholders: :allow, remote_depth: 3]
+
+      assert :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, [live], params)
+
+      lines = exec |> ExecutionIssues.get(live) |> Enum.map(& &1.line_no)
+      helper_line = fixture_line(":helper}")
+      assert helper_line in lines
+      refute fixture_line(":two}") in lines
+    end
+
+    defp fixture_line(needle) do
+      @fixture_dir
+      |> Path.join("live.ex.txt")
+      |> File.read!()
+      |> String.split("\n")
+      |> Enum.find_index(&String.contains?(&1, needle))
+      |> Kernel.+(1)
+    end
+
+    test "a run over the handler file alone follows nothing outside it" do
+      live = live_file()
+      exec = Execution.build() |> Execution.put_source_files([live])
+      params = @params ++ [placeholders: :allow, remote_depth: 3]
+
+      assert :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, [live], params)
+
+      lines =
+        exec |> ExecutionIssues.get(live) |> Enum.map(& &1.line_no) |> Enum.sort()
+
+      assert lines == expected_lines(:hit, max_hop: 0)
+    end
+
+    test "at remote_depth 0 no index is built and the per-file params carry none" do
+      exec = Execution.build() |> Execution.put_source_files(fixture_files())
+      params = @params ++ [placeholders: :allow, remote_depth: 0]
+
+      assert NoReadInBroadcastHandler.with_project_index(exec, [live_file()], params, & &1) ==
+               params
+    end
+
+    test "above remote_depth 0 the per-file params carry only a handle to the index" do
+      exec = Execution.build() |> Execution.put_source_files(fixture_files())
+      params = @params ++ [placeholders: :allow, remote_depth: 3]
+
+      {:ets, table} =
+        NoReadInBroadcastHandler.with_project_index(exec, [live_file()], params, fn run_params ->
+          assert {{:ets, table} = handle, rest} = Keyword.pop!(run_params, :project_index)
+          assert rest == params
+          assert :erts_debug.flat_size(handle) < 10
+
+          assert {:ok, _entry} =
+                   ProjectIndex.public_function(handle, "MyAppWeb.Helpers", {:load, 1})
+
+          assert :ets.info(table, :owner) == self()
+          handle
+        end)
+
+      assert :ets.info(table) == :undefined
+    end
+
+    test "run/2 on a single source file without an index still works" do
+      issues = NoReadInBroadcastHandler.run(live_file(), @params ++ [placeholders: :allow])
+      assert length(issues) == 3
     end
   end
 end

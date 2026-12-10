@@ -1,0 +1,161 @@
+"""Markdown link checks: relative links and GitHub blob links must name existing paths.
+
+Scope: tracked *.md outside evidence/, core/templates/ (their links target the consumer repo)
+and fixtures. Fenced code blocks are skipped. Stdlib only. The link pattern and the resolver are
+the export scan's (`scripts/denylist-scan`: LINK, dead_link) and the fence tracker is the export
+strip's (`scripts/export-stage`: fence_step), so this test and the export agree on what a broken
+link is.
+"""
+
+import importlib.machinery
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+FIXTURES = os.path.join(HERE, "fixtures", "md_links")
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), os.path.join(REPO, "scripts", name))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+SCAN, STAGE = load("denylist-scan"), load("export-stage")
+BLOB = re.compile(r"https://github\.com/Che4ter/agent-buenzli/blob/main/([^\s)>\]\"'`#?]+)")
+EXCLUDED_PREFIXES = ("evidence/", "core/templates/")
+
+
+def tracked(root):
+    out = subprocess.run(["git", "-C", root, "ls-files", "-z"], check=True, capture_output=True, text=True).stdout
+    return [p for p in out.split("\0") if p]
+
+
+def in_scope(path):
+    return not path.startswith(EXCLUDED_PREFIXES) and "/fixtures/" not in "/" + path
+
+
+def lines_outside_fences(text):
+    fence = None
+    for n, line in enumerate(text.splitlines(), 1):
+        was_open = fence is not None
+        fence, fence_line = STAGE.fence_step(fence, line)
+        if not (was_open or fence_line):
+            yield n, line
+
+
+def read(root, path):
+    with open(os.path.join(root, path), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def broken_relative_links(root, files):
+    """Return "file:line: target" for each relative link whose path does not exist."""
+    broken = []
+    for path in files:
+        if not path.endswith(".md") or not in_scope(path):
+            continue
+        full = os.path.join(os.path.abspath(root), path)
+        for n, line in lines_outside_fences(read(root, path)):
+            for target in SCAN.LINK.findall(line):
+                if SCAN.dead_link(full, target, os.path.abspath(root)):
+                    broken.append(f"{path}:{n}: {target}")
+    return broken
+
+
+def broken_blob_links(root, files):
+    """Return "file:line: path" for each repo blob link naming an untracked path (directories too)."""
+    known = set(files)
+    broken = []
+    for path in files:
+        if not in_scope(path) or path.startswith("evidence/"):
+            continue
+        full = os.path.join(root, path)
+        if not os.path.isfile(full):
+            continue
+        try:
+            text = read(root, path)
+        except (UnicodeDecodeError, OSError):
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            for target in BLOB.findall(line):
+                target = target.rstrip(".,;:")
+                if target not in known:
+                    broken.append(f"{path}:{n}: {target}")
+    return broken
+
+
+def fixture_root(tmp_path, name):
+    """Copy fixtures/md_links/<name> into a throwaway git repo and return it."""
+    root = tmp_path / name
+    src = os.path.join(FIXTURES, name)
+    for dirpath, _dirs, names in os.walk(src):
+        for fname in names:
+            rel = os.path.relpath(os.path.join(dirpath, fname), src)
+            dest = root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with open(os.path.join(dirpath, fname), "rb") as fh:
+                dest.write_bytes(fh.read())
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    return str(root)
+
+
+def test_tree_relative_links_resolve():
+    assert broken_relative_links(REPO, tracked(REPO)) == []
+
+
+def test_tree_github_blob_links_resolve():
+    assert broken_blob_links(REPO, tracked(REPO)) == []
+
+
+def test_hit_broken_relative_link_reported(tmp_path):
+    root = fixture_root(tmp_path, "broken_relative")
+    found = broken_relative_links(root, tracked(root))
+    assert found == ["docs/guide.md:3: missing.md", "docs/guide.md:4: ../nowhere/x.md#frag"]
+
+
+def test_hit_broken_blob_link_reported(tmp_path):
+    root = fixture_root(tmp_path, "broken_blob")
+    found = broken_blob_links(root, tracked(root))
+    assert found == ["README.md:3: gone/away.md", "README.md:5: sub"]
+
+
+def test_non_hit_anchor_and_url_links_ignored(tmp_path):
+    root = fixture_root(tmp_path, "ignored_links")
+    assert broken_relative_links(root, tracked(root)) == []
+    assert broken_blob_links(root, tracked(root)) == []
+
+
+def test_non_hit_link_inside_code_fence_ignored(tmp_path):
+    root = fixture_root(tmp_path, "fenced")
+    assert broken_relative_links(root, tracked(root)) == []
+
+
+def test_a_long_fence_is_not_closed_by_a_shorter_inner_fence(tmp_path):
+    """A four-backtick block holding a three-backtick line stays open until its own closing run."""
+    root = tmp_path / "long_fence"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "a.md").write_text(
+        "````\n```\n[x](inside-the-block.md)\n````\n[y](after-the-block.md)\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    assert broken_relative_links(str(root), tracked(str(root))) == ["docs/a.md:5: after-the-block.md"]
+
+
+def test_templates_excluded(tmp_path):
+    root = fixture_root(tmp_path, "templates")
+    assert broken_relative_links(root, tracked(root)) == []
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__]))

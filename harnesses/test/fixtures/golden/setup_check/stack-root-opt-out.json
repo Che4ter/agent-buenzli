@@ -1,0 +1,60 @@
+{
+  "name": "stack-root-opt-out",
+  "project": "edit",
+  "dispatch": "setup-stacks.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "write": "@PROJECT@/sub/STACK_B",
+      "text": ""
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/sub"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/sub/.claude/buenzli-setup-check-off",
+          "text": ""
+        }
+      ],
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/sub"
+      },
+      "steps": [
+        {
+          "remove": "@PROJECT@/sub/.claude/buenzli-setup-check-off"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "3 missing, 1 optional",
+            "setup decline other.s --root '@PROJECT@/sub'"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -8,8 +8,8 @@ public repository: **Security** tab, **Report a vulnerability**
 public issue for it.
 
 This repository holds rules, checks, scripts and hooks that run inside other people's
-projects (the Credo checks, the Claude Code plugin hooks, `core/scripts/fetch-rules`, the
-`mix guardrails.*` tasks). Reports about those are in scope: for example a path or command
+projects (the Credo checks, the Claude Code plugin hooks, `buenzli fetch-rules` (the Go binary), the
+`mix buenzli.*` tasks). Reports about those are in scope: for example a path or command
 injection, a write outside the project root, or a hook that exposes data it should not.
 
 ## What to expect

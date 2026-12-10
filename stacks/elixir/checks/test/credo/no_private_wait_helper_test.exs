@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoPrivateWaitHelperTest do
+defmodule Buenzli.Credo.NoPrivateWaitHelperTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoPrivateWaitHelper
+  alias Buenzli.Credo.NoPrivateWaitHelper
 
   defp check(code), do: code |> to_source_file() |> run_check(NoPrivateWaitHelper)
 

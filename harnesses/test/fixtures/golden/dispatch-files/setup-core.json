@@ -1,0 +1,23 @@
+{
+  "plugin": "agent-buenzli",
+  "hooks": [
+    {
+      "name": "setup_check",
+      "call": "core.setup_check",
+      "stack": "core",
+      "events": ["session_start"],
+      "sources": ["startup", "clear"],
+      "guidance": true,
+      "options": {
+        "setup_items": [
+          {"id": "test.a", "stack": "core", "detect": "test.missing", "scope": "project", "optional": false, "requires": [],
+           "message": "Test item A is missing.", "fix": "Run {buenzli} version to set up A for {root}.", "options": {}},
+          {"id": "test.b", "stack": "core", "detect": "test.missing", "scope": "machine", "optional": false, "requires": [],
+           "message": "Test item B (machine) is missing.", "fix": "Install B.", "options": {}},
+          {"id": "test.opt", "stack": "core", "detect": "test.missing", "scope": "machine", "optional": true, "requires": [],
+           "message": "Test item OPT is a nice to have.", "fix": "Install OPT.", "options": {}}
+        ]
+      }
+    }
+  ]
+}

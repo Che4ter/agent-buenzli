@@ -1,0 +1,314 @@
+package flowreminder
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/model"
+)
+
+func git(t *testing.T, root string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func put(t *testing.T, root, rel, text string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type proj struct{ root, data string }
+
+// newProj is a Git repository on branch main with one commit and a Mix project.
+func newProj(t *testing.T) proj {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BUENZLI_CREDO_LOG", filepath.Join(base, "hook.log"))
+	root := filepath.Join(base, "demo_app")
+	put(t, root, "mix.exs", "defmodule DemoApp.MixProject do\nend\n")
+	put(t, root, "lib/demo_app_web/live/desk_live.ex", "defmodule DemoAppWeb.DeskLive do\nend\n")
+	git(t, root, "init", "-q", "-b", "main")
+	git(t, root, "add", ".")
+	git(t, root, "commit", "-q", "-m", "init")
+	git(t, root, "checkout", "-q", "-b", "feature")
+	return proj{root, filepath.Join(base, "data")}
+}
+
+func (p proj) event(session string, rels ...string) model.Event {
+	ev := model.Event{Kind: "post_edit", Harness: "claude", Cwd: p.root, Start: p.root, Root: p.root, SessionID: session}
+	for _, rel := range rels {
+		ev.Edits = append(ev.Edits, model.EditedFile{Path: filepath.Join(p.root, filepath.FromSlash(rel))})
+	}
+	return ev
+}
+
+func (p proj) env() model.HookEnv {
+	return model.HookEnv{DataDir: p.data, Stacks: []string{"elixir"}, StackRoots: map[string]string{"elixir": p.root}}
+}
+
+func (p proj) twoLiveViews(t *testing.T) {
+	t.Helper()
+	put(t, p.root, "lib/demo_app_web/live/desk_live.ex", "defmodule DemoAppWeb.DeskLive do\n  # changed\nend\n")
+	put(t, p.root, "lib/demo_app_web/live/guest/shelf_live.ex", "defmodule DemoAppWeb.Guest.ShelfLive do\nend\n")
+}
+
+func text(d model.Decision) string { return strings.Join(d.Context, "\n\n") }
+
+func TestTwoLiveViewsNoSpec(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())
+	got := text(d)
+	for _, want := range []string{"Flow | Screen | Actor | Reads from | Updated by", "SPEC-01", "desk_live.ex", "shelf_live.ex"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reminder lacks %q:\n%s", want, got)
+		}
+	}
+	if len(d.Context) != 1 || len(d.Block) != 0 {
+		t.Fatalf("want exactly one context, no block: %v", d)
+	}
+}
+
+func TestTwoLiveViewsCommittedOnBranch(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	git(t, p.root, "add", ".")
+	git(t, p.root, "commit", "-q", "-m", "two screens")
+	if got := text(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())); !strings.Contains(got, "SPEC-01") {
+		t.Fatalf("a committed branch change must count: %q", got)
+	}
+}
+
+func TestSpecInBranchSilent(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	put(t, p.root, "docs/superpowers/specs/2026-01-01-lending-design.md", "# Lending\n")
+	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 0 {
+		t.Fatalf("a spec in the branch silences it: %v", d)
+	}
+}
+
+func TestOneLiveViewSilent(t *testing.T) {
+	p := newProj(t)
+	put(t, p.root, "lib/demo_app_web/live/desk_live.ex", "defmodule DemoAppWeb.DeskLive do\n  # changed\nend\n")
+	put(t, p.root, "lib/demo_app/lending.ex", "defmodule DemoApp.Lending do\nend\n")
+	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/desk_live.ex"), p.env()); len(d.Context) != 0 {
+		t.Fatalf("one LiveView stays silent: %v", d)
+	}
+}
+
+func TestNonLiveViewEditSilent(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	put(t, p.root, "lib/demo_app/lending.ex", "defmodule DemoApp.Lending do\nend\n")
+	if d := Handle(context.Background(), p.event("s", "lib/demo_app/lending.ex"), p.env()); len(d.Context) != 0 {
+		t.Fatalf("an edit outside lib/*_web/live stays silent: %v", d)
+	}
+}
+
+func TestOncePerSession(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	ev := p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex")
+	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 1 {
+		t.Fatalf("first call: %v", d)
+	}
+	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 0 {
+		t.Fatalf("the repeat is a no-op: %v", d)
+	}
+	if d := Handle(context.Background(), p.event("other", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 1 {
+		t.Fatalf("a new session gets it again: %v", d)
+	}
+}
+
+func TestNoGitSilent(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", base)
+	t.Setenv("BUENZLI_CREDO_LOG", filepath.Join(base, "hook.log"))
+	p := proj{filepath.Join(base, "demo_app"), filepath.Join(base, "data")}
+	put(t, p.root, "mix.exs", "x")
+	p.twoLiveViews(t)
+	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 0 || len(d.Block) != 0 {
+		t.Fatalf("no Git is silent: %v", d)
+	}
+}
+
+func TestNoBaseBranchFallsBackToWorkingTree(t *testing.T) {
+	p := newProj(t)
+	git(t, p.root, "branch", "-q", "-m", "trunk")
+	p.twoLiveViews(t)
+	if got := text(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())); !strings.Contains(got, "SPEC-01") {
+		t.Fatalf("working tree against HEAD: %q", got)
+	}
+}
+
+func TestBudgetRoomRecordsOnlyWhatIsSent(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	env := p.env()
+	env.Budget = model.Budget{Max: 10, Unit: "utf16"}
+	env.Room = 10
+	ev := p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex")
+	if d := Handle(context.Background(), ev, env); len(d.Context) != 0 {
+		t.Fatalf("too long for the room: %v", d)
+	}
+	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 1 {
+		t.Fatalf("not recorded, so sent when there is room: %v", d)
+	}
+}
+
+func TestUsedUpBudgetSendsNothingAndRecordsNothing(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	env := p.env()
+	env.Budget = model.Budget{Max: 10000, Unit: "utf16"}
+	env.Room = 0
+	ev := p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex")
+	if d := Handle(context.Background(), ev, env); len(d.Context) != 0 {
+		t.Fatalf("a used-up budget is not no cap: %v", d)
+	}
+	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 1 {
+		t.Fatalf("not recorded, so sent when there is room: %v", d)
+	}
+}
+
+// newLayout is a Git repository on branch feature (off main) holding the given committed files;
+// the Mix root is mixRel below the repository root.
+func newLayout(t *testing.T, mixRel string, committed ...string) (top string, p proj) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BUENZLI_CREDO_LOG", filepath.Join(base, "hook.log"))
+	top = filepath.Join(base, "repo")
+	for _, rel := range committed {
+		put(t, top, rel, "x\n")
+	}
+	git(t, top, "init", "-q", "-b", "main")
+	git(t, top, "add", ".")
+	git(t, top, "commit", "-q", "-m", "init")
+	git(t, top, "checkout", "-q", "-b", "feature")
+	return top, proj{filepath.Join(top, filepath.FromSlash(mixRel)), filepath.Join(base, "data")}
+}
+
+func TestSpecAtGitRootWithAppInSubfolderSilent(t *testing.T) {
+	top, p := newLayout(t, "backend", "backend/mix.exs", "README.md")
+	put(t, top, "backend/lib/demo_app_web/live/a_live.ex", "a\n")
+	put(t, top, "backend/lib/demo_app_web/live/b_live.ex", "b\n")
+	put(t, top, "docs/superpowers/specs/2026-01-01-lending-design.md", "# Lending\n")
+	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/b_live.ex"), p.env()); len(d.Context) != 0 {
+		t.Fatalf("a spec at the Git root counts for an app below it: %v", d)
+	}
+}
+
+func TestAppInSubfolderReminds(t *testing.T) {
+	top, p := newLayout(t, "backend", "backend/mix.exs", "README.md")
+	put(t, top, "backend/lib/demo_app_web/live/a_live.ex", "a\n")
+	put(t, top, "backend/lib/demo_app_web/live/b_live.ex", "b\n")
+	put(t, top, "other_app/lib/other_web/live/c_live.ex", "c\n")
+	got := text(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/b_live.ex"), p.env()))
+	if !strings.Contains(got, "a_live.ex") || strings.Contains(got, "c_live.ex") {
+		t.Fatalf("only this app's LiveViews count: %q", got)
+	}
+}
+
+func TestUmbrellaAppsCount(t *testing.T) {
+	top, p := newLayout(t, ".", "mix.exs")
+	put(t, top, "apps/x_web/lib/x_web/live/a_live.ex", "a\n")
+	put(t, top, "apps/y_web/lib/y_web/live/sub/b_live.ex", "b\n")
+	got := text(Handle(context.Background(), p.event("s", "apps/x_web/lib/x_web/live/a_live.ex"), p.env()))
+	if !strings.Contains(got, "SPEC-01") || !strings.Contains(got, "apps/x_web/lib/x_web/live/a_live.ex") {
+		t.Fatalf("umbrella LiveViews must remind: %q", got)
+	}
+}
+
+func TestExpiredContextSilentAndLogged(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if d := Handle(ctx, p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 0 {
+		t.Fatalf("an expired context is silent: %v", d)
+	}
+	logged, _ := os.ReadFile(os.Getenv("BUENZLI_CREDO_LOG"))
+	if !strings.Contains(string(logged), `"skipped"`) {
+		t.Fatalf("one skip line expected, got %q", logged)
+	}
+}
+
+func TestGitBudgetBoundsTheWholePhase(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	old := gitBudget
+	// An expired deadline, not time.Nanosecond: a 1 ns timer can fire after a short scan on a coarse clock (Windows).
+	gitBudget = -time.Second
+	defer func() { gitBudget = old }()
+	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 0 {
+		t.Fatalf("an exhausted git budget is silent: %v", d)
+	}
+}
+
+func TestSentReminderCostsNoGitCall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh fake git")
+	}
+	p := newProj(t)
+	p.twoLiveViews(t)
+	ev := p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex")
+	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 1 {
+		t.Fatalf("first call: %v", d)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "git-ran")
+	put(t, bin, "git", "#!/bin/sh\ntouch '"+marker+"'\nexit 1\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 0 {
+		t.Fatalf("repeat: %v", d)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("git ran although the reminder was already sent this session")
+	}
+}
+
+func TestDeletedLiveViewsDoNotCount(t *testing.T) {
+	p := newProj(t)
+	git(t, p.root, "checkout", "-q", "main")
+	put(t, p.root, "lib/demo_app_web/live/old_live.ex", "old\n")
+	git(t, p.root, "add", ".")
+	git(t, p.root, "commit", "-q", "-m", "second screen")
+	git(t, p.root, "checkout", "-q", "feature")
+	git(t, p.root, "merge", "-q", "main")
+	if err := os.Remove(filepath.Join(p.root, "lib/demo_app_web/live/old_live.ex")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, p.root, "lib/demo_app_web/live/new_live.ex", "new\n")
+	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/new_live.ex"), p.env()); len(d.Context) != 0 {
+		t.Fatalf("a deleted LiveView is not a changed screen: %v", d)
+	}
+}

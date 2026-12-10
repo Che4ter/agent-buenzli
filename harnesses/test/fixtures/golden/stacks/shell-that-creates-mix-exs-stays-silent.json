@@ -1,0 +1,57 @@
+{
+  "name": "shell-that-creates-mix-exs-stays-silent",
+  "project": "edit",
+  "dispatch": "stacks-credo.json",
+  "steps": [
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\necho '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.NoSystemClock\",\"line_no\":2,\"message\":\"clock\"}]}'\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "steps": [
+        {
+          "write": "mix.exs",
+          "text": ""
+        },
+        {
+          "write": "lib/demo_app/a.ex",
+          "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "files": {
+          "@HOME@/mix-ran": "absent"
+        }
+      }
+    }
+  ]
+}

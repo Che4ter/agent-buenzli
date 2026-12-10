@@ -1,6 +1,6 @@
 ---
 paths:
-  # workers elsewhere: add :oban_workers to this file's `paths:` in the rules_sync config
+  # workers elsewhere: add :oban_workers to this file's `paths:` in `buenzli.toml`
   # (every lib/**/*.ex with `use Oban.Worker`); a hand copy lists those files itself
   - "lib/**/workers/**"
   - "config/config.exs"

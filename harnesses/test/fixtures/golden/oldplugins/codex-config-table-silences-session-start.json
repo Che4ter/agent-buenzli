@@ -1,0 +1,31 @@
+{
+  "name": "codex-config-table-silences-session-start",
+  "project": "edit",
+  "dispatch": "oldplugins.json",
+  "steps": [
+    {
+      "write": "@HOME@/.codex/config.toml",
+      "text": "[plugins.\"buenzli-core@m\"]\nenabled = true\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "files": {
+          "@RECORD@": "absent"
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli is installed next to buenzli-core; remove buenzli-core with: codex plugin remove buenzli-core@m"
+        }
+      }
+    }
+  ]
+}

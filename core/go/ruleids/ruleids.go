@@ -1,0 +1,203 @@
+// Package ruleids reads playbook rule lines (`- **ID** text`) and knows the registered id prefixes.
+// It is core code: it names no stack and imports nothing under stacks/.
+package ruleids
+
+import (
+	"regexp"
+	"strings"
+)
+
+// Line is one rule line of a rules file.
+type Line struct {
+	ID      string   // e.g. "ECTO-11"
+	Prefix  string   // e.g. "ECTO"
+	Text    string   // the line after the bold id, whitespace collapsed, trimmed
+	Retired bool     // Text starts with "Retired:"
+	See     []string // ids after the word "see" in a retired line, in order
+	No      int      // 1-based line number
+	// Body is the rest of the list item, one entry per non-blank line, whitespace collapsed: the
+	// lines indented deeper than the bullet (sub-bullets, indented paragraphs and fences, blank
+	// lines between them allowed) and lazy continuation lines (unindented text right after the
+	// item, no blank line between). A heading, another list item at the bullet's indent or less, a
+	// fence at that indent, or unindented text after a blank line ends the item. Nil for a
+	// one-line item.
+	Body []string
+	End  int // 1-based number of the item's last line (its last body line; No for a one-line item)
+}
+
+// Item is the whole list item: Text, then each Body line, joined by line breaks.
+func (l Line) Item() string {
+	return strings.Join(append([]string{l.Text}, l.Body...), "\n")
+}
+
+// Prefixes maps each registered rule-id prefix to its stack ("core" for core prefixes). It is
+// hand-kept and equals the second column of core/id-prefixes.txt (a test pins that).
+var Prefixes = map[string]string{
+	"WRITE": "core", "TIME": "core", "INPUT": "core", "SPEC": "core",
+	"LV": "elixir", "ECTO": "elixir", "FP": "elixir", "OTP": "elixir", "UNSAFE": "elixir",
+	"TEST": "elixir", "CFG": "elixir", "WEB": "elixir", "SEC": "elixir", "OBAN": "elixir",
+	"PUB": "elixir", "MIG": "elixir", "TOOL": "elixir", "I18N": "elixir", "JS": "elixir",
+	"A11Y": "elixir", "PING": "elixir", "PAY": "elixir", "ELX": "elixir", "AUTHGEN": "elixir",
+	"KT": "android", "KTCORO": "android", "KTTEST": "android", "AND": "android", "ANDUI": "android",
+	"ANDA11Y": "android", "ANDDATA": "android", "ANDARCH": "android", "ANDSEC": "android", "GRADLE": "android",
+}
+
+// Registered reports whether prefix is a registered rule-id prefix.
+func Registered(prefix string) bool {
+	_, ok := Prefixes[prefix]
+	return ok
+}
+
+// StackOf returns the stack of a registered prefix, or "" for an unregistered one.
+func StackOf(prefix string) string { return Prefixes[prefix] }
+
+var (
+	lineRe = regexp.MustCompile(`^\s*[-*]\s+\*\*([A-Z][A-Z0-9]*-[0-9]{2,3})\*\*\s*(.*)$`)
+	idRe   = regexp.MustCompile(`\b[A-Z][A-Z0-9]*-[0-9]{2,3}\b`)
+	seeRe  = regexp.MustCompile(`(?i)\bsee\b`)
+)
+
+// Parse returns the rule lines of text, each with the body of its list item. CRLF and a leading
+// BOM read like LF; lines inside fenced code blocks (``` or ~~~) are no rule lines (a fence inside
+// an item's body is part of that body). A fence closes as CommonMark says: the same character, at
+// least as many, nothing after it but blanks. A fence inside an item's body also ends with the
+// item: the first non-blank line at the bullet's indent or less closes it and the item (an
+// unclosed body fence never runs to the end of the file).
+func Parse(text string) []Line {
+	text = strings.TrimPrefix(text, "\xef\xbb\xbf")
+	var out []Line
+	var fence fenceRun // the open fence; zero outside one
+	fenceInBody := false
+	cur := -1      // index in out of the open item, -1 for none
+	curIndent := 0 // indent width of the open item's bullet
+	afterBlank := false
+	lastFull := 0 // the last non-blank line of a body fence
+	for i, raw := range strings.Split(text, "\n") {
+		raw = strings.TrimSuffix(raw, "\r")
+		trimmed := strings.TrimSpace(raw)
+		ind := indentWidth(raw)
+		if fence.n > 0 && fenceInBody && trimmed != "" && ind <= curIndent {
+			// the item ends here, and its unclosed fence with it, at its last non-blank line; the
+			// line is read afresh
+			out[cur].End = lastFull
+			fence, fenceInBody, cur, afterBlank = fenceRun{}, false, -1, false
+		}
+		if fence.n > 0 { // inside a fence
+			if fenceInBody {
+				if trimmed != "" { // Body holds non-blank lines only; End still moves past a blank one
+					out[cur].Body = append(out[cur].Body, collapse(trimmed))
+					lastFull = i + 1
+				}
+				out[cur].End = i + 1
+			}
+			if fence.closedBy(trimmed) {
+				fence, fenceInBody = fenceRun{}, false
+			}
+			continue
+		}
+		if m := openFence(trimmed); m.n > 0 {
+			fence = m
+			if cur >= 0 && ind > curIndent {
+				fenceInBody = true
+				out[cur].Body, out[cur].End, lastFull = append(out[cur].Body, collapse(trimmed)), i+1, i+1
+				afterBlank = false
+			} else {
+				cur = -1
+			}
+			continue
+		}
+		if trimmed == "" {
+			afterBlank = true
+			continue
+		}
+		m := lineRe.FindStringSubmatch(raw)
+		if cur >= 0 && m == nil {
+			switch {
+			case ind > curIndent:
+				out[cur].Body, out[cur].End = append(out[cur].Body, collapse(trimmed)), i+1
+				afterBlank = false
+				continue
+			case !afterBlank && !blockStart(trimmed):
+				out[cur].Body, out[cur].End = append(out[cur].Body, collapse(trimmed)), i+1
+				continue
+			}
+		}
+		cur = -1
+		afterBlank = false
+		if m == nil {
+			continue
+		}
+		id := m[1]
+		l := Line{
+			ID:     id,
+			Prefix: id[:strings.LastIndex(id, "-")],
+			Text:   collapse(m[2]),
+			No:     i + 1,
+			End:    i + 1,
+		}
+		if strings.HasPrefix(l.Text, "Retired:") {
+			l.Retired = true
+			if loc := seeRe.FindStringIndex(l.Text); loc != nil {
+				l.See = idRe.FindAllString(l.Text[loc[1]:], -1)
+			}
+		}
+		out = append(out, l)
+		cur, curIndent = len(out)-1, ind
+	}
+	return out
+}
+
+var listRe = regexp.MustCompile(`^\s*([-*+]|[0-9]+[.)])(\s|$)`)
+
+// blockStart reports whether a trimmed line starts a block that ends a list item when it follows
+// without indent: a heading or a list item.
+func blockStart(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "#") || listRe.MatchString(trimmed)
+}
+
+// indentWidth is the width of the leading white space, a tab counting to the next multiple of 4.
+func indentWidth(raw string) int {
+	w := 0
+	for _, r := range raw {
+		switch r {
+		case ' ':
+			w++
+		case '\t':
+			w += 4 - w%4
+		default:
+			return w
+		}
+	}
+	return w
+}
+
+func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// fenceRun is the marker of an open fence: its character and how many of it; n 0 for none.
+type fenceRun struct {
+	char byte
+	n    int
+}
+
+// openFence returns the fence a trimmed line opens: three or more ` or ~ (an info string may
+// follow; a backtick fence's info string holds no backtick), else the zero fenceRun.
+func openFence(trimmed string) fenceRun {
+	if trimmed == "" || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return fenceRun{}
+	}
+	run := fenceRun{char: trimmed[0]}
+	for run.n < len(trimmed) && trimmed[run.n] == run.char {
+		run.n++
+	}
+	if run.n < 3 || (run.char == '`' && strings.ContainsRune(trimmed[run.n:], '`')) {
+		return fenceRun{}
+	}
+	return run
+}
+
+// closedBy reports whether a trimmed line closes the fence f: the same character, at least f.n of
+// it, and nothing else.
+func (f fenceRun) closedBy(trimmed string) bool {
+	m := openFence(trimmed)
+	return m.char == f.char && m.n >= f.n && strings.TrimSpace(trimmed[m.n:]) == ""
+}

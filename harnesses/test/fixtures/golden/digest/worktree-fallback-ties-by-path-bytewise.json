@@ -1,0 +1,40 @@
+{
+  "name": "worktree-fallback-ties-by-path-bytewise",
+  "from": [
+    "core/test/hooks/test_digest.py::test_newest_worktree_without_digest_skipped"
+  ],
+  "dispatch": "digest.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": ".worktrees/a/.claude/rules/digest.md",
+      "text": "FROM a\n"
+    },
+    {
+      "write": ".worktrees/B/.claude/rules/digest.md",
+      "text": "FROM B\n"
+    },
+    {
+      "touch": ".worktrees/a/.claude/rules",
+      "mtime": 1000000000
+    },
+    {
+      "touch": ".worktrees/B/.claude/rules",
+      "mtime": 1000000000
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@PROJECT@/.worktrees/B/.claude/rules/digest.md), binding:\nFROM B"
+        }
+      }
+    }
+  ]
+}

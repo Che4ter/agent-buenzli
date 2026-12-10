@@ -1,0 +1,31 @@
+{
+  "name": "session-start-project-scope-for-this-project",
+  "project": "edit",
+  "dispatch": "oldplugins.json",
+  "steps": [
+    {
+      "write": "@HOME@/.claude/plugins/installed_plugins.json",
+      "text": "{\"version\": 2, \"plugins\": {\"buenzli-elixir@m\": [{\"scope\": \"project\", \"projectPath\": \"@PROJECT@\"}]}}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "files": {
+          "@RECORD@": "absent"
+        },
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli is installed next to buenzli-elixir; remove buenzli-elixir with: claude plugin uninstall buenzli-elixir@m --scope project"
+        }
+      }
+    }
+  ]
+}

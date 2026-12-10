@@ -1,0 +1,16 @@
+defmodule MyApp.Notes do
+  alias MyApp.Notes.Store
+  alias MyApp.Repo
+
+  def get_note(id), do: Repo.get(Note, id)
+
+  def summary(id), do: Store.rows(id)
+end
+
+defmodule MyApp.Notes.Store do
+  alias MyApp.Repo
+
+  def rows(id), do: Repo.all(rows_query(id))
+
+  defp rows_query(id), do: {:rows, id}
+end

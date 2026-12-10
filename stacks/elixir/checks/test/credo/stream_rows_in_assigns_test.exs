@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.StreamRowsInAssignsTest do
+defmodule Buenzli.Credo.StreamRowsInAssignsTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.StreamRowsInAssigns
+  alias Buenzli.Credo.StreamRowsInAssigns
 
   defp check(code), do: code |> to_source_file() |> run_check(StreamRowsInAssigns)
 
@@ -48,5 +48,90 @@ defmodule PhoenixGuardrails.Credo.StreamRowsInAssignsTest do
     """
     |> check()
     |> refute_issues()
+  end
+
+  describe "track_sources (opt-in)" do
+    @field_code """
+    defmodule Sample do
+      def load(socket, page) do
+        socket
+        |> stream(:rows, page.entries)
+        |> assign(:last, page.entries)
+      end
+    end
+    """
+
+    @assign_code """
+    defmodule Sample do
+      def load(socket), do: stream(socket, :rows, socket.assigns.items)
+      def put(socket, items), do: assign(socket, :items, items)
+    end
+    """
+
+    defp check_tracked(code),
+      do: code |> to_source_file() |> run_check(StreamRowsInAssigns, track_sources: true)
+
+    test "default params: a field of the streamed variable is not reported" do
+      @field_code |> check() |> refute_issues()
+    end
+
+    test "default params: an assign the rows are read from is not reported" do
+      @assign_code |> check() |> refute_issues()
+    end
+
+    test "track_sources: field of a variable counts" do
+      @field_code |> check_tracked() |> assert_issue(fn issue -> assert issue.line_no == 5 end)
+    end
+
+    test "track_sources: another assign counts" do
+      @assign_code |> check_tracked() |> assert_issue(fn issue -> assert issue.line_no == 3 end)
+    end
+
+    test "track_sources: unrelated assign is not reported" do
+      """
+      defmodule Sample do
+        def load(socket, page) do
+          socket
+          |> stream(:rows, page.entries)
+          |> assign(:cursor, page.next)
+          |> assign(:count, length(page.entries))
+        end
+
+        def put(socket), do: assign(socket, :filter, "x")
+      end
+      """
+      |> check_tracked()
+      |> refute_issues()
+    end
+
+    test "track_sources: a marker silences the field shape" do
+      """
+      defmodule Sample do
+        def load(socket, page) do
+          socket
+          |> stream(:rows, page.entries)
+          # stream-rows-ok: a ten-row picker
+          |> assign(:last, page.entries)
+        end
+      end
+      """
+      |> check_tracked()
+      |> refute_issues()
+    end
+
+    test "track_sources: a marker silences the assign shape" do
+      """
+      defmodule Sample do
+        def load(socket), do: stream(socket, :rows, socket.assigns.items)
+
+        def put(socket, items) do
+          # stream-rows-ok: the assign is a small picker
+          assign(socket, :items, items)
+        end
+      end
+      """
+      |> check_tracked()
+      |> refute_issues()
+    end
   end
 end

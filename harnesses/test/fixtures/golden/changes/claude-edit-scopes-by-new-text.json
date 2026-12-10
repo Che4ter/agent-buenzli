@@ -1,0 +1,40 @@
+{
+  "name": "claude-edit-scopes-by-new-text",
+  "from": [
+    "harnesses/test/test_conformance.py::test_claude_edit_scopes_by_new_text"
+  ],
+  "project": "edit",
+  "dispatch": "lines.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "lib/demo_app/a.ex: 3"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "lib/demo_app/a.ex: 2,3"
+        }
+      }
+    }
+  ],
+  "steps": [
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+    }
+  ]
+}

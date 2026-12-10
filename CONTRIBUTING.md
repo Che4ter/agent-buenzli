@@ -23,7 +23,7 @@ Use the issue forms (rule or check proposal, bug). Whatever the kind, an issue s
 2. **Write one line** in the grammar of [core/templates/rule-file-template.md](core/templates/rule-file-template.md): `- **<PREFIX>-NN** One checkable sentence with the API names. *prevents* the defect. *(check: Name)*`. The annotation is `check`, `planned check`, `test` or `review: <question>`; a rule a mechanical check can enforce is worth more than one only a reviewer can judge.
 3. **The maintainer assigns the id** (the next free one of the prefix, from `scripts/next-rule-id <PREFIX>`) and validates the line with `scripts/check-rule-lines`.
 4. **The digest** (`stacks/<stack>/rules/digest.md`) changes only when the rule is one of the few every agent must see; most rules do not touch it.
-5. **The CHANGELOG** of the stack (`core/CHANGELOG.md` for `core/rules`) gets one entry; for a check, with its expected baseline effect.
+5. **The CHANGELOG** (the root `CHANGELOG.md`, under the area heading; the per-area CHANGELOGs are frozen at 0.4.0) gets one entry; for a check, with its expected baseline effect.
 
 ## Proposing a check
 
@@ -43,12 +43,14 @@ No project, customer or person names, local paths, hosts, code or file:line refe
 
 Run from the repository root; run what a change touches before it lands:
 
-- Elixir checks: `cd stacks/elixir/checks && mix deps.get && mix test && mix format --check-formatted && mix compile --warnings-as-errors`
-- Elixir plugin: `sh stacks/elixir/test/plugin/credo_changed_unit_test.sh`, `sh stacks/elixir/test/plugin/credo_changed_test.sh`, `sh stacks/elixir/test/plugin/setup_check_test.sh`, `sh stacks/elixir/test/plugin/codex_hooks_test.sh` and `sh stacks/elixir/test/plugin/skill_names_test.sh`
-- Core plugin hooks: `sh core/test/plugin/hooks_test.sh`
+- Elixir checks: `cd stacks/elixir/checks && mix deps.get && mix test --warnings-as-errors && mix format --check-formatted && mix compile --warnings-as-errors`
+- Elixir plugin: `sh stacks/elixir/test/hooks/credo_changed_test.sh` (needs go or `BUENZLI_BIN`; the Elixir suites run with `BUENZLI_BIN_UNVERIFIED=1`) and `sh stacks/elixir/test/skills/skill_names_test.sh`
+- Go (hooks and `fetch-rules`, `core/go/`; golden cases `harnesses/test/fixtures/golden/`): `go test -race ./...` with the Go of `.tool-versions` (`GOTOOLCHAIN=local`)
+- All Python tests (builds, scripts, docs guards): `.venv/bin/python -m pytest -q`; the builders alone: `.venv/bin/python -m pytest -q harnesses`
+- Delivery table of `core/process/rule-delivery.md` against the `stack.toml` files: `.venv/bin/python -m pytest -q harnesses/test/test_delivery_table.py` (included in the run above)
 - Rule delivery for other stacks: `sh scripts/test/fetch-rules-test.sh`
 - Rule lines: `scripts/check-rule-lines` on the tree; the scripts' own tests: `sh scripts/test/check-rule-lines-test.sh` and `sh scripts/test/next-rule-id-test.sh`
-- Plugins: `claude plugin validate .` and, in the public clone after an export, `scripts/check-plugin-version <public clone>` (a plugin's files changed since its last tag need a version bump; the tags exist only in the public clone)
+- Plugins: `claude plugin validate .` and `scripts/check-plugin-version` (every `plugin.json`, `@version` of the Elixir package, the newest root `CHANGELOG.md` heading and the README status line equal `VERSION`)
 - Export tooling (the tests use invented lists and need no private files): `sh scripts/test/denylist-scan-test.sh`, `sh scripts/test/export-stage-test.sh`, `sh scripts/test/public-release-test.sh`
 
 A plugin change also bumps the plugin's version, see "Releases" in [core/process/public-release.md](core/process/public-release.md).

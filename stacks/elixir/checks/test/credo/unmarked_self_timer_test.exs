@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.UnmarkedSelfTimerTest do
+defmodule Buenzli.Credo.UnmarkedSelfTimerTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.UnmarkedSelfTimer
+  alias Buenzli.Credo.UnmarkedSelfTimer
 
   defp check(code), do: code |> to_source_file() |> run_check(UnmarkedSelfTimer)
 
@@ -19,6 +19,25 @@ defmodule PhoenixGuardrails.Credo.UnmarkedSelfTimerTest do
     """
     |> check()
     |> assert_issue(fn issue -> assert issue.line_no == 6 end)
+  end
+
+  test "flags send_update_after, bare and qualified, and takes its marker" do
+    """
+    defmodule Sample do
+      def a(socket), do: send_update_after(Panel, [id: "p"], 500) && socket
+      def b(socket), do: Phoenix.LiveView.send_update_after(Panel, [id: "p"], 500) && socket
+
+      def c(socket) do
+        # expiry-ok: hides the notice after its display time
+        send_update_after(Panel, [id: "p", hide: true], 5000)
+        socket
+      end
+    end
+    """
+    |> check()
+    |> assert_issues(fn issues ->
+      assert Enum.map(issues, & &1.line_no) |> Enum.sort() == [2, 3]
+    end)
   end
 
   test "flags :timer.send_interval and a piped self()" do

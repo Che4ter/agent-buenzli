@@ -1,0 +1,7 @@
+{
+  "name": "agent-buenzli",
+  "version": "0.5.0-rc.1",
+  "description": "The stickler for your coding agents: language-free rule delivery (rule-delivery log, rule digest for subagents) and, for each stack the project has, its hooks and skills (Elixir: Credo on changed lines, a setup check and adopt skill for :buenzli_elixir, LiveView data-flow reference). Rules are not shipped by the plugin; projects generate .claude/rules from each stack (mix buenzli.rules_sync, buenzli fetch-rules).",
+  "author": { "name": "Che4ter" },
+  "license": "MIT"
+}

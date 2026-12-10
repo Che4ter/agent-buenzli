@@ -1,0 +1,133 @@
+{
+  "name": "submodule-named-like-a-source-file-ignored",
+  "from": [
+    "core/test/hooks/test_shell.py::test_submodule_named_like_a_source_file_ignored"
+  ],
+  "dispatch": "shell-lines.json",
+  "steps": [
+    {
+      "write": "lib/clean.ex",
+      "text": "clean\n"
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty\n"
+    },
+    {
+      "write": "README.md",
+      "text": "readme\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "lib/dirty.ex",
+      "text": "dirty before the call\n"
+    },
+    {
+      "write": "deps/sub.ex/one.txt",
+      "text": "one\n"
+    },
+    {
+      "git": [
+        "-C",
+        "@PROJECT@/deps/sub.ex",
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "-C",
+        "@PROJECT@/deps/sub.ex",
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "-C",
+        "@PROJECT@/deps/sub.ex",
+        "commit",
+        "-q",
+        "-m",
+        "one"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "deps/sub.ex"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "gitlink"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1"
+      },
+      "steps": [
+        {
+          "write": "deps/sub.ex/two.txt",
+          "text": "two\n"
+        },
+        {
+          "git": [
+            "-C",
+            "@PROJECT@/deps/sub.ex",
+            "add",
+            "-A"
+          ]
+        },
+        {
+          "git": [
+            "-C",
+            "@PROJECT@/deps/sub.ex",
+            "commit",
+            "-q",
+            "-m",
+            "two"
+          ]
+        }
+      ],
+      "expect": {}
+    }
+  ]
+}

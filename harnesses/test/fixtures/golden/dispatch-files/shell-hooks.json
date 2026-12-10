@@ -1,0 +1,8 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "ex", "call": "test.lines", "events": ["post_edit", "post_shell"], "shell": true, "suffixes": [".ex", ".exs"], "options": {}},
+    {"name": "go", "call": "test.lines", "events": ["post_shell"], "shell": true, "suffixes": [".go"], "options": {}},
+    {"name": "plain", "call": "test.context", "events": ["post_shell"], "options": {"text": "plain:"}}
+  ]
+}

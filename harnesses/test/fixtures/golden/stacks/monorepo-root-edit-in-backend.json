@@ -1,0 +1,49 @@
+{
+  "name": "monorepo-root-edit-in-backend",
+  "dispatch": "stacks-credo.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "project": "edit",
+  "steps": [
+    {
+      "write": "@PROJECT@/backend/mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\necho '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.NoSystemClock\",\"line_no\":2,\"message\":\"clock\"}]}'\n"
+    },
+    {
+      "write": "@PROJECT@/backend/lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.file_path": "@PROJECT@/backend/lib/demo_app/a.ex"
+      },
+      "expect": {
+        "exit": 2,
+        "stderr": {
+          "contains": [
+            "Credo (blocking checks) on the lines you just changed; fix before continuing:\nlib/demo_app/a.ex:2: [NoSystemClock] clock"
+          ]
+        }
+      }
+    }
+  ]
+}

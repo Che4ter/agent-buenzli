@@ -1,0 +1,87 @@
+{
+  "name": "dispatch-no-hooks-list",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_missing_or_malformed_dispatch_runs_nothing"
+  ],
+  "project": "edit",
+  "steps": [
+    {
+      "write": "@HOOKS@/dispatch.json",
+      "text": "[]"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log": [
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "reason": "dispatch.json has no hooks list",
+            "dir": "@HOOKS@"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "steps": [
+        {
+          "write": "@HOOKS@/dispatch.json",
+          "text": "{\"hooks\": {}}"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log": [
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "reason": "dispatch.json has no hooks list",
+            "dir": "@HOOKS@"
+          }
+        ],
+        "record": []
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "steps": [
+        {
+          "write": "@HOOKS@/dispatch.json",
+          "text": "{\"plugin\": \"x\"}"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log": [
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "reason": "dispatch.json has no hooks list",
+            "dir": "@HOOKS@"
+          }
+        ],
+        "record": []
+      }
+    }
+  ]
+}

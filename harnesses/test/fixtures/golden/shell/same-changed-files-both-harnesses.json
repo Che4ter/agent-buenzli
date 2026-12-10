@@ -1,0 +1,104 @@
+{
+  "name": "same-changed-files-both-harnesses",
+  "from": [
+    "harnesses/test/test_conformance.py::test_post_shell_same_changed_files"
+  ],
+  "project": "edit",
+  "dispatch": "shell-block.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "call-1",
+        "session_id": "session-1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "call-1",
+        "session_id": "session-1"
+      },
+      "steps": [
+        {
+          "write": "lib/demo_app/a.ex",
+          "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n#\n"
+        },
+        {
+          "write": "lib/demo_app/b.ex",
+          "text": "x"
+        },
+        {
+          "write": "notes.txt",
+          "text": "y"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "shell feedback",
+            "lib/demo_app/a.ex: 2,3,5",
+            "lib/demo_app/b.ex: whole file"
+          ],
+          "not_contains": [
+            "notes.txt"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "pre_shell",
+      "payload_file": "codex/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "call-1",
+        "session_id": "session-1"
+      },
+      "expect": {}
+    },
+    {
+      "harness": "codex",
+      "event": "post_shell",
+      "payload_file": "codex/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "call-1",
+        "session_id": "session-1"
+      },
+      "steps": [
+        {
+          "write": "lib/demo_app/a.ex",
+          "text": "defmodule DemoApp.A do\n  def a, do: :other\n  def b, do: :new\nend\n##\n"
+        },
+        {
+          "write": "lib/demo_app/b.ex",
+          "text": "xx"
+        },
+        {
+          "write": "notes.txt",
+          "text": "yy"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "shell feedback",
+            "lib/demo_app/a.ex: 2,3,5",
+            "lib/demo_app/b.ex: whole file"
+          ],
+          "not_contains": [
+            "notes.txt"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "name": "hand-copy-keeps-core-items",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\nend\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/digest.md",
+      "text": "- **SEC-01** Web code.\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "jobs:\n  test:\n    steps:\n      - run: mix test\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "2 missing",
+            "This project uses agent-buenzli but .claude/settings.json does not offer it to the team",
+            "setup decline core.team_settings --root @PROJECT_Q@",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/.claude/settings.json",
+          "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            ".claude/rules in @PROJECT_Q@ holds playbook rules copied by hand (digest.md).",
+            "setup decline core.hand_copy --root @PROJECT_Q@"
+          ],
+          "not_contains": [
+            "elixir.package",
+            "elixir.config",
+            "elixir.rules",
+            "elixir.ci",
+            "elixir.version"
+          ]
+        }
+      }
+    }
+  ]
+}

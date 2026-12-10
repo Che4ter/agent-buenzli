@@ -1,0 +1,41 @@
+{
+  "name": "handle-logs-the-event-record",
+  "from": [
+    "core/test/hooks/test_instlog.py::test_handle_logs_the_event_record",
+    "core/test/hooks/test_dispatch.py::test_core_module_hook_imported"
+  ],
+  "project": "edit",
+  "dispatch": "instlog.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "instructions_loaded",
+      "payload_file": "claude/instructions_loaded.json",
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "file_path": "@PROJECT@/CLAUDE.md",
+            "version": "<any>",
+            "load_reason": "session_start",
+            "memory_type": "Project",
+            "session_id": "abc123"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "instructions_loaded",
+      "payload_file": "claude/instructions_loaded.json",
+      "expect": {
+        "exit": 0,
+        "instructions_log": [
+          {
+            "file_path": "@PROJECT@/CLAUDE.md"
+          }
+        ]
+      }
+    }
+  ]
+}

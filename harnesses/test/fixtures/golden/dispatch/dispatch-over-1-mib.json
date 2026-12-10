@@ -1,0 +1,37 @@
+{
+  "name": "dispatch-over-1-mib",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_missing_or_malformed_dispatch_runs_nothing"
+  ],
+  "project": "edit",
+  "steps": [
+    {
+      "write": "@HOOKS@/dispatch.json",
+      "text": "{\"hooks\": [{\"name\": \"x\", \"call\": \"test.record\", \"events\": [\"post_edit\"], \"options\": {\"record\": \"@RECORD@\"}}]}",
+      "pad_to": 1048577
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log": [
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "reason": "dispatch.json not readable",
+            "dir": "@HOOKS@",
+            "error": "x"
+          }
+        ],
+        "record": []
+      }
+    }
+  ]
+}

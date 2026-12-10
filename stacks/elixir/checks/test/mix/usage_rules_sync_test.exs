@@ -1,13 +1,13 @@
-defmodule Mix.Tasks.Guardrails.SyncUsageRulesTest do
+defmodule Mix.Tasks.Buenzli.SyncUsageRulesTest do
   @moduledoc """
-  `mix guardrails.sync_usage_rules` vendors each Phoenix usage-rule file below a
+  `mix buenzli.sync_usage_rules` vendors each Phoenix usage-rule file below a
   `paths:` frontmatter and an attribution line; `body/1` recovers the verbatim
   source, which a project test compares with `deps/phoenix/usage-rules/`.
   """
   # Changes the working directory: global state, so never async.
   use ExUnit.Case, async: false
 
-  alias Mix.Tasks.Guardrails.SyncUsageRules
+  alias Mix.Tasks.Buenzli.SyncUsageRules
 
   @moduletag :tmp_dir
 

@@ -1,0 +1,159 @@
+{
+  "name": "malformed-table-is-no-match",
+  "from": [
+    "core/test/hooks/test_path_rules.py::test_malformed_table_is_no_match"
+  ],
+  "dispatch": "path-rules.json",
+  "steps": [
+    {
+      "write": ".claude/rules/a.md",
+      "text": "A"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/a.ex",
+        "session_id": "m0"
+      },
+      "steps": [
+        {
+          "write": ".claude/rules/glob-table.json",
+          "text": "{not json"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "path_rules",
+            "outcome": "no_table"
+          }
+        ],
+        "log_absent": [
+          {
+            "outcome": "sent"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/a.ex",
+        "session_id": "m1"
+      },
+      "steps": [
+        {
+          "write": ".claude/rules/glob-table.json",
+          "text": "[\"a.md\"]"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "path_rules",
+            "outcome": "no_table"
+          }
+        ],
+        "log_absent": [
+          {
+            "outcome": "sent"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/a.ex",
+        "session_id": "m2"
+      },
+      "steps": [
+        {
+          "remove": ".claude/rules/glob-table.json"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "path_rules",
+            "outcome": "no_table"
+          }
+        ],
+        "log_absent": [
+          {
+            "outcome": "sent"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/a.ex",
+        "session_id": "m3"
+      },
+      "steps": [
+        {
+          "write": ".claude/rules/glob-table.json",
+          "text": "\"x\""
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "path_rules",
+            "outcome": "no_table"
+          }
+        ],
+        "log_absent": [
+          {
+            "outcome": "sent"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/a.ex",
+        "session_id": "m4"
+      },
+      "steps": [
+        {
+          "write": ".claude/rules/glob-table.json",
+          "text": "null"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "log": [
+          {
+            "hook": "path_rules",
+            "outcome": "no_table"
+          }
+        ],
+        "log_absent": [
+          {
+            "outcome": "sent"
+          }
+        ]
+      }
+    }
+  ]
+}

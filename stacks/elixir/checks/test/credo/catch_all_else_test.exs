@@ -1,9 +1,14 @@
-defmodule PhoenixGuardrails.Credo.CatchAllElseTest do
+defmodule Buenzli.Credo.CatchAllElseTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.CatchAllElse
+  alias Buenzli.Credo.CatchAllElse
+  alias Credo.Check.ConfigComment
+  alias Credo.Check.ConfigCommentFinder
 
-  defp check(code), do: code |> to_source_file() |> run_check(CatchAllElse)
+  defp check(code), do: check(code, scope: :any)
+  defp check(code, params), do: code |> to_source_file() |> run_check(CatchAllElse, params)
+
+  @writing [scope: :writing, context_prefix: "Demo.", write_prefixes: ["create", "update"]]
 
   test "flags a lone `_ ->` else" do
     """
@@ -113,5 +118,276 @@ defmodule PhoenixGuardrails.Credo.CatchAllElseTest do
     """
     |> check()
     |> refute_issues()
+  end
+
+  test "default scope: a read-only with is not reported" do
+    """
+    defmodule Sample do
+      def run(id) do
+        with {:ok, row} <- Demo.Accounts.get_user(id),
+             {:ok, other} <- Demo.Accounts.list_users(row) do
+          other
+        else
+          _ -> :error
+        end
+      end
+    end
+    """
+    |> check(@writing)
+    |> refute_issues()
+  end
+
+  test "default scope: a with whose head calls a write prefix is reported" do
+    """
+    defmodule Sample do
+      def run(attrs) do
+        with {:ok, user} <- Demo.Accounts.create_user(attrs) do
+          user
+        else
+          _ -> :error
+        end
+      end
+    end
+    """
+    |> check(@writing)
+    |> assert_issue()
+  end
+
+  test "default scope: a write two local hops deep is reported" do
+    """
+    defmodule Sample do
+      def run(attrs) do
+        with {:ok, user} <- step_one(attrs) do
+          user
+        else
+          {:error, _} -> :error
+        end
+      end
+
+      defp step_one(attrs), do: step_two(attrs)
+      defp step_two(attrs), do: Demo.Accounts.update_user(attrs)
+    end
+    """
+    |> check(@writing)
+    |> assert_issue()
+  end
+
+  test "write_calls entry counts as a write" do
+    code = """
+    defmodule Sample do
+      def run(attrs) do
+        with {:ok, row} <- Demo.Repo.insert(attrs) do
+          row
+        else
+          _ -> :error
+        end
+      end
+    end
+    """
+
+    code |> check(@writing) |> refute_issues()
+    code |> check(@writing ++ [write_calls: [{Demo.Repo, :insert}]]) |> assert_issue()
+  end
+
+  test "scope: :any reports a read-only with" do
+    """
+    defmodule Sample do
+      def run(id) do
+        with {:ok, row} <- Demo.Accounts.get_user(id) do
+          row
+        else
+          _ -> :error
+        end
+      end
+    end
+    """
+    |> check(scope: :any)
+    |> assert_issue()
+  end
+
+  test "marker still silences a writing with" do
+    source_file =
+      to_source_file("""
+      defmodule Sample do
+        def run(attrs) do
+          with {:ok, user} <- Demo.Accounts.create_user(attrs) do
+            user
+          else
+            # credo:disable-for-next-line Buenzli.Credo.CatchAllElse
+            _ -> :error
+          end
+        end
+      end
+      """)
+
+    [issue] = run_check(source_file, CatchAllElse, @writing)
+    {_file, comments} = ConfigCommentFinder.find_and_set_in_source_file(source_file)
+
+    assert Enum.any?(comments, &ConfigComment.ignores_issue?(&1, issue))
+  end
+
+  test "a malformed write_calls entry is one config issue" do
+    code = """
+    defmodule Sample do
+      def run(attrs), do: attrs
+    end
+    """
+
+    code
+    |> check(@writing ++ [write_calls: [{Demo.Repo, :insert, 1}]])
+    |> assert_issue(fn issue ->
+      assert issue.line_no == 1
+      assert issue.message =~ "write_calls"
+    end)
+
+    code |> check(@writing ++ [write_calls: [{"Demo.Repo", :insert}]]) |> refute_issues()
+  end
+
+  test "a string module in write_calls counts as a write" do
+    """
+    defmodule Sample do
+      def run(attrs) do
+        with {:ok, row} <- Demo.Repo.insert(attrs) do
+          row
+        else
+          _ -> :error
+        end
+      end
+    end
+    """
+    |> check(@writing ++ [write_calls: [{"Demo.Repo", :insert}]])
+    |> assert_issue()
+  end
+
+  describe "captures" do
+    test "a capture of a write function that is only returned is not a call" do
+      """
+      defmodule Sample do
+        def run(attrs) do
+          with {:ok, row} <- build(attrs) do
+            row
+          else
+            _ -> :error
+          end
+        end
+
+        defp build(_attrs), do: {:ok, &Demo.Fields.create_one/1}
+      end
+      """
+      |> check(@writing)
+      |> refute_issues()
+    end
+
+    test "decision: a capture handed to a call that runs it is not a call either (known limit)" do
+      """
+      defmodule Sample do
+        def run(rows) do
+          with :ok <- Enum.each(rows, &Demo.Ctx.create_row/1) do
+            :ok
+          else
+            _ -> :error
+          end
+        end
+      end
+      """
+      |> check(@writing)
+      |> refute_issues()
+    end
+
+    test "a write called through a local helper is still a write" do
+      """
+      defmodule Sample do
+        def run(attrs) do
+          with {:ok, row} <- build(attrs) do
+            row
+          else
+            _ -> :error
+          end
+        end
+
+        defp build(attrs), do: Demo.Fields.create_one(attrs)
+      end
+      """
+      |> check(@writing)
+      |> assert_issue()
+    end
+  end
+
+  describe "clauses that drop the reason, and the marker" do
+    test "an unused variable or unused {:error, reason} drops the reason like `_`" do
+      """
+      defmodule Sample do
+        def a(id) do
+          with {:ok, row} <- fetch(id) do
+            row
+          else
+            err -> :error
+          end
+        end
+
+        def b(id) do
+          with {:ok, row} <- fetch(id) do
+            row
+          else
+            {:error, reason} -> :error
+          end
+        end
+
+        def c(id) do
+          with {:ok, row} <- fetch(id) do
+            row
+          else
+            err -> {:failed, err}
+          end
+        end
+
+        def d(id) do
+          with {:ok, row} <- fetch(id) do
+            row
+          else
+            err when is_atom(err) -> :error
+          end
+        end
+      end
+      """
+      |> check()
+      |> assert_issues(fn issues ->
+        assert issues |> Enum.map(& &1.line_no) |> Enum.sort() == [6, 14]
+      end)
+    end
+
+    test "a catch-all before the last clause is reported" do
+      """
+      defmodule Sample do
+        def run(id) do
+          with {:ok, row} <- fetch(id) do
+            row
+          else
+            _ -> :error
+            {:error, :not_found} -> :missing
+          end
+        end
+      end
+      """
+      |> check()
+      |> assert_issue(fn issue -> assert issue.line_no == 6 end)
+    end
+
+    test "`# else-ok: <reason>` above the clause exempts it" do
+      """
+      defmodule Sample do
+        def run(id) do
+          with {:ok, row} <- fetch(id) do
+            row
+          else
+            # else-ok: the parser input is untrusted; every failure is the same 400
+            _ -> :error
+          end
+        end
+      end
+      """
+      |> check()
+      |> refute_issues()
+    end
   end
 end

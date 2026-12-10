@@ -1,0 +1,61 @@
+{
+  "name": "claude-plugin-data",
+  "from": [
+    "harnesses/claude/test/test_claude_facts.py::test_claude_plugin_data_used"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "record": {
+          "data_dir": "@DATA@"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "env": {
+        "PLUGIN_DATA": "/tmp/p",
+        "CLAUDE_PLUGIN_DATA": null
+      },
+      "expect": {
+        "record": {
+          "data_dir": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "env": {
+        "CLAUDE_PLUGIN_DATA": ""
+      },
+      "expect": {
+        "record": {
+          "data_dir": null
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "env": {
+        "CLAUDE_PLUGIN_DATA": "/tmp/c",
+        "PLUGIN_DATA": "/tmp/p"
+      },
+      "expect": {
+        "record": {
+          "data_dir": "/tmp/c"
+        }
+      }
+    }
+  ]
+}

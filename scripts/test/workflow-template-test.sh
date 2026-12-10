@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests core/templates/workflow/: plan-chain.js parsed and run the way the Claude Code Workflow harness runs it
+# Tests harnesses/claude/templates/workflow/: plan-chain.js parsed and run the way the Claude Code Workflow harness runs it
 # (an async function body with stub globals), and wf-status.mjs on a temporary git repository.
 # Usage: sh scripts/test/workflow-template-test.sh   (exit 0 = all ok; needs node and git)
 set -eu
@@ -46,7 +46,7 @@ f == 2 { if ($0 ~ /^- \[[ x]\] [0-9]+\. /) { n = num($0) + 0; if (n > max) max =
   print
 }
 AWK
-node --check "$root/core/templates/workflow/wf-status.mjs"
+node --check "$root/harnesses/claude/templates/workflow/wf-status.mjs"
 
 cat > "$tmp/run.mjs" <<'EOF'
 import { readFileSync } from 'node:fs'
@@ -70,13 +70,15 @@ const TASKS = [
   { n: 3, title: 'c', hard: true, kind: 'fix', files: ['src/a/x'], after: [1] },
   { n: 4, title: 'd', hard: false, kind: 'feature', files: ['config/x'], after: [] },
 ]
+// Status records reach the shell as "$(printf %s <base64> | base64 -d)"; the cases read the decoded JSON.
+const dec = t => typeof t === 'string' ? t.replace(/"\$\(printf %s ([A-Za-z0-9+\/=]+) \| base64 -d\)"/g, (_, b) => Buffer.from(b, 'base64').toString('utf8')) : t
 const stub = (beh = {}) => {
   const calls = []
   const agent = async (p, o) => {
-    calls.push({ label: o.label, model: o.model, prompt: p })
+    calls.push({ label: o.label, model: o.model, prompt: dec(p), raw: p })
     if (/undefined|NaN|\[object Object\]/.test(p)) throw new Error(`bad prompt in ${o.label}`)
     const l = o.label
-    if (beh[l.split(':')[0]]) { const r = beh[l.split(':')[0]](l, p); if (r !== undefined) return r }
+    if (beh[l.split(':')[0]]) { const r = beh[l.split(':')[0]](l, dec(p)); if (r !== undefined) return r }
     if (l.startsWith('checkpoint')) return { hold: false, summary: 'c' }
     if (l.startsWith('setup')) return { status: 'done', summary: 'ok', wt: '/w', resume_json: '', head: 'abc', merged: false }
     if (l.startsWith('plan-review')) return { verdict: 'pass', findings: [] }
@@ -89,7 +91,7 @@ const stub = (beh = {}) => {
   }
   return { agent, calls }
 }
-const run = async (a, beh) => { const s = stub(beh); const r = await body(a, s.agent, () => {}, () => {}, undefined); return { r, calls: s.calls } }
+const run = async (a, beh) => { const s = stub(beh); const r = await body(a, s.agent, () => {}, () => {}, undefined); return { r: r.map(e => e && e.why ? { ...e, why: dec(e.why) } : e), calls: s.calls } }
 const TAGS = /^(setup|plan|plan-review|implement|review|re-review|fix|final-review|drift|gate|merge|checkpoint|status|wait): /
 
 // 1. unfilled placeholders are refused before any agent call
@@ -104,6 +106,8 @@ ok(x.r[0].status === 'merged', 'serial path merges')
 ok(x.calls.every(c => TAGS.test(c.label)), 'every label starts with a phase tag')
 ok(!x.calls.some(c => c.label.startsWith('setup: P1 lane')), 'default is one lane (no lane setup)')
 ok(x.calls.some(c => c.label.startsWith('drift:')), 'drift audit runs')
+ok(x.calls.filter(c => c.label.startsWith('plan-review')).length > 0, 'plan review runs')
+ok(x.calls.filter(c => c.label.startsWith('plan-review')).every(c => /When SPEC-01 applies/.test(c.prompt) && /without a recorded spec-review verdict \(core\/process\/spec-review\.md\) is an important finding/.test(c.prompt)), 'plan review prompt carries the SPEC-01 spec-review sentence')
 ok(x.calls.filter(c => c.label.startsWith('gate:')).length === 1, 'one full gate when nothing changed after it')
 // 4. lanes
 x = await run(filled({ max_lanes: 2 }))
@@ -191,9 +195,9 @@ let lateCalls = 0
 x = await run(filled(), { fix: finCode, 're-review': (l) => l.includes('finish-fix') && lateCalls++ === 0 ? withMinor : undefined })
 ok(x.r[0].status === 'merged' && x.calls.some(c => c.label === 'fix: P1 finish #2' && /late typo/.test(c.prompt)), 'a minor from the finish-fix review gets a second finish pass')
 x = await run(filled(), { fix: finCode, 're-review': (l) => l.includes('finish-fix') ? withMinor : undefined })
-ok(x.r[0].status === 'blocked' && /minors still open after two finish passes/.test(x.r[0].why) && !x.calls.some(c => c.label === 'merge: P1'), 'minors still open after two finish passes block before the merge')
+ok(x.r[0].status === 'merged' && x.calls.some(c => c.label === 'park minors: P1' && /late typo/.test(c.prompt)), 'minors still open after two finish passes are parked, the plan merges')
 x = await run(filled(), { merge: () => ({ status: 'done', summary: 'ok', head: 'm', tree_equal: false, branch_head: 'abcdef0' }), gate: (l) => l.includes(' on int') ? { status: 'done', summary: 'g', fix_commits: ['1nt1234'], head: 'i', runs: [{ command: 'make gate', exit_code: 0, result_line: '10 tests, 0 failures', finished_line: 'Finished in 3.0 seconds' }] } : undefined, 're-review': (l) => l.includes('gate-fix') ? withMinor : undefined })
-ok(x.r[0].status === 'blocked' && /minors found after the merge/.test(x.r[0].why) && !x.calls.some(c => c.label.startsWith('status:') && /"step":"merge"/.test(c.prompt)), 'a minor from the integration gate-fix review blocks; no merge record')
+ok(x.r[0].status === 'merged' && x.calls.some(c => c.label === 'park minors: P1' && /late typo/.test(c.prompt) && /after the merge/.test(c.prompt)), 'a minor from the integration gate-fix review is parked; the merge is recorded')
 // 21. minors of skipped post-implement steps come back from the ledger
 x = await run(filled(), resumeAt({ gate_head: 'abcdef0', gate_owed: false, open_minors: [{ where: 'final review lib/x', problem: 'stale wording' }] }))
 ok(x.calls.some(c => c.label === 'fix: P1 finish' && /stale wording/.test(c.prompt)) && !x.calls.some(c => c.label.startsWith('final-review')), 'persisted minors reach the finish step after a relaunch')
@@ -259,7 +263,7 @@ x = await run(filled(), { 'final-review': () => ({ verdict: 'fail', head: 'abcde
 ok(x.r[0].status === 'blocked' && /final fix/.test(x.r[0].why) && x.calls.some(c => c.label.startsWith('status:') && /"step":"minors"/.test(c.prompt) && /wave nit/.test(c.prompt)), 'wave minors are saved when the fix agent dies')
 // 37. the foreign-merge stop does not overpromise, and its record command escapes quotes
 x = await run(filled({ plans: [{ id: "Q'1", slug: 'q1', title: 't', scope: 's' }] }), { setup: (l) => l.startsWith('setup: Q') ? { status: 'done', summary: 'ok', wt: '/w', head: 'abcdef0', merged: true, resume_json: JSON.stringify({ found: true, steps_done: [], gate_head: 'abcdef0' }) } : undefined })
-ok(/accepts it only if the merged head is the gated head/.test(x.r[0].why) && /Q\\u00271/.test(x.r[0].why) && !/'\{"plan":"Q'1/.test(x.r[0].why), 'the record command escapes quotes; the advice does not overpromise')
+ok(/accepts it only if the merged head is the gated head/.test(x.r[0].why) && /"plan":"Q'1"/.test(x.r[0].why) && !/'\{"plan":"Q'1/.test(x.r[0].why), 'the record command escapes quotes; the advice does not overpromise')
 ok(/\[ -z "\$c" \] \|\| git -C \S+ cherry-pick \$c/.test(x.r[0].why) && /cherry-pick --continue/.test(x.r[0].why), 'the un-merge line guards an empty cherry-pick and says how to resolve a conflict')
 ok(/resolve every conflicted file the same way/.test(x.r[0].why) && /drop the lines the plan itself added/.test(x.r[0].why) && /tick the plan's questions by hand/.test(x.r[0].why) && /do not answer them again/.test(x.r[0].why), 'the un-merge line names the every-file resolution and the re-tick by hand')
 x = await run(filled())
@@ -267,6 +271,59 @@ ok(x.calls.some(c => c.label === 'merge: P1' && /number AND its question text/.t
 x = await run(filled({ max_lanes: 2 }))
 ok(x.calls.some(c => c.label === 'merge: P1 lane T1' && /number AND its question text/.test(c.prompt) && /owner conflict/.test(c.prompt) && /incoming side's duplicate the next free number/.test(c.prompt)), 'the lane merge carries the same questions-file rule')
 ok(x.calls.some(c => c.label.startsWith('checkpoint:') && /leave the question line unchanged, tick it and append . -> <answer>./.test(c.prompt)), 'the checkpoint pins the tick format the merge rule relies on')
+
+// 38. agent budget per launch
+x = await run(filled({ max_agents: 1 }))
+ok(x.r[0].status === 'blocked' && /agent budget reached \(1 calls\); relaunch to continue/.test(x.r[0].why) && !x.calls.some(c => c.label.startsWith('setup') || c.label.startsWith('implement')) && x.calls.some(c => c.label === 'checkpoint: stopped at P1'), 'budget stops calls; a checkpoint call still goes through')
+// 39. a status record with quotes and a command substitution decodes to the same JSON
+x = await run(filled())
+const stRec = x.calls.find(c => c.label.startsWith('status:') && /printf %s /.test(c.raw))
+ok(stRec && /base64 -d/.test(stRec.raw) && !/'\{/.test(stRec.raw), 'status records are passed base64-encoded')
+x = await run(filled({ plans: [{ id: 'P1', slug: 'p1', title: 't', scope: 's' }] }), { 'plan-review': () => ({ verdict: 'pass', findings: [{ severity: 'minor', problem: `it's "q" $(x)` }] }) })
+const mrec = x.calls.filter(c => c.label.startsWith('status:')).map(c => [...c.raw.matchAll(/printf %s ([A-Za-z0-9+\/=]+) \| base64 -d/g)].map(m => Buffer.from(m[1], 'base64').toString('utf8'))).flat().find(t => /"step":"minors"/.test(t) && /\$\(x\)/.test(t))
+ok(mrec && JSON.parse(mrec).open[0].problem === `it's "q" $(x)` && !x.calls.some(c => c.label.startsWith('status:') && /\$\(x\)/.test(c.raw)), 'status record survives quotes: decodes to the same JSON')
+// 40. leftover minors are parked, the plan is merged
+x = await run(filled(), { fix: finCode, 're-review': (l) => l.includes('finish-fix') ? withMinor : undefined })
+ok(x.r[0].status === 'merged' && x.calls.some(c => c.label === 'park minors: P1' && /late typo/.test(c.prompt) && /# Parked minors: owner triage/.test(c.prompt)), 'leftover minors are parked')
+// 41. final review model and focus per plan
+x = await run(filled({ plans: [{ id: 'P1', slug: 'p1', title: 't', scope: 's', final_review_model: 'sonnet', final_review_focus: 'Look hard at the export path.' }] }))
+ok(x.calls.some(c => c.label.startsWith('final-review:') && c.model === 'sonnet' && /Look hard at the export path\./.test(c.prompt)), 'final review model and focus')
+x = await run(filled())
+ok(x.calls.some(c => c.label.startsWith('final-review:') && c.model === 'opus'), 'final review model defaults to opus')
+// 42. the rubric says a no-issue note is not a finding
+ok(x.calls.some(c => /^(review|plan-review|final-review)/.test(c.label) && /is not a finding/.test(c.prompt)), 'rubric says no-issue is not a finding')
+// 41b. final_review_focus ends its own line
+x = await run(filled({ plans: [{ id: 'P1', slug: 'p1', title: 't', scope: 's', final_review_focus: 'Check the export log merge' }] }))
+ok(x.calls.some(c => c.label.startsWith('final-review:') && /Check the export log merge\nWhole-branch review:/.test(c.prompt)), 'final review focus is followed by a newline')
+// 41c. a review the budget blocked is never judged or recorded as a pass
+{
+  const passRecs0 = (calls) => calls.filter(c => c.label.startsWith('status:')).map(c => c.prompt).filter(t => /"step":"(final_review|plan_review)"/.test(t) && /"verdict":"pass"/.test(t) || /"step":"task"/.test(t) && /"review":"pass"/.test(t))
+  const base = await run(filled())
+  ok(passRecs0(base.calls).length >= 3, 'the unbudgeted run records final_review, plan_review and task passes')
+  const nth = (re) => base.calls.findIndex(c => re.test(c.label))
+  const passRecs = (calls) => calls.filter(c => c.label.startsWith('status:')).map(c => c.prompt).filter(t => /"step":"(final_review|plan_review)"/.test(t) && /"verdict":"pass"/.test(t) || /"step":"task"/.test(t) && /"review":"pass"/.test(t))
+  for (const [re, what] of [[/^final-review:/, 'final review'], [/^review: P1 T/, 'task review'], [/^plan-review:/, 'plan review'], [/^drift:/, 'drift audit']]) {
+    const n = nth(re)
+    x = await run(filled({ max_agents: n }))
+    ok(x.r[0].status === 'blocked' && /budget/.test(x.r[0].why) && !x.calls.some(c => /^merge: P1$/.test(c.label)), `a budget-blocked ${what} stops the plan`)
+    if (what === 'final review') ok(!passRecs(x.calls).some(t => /"step":"final_review"/.test(t)), 'no final_review pass is recorded when the budget blocked the review')
+    if (what === 'task review') ok(!passRecs(x.calls).some(t => /"step":"task"/.test(t)), 'no task review pass is recorded when the budget blocked the review')
+    if (what === 'plan review') ok(!passRecs(x.calls).some(t => /"step":"plan_review"/.test(t)), 'no plan_review pass is recorded when the budget blocked the review')
+  }
+}
+// 41d. minors stay in the list until the park call reports done
+x = await run(filled(), { fix: finCode, 're-review': (l) => l.includes('finish-fix') ? withMinor : undefined, 'park minors': () => null })
+ok(x.r[0].status === 'blocked' && /late typo/.test(x.r[0].why) && !x.calls.some(c => /^merge: P1$/.test(c.label)), 'a failed park call stops the plan with the minors listed')
+x = await run(filled(), { fix: finCode, 're-review': (l) => l.includes('finish-fix') ? withMinor : undefined, 'park minors': () => ({ status: 'blocked', summary: 'git problem' }) })
+ok(x.r[0].status === 'blocked' && /late typo/.test(x.r[0].why), 'a blocked park call stops the plan with the minors listed')
+x = await run(filled(), { merge: () => ({ status: 'done', summary: 'ok', head: 'm', tree_equal: false, branch_head: 'abcdef0' }), gate: (l) => l.includes(' on int') ? { status: 'done', summary: 'g', fix_commits: ['1nt1234'], head: 'i', runs: [{ command: 'make gate', exit_code: 0, result_line: '10 tests, 0 failures', finished_line: 'Finished in 3.0 seconds' }] } : undefined, 're-review': (l) => l.includes('gate-fix') ? withMinor : undefined, 'park minors': () => null })
+ok(x.r[0].status === 'blocked' && /late typo/.test(x.r[0].why), 'a failed park call after the merge keeps the minors and blocks')
+// 43. the template carries no one-off text
+{
+  const { readFileSync } = await import('node:fs')
+  const t = readFileSync(script, 'utf8')
+  ok(!/merge_to_default/.test(t) && !/night run/i.test(t) && !/0\.4\.0/.test(t), 'no one-night text')
+}
 
 // Gate-line patterns documented per stack in core/process/overnight-workflow.md section 5
 const pats = {
@@ -279,13 +336,13 @@ const pats = {
 for (const [k, [r, f, rl, fl]] of Object.entries(pats)) ok(new RegExp(r).test(rl) && new RegExp(f).test(fl), `gate patterns: ${k}`)
 process.exit(fails ? 1 : 0)
 EOF
-node "$tmp/run.mjs" "$root/core/templates/workflow/plan-chain.js"
+node "$tmp/run.mjs" "$root/harnesses/claude/templates/workflow/plan-chain.js"
 
 # wf-status.mjs on a temporary repository
 repo="$tmp/repo"
 git init -q "$repo"
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "XP1 Task 1: other plan"
-tool="$root/core/templates/workflow/wf-status.mjs"
+tool="$root/harnesses/claude/templates/workflow/wf-status.mjs"
 st="$tmp/runs/P1-status.json"
 node "$tool" append "$st" "$repo" '{"plan":"P1","step":"task","n":"1","state":"done","head":"@HEAD"}' '{"plan":"P1","step":"plan_review","verdict":"fail","plan_blob":"b"}' >/dev/null
 out=$(node "$tool" resume "$st" P1 HEAD "$repo")
@@ -314,63 +371,66 @@ node "$tool" append "$st" "$repo" '{"plan":"P1","step":"task","n":"9","state":"d
 out=$(node "$tool" resume "$st" P1 HEAD "$repo")
 case "$out" in *'"open_minors":[{"where":"b","problem":"snap"}]'*) echo "ok   resume returns the open-minors snapshot" ;; *) echo "FAIL minors snapshot: $out"; exit 1 ;; esac
 # The documented un-merge: a reset to the merge's first parent un-merges, a revert does not.
-u="$tmp/unmerge"; git init -q -b int "$u"; G="git -C $u -c user.name=t -c user.email=t@example.invalid"
-$G commit -q --allow-empty -m base; $G checkout -q -b feat; echo x > "$u/x"; $G add x; $G commit -q -m feat; $G checkout -q int
-$G merge -q --no-ff feat -m "merge feat"; m=$($G rev-parse HEAD)
-$G revert --no-edit -m 1 "$m" >/dev/null
-case "$($G branch --merged int)" in *feat*) echo "ok   after git revert -m 1 the branch still counts as merged" ;; *) echo "FAIL revert"; exit 1 ;; esac
-$G revert --no-edit HEAD >/dev/null   # back to the merged state for the documented procedure
-$G checkout -q -b ans; echo a > "$u/answers.md"; $G add answers.md; $G commit -q -m "checkpoint: apply ANSWERS-1.md"; $G checkout -q int; $G merge -q --ff-only ans
-old=$($G rev-parse HEAD); $G reset -q --hard "$m^1"
-$G cherry-pick $($G log --reverse --format=%H --grep '^checkpoint: apply' "$m..$old") >/dev/null
-case "$($G branch --merged int)" in *feat*) echo "FAIL reset still merged"; exit 1 ;; *) echo "ok   the documented reset un-merges the branch" ;; esac
-[ -f "$u/answers.md" ] && [ ! -f "$u/x" ] && echo "ok   the owner-answer commit is kept, the plan content is gone" || { echo "FAIL answers lost"; exit 1; }
+u="$tmp/unmerge"; git init -q -b int "$u"; G() { git -C "$u" -c user.name=t -c user.email=t@example.invalid "$@"; }
+G commit -q --allow-empty -m base; G checkout -q -b feat; echo x > "$u/x"; G add x; G commit -q -m feat; G checkout -q int
+G merge -q --no-ff feat -m "merge feat"; m=$(G rev-parse HEAD)
+G revert --no-edit -m 1 "$m" >/dev/null
+case "$(G branch --merged int)" in *feat*) echo "ok   after git revert -m 1 the branch still counts as merged" ;; *) echo "FAIL revert"; exit 1 ;; esac
+G revert --no-edit HEAD >/dev/null   # back to the merged state for the documented procedure
+G checkout -q -b ans; echo a > "$u/answers.md"; G add answers.md; G commit -q -m "checkpoint: apply ANSWERS-1.md"; G checkout -q int; G merge -q --ff-only ans
+old=$(G rev-parse HEAD); G reset -q --hard "$m^1"
+# shellcheck disable=SC2046 # reason: the documented command; the list of commit shas is split on purpose
+G cherry-pick $(G log --reverse --format=%H --grep '^checkpoint: apply' "$m..$old") >/dev/null
+case "$(G branch --merged int)" in *feat*) echo "FAIL reset still merged"; exit 1 ;; *) echo "ok   the documented reset un-merges the branch" ;; esac
+if [ -f "$u/answers.md" ] && [ ! -f "$u/x" ]; then echo "ok   the owner-answer commit is kept, the plan content is gone"; else echo "FAIL answers lost"; exit 1; fi
 # Without answer commits the guarded cherry-pick is a no-op, not a usage error.
-v="$tmp/noanswers"; git init -q -b int "$v"; V="git -C $v -c user.name=t -c user.email=t@example.invalid"
-$V commit -q --allow-empty -m base; $V checkout -q -b feat; $V commit -q --allow-empty -m feat; $V checkout -q int; $V merge -q --no-ff feat -m m; mv=$($V rev-parse HEAD)
-old=$($V rev-parse HEAD); $V reset -q --hard "$mv^1"; c=$($V log --reverse --format=%H --grep '^checkpoint: apply' "$mv..$old")
-if [ -z "$c" ] || $V cherry-pick $c; then echo "ok   no answer commits: the guarded cherry-pick does nothing"; else echo "FAIL empty cherry-pick"; exit 1; fi
+v="$tmp/noanswers"; git init -q -b int "$v"; V() { git -C "$v" -c user.name=t -c user.email=t@example.invalid "$@"; }
+V commit -q --allow-empty -m base; V checkout -q -b feat; V commit -q --allow-empty -m feat; V checkout -q int; V merge -q --no-ff feat -m m; mv=$(V rev-parse HEAD)
+old=$(V rev-parse HEAD); V reset -q --hard "$mv^1"; c=$(V log --reverse --format=%H --grep '^checkpoint: apply' "$mv..$old")
+# shellcheck disable=SC2086 # reason: the list of commit shas is split on purpose (one argument per commit)
+if [ -z "$c" ] || V cherry-pick $c; then echo "ok   no answer commits: the guarded cherry-pick does nothing"; else echo "FAIL empty cherry-pick"; exit 1; fi
 # An answer that touches a question the plan itself added conflicts. The documented resolution (keep the pre-merge
 # lines plus the answer's own changes, drop the plan's lines, re-tick the plan's questions by hand after the re-merge)
 # logs every decision and bug entry exactly once. The re-merge keeps both sides of a ledger conflict, like the run.
-w="$tmp/conflict"; git init -q -b int "$w"; W="git -C $w -c user.name=t -c user.email=t@example.invalid"
+w="$tmp/conflict"; git init -q -b int "$w"; W() { git -C "$w" -c user.name=t -c user.email=t@example.invalid "$@"; }
 printf -- '- [ ] 1. old question\n' > "$w/Q.md"; printf -- '- [ ] bug: base\n' > "$w/B.md"; printf -- 'decision: base\n' > "$w/D.md"
-$W add -A; $W commit -q -m base
-$W checkout -q -b feat
+W add -A; W commit -q -m base
+W checkout -q -b feat
 printf -- '- [ ] 1. old question\n- [ ] 2. plan question\n' > "$w/Q.md"; printf -- '- [ ] bug: base\n- [ ] bug: plan found\n' > "$w/B.md"
-$W commit -q -am "plan adds a question and a bug entry"; $W checkout -q int
-$W merge -q --no-ff feat -m "merge feat"; mw=$($W rev-parse HEAD)
+W commit -q -am "plan adds a question and a bug entry"; W checkout -q int
+W merge -q --no-ff feat -m "merge feat"; mw=$(W rev-parse HEAD)
 printf -- '- [x] 1. old question -> yes\n- [x] 2. plan question -> no\n' > "$w/Q.md"
 printf -- '- [ ] bug: base\n- [ ] bug: plan found\n- [ ] owner: redo plan question\n' > "$w/B.md"
 printf -- 'decision: base\ndecision: old question yes\ndecision: plan question no\n' > "$w/D.md"
-$W commit -q -am "checkpoint: apply ANSWERS-2.md"
-old=$($W rev-parse HEAD); $W reset -q --hard "$mw^1"; c=$($W log --reverse --format=%H --grep '^checkpoint: apply' "$mw..$old")
-if [ -z "$c" ] || $W cherry-pick $c >/dev/null 2>&1; then echo "FAIL expected a conflict"; exit 1; else echo "ok   an answer to a plan-added question conflicts on the cherry-pick"; fi
+W commit -q -am "checkpoint: apply ANSWERS-2.md"
+old=$(W rev-parse HEAD); W reset -q --hard "$mw^1"; c=$(W log --reverse --format=%H --grep '^checkpoint: apply' "$mw..$old")
+# shellcheck disable=SC2086 # reason: the list of commit shas is split on purpose (one argument per commit)
+if [ -z "$c" ] || W cherry-pick $c >/dev/null 2>&1; then echo "FAIL expected a conflict"; exit 1; else echo "ok   an answer to a plan-added question conflicts on the cherry-pick"; fi
 # resolve every conflicted file: pre-merge lines + the answer's own changes, without the plan's lines
-u_files=$($W diff --name-only --diff-filter=U | tr '\n' ' ')
-[ "$u_files" = "B.md Q.md " ] && echo "ok   the questions file and the bug ledger conflict, the decision log applies" || { echo "FAIL conflicted: $u_files"; exit 1; }
+u_files=$(W diff --name-only --diff-filter=U | tr '\n' ' ')
+if [ "$u_files" = "B.md Q.md " ]; then echo "ok   the questions file and the bug ledger conflict, the decision log applies"; else echo "FAIL conflicted: $u_files"; exit 1; fi
 for f in $u_files; do
   case "$f" in
     Q.md) printf -- '- [x] 1. old question -> yes\n' > "$w/Q.md" ;;
     B.md) printf -- '- [ ] bug: base\n- [ ] owner: redo plan question\n' > "$w/B.md" ;;
     D.md) printf -- 'decision: base\ndecision: old question yes\ndecision: plan question no\n' > "$w/D.md" ;;
   esac
-  $W add "$f"
+  W add "$f"
 done
-GIT_EDITOR=true $W cherry-pick --continue >/dev/null
+GIT_EDITOR=true W cherry-pick --continue >/dev/null
 # re-merge (the plan is gated again in the real run) with the run's ledger rule (LEDGER_RULE in plan-chain.js):
 # keep both sides' lines, except in the questions file, where an item present on both sides (same number) keeps one
 # copy, the ticked one if either is ticked. Then re-tick the plan's questions by hand.
-$W merge -q --no-ff feat -m "re-merge feat" >/dev/null 2>&1 && { echo "FAIL expected ledger conflicts on the re-merge"; exit 1; }
+W merge -q --no-ff feat -m "re-merge feat" >/dev/null 2>&1 && { echo "FAIL expected ledger conflicts on the re-merge"; exit 1; }
 ledger_rule() { # <file> : union of both sides; the questions file goes through the questions rule
-  $W show ":2:$1" > "$tmp/ours"; $W show ":1:$1" > "$tmp/base"; $W show ":3:$1" > "$tmp/theirs"
+  W show ":2:$1" > "$tmp/ours"; W show ":1:$1" > "$tmp/base"; W show ":3:$1" > "$tmp/theirs"
   git merge-file -p --union "$tmp/ours" "$tmp/base" "$tmp/theirs" > "$tmp/union" || true
   if [ "$1" = Q.md ]; then awk -f "$tmp/qrule.awk" "$tmp/union" > "$w/$1"; else cp "$tmp/union" "$w/$1"; fi
-  $W add "$1"
+  W add "$1"
 }
-for f in $($W diff --name-only --diff-filter=U); do ledger_rule "$f"; done
-$W commit -q --no-edit
-[ "$(grep -c -E '^- \[[ x]\] 1\.' "$w/Q.md")" = 1 ] && echo "ok   the ledger rule keeps one ticked copy of a question present on both sides" || { echo "FAIL questions dedupe"; cat "$w/Q.md"; exit 1; }
+for f in $(W diff --name-only --diff-filter=U); do ledger_rule "$f"; done
+W commit -q --no-edit
+if [ "$(grep -c -E '^- \[[ x]\] 1\.' "$w/Q.md")" = 1 ]; then echo "ok   the ledger rule keeps one ticked copy of a question present on both sides"; else echo "FAIL questions dedupe"; cat "$w/Q.md"; exit 1; fi
 # Two lanes added different questions under the same number: both are kept, and the incoming side's duplicate gets
 # the next free number, so the receiving branch's numbers stay stable (independent of line order in the file).
 l="$tmp/lanes"; git init -q -b plan "$l"; L="git -C $l -c user.name=t -c user.email=t@example.invalid"
@@ -394,10 +454,11 @@ if grep -q -x -F -- '- [ ] 2. lane a q (P1, pending)' "$tmp/renum2" && grep -q -
 else echo "FAIL incoming renumber:"; cat "$tmp/renum2"; exit 1; fi
 # The same question ticked on both sides with different answers is an owner conflict.
 printf -- '- [x] 1. q (P1) -> yes\n- [x] 1. q (P1) -> no\n' > "$tmp/both"
-if awk -f "$tmp/qrule.awk" "$tmp/both" > /dev/null 2>&1; then echo "FAIL expected an owner conflict"; exit 1; else [ $? = 3 ] && echo "ok   the same question answered differently on both sides is an owner conflict"; fi
+rc=0; awk -f "$tmp/qrule.awk" "$tmp/both" > /dev/null 2>&1 || rc=$?
+if [ "$rc" = 3 ]; then echo "ok   the same question answered differently on both sides is an owner conflict"; else echo "FAIL expected an owner conflict (exit 3), got exit $rc"; exit 1; fi
 printf -- '- [ ] 1. q (P1)\n- [x] 1. q (P1) -> yes\n- [x] 1. q (P1) -> yes\n' > "$tmp/same"
-[ "$(awk -f "$tmp/qrule.awk" "$tmp/same")" = '- [x] 1. q (P1) -> yes' ] && echo "ok   the same question keeps one ticked copy" || { echo "FAIL same"; exit 1; }
-sed -i 's/^- \[ \] 2\. plan question$/- [x] 2. plan question -> no/' "$w/Q.md"; $W commit -q -am "tick the plan's question by hand"
+if [ "$(awk -f "$tmp/qrule.awk" "$tmp/same")" = '- [x] 1. q (P1) -> yes' ]; then echo "ok   the same question keeps one ticked copy"; else echo "FAIL same"; exit 1; fi
+sed -i 's/^- \[ \] 2\. plan question$/- [x] 2. plan question -> no/' "$w/Q.md"; W commit -q -am "tick the plan's question by hand"
 n() { grep -c -F -x -- "$2" "$w/$1"; }
 if [ "$(n D.md 'decision: old question yes')" = 1 ] && [ "$(n D.md 'decision: plan question no')" = 1 ] && [ "$(n B.md '- [ ] owner: redo plan question')" = 1 ] && [ "$(n B.md '- [ ] bug: plan found')" = 1 ] && [ "$(n Q.md '- [x] 2. plan question -> no')" = 1 ] && [ "$(n Q.md '- [x] 1. old question -> yes')" = 1 ] && [ "$(wc -l < "$w/Q.md")" = 2 ]; then
   echo "ok   after the resolution and the re-merge every decision, bug entry and tick exists exactly once"
@@ -410,7 +471,7 @@ tr '\n' ' ' < "$doc" | grep -q "the plan's questions by hand" || { echo "FAIL do
 echo "ok   the doc states the un-merge resolution and the questions-file rule"
 # The template is stack-neutral: it names no stack skill; the process doc names the
 # Elixir skill only as an example of a stack's pre-flight.
-template="$root/core/templates/workflow/plan-chain.js"
+template="$root/harnesses/claude/templates/workflow/plan-chain.js"
 grep -q "phoenix-\|liveview" "$template" && { echo "FAIL the template names a stack skill"; exit 1; }
 grep -q "the stack skill's plan pre-flight" "$template" || { echo "FAIL the template lacks the stack pre-flight step"; exit 1; }
 grep -q "the stack skill's plan pre-flight where the stack has one (Elixir:" "$root/core/process/working-with-agents.md" \

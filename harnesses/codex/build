@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Build the Codex package of the plugin into a caller-selected folder.
+
+  build OUT            write OUT/agent-buenzli/ (the package) and OUT/.agents/plugins/marketplace.json
+                       (the catalogue, source "./agent-buenzli"; `codex plugin marketplace add OUT`)
+  build --root R OUT   treat R as the repo root (tests); default: two levels above this script
+
+Inputs: core/stack.toml and stacks/*/stack.toml, merged into one plugin (core hooks first, then each
+stack in stack.toml order), and the hand-kept harnesses/codex/manifests/agent-buenzli/plugin.json
+(plus the Codex-only skill folders below manifests/agent-buenzli/skills/); the file map comes from
+harnesses/build_lib.py (the one builder of both harnesses): .codex-plugin/plugin.json,
+hooks/hooks.json from the hook entries (with statusMessage and additionalContextLimit),
+hooks/dispatch.json, bin/buenzli (the launcher), bundled files, skills and src/ (the Go source of the binary).
+
+OUT must be new, empty or an earlier build: a rebuild replaces the plugin folder, anything else in
+OUT (or in the plugin folder besides .codex-plugin/, bin/, hooks/, skills/ and src/) is refused with exit 2
+before anything is written or removed. Exit 2 also for a bad stack.toml or a missing manifest (the message
+starts with "build: "). __pycache__/, *.pyc and *.pyo are never copied.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import build_lib  # noqa: E402  # reason: the sibling module, found through the path set above
+
+
+def main(argv):
+    root = Path(__file__).resolve().parent.parent.parent
+    out = None
+    args = list(argv)
+    while args:
+        a = args.pop(0)
+        if a == "--root" and args:
+            root = Path(os.path.abspath(args.pop(0)))
+        elif out is None and not a.startswith("-"):
+            out = Path(os.path.abspath(a))
+        else:
+            out = None
+            break
+    if out is None:
+        print("Usage: build [--root REPO] OUT_DIRECTORY", file=sys.stderr)
+        return 2
+    try:
+        files = build_lib.codex_tree(build_lib.read_plugin(root), root)
+    except build_lib.BuildError as error:
+        print(f"build: {error}", file=sys.stderr)
+        return 2
+    extra = build_lib.foreign(out, build_lib.CODEX_PACKAGE_DIRS, hidden=(".agents",))
+    if extra:
+        print(
+            f"{sys.argv[0]}: {out} holds {', '.join(extra)}, not only an earlier build; choose an empty directory",
+            file=sys.stderr,
+        )
+        return 2
+    out.mkdir(parents=True, exist_ok=True)
+    build_lib.write_tree(out / build_lib.PLUGIN, files)
+    build_lib.write_json(out / ".agents" / "plugins" / "marketplace.json", build_lib.codex_catalogue())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

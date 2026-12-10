@@ -1,0 +1,61 @@
+{
+  "name": "codex-post-edit-rules-and-credo",
+  "project": "path_rules",
+  "dispatch": "explain-all.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/elixir-digest.md",
+      "text": "# Short bundled digest\n- One rule line.\n"
+    },
+    {
+      "write": "mix.exs",
+      "text": "defmodule DemoApp.MixProject do\nend\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :one\n  def b, do: :new\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain codex post_edit\n",
+            "\npayload\n",
+            "\nproject\n",
+            "\nstacks\n",
+            "\nhooks",
+            "path_rules (core.path_rules, stack core)",
+            "credo_changed (elixir.credo_changed",
+            "\noutput budget\n"
+          ],
+          "contains": [
+            "tool_input.command: apply_patch text",
+            "edited path: lib/demo_app/a.ex",
+            "match: elixir-code.md (glob lib/**/*.ex, path lib/demo_app/a.ex)",
+            "decision: send elixir-code.md",
+            "changed lines: 3 (of the diff against HEAD)",
+            "would run: mix credo --strict"
+          ],
+          "not_contains": [
+            "python-code.md"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "instructions_log": []
+      }
+    }
+  ]
+}

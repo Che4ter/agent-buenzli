@@ -1,0 +1,65 @@
+{
+  "name": "no-head-commit-checks-whole-file",
+  "from": [
+    "stacks/elixir/test/hooks/test_credo_changed.py::test_no_head_commit_checks_whole_file"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\necho '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":2,\"message\":\"m\"}]}'\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "lib/demo_app/a.ex:2: [Other] m"
+          ]
+        },
+        "files": {
+          "@HOME@/mix-ran": "exists"
+        },
+        "log": [
+          {
+            "file": "lib/demo_app/a.ex",
+            "outcome": "checked",
+            "issues": 1
+          }
+        ]
+      }
+    }
+  ]
+}

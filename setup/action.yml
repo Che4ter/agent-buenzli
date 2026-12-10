@@ -1,0 +1,83 @@
+name: Set up buenzli
+description: >
+  Installs the buenzli binary pinned by this action's own checkout (its VERSION), checked against the SHA256SUMS of
+  that same commit, and puts it on PATH. Use it pinned to a full commit sha of a release tag.
+inputs:
+  version:
+    description: Optional. When given it must equal the VERSION file of the pinned checkout; the step fails otherwise.
+    required: false
+    default: ""
+  verify-attestation:
+    description: '"true" (default) requires a passing gh attestation verify; "false" skips it.'
+    required: false
+    default: "true"
+  repository:
+    description: OWNER/REPO of the release. Used only when the runner does not tell the action's repository.
+    required: false
+    default: ""
+  token:
+    description: Token for gh attestation verify (the attestation step only).
+    required: false
+    default: ${{ github.token }}
+outputs:
+  path:
+    description: The installed binary.
+    value: ${{ steps.install.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: resolve
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        ACTION_REPOSITORY: ${{ github.action_repository }}
+      run: |
+        set -eu
+        root="$GITHUB_ACTION_PATH/.."
+        [ -f "$root/VERSION" ] || { echo "setup: no VERSION next to the action ($root)" >&2; exit 1; }
+        version=$(tr -d '[:space:]' < "$root/VERSION")
+        if [ -n "$INPUT_VERSION" ] && [ "$INPUT_VERSION" != "$version" ]; then
+          echo "setup: version input $INPUT_VERSION does not match the pinned checkout ($version)" >&2
+          exit 1
+        fi
+        # The runner leaves the env variable GITHUB_ACTION_REPOSITORY empty inside composite steps (live run
+        # 48241568081); the github.action_repository context is what the step gets.
+        repo=${ACTION_REPOSITORY:-}
+        [ -n "$repo" ] || repo=$INPUT_REPOSITORY
+        if [ -z "$repo" ]; then
+          echo "setup: cannot tell the release repository; set the repository input" >&2
+          exit 1
+        fi
+        owner=${repo%%/*}
+        name=${repo#*/}
+        if ! printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' \
+          || [ "$owner" = . ] || [ "$owner" = .. ] || [ "$name" = . ] || [ "$name" = .. ]; then
+          echo "setup: the release repository must be OWNER/REPO, got: $repo" >&2
+          exit 1
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "repo=$repo" >> "$GITHUB_OUTPUT"
+    - id: install
+      shell: bash
+      env:
+        BUENZLI_VERSION: ${{ steps.resolve.outputs.version }}
+        BUENZLI_REPO: ${{ steps.resolve.outputs.repo }}
+        VERIFY_ATTESTATION: ${{ inputs.verify-attestation }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -eu
+        case "$VERIFY_ATTESTATION" in
+          true) att=--require-attestation ;;
+          false) att=--no-attestation; unset GH_TOKEN ;;
+          *) echo "setup: verify-attestation must be true or false, got: $VERIFY_ATTESTATION" >&2; exit 1 ;;
+        esac
+        dir="$RUNNER_TEMP/buenzli-$BUENZLI_VERSION"
+        rc=0
+        sh "$GITHUB_ACTION_PATH/install.sh" --version "$BUENZLI_VERSION" --repo "$BUENZLI_REPO" \
+          --sums "$GITHUB_ACTION_PATH/../SHA256SUMS" --dir "$dir" "$att" || rc=$?
+        [ "$rc" -eq 0 ] || exit "$rc"
+        bin=$dir/buenzli
+        case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) bin=$bin.exe ;; esac
+        echo "$dir" >> "$GITHUB_PATH"
+        echo "path=$bin" >> "$GITHUB_OUTPUT"

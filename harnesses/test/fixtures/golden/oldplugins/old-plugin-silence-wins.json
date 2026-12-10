@@ -1,0 +1,27 @@
+{
+  "name": "old-plugin-silence-wins",
+  "dispatch": "setup-core.json",
+  "steps": [
+    {
+      "write": "@HOME@/.claude/plugins/installed_plugins.json",
+      "text": "{\"version\": 2, \"plugins\": {\"buenzli-core@m\": [{\"scope\": \"user\", \"version\": \"0.4.0\"}]}}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli is installed next to buenzli-core; remove buenzli-core with: claude plugin uninstall buenzli-core@m --scope user"
+        }
+      }
+    }
+  ]
+}

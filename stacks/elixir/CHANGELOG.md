@@ -1,6 +1,14 @@
 # Changelog: stacks/elixir
 
+> Frozen at 0.4.0: new entries go to the root [CHANGELOG.md](../../CHANGELOG.md); the 0.5.0 section below only points there.
+
 Every new or tightened check with its expected baseline effect, and every marker-grammar change with its migration script. A number not yet measured on a project is added when it is.
+
+## 0.5.0 (unreleased)
+
+`mix buenzli.rules_sync` needs the `buenzli` binary and no longer `python3`. The package downloads it from the release of its version and checks it against `SHA256SUMS` (cache `_build/<env>/buenzli/<version>/`; `BUENZLI_BIN` overrides, checked unless `BUENZLI_BIN_UNVERIFIED=1`; install pin is the release tag); the Credo hook is Go with the 0.4.0 texts and numbers (Windows untested until P0b); the setup check is the core hook `core.setup_check` with new texts (next entry). The entry is in the root [CHANGELOG.md](../../CHANGELOG.md) ("Next release: 0.5.0").
+
+The setup check hook `elixir.setup_check` is gone: its checks are the setup items `elixir.package`, `elixir.config`, `elixir.rules`, `elixir.ci` and `elixir.version` of `stacks/elixir/stack.toml`, listed by the core hook `core.setup_check` (zero setup; the full entry is in the root [CHANGELOG.md](../../CHANGELOG.md)). Each item has a fix and a decline command; the 0.4.0 texts and the 0.4.0 hand-copy silence (now for the Elixir items only) are kept in spirit, not in wording. New: a project without `buenzli.toml` is offered `fetch-rules --init`, the CI item looks for `mix buenzli.rules_sync --check` in the workflows (and in `mix.exs`), and the version item reads the pin (`mix.lock` tag, else the checkout's `@version`) against the supported range 0.4 to 0.5.
 
 ## 0.3.3 — one Codex project resolver, Mise fallback, NoAssignsAsValue on HEEx expressions, LV-42 and LV-43 (2026-12-04)
 

@@ -1,0 +1,36 @@
+{
+  "name": "dispatch-not-json",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_missing_or_malformed_dispatch_runs_nothing"
+  ],
+  "project": "edit",
+  "steps": [
+    {
+      "write": "@HOOKS@/dispatch.json",
+      "text": "not json"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "log": [
+          {
+            "hook": "dispatch",
+            "outcome": "skipped",
+            "reason": "dispatch.json not readable",
+            "dir": "@HOOKS@",
+            "error": "x"
+          }
+        ],
+        "record": []
+      }
+    }
+  ]
+}

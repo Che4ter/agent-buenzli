@@ -1,0 +1,33 @@
+{
+  "name": "unwritable-log-never-fails",
+  "from": [
+    "core/test/hooks/test_instlog.py::test_never_raises_on_unwritable_path"
+  ],
+  "project": "edit",
+  "dispatch": "instlog.json",
+  "steps": [
+    {
+      "write": "@HOME@/file",
+      "text": "not a folder"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "instructions_loaded",
+      "payload_file": "claude/instructions_loaded.json",
+      "env": {
+        "BUENZLI_INSTRUCTIONS_LOG": "@HOME@/file/sub/instructions.log"
+      },
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "files": {
+          "@HOME@/file": "not a folder"
+        }
+      }
+    }
+  ]
+}

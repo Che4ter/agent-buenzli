@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.NoContextReadInUpdateTest do
+defmodule Buenzli.Credo.NoContextReadInUpdateTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.NoContextReadInUpdate
+  alias Buenzli.Credo.NoContextReadInUpdate
 
   defp check(code),
     do: code |> to_source_file() |> run_check(NoContextReadInUpdate, placeholders: :allow)
@@ -174,5 +174,67 @@ defmodule PhoenixGuardrails.Credo.NoContextReadInUpdateTest do
     """
     |> check()
     |> refute_issues()
+  end
+
+  test "literal-key message clause is not reported" do
+    """
+    defmodule SampleSection do
+      use MyAppWeb, :live_component
+      alias MyApp.Catalog
+
+      def update(%{refresh: true}, socket), do: {:ok, assign(socket, :s, Catalog.settings())}
+      def update(%{event: {:added, id}}, socket), do: {:ok, assign(socket, :s, Catalog.get(id))}
+      def update(assigns, socket), do: {:ok, assign(socket, assigns)}
+    end
+    """
+    |> check()
+    |> refute_issues()
+  end
+
+  test "catch-all update clause is reported" do
+    """
+    defmodule SampleSection do
+      use MyAppWeb, :live_component
+      alias MyApp.Catalog
+
+      def update(%{refresh: true}, socket), do: {:ok, socket}
+
+      def update(assigns, socket) do
+        {:ok, socket |> assign(assigns) |> assign(:s, Catalog.settings())}
+      end
+    end
+    """
+    |> check()
+    |> assert_issue()
+  end
+
+  test "a clause that binds the whole assigns is still a parent-render clause" do
+    """
+    defmodule SampleSection do
+      use MyAppWeb, :live_component
+      alias MyApp.Catalog
+
+      def update(%{case_id: id} = assigns, socket) do
+        {:ok, socket |> assign(assigns) |> assign(:s, Catalog.get(id))}
+      end
+    end
+    """
+    |> check()
+    |> assert_issue()
+  end
+
+  test "a destructuring generic clause is reported" do
+    """
+    defmodule SampleSection do
+      use MyAppWeb, :live_component
+      alias MyApp.Catalog
+
+      def update(%{id: id, user: user}, socket) do
+        {:ok, assign(socket, :s, Catalog.list(id, user))}
+      end
+    end
+    """
+    |> check()
+    |> assert_issue()
   end
 end

@@ -1,0 +1,50 @@
+{
+  "name": "project-root-one-git-call",
+  "from": [
+    "core/test/hooks/test_digest.py::test_one_git_call_per_resolve"
+  ],
+  "project": "edit",
+  "dispatch": "record.json",
+  "steps": [
+    {
+      "bin": "git",
+      "script": "#!/bin/sh\necho \"$*\" >> \"@HOME@/git-calls\"\nPATH=/usr/bin:/bin exec git \"$@\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {
+        "record": {
+          "root": "@PROJECT@"
+        },
+        "files": {
+          "@HOME@/git-calls": "rev-parse --show-toplevel\n"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "steps": [
+        {
+          "remove": "@HOME@/git-calls"
+        }
+      ],
+      "payload_set": {
+        "cwd": "@HOME@"
+      },
+      "expect": {
+        "record": {
+          "root": null
+        },
+        "files": {
+          "@HOME@/git-calls": "rev-parse --show-toplevel\n"
+        }
+      }
+    }
+  ]
+}

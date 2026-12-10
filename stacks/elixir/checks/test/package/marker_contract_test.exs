@@ -1,13 +1,13 @@
-defmodule PhoenixGuardrails.Package.MarkerContractTest do
+defmodule Buenzli.Package.MarkerContractTest do
   # The marker contract (CLAUDE.md, "Marker grammar"): checks read `<name>-ok:`
-  # markers only through `PhoenixGuardrails.Credo.Common.marked?/3` (or
+  # markers only through `Buenzli.Credo.Common.marked?/3` (or
   # `marked_between?/4`), so the grammar lives in one place.
   use ExUnit.Case, async: true
 
   # Every module of the package (checks, ratchets, generators, tasks), not only the
   # Credo checks: a ratchet or task that reads a marker follows the same grammar.
   @lib Path.expand("../../lib", __DIR__)
-  @markers Path.join(@lib, "phoenix_guardrails/credo/common/markers.ex")
+  @markers Path.join(@lib, "buenzli_elixir/credo/common/markers.ex")
 
   test "no module other than Common.Markers compiles its own -ok: marker pattern" do
     offenders =

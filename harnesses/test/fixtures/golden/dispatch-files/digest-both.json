@@ -1,0 +1,7 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "digest", "call": "core.digest", "events": ["session_start", "subagent_start"], "options": {"bundle_markers": ["mix.exs"]}},
+    {"name": "bundled_digest", "call": "core.digest_bundled", "events": ["session_start", "subagent_start"], "options": {"file": "elixir-digest.md", "marker": "mix.exs"}}
+  ]
+}

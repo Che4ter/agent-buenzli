@@ -1,0 +1,35 @@
+{
+  "name": "dispatch-exactly-1-mib",
+  "from": [
+    "core/test/hooks/test_dispatch.py::test_dispatch_of_exactly_1_mib_is_read"
+  ],
+  "project": "edit",
+  "steps": [
+    {
+      "write": "@HOOKS@/dispatch.json",
+      "text": "{\"hooks\": [{\"name\": \"x\", \"call\": \"test.record\", \"events\": [\"post_edit\"], \"options\": {\"record\": \"@RECORD@\"}}]}",
+      "pad_to": 1048576
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "stderr": {
+          "empty": true
+        },
+        "record": {
+          "kind": "post_edit"
+        },
+        "log_absent": [
+          {
+            "outcome": "skipped"
+          }
+        ]
+      }
+    }
+  ]
+}

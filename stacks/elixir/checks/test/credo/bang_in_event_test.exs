@@ -1,7 +1,7 @@
-defmodule PhoenixGuardrails.Credo.BangInEventTest do
+defmodule Buenzli.Credo.BangInEventTest do
   use Credo.Test.Case
 
-  alias PhoenixGuardrails.Credo.BangInEvent
+  alias Buenzli.Credo.BangInEvent
 
   defp check(code, params \\ []),
     do: code |> to_source_file() |> run_check(BangInEvent, [placeholders: :allow] ++ params)

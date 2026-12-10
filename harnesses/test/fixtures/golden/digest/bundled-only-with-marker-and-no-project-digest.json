@@ -1,0 +1,63 @@
+{
+  "name": "bundled-only-with-marker-and-no-project-digest",
+  "from": [
+    "core/test/hooks/test_digest.py::test_bundled_only_with_marker_and_no_project_digest"
+  ],
+  "dispatch": "digest-bundled.json",
+  "bundle": {
+    "elixir-digest.md": "elixir-digest.md"
+  },
+  "project_git": false,
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "expect": {
+        "exit": 0,
+        "instructions_log": []
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "steps": [
+        {
+          "write": "mix.exs",
+          "text": ""
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SubagentStart",
+          "equals": "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before editing. Project-specific rules take precedence over the upstream Bünzli guidance.\n\nProject rule digest (@HOOKS@/elixir-digest.md), binding:\n# Demo bundled stack digest\n\n- Rule one of the demo bundled digest (written for the conformance test)."
+        },
+        "instructions_log": [
+          {
+            "outcome": "bundled",
+            "delivered_digest_paths": [
+              "@HOOKS@/elixir-digest.md"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "subagent_start",
+      "payload_file": "claude/subagent_start.json",
+      "steps": [
+        {
+          "write": ".claude/rules/digest.md",
+          "text": "PROJECT\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "instructions_log": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {
+      "name": "ctx",
+      "call": "test.context",
+      "events": [
+        "session_start",
+        "subagent_start"
+      ],
+      "options": {
+        "text": "c",
+        "repeat": 6000
+      }
+    },
+    {
+      "name": "digest",
+      "call": "core.digest",
+      "events": [
+        "session_start",
+        "subagent_start"
+      ],
+      "options": {
+        "bundle_markers": [
+          "mix.exs"
+        ]
+      }
+    }
+  ]
+}

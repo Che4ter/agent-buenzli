@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Build the deterministic release zip (ADR 0007):
+
+  build-release-zip --mtime EPOCH <version> <binaries-dir> <out>
+
+<binaries-dir> holds the six `buenzli-<goos>-<goarch>[.exe]` binaries and the `SHA256SUMS` of
+scripts/build-binaries; every binary is checked against that file first (INPUT-02: the sums file is
+parsed strictly). <out> is the zip, normally `agent-buenzli-<version>.zip`. EPOCH is the one mtime of
+every entry (the tag date, passed in by the release workflow; seconds since 1970, at least 1980-01-01).
+
+The zip is laid out exactly as the install source, so
+scripts/publish-install-source only unpacks it:
+
+  claude/agent-buenzli/     the Claude Code tree (harnesses/claude/build) with the six binaries in bin/ and
+                            its own src/ (the plugin carries the Go source of its binary, spec 7.5; a
+                            git-subdir install fetches only this folder)
+  codex/agent-buenzli/      the Codex package (harnesses/codex/build), same
+  .agents/plugins/marketplace.json
+                            the Codex catalogue, local source ./codex/agent-buenzli
+  SHA256SUMS                the sums file of <binaries-dir>
+
+Entries are sorted by name, no directory entries, every mtime EPOCH, modes 755 for `bin/*` and for every
+file the builder left executable (`src/scripts/*`: the builder copies the work-tree mode of the source file),
+644 for the rest, so two runs give the same zip hash on one Python/zlib toolchain (deflate output is not promised
+across zlib versions; the release workflow builds once on a pinned runner image, and publish-install-source
+only unpacks and checks the binaries, so the zip hash itself is never compared across machines). Nothing else
+goes in. The Claude catalogue is not part of it: it lives on the public main branch.
+Exit 0 done, 2 usage or refusal (the message names the cause).
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "harnesses"))
+
+import build_lib  # noqa: E402  # reason: the sibling module, found through the path set above
+
+SIX = build_lib.RELEASE_ASSETS  # the six binaries, one list in harnesses/build_lib.py
+VERSION_RE = build_lib.VERSION_RE
+USAGE = "usage: build-release-zip --mtime EPOCH <version> <binaries-dir> <out>"
+HARNESSES = ("claude", "codex")
+CATALOGUE = ".agents/plugins/marketplace.json"
+
+
+class Refusal(Exception):
+    pass
+
+
+def parse_sums(path):
+    """name -> digest of a SHA256SUMS file: the shared strict grammar (build_lib.parse_sha256sums,
+    core/process/public-release.md); a refusal naming the line. Completeness is the caller's rule."""
+    try:
+        return build_lib.parse_sha256sums(Path(path).read_bytes(), str(path))
+    except build_lib.SumsError as e:
+        raise Refusal(str(e)) from None
+
+
+def build_trees(tmp):
+    """Run both builders into tmp and return {harness: tree folder}."""
+    trees = {}
+    for h in HARNESSES:
+        out = tmp / h
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "harnesses" / h / "build"), str(out)], capture_output=True, text=True
+        )
+        if r.returncode != 0:
+            raise Refusal(f"harnesses/{h}/build failed: {(r.stderr or r.stdout).strip()}")
+        trees[h] = out / "agent-buenzli"
+    return trees
+
+
+def files_below(folder):
+    """relpath (posix) -> Path of every file below folder; a symlink or an odd file is a refusal."""
+    found = {}
+    for p in sorted(folder.rglob("*")):
+        if p.is_symlink():
+            raise Refusal(f"{p}: a symlink cannot go into the release zip")
+        if p.is_dir():
+            continue
+        if not p.is_file():
+            raise Refusal(f"{p}: not a regular file")
+        found[p.relative_to(folder).as_posix()] = p
+    return found
+
+
+def collect(trees, bindir, sums_file):
+    """The zip entries: name -> (source path, mode)."""
+    entries = {}
+    src_by_harness = {}
+    for h, tree in trees.items():
+        for rel, p in files_below(tree).items():
+            if rel.startswith("src/"):
+                src_by_harness.setdefault(h, {})[rel] = p
+            # the builder gave each file the exec bit of its source file in the work tree (a shebang script such
+            # as src/scripts/build-binary stays executable; a checkout with core.fileMode=false keeps what
+            # the file system says): that bit is the source of truth, not a path list
+            executable = rel.startswith("bin/") or bool(p.stat().st_mode & 0o111)
+            entries[f"{h}/agent-buenzli/{rel}"] = (p, 0o755 if executable else 0o644)
+        for b in SIX:
+            name = f"{h}/agent-buenzli/bin/{b}"
+            if name in entries:
+                raise Refusal(f"{name}: the builder already wrote it")
+            entries[name] = (bindir / b, 0o755)
+    # sanity: the source in both trees is one source
+    a, c = (src_by_harness.get(h, {}) for h in HARNESSES)
+    if not a or set(a) != set(c) or any(a[k].read_bytes() != c[k].read_bytes() for k in a):
+        raise Refusal("the src/ of the Claude tree and the Codex package differ or are missing")
+    entries["SHA256SUMS"] = (sums_file, 0o644)
+    return entries
+
+
+def write_zip(entries, out, epoch):
+    import time
+
+    t = time.gmtime(epoch)
+    stamp = (t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec - t.tm_sec % 2)
+    tmp_out = out.with_name(out.name + ".part")
+    try:
+        with zipfile.ZipFile(tmp_out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for name in sorted(entries):
+                src, mode = entries[name]
+                zi = zipfile.ZipInfo(name, stamp)
+                zi.create_system = 3
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zi.external_attr = (0o100000 | mode) << 16
+                z.writestr(zi, src.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        os.replace(tmp_out, out)
+    finally:
+        tmp_out.unlink(missing_ok=True)
+
+
+def run(argv):
+    args, epoch = list(argv), None
+    if "--mtime" in args:
+        i = args.index("--mtime")
+        try:
+            epoch = int(args[i + 1])
+        except (IndexError, ValueError):
+            raise Refusal(USAGE) from None
+        del args[i : i + 2]
+    if epoch is None or len(args) != 3 or any(a.startswith("-") for a in args):
+        raise Refusal(USAGE)
+    if epoch < 315532800:  # 1980-01-01, the zip format's floor
+        raise Refusal("--mtime must be at least 1980-01-01 (315532800)")
+    version, bindir, out = args[0], Path(args[1]), Path(args[2])
+    if not VERSION_RE.match(version):
+        raise Refusal(f"version {version!r} is not X.Y.Z[-pre]")
+    try:
+        checkout_version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        raise Refusal("VERSION of this checkout cannot be read") from None
+    if checkout_version != version:
+        raise Refusal(f"version {version} is not the VERSION of this checkout")
+    sums_file = bindir / "SHA256SUMS"
+    if not sums_file.is_file():
+        raise Refusal(f"{sums_file}: not found")
+    sums = parse_sums(sums_file)
+    if sorted(sums) != SIX:
+        raise Refusal(f"{sums_file} must list exactly the six binaries, found: {sorted(sums)}")
+    for b in SIX:
+        p = bindir / b
+        if p.is_symlink() or not p.is_file():
+            raise Refusal(f"{p}: missing or not a regular file")
+        if hashlib.sha256(p.read_bytes()).hexdigest() != sums[b]:
+            raise Refusal(f"{p}: does not match {sums_file}")
+    if out.exists() and not out.is_file():
+        raise Refusal(f"{out}: exists and is not a file")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out = out.parent.resolve() / out.name
+    tmp = Path(tempfile.mkdtemp(prefix="build-release-zip."))
+    try:
+        entries = collect(build_trees(tmp), bindir.resolve(), sums_file.resolve())
+        catalogue = tmp / "codex-catalogue.json"
+        catalogue.write_text(
+            json.dumps(build_lib.codex_catalogue("./codex/agent-buenzli"), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        entries[CATALOGUE] = (catalogue, 0o644)
+        write_zip(entries, out, epoch)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(
+        f"build-release-zip: {out.name} ({len(entries)} entries, sha256 {hashlib.sha256(out.read_bytes()).hexdigest()})"
+    )
+
+
+def main():
+    try:
+        run(sys.argv[1:])
+    except Refusal as e:
+        print(f"build-release-zip: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
