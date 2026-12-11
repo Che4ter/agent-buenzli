@@ -23,6 +23,13 @@ defmodule Buenzli.Credo.OneWritePerEvent do
       levels. Mutually exclusive branches (`case`, `if`, `cond`, `with` else) count
       as the maximum of their branches. Two or more on one path is an issue: move
       the sequence into one context function.
+      Not a write: a name ending in `_changeset` (a changeset builder), and a call into a
+      schema module of the `mix credo` run: a module with `use Ecto.Schema`, or with `use`
+      of a project module whose `defmacro __using__` brings it in (quotes it outside any
+      branch, or, for `use Mod, :which`, selects a function `which` that quotes it). A
+      quote outside `__using__` does not count. Hook limit: a one-file run (the Credo hook after an edit)
+      sees no schema module of another file, so it can count a call into one that a full
+      run skips.
       Marker: `# multi-write-ok: <reason>` on the callback line.
       """,
       params: [
@@ -48,6 +55,17 @@ defmodule Buenzli.Credo.OneWritePerEvent do
         &configured_run/2
       )
 
+  @impl true
+  def run_on_all_source_files(exec, source_files, params),
+    do:
+      Writes.with_schema_index(
+        exec,
+        source_files,
+        params,
+        Writes.configured?(params, __MODULE__),
+        &super(exec, source_files, &1)
+      )
+
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
@@ -57,7 +75,8 @@ defmodule Buenzli.Credo.OneWritePerEvent do
       aliases: Aliases.aliases(ast),
       funs: Calls.functions(ast),
       prefix: Params.get(params, :context_prefix, __MODULE__),
-      writes: Params.get(params, :write_prefixes, __MODULE__)
+      writes: Params.get(params, :write_prefixes, __MODULE__),
+      schemas: Writes.schema_index(params)
     }
 
     depth = Params.get(params, :depth, __MODULE__)

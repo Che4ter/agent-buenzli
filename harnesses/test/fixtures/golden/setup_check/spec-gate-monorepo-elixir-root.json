@@ -69,7 +69,7 @@
           "event": "SessionStart",
           "contains": [
             "no pre-commit gate that refuses a spec",
-            "Add the line (cd 'backend' && mix buenzli.spec_check --staged) || exit 1 exactly as given",
+            "Add the line if grep -qs '\"buenzli_elixir\"' 'backend/mix.lock'; then (cd 'backend' && mix buenzli.spec_check --staged) || exit 1; else echo 'spec gate skipped: buenzli_elixir is not in the Elixir root mix.lock in this checkout' >&2; fi exactly as given",
             "setup decline core.spec_gate --root '@PROJECT@'"
           ]
         }

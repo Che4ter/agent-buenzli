@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -45,23 +46,27 @@ func TestShortenCutsAtLineBreak(t *testing.T) {
 
 func TestShortenNeverSplitsSurrogatePair(t *testing.T) {
 	for _, lead := range []string{"", "a", "ab", "abc"} { // shift the cut over both parities
-		got := Shorten([]string{lead + strings.Repeat("😀", 6000)}, "\n\n", claude)
-		if !utf8.ValidString(got) || utf16Len(got) > 10000 {
-			t.Errorf("lead %q: valid %v, utf16 length %d", lead, utf8.ValidString(got), utf16Len(got))
-		}
-		if strings.Contains(got, "�") {
-			t.Errorf("lead %q: replacement character in the output", lead)
-		}
+		t.Run(fmt.Sprintf("lead %q", lead), func(t *testing.T) {
+			got := Shorten([]string{lead + strings.Repeat("😀", 6000)}, "\n\n", claude)
+			if !utf8.ValidString(got) || utf16Len(got) > 10000 {
+				t.Errorf("lead %q: valid %v, utf16 length %d", lead, utf8.ValidString(got), utf16Len(got))
+			}
+			if strings.Contains(got, "�") {
+				t.Errorf("lead %q: replacement character in the output", lead)
+			}
+		})
 	}
 }
 
 func TestShortenNeverSplitsUTF8Sequence(t *testing.T) {
 	b := model.Budget{Unit: "bytes", Max: 1000}
 	for _, lead := range []string{"", "a", "ab", "abc"} {
-		got := Shorten([]string{lead + strings.Repeat("ä€😀", 500)}, "\n\n", b)
-		if !utf8.ValidString(got) || len(got) > 1000 {
-			t.Errorf("lead %q: valid %v, %d bytes", lead, utf8.ValidString(got), len(got))
-		}
+		t.Run(fmt.Sprintf("lead %q", lead), func(t *testing.T) {
+			got := Shorten([]string{lead + strings.Repeat("ä€😀", 500)}, "\n\n", b)
+			if !utf8.ValidString(got) || len(got) > 1000 {
+				t.Errorf("lead %q: valid %v, %d bytes", lead, utf8.ValidString(got), len(got))
+			}
+		})
 	}
 }
 
@@ -90,30 +95,34 @@ func TestShortenNoteReserveHoldsForTheWorstCase(t *testing.T) {
 		pieces[i] = strings.Repeat("x", 100)
 	}
 	for _, b := range []model.Budget{claude, {Unit: "bytes", Max: 10000}, {Unit: "bytes", Max: 400}} {
-		got := Shorten(pieces, "\n\n", b)
-		if b.Len(got) > b.Max {
-			t.Errorf("%v: %d over", b, b.Len(got))
-		}
+		t.Run(fmt.Sprintf("%v", b), func(t *testing.T) {
+			got := Shorten(pieces, "\n\n", b)
+			if b.Len(got) > b.Max {
+				t.Errorf("%v: %d over", b, b.Len(got))
+			}
+		})
 	}
 }
 
 func TestBudgetForCodexDefaults(t *testing.T) {
 	cases := []struct {
-		harness string
-		limits  map[string]int
+		harness model.Harness
+		limits  map[model.EventKind]int
 		want    model.Budget
 	}{
 		{"claude", nil, model.Budget{Unit: "utf16", Max: 10000}},
-		{"claude", map[string]int{"post_edit": 5}, model.Budget{Unit: "utf16", Max: 10000}},
+		{"claude", map[model.EventKind]int{"post_edit": 5}, model.Budget{Unit: "utf16", Max: 10000}},
 		{"codex", nil, model.Budget{Unit: "bytes", Max: 10000}},
-		{"codex", map[string]int{"session_start": 100}, model.Budget{Unit: "bytes", Max: 10000}},
-		{"codex", map[string]int{"post_edit": 0}, model.Budget{Unit: "bytes", Max: 0}},
-		{"codex", map[string]int{"post_edit": 1000}, model.Budget{Unit: "bytes", Max: 4000}},
+		{"codex", map[model.EventKind]int{"session_start": 100}, model.Budget{Unit: "bytes", Max: 10000}},
+		{"codex", map[model.EventKind]int{"post_edit": 0}, model.Budget{Unit: "bytes", Max: 0}},
+		{"codex", map[model.EventKind]int{"post_edit": 1000}, model.Budget{Unit: "bytes", Max: 4000}},
 	}
 	for _, c := range cases {
-		if got := BudgetFor(c.harness, "post_edit", c.limits); got != c.want {
-			t.Errorf("%s %v: got %v want %v", c.harness, c.limits, got, c.want)
-		}
+		t.Run(fmt.Sprintf("%s %v", c.harness, c.limits), func(t *testing.T) {
+			if got := BudgetFor(c.harness, "post_edit", c.limits); got != c.want {
+				t.Errorf("%s %v: got %v, want %v", c.harness, c.limits, got, c.want)
+			}
+		})
 	}
 }
 
@@ -140,21 +149,24 @@ func TestShortenCountsAPieceCutToNothing(t *testing.T) {
 }
 
 // TestCutAtLineValidReplacementCharacter: a genuine U+FFFD (three valid bytes) is one character,
-// never split (GO-2: it was counted as an invalid byte, so the cut ended inside it and the byte
-// budget was overrun by two bytes); an invalid byte still counts as one.
+// never split; an invalid byte still counts as one.
 func TestCutAtLineValidReplacementCharacter(t *testing.T) {
 	bytesUnit := model.Budget{Unit: "bytes", Max: 100}
 	s := "aaaaa�bb"
 	for room, want := range map[int]string{6: "aaaaa", 7: "aaaaa", 8: "aaaaa�", 9: "aaaaa�b"} {
-		got := cutAtLine(s+"cccccccc", room, bytesUnit)
-		if got != want || !utf8.ValidString(got) || len(got) > room {
-			t.Errorf("bytes room %d: %q, want %q", room, got, want)
-		}
+		t.Run(fmt.Sprint("bytes room ", room), func(t *testing.T) {
+			got := cutAtLine(s+"cccccccc", room, bytesUnit)
+			if got != want || !utf8.ValidString(got) || len(got) > room {
+				t.Errorf("bytes room %d: %q, want %q", room, got, want)
+			}
+		})
 	}
 	for room, want := range map[int]string{5: "aaaaa", 6: "aaaaa�", 7: "aaaaa�b"} {
-		if got := cutAtLine(s+"cccccccc", room, claude); got != want {
-			t.Errorf("utf16 room %d: %q, want %q", room, got, want)
-		}
+		t.Run(fmt.Sprint("utf16 room ", room), func(t *testing.T) {
+			if got := cutAtLine(s+"cccccccc", room, claude); got != want {
+				t.Errorf("utf16 room %d: %q, want %q", room, got, want)
+			}
+		})
 	}
 	if got := cutAtLine("aa\xffbbbb", 3, bytesUnit); got != "aa\xff" {
 		t.Errorf("an invalid byte: %q", got)

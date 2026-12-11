@@ -57,9 +57,11 @@ func TestLenientResolvesTheExistingPrefixAndKeepsTheTail(t *testing.T) {
 		filepath.Join(dir, "sp ace", "ünï", "file.ex"): filepath.Join(dir, "sp ace", "ünï", "file.ex"),
 	}
 	for in, want := range cases {
-		if got := Lenient(in); got != want {
-			t.Errorf("Lenient(%q) = %q, want %q", in, got, want)
-		}
+		t.Run(in, func(t *testing.T) {
+			if got := Lenient(in); got != want {
+				t.Errorf("Lenient(%q) = %q, want %q", in, got, want)
+			}
+		})
 	}
 }
 
@@ -79,7 +81,7 @@ func TestResolveInGitGivesCwdAndRoot(t *testing.T) {
 	sub := filepath.Join(dir, "sub")
 	_ = os.Mkdir(sub, 0o755)
 	t.Setenv("BUENZLI_PROJECT_ROOT", t.TempDir())
-	start, root := Resolve(sub)
+	start, root := Resolve(context.Background(), sub)
 	if start != sub || root != dir {
 		t.Errorf("start %q root %q", start, root)
 	}
@@ -92,15 +94,15 @@ func TestResolveOutsideGitUsesBuenzliProjectRoot(t *testing.T) {
 	_ = os.Mkdir(cwd, 0o755)
 	_ = os.Mkdir(configured, 0o755)
 	t.Setenv("BUENZLI_PROJECT_ROOT", configured)
-	if start, root := Resolve(cwd); start != configured || root != "" {
+	if start, root := Resolve(context.Background(), cwd); start != configured || root != "" {
 		t.Errorf("start %q root %q", start, root)
 	}
 	t.Setenv("BUENZLI_PROJECT_ROOT", filepath.Join(base, "not-a-folder"))
-	if start, root := Resolve(cwd); start != cwd || root != "" {
+	if start, root := Resolve(context.Background(), cwd); start != cwd || root != "" {
 		t.Errorf("a missing folder: start %q root %q", start, root)
 	}
 	t.Setenv("BUENZLI_PROJECT_ROOT", "")
-	if start, root := Resolve(cwd); start != cwd || root != "" {
+	if start, root := Resolve(context.Background(), cwd); start != cwd || root != "" {
 		t.Errorf("unset: start %q root %q", start, root)
 	}
 }
@@ -113,7 +115,7 @@ func TestResolveConfiguredFolderFindsItsOwnWorktree(t *testing.T) {
 	_ = os.Mkdir(configured, 0o755)
 	initRepo(t, configured)
 	t.Setenv("BUENZLI_PROJECT_ROOT", configured)
-	if start, root := Resolve(cwd); start != configured || root != configured {
+	if start, root := Resolve(context.Background(), cwd); start != configured || root != configured {
 		t.Errorf("start %q root %q", start, root)
 	}
 }
@@ -157,14 +159,35 @@ func TestRunGitNonZeroExitAndTimeout(t *testing.T) {
 	}
 }
 
+// A timeout of 0 (or less) adds no bound: ctx alone bounds the call, so a git runs to its end, and
+// a cancelled ctx still stops one that hangs.
+func TestRunGitEnvTimeoutZeroIsCtxOnly(t *testing.T) {
+	dir := realTemp(t)
+	gitEnv(t, filepath.Dir(dir))
+	out, _, code, err := RunGitEnv(context.Background(), dir, nil, []string{"--version"}, 0)
+	if err != nil || code != 0 || !strings.HasPrefix(string(out), "git version") {
+		t.Fatalf("timeout 0: out %q, code %d, err %v", out, code, err)
+	}
+	fakegit.Install(t, fakegit.Rule{Sub: "*", Sleep: 30 * time.Second})
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if _, _, _, err := RunGitEnv(ctx, dir, nil, []string{"status"}, 0); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("ctx deadline with timeout 0: err %v, want DeadlineExceeded", err)
+	}
+	if time.Since(started) > 5*time.Second {
+		t.Errorf("a hanging git was not cut off by ctx: %v", time.Since(started))
+	}
+}
+
 func TestGitRootMissingFolderAndNoGit(t *testing.T) {
 	dir := realTemp(t)
 	gitEnv(t, filepath.Dir(dir))
-	if got := GitRoot(filepath.Join(dir, "missing"), time.Second); got != "" {
+	if got := GitRoot(context.Background(), filepath.Join(dir, "missing"), time.Second); got != "" {
 		t.Errorf("missing folder: %q", got)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if got := GitRoot(dir, time.Second); got != "" {
+	if got := GitRoot(context.Background(), dir, time.Second); got != "" {
 		t.Errorf("no git: %q", got)
 	}
 }
@@ -187,8 +210,8 @@ func TestLenientKeepsTheVolumeOnWindows(t *testing.T) {
 	}
 }
 
-// With HOME unset, ExpandUser must still find the account's home (0.4.0's os.path.expanduser fell
-// back to the password database on POSIX and to USERPROFILE on Windows) instead of leaving "~".
+// With HOME unset, ExpandUser must still find the account's home (it falls back to the password database on
+// POSIX and to USERPROFILE on Windows) instead of leaving "~".
 // Windows: os.UserHomeDir reads USERPROFILE and HomeDir() uses it the same way; the Windows branch
 // is not exercised here (HOME has no meaning there).
 func TestHomeDirFallsBackWhenHOMEIsUnset(t *testing.T) {
@@ -200,15 +223,15 @@ func TestHomeDirFallsBackWhenHOMEIsUnset(t *testing.T) {
 		t.Fatalf("HomeDir with HOME set = %q", got)
 	}
 	t.Setenv("HOME", "")
-	got := HomeDir()
-	if got == "" {
+	home := HomeDir()
+	if home == "" {
 		t.Skip("no account database home in this environment")
 	}
-	if want := ExpandUser("~"); want != got || strings.HasPrefix(want, "~") {
-		t.Fatalf("ExpandUser(~) = %q, HomeDir = %q", want, got)
+	if exp := ExpandUser("~"); exp != home || strings.HasPrefix(exp, "~") {
+		t.Fatalf("got ExpandUser(~) %q, want HomeDir %q", exp, home)
 	}
-	if want := filepath.Join(got, "x"); ExpandUser("~/x") != want {
-		t.Fatalf("ExpandUser(~/x) = %q, want %q", ExpandUser("~/x"), want)
+	if exp, want := ExpandUser("~/x"), filepath.Join(home, "x"); exp != want {
+		t.Fatalf("got ExpandUser(~/x) %q, want %q", exp, want)
 	}
 }
 
@@ -244,7 +267,7 @@ func TestGitEnvDropsGitDirOnlyForALinkedWorktreeAdminDir(t *testing.T) {
 }
 
 // TestGitRootOrSelfIsBoundedAndResolved: the one root lookup of `buenzli docs` and `buenzli
-// spec-check` gives up on a hanging git (GO-11: a plain exec.Command waited forever) and answers
+// spec-check` gives up on a hanging git and answers
 // the resolved toplevel from a symlinked folder (the two commands answered differently).
 func TestGitRootOrSelfIsBoundedAndResolved(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -258,11 +281,11 @@ func TestGitRootOrSelfIsBoundedAndResolved(t *testing.T) {
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
 	}
-	want := GitRoot(repo, 5*time.Second)
+	want := GitRoot(context.Background(), repo, 5*time.Second)
 	if want == "" {
 		t.Fatal("no root for the repo")
 	}
-	if got := GitRootOrSelf(filepath.Join(repo, "sub")); got != want {
+	if got := GitRootOrSelf(context.Background(), filepath.Join(repo, "sub")); got != want {
 		t.Fatalf("GitRootOrSelf = %q, want %q", got, want)
 	}
 	if runtime.GOOS != "windows" {
@@ -270,16 +293,13 @@ func TestGitRootOrSelfIsBoundedAndResolved(t *testing.T) {
 		if err := os.Symlink(repo, link); err != nil {
 			t.Fatal(err)
 		}
-		if got := GitRootOrSelf(filepath.Join(link, "sub")); got != want {
+		if got := GitRootOrSelf(context.Background(), filepath.Join(link, "sub")); got != want {
 			t.Fatalf("through a link: %q, want %q", got, want)
 		}
 	}
-	old := CLIRootTimeout
-	CLIRootTimeout = 300 * time.Millisecond
-	defer func() { CLIRootTimeout = old }()
 	fakegit.Install(t, fakegit.Rule{Sub: "rev-parse", Sleep: 30 * time.Second})
 	start := time.Now()
-	if got := GitRootOrSelf(repo); got != repo {
+	if got := gitRootOrSelf(context.Background(), repo, 300*time.Millisecond); got != repo {
 		t.Fatalf("a hanging git: %q, want the folder itself", got)
 	}
 	if d := time.Since(start); d > 10*time.Second {

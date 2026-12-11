@@ -56,6 +56,7 @@ func write(t *testing.T, root, rel, content string) {
 }
 
 func fixture(t *testing.T) string {
+	t.Helper()
 	root := t.TempDir()
 	write(t, root, "mix.exs", "defmodule LendingDesk.MixProject do\nend\n")
 	write(t, root, "lib/lending_desk/loans.ex", loans)
@@ -76,7 +77,13 @@ func specWith(rows ...[4]string) string {
 
 func check(t *testing.T, root, spec string) ([]speccheck.Finding, []speccheck.Note) {
 	t.Helper()
-	speccheck.RegisterResolver("elixir", Detector, New())
+	return checkWith(t, root, spec, New())
+}
+
+// checkWith is check with the resolver r registered for the elixir stack.
+func checkWith(t *testing.T, root, spec string, r speccheck.Resolver) ([]speccheck.Finding, []speccheck.Note) {
+	t.Helper()
+	speccheck.RegisterResolver("elixir", Detector, r)
 	write(t, root, "docs/specs/s.md", spec)
 	fs, ns, err := speccheck.CheckSpec(context.Background(), root, "docs/specs/s.md", []speccheck.Stack{{Name: "elixir", Root: root}})
 	if err != nil {
@@ -198,14 +205,11 @@ func notes2(ns []speccheck.Note) string {
 }
 
 func TestIncompleteIndexIsNote(t *testing.T) {
-	old := maxFiles
-	maxFiles = 2
-	t.Cleanup(func() { maxFiles = old })
 	root := t.TempDir()
 	write(t, root, "lib/a.ex", "defmodule LendingDesk.A do\nend\n")
 	write(t, root, "lib/b.ex", "defmodule LendingDesk.B do\nend\n")
 	write(t, root, "lib/c.ex", "defmodule LendingDesk.Loans do\n  def lend(a, b), do: {a, b}\nend\n")
-	fs, ns := check(t, root, specWith([4]string{"`LendingDesk.Loans`", "`LendingDesk.Loans.lend/2`, `LendingDesk.A.nothing/0`", "-", "-"}))
+	fs, ns := checkWith(t, root, specWith([4]string{"`LendingDesk.Loans`", "`LendingDesk.Loans.lend/2`, `LendingDesk.A.nothing/0`", "-", "-"}), newResolver(2))
 	if len(fs) != 0 || len(ns) == 0 {
 		t.Fatalf("%s | %s", texts(fs), notes2(ns))
 	}
@@ -335,7 +339,7 @@ func TestDetectorNamePinned(t *testing.T) {
 }
 
 // TestTripleQuotesInACommentOpenNoHeredoc: a comment holding `"""` (on its own line, or after code)
-// opens no heredoc, so the functions after it are found (GO-19).
+// opens no heredoc, so the functions after it are found.
 func TestTripleQuotesInACommentOpenNoHeredoc(t *testing.T) {
 	root := fixture(t)
 	write(t, root, "lib/p/a.ex", "defmodule P.A do\n  # docs use \"\"\" heredocs\n  def run(x), do: x\nend\n")
@@ -347,7 +351,7 @@ func TestTripleQuotesInACommentOpenNoHeredoc(t *testing.T) {
 }
 
 // TestUnreadableDepsIsCouldNotTell: a deps/ that cannot be read is "could not tell" with one log
-// line, never "deps/ is absent" (GO-26).
+// line, never "deps/ is absent".
 func TestUnreadableDepsIsCouldNotTell(t *testing.T) {
 	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
 		t.Skip("needs a folder that cannot be read")

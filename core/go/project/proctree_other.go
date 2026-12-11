@@ -3,6 +3,7 @@
 package project
 
 import (
+	"context"
 	"os/exec"
 	"syscall"
 )
@@ -17,7 +18,7 @@ type groupTree struct{ cmd *exec.Cmd }
 
 // startTree starts cmd as the leader of its own process group and sets cmd.Cancel (the timeout) to kill
 // that whole group, so a hook or alias child of git does not outlive the call.
-func startTree(cmd *exec.Cmd) (tree, error) {
+func startTree(_ context.Context, cmd *exec.Cmd) (tree, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}

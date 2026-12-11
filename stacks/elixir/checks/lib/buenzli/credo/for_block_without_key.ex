@@ -7,7 +7,10 @@ defmodule Buenzli.Credo.ForBlockWithoutKey do
       A block comprehension in HEEx (`<%= for x <- @xs do %>` or `<% for ... do %>`)
       cannot carry `:key`, so LiveView diffs it by index: a prepend or removal re-sends
       every following row. Use `<tag :for={x <- @xs} :key={x.id}>` instead (ForWithoutKey
-      checks the attribute form).
+      checks the attribute form). Convert to `:for` only when the block renders one root
+      element: later siblings that read the loop variable break the rewrite. The key must be
+      unique within the list (a duplicate raises at render): use a row id, never a label or
+      content; when no unique id exists, mark the site instead of inventing a key.
 
       Scans `~H` sigils in `.ex` files and whole `.heex` files. A block `for` with one generator
       over a slot declared on the same function (`slot :action` and `for a <- @action do`, as
@@ -39,7 +42,10 @@ defmodule Buenzli.Credo.ForBlockWithoutKey do
       Common.issue(
         issue_meta,
         __MODULE__,
-        "a block `for` cannot carry :key; use `:for={...}` with `:key`",
+        "a block `for` cannot carry :key; convert to `:for={...}` with `:key={row.id}` (a unique " <>
+          "row id, never a label or content: a duplicate raises at render) only when the block " <>
+          "renders one root element, or mark it when no unique id exists: " <>
+          "`<%!-- for-ok: <reason> --%>`",
         no,
         "for"
       )

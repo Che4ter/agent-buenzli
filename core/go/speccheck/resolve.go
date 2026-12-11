@@ -1,8 +1,9 @@
 package speccheck
 
 import (
+	"cmp"
 	"context"
-	"sort"
+	"slices"
 	"sync"
 
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
@@ -16,7 +17,7 @@ type Name struct {
 	Context string
 }
 
-// Resolver judges the names of one stack in two steps (INPUT-04): Names recognises what in a
+// Resolver judges the names of one stack in two steps (rule INPUT-04): Names recognises what in a
 // backtick span is a name (prose, paths and topic strings are not: nil), Resolve looks one name up
 // under root. found=false is a finding; a *NoteError or any other error is a note (could not tell);
 // a *MissingError is a finding that carries its detail.
@@ -55,6 +56,7 @@ var (
 
 // RegisterResolver makes a stack's resolver known by stack name, with the name of the stack's
 // detector (stack.toml `detect`), from which the CLI builds the stack definitions it detects with.
+// It is the layering seam: core imports no stack, so the binary's wiring registers each resolver.
 func RegisterResolver(stack, detect string, r Resolver) {
 	resolversMu.Lock()
 	defer resolversMu.Unlock()
@@ -76,6 +78,6 @@ func Defs() []stacks.Def {
 	for name, reg := range resolvers {
 		defs = append(defs, stacks.Def{Name: name, Detect: reg.detect})
 	}
-	sort.Slice(defs, func(i, j int) bool { return defs[i].Name < defs[j].Name })
+	slices.SortStableFunc(defs, func(a, b stacks.Def) int { return cmp.Compare(a.Name, b.Name) })
 	return defs
 }

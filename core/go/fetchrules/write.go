@@ -1,20 +1,18 @@
 package fetchrules
 
 import (
-	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"math"
-	"math/big"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -28,13 +26,13 @@ import (
 // Generated-header contract: core/process/rule-delivery.md, section 5. GENERATOR is a contract: it
 // names the generator, not a path, and stays "core/scripts/fetch-rules".
 const (
-	generator = "core/scripts/fetch-rules"
-	version   = 1
-	outDir    = ".claude/rules"
+	generator     = "core/scripts/fetch-rules"
+	headerVersion = 1
+	outDir        = ".claude/rules"
 )
 
-// The generated header: the first HTML comment after the optional frontmatter. Python's \d also
-// matches non-ASCII digits; the header grammar is ASCII (see the report).
+// The generated header: the first HTML comment after the optional frontmatter. The header
+// grammar is ASCII digits only.
 var headerRe = regexp.MustCompile(`^<!-- GENERATED v(\d+) by ([^;\n]+);[^\n]*\n?`)
 
 // frontmatterEnd returns the length of the leading frontmatter (the opening `---` line up to and
@@ -75,7 +73,7 @@ func parseHeader(text string) (gen string, ok bool, err error) {
 
 func header(sha, rel string) string {
 	return fmt.Sprintf("<!-- GENERATED v%d by %s; do not edit. Edit the playbook, or override paths in %s. Sources, in order:\n  %s %s %s\n-->",
-		version, generator, ConfigName, repoName, sha, rel)
+		headerVersion, generator, ConfigName, repoName, sha, rel)
 }
 
 // frontmatter is the output frontmatter: only `paths:`, each a JSON string.
@@ -133,505 +131,23 @@ func unquote(value string) string {
 	return value
 }
 
-// readText is open(path, encoding="utf-8").read(): universal newlines, a bad byte is an exception.
+// readText reads a file as UTF-8 with universal newlines; a bad byte is an error.
 func readText(path string) (string, error) {
 	data, err := fileio.Read(path, MaxReadBytes)
 	if err != nil {
-		return "", osFail(path, "", err)
+		return "", osCallFailed(path, "", err)
 	}
 	if !utf8.Valid(data) {
-		return "", &pyError{"UnicodeDecodeError", "'utf-8' codec can't decode " + (&pyDecodeError{data: data}).detail()}
+		return "", &uncaughtError{Name: "UnicodeDecodeError", Text: "'utf-8' codec can't decode " + (&notUTF8Error{data: data}).detail()}
 	}
 	return pycompat.UniversalNewlines(string(data)), nil
-}
-
-// coreGlobs is, per core file, the union of the stack rows of the table in core/rules/README.md.
-func coreGlobs(playbook string, stacks []string, otpApp *string) (map[string][]string, error) {
-	table, _, err := coreGlobsRow(playbook, stacks, otpApp)
-	return table, err
-}
-
-// coreNone is the table row of a project with no stack (`stacks = []`).
-const coreNone = "None"
-
-// coreGlobsRow is coreGlobs plus the set of core files the table has no glob for in the chosen
-// row. With no stack the row is coreNone and a file whose cell has no glob is left out (skipped);
-// with stacks, such a cell is an error as before.
-func coreGlobsRow(playbook string, stacks []string, otpApp *string) (map[string][]string, map[string]bool, error) {
-	coreOnly := len(stacks) == 0
-	if coreOnly {
-		stacks = []string{coreNone}
-	}
-	skipped := map[string]bool{}
-	text, err := readText(filepath.Join(playbook, "core/rules/README.md"))
-	if err != nil {
-		return nil, nil, err
-	}
-	section := strings.SplitN(text, "## Globs per stack", 2)
-	if len(section) < 2 {
-		return nil, nil, errf("core/rules/README.md has no 'Globs per stack' table")
-	}
-	var rows [][]string
-	for _, line := range pycompat.SplitLines(strings.SplitN(section[1], "\n## ", 2)[0]) {
-		if !strings.HasPrefix(line, "|") {
-			continue
-		}
-		cells := strings.Split(strings.Trim(pyStrip(line), "|"), "|")
-		for i := range cells {
-			cells[i] = pyStrip(cells[i])
-		}
-		rows = append(rows, cells)
-	}
-	if len(rows) == 0 {
-		return nil, nil, &pyError{"IndexError", "list index out of range"}
-	}
-	head := rows[0]
-	if len(rows) >= 2 {
-		rows = rows[2:]
-	} else {
-		rows = nil
-	}
-	var files []string
-	for _, c := range head[1:] {
-		files = append(files, strings.Trim(c, "`"))
-	}
-	table := map[string][]string{}
-	for _, stack := range stacks {
-		var row []string
-		for _, r := range rows {
-			if strings.EqualFold(r[0], stack) {
-				row = r
-				break
-			}
-		}
-		if row == nil && coreOnly {
-			return nil, nil, errf("core/rules/README.md has no core-only globs row (`%s`); set `core = false` in %s or add the row to the playbook", coreNone, ConfigName)
-		}
-		if row == nil {
-			return nil, nil, errf("core/rules/README.md has no globs row for stack %s; set `core = false` in %s or add the row to the playbook", pyReprStr(stack), ConfigName)
-		}
-		for i, name := range files {
-			if i+1 >= len(row) {
-				break
-			}
-			var globs []string
-			for _, m := range globRe.FindAllStringSubmatch(row[i+1], -1) {
-				g := m[1]
-				if otpApp != nil && *otpApp != "" {
-					g = strings.ReplaceAll(g, "my_app", *otpApp)
-				}
-				globs = append(globs, g)
-			}
-			if len(globs) == 0 && coreOnly {
-				skipped[name] = true
-				continue
-			}
-			if len(globs) == 0 {
-				return nil, nil, errf("core/rules/README.md: no globs for %s in the %s row", name, stack)
-			}
-			for _, g := range globs {
-				if !slices.Contains(table[name], g) {
-					table[name] = append(table[name], g)
-				}
-			}
-		}
-	}
-	return table, skipped, nil
-}
-
-var globRe = regexp.MustCompile("`([^`]+)`")
-
-// outFile is one generated file; tableEntry one glob-table row (insertion order is the file order).
-type (
-	outFile struct {
-		rel, text string
-		appScoped bool // a core file whose table globs name the placeholder app (my_app)
-	}
-	tableEntry struct {
-		name  string
-		paths []string
-	}
-	output struct {
-		name, rel string
-		corePaths []string // the globs table row of a core file; nil when it has none
-	}
-)
-
-func readDirNames(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, osFail(dir, "", err)
-	}
-	names := make([]string, len(entries))
-	for i, e := range entries {
-		names[i] = e.Name()
-	}
-	sort.Strings(names)
-	return names, nil
-}
-
-// OutputName is the .claude/rules name a generator writes for the playbook file rel (slash
-// separated): `core/rules/core-<x>.md` keeps its name, `stacks/elixir/rules/<x>.md` and
-// `stacks/elixir/modules/<x>.md` are `<x>.md` (the unprefixed Elixir names of mix
-// buenzli.rules_sync), `stacks/<s>/rules/<x>.md` and `stacks/<s>/modules/<x>.md` are `<s>-<x>.md`.
-// ok is false for any other path, a README and a core file without the `core-` prefix.
-func OutputName(rel string) (name string, ok bool) {
-	parts := strings.Split(rel, "/")
-	base := parts[len(parts)-1]
-	if !strings.HasSuffix(base, ".md") || base == "README.md" {
-		return "", false
-	}
-	switch {
-	case len(parts) == 3 && parts[0] == "core" && parts[1] == "rules":
-		if !strings.HasPrefix(base, "core-") {
-			return "", false
-		}
-		return base, true
-	case len(parts) == 4 && parts[0] == "stacks" && parts[1] != "" && (parts[2] == "rules" || parts[2] == "modules"):
-		if parts[1] == "elixir" {
-			return base, true
-		}
-		return parts[1] + "-" + base, true
-	}
-	return "", false
-}
-
-// build returns the generated files and the glob-table rows in write order.
-func build(root string, cfg *Config, playbook, sha string) ([]outFile, []tableEntry, error) {
-	var outputs []output
-	appScoped := map[string]bool{}
-	if cfg.Core {
-		globs, skipped, err := coreGlobsRow(playbook, cfg.Stacks, cfg.OtpApp)
-		if err != nil {
-			return nil, nil, err
-		}
-		raw, err := coreGlobs(playbook, cfg.Stacks, nil)
-		if err != nil {
-			return nil, nil, err
-		}
-		for name, gs := range raw {
-			for _, g := range gs {
-				if strings.Contains(g, "my_app") {
-					appScoped[name] = true
-				}
-			}
-		}
-		names, err := readDirNames(filepath.Join(playbook, "core/rules"))
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, fname := range names {
-			if strings.HasPrefix(fname, "core-") && strings.HasSuffix(fname, ".md") {
-				if skipped[fname] {
-					continue
-				}
-				if hasSpace(fname) {
-					return nil, nil, errf("core/rules/%s: whitespace in a file name cannot go in the generated header", fname)
-				}
-				name, _ := OutputName("core/rules/" + fname)
-				outputs = append(outputs, output{name, "core/rules/" + fname, globs[fname]})
-			}
-		}
-	}
-	for _, stack := range cfg.Stacks {
-		if stack == "elixir" { // its files are [[elixir.files]], written by the mix task
-			continue
-		}
-		sdir := filepath.Join(playbook, "stacks", stack)
-		for _, sub := range []string{"rules", "modules"} {
-			var names []string
-			if sub == "modules" {
-				names = cfg.Modules[stack]
-			} else if all, err := readDirNames(filepath.Join(sdir, sub)); err == nil {
-				for _, f := range all {
-					if strings.HasSuffix(f, ".md") {
-						names = append(names, f[:len(f)-3])
-					}
-				}
-				sort.Strings(names)
-			} else if pycompat.IsDir(filepath.Join(sdir, sub)) {
-				return nil, nil, err
-			}
-			for _, name := range names {
-				if name == "README" {
-					continue
-				}
-				if hasSpace(name) {
-					return nil, nil, errf("stacks/%s/%s/%s.md: whitespace in a file name cannot go in the generated header", stack, sub, name)
-				}
-				rel := "stacks/" + stack + "/" + sub + "/" + name + ".md"
-				if err := inside(playbook, rel); err != nil {
-					return nil, nil, err
-				}
-				if fi, err := os.Stat(filepath.Join(playbook, rel)); err != nil || !fi.Mode().IsRegular() {
-					return nil, nil, errf("%s does not exist at %s", rel, sha[:min(12, len(sha))])
-				}
-				out, _ := OutputName(rel)
-				outputs = append(outputs, output{out, rel, nil})
-			}
-		}
-	}
-
-	for _, o := range outputs {
-		ov := cfg.Overrides[o.name]
-		if strings.HasPrefix(o.rel, "core/rules/") && o.corePaths == nil && !ov.HasPaths && !Truthy(ov.Skip) {
-			return nil, nil, errf("%s has no column in the 'Globs per stack' table of core/rules/README.md; add the column to the playbook or set [overrides.\"%s\"] paths in %s", o.rel, o.name, ConfigName)
-		}
-	}
-
-	var unknown []string
-	for _, name := range cfg.OverrideNames {
-		found := false
-		for _, o := range outputs {
-			if o.name == name {
-				found = true
-			}
-		}
-		if !found {
-			unknown = append(unknown, name)
-		}
-	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
-		return nil, nil, errf("[overrides] names no generated file: %s", strings.Join(unknown, ", "))
-	}
-
-	var files []outFile
-	var table []tableEntry
-	for _, o := range outputs {
-		ov := cfg.Overrides[o.name]
-		if Truthy(ov.Skip) {
-			continue
-		}
-		src, err := readText(filepath.Join(playbook, o.rel))
-		if err != nil {
-			return nil, nil, err
-		}
-		srcPaths, body, err := splitFrontmatter(src)
-		if err != nil {
-			return nil, nil, err
-		}
-		paths := srcPaths // the output frontmatter holds only `paths:`, written as JSON strings
-		if o.corePaths != nil {
-			paths = o.corePaths
-		}
-		if ov.HasPaths {
-			paths = ov.Paths
-		}
-		text := frontmatter(paths) + header(sha, o.rel) + "\n\n" + body
-		if !strings.HasSuffix(text, "\n") {
-			text += "\n"
-		}
-		if err := inside(filepath.Join(root, outDir), o.name); err != nil {
-			return nil, nil, err
-		}
-		files = append(files, outFile{rel: outDir + "/" + o.name, text: text, appScoped: appScoped[o.name]})
-		if len(paths) > 0 {
-			table = append(table, tableEntry{o.name, paths})
-		}
-	}
-	return files, table, nil
-}
-
-// -- glob-table.json -------------------------------------------------------------
-
-// jsonObject is a decoded JSON object that keeps its key order (a Python dict).
-type jsonObject struct {
-	keys []string
-	vals map[string]any
-}
-
-func decodeValue(dec *json.Decoder) (any, error) {
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, err
-	}
-	switch t := tok.(type) {
-	case json.Delim:
-		if t == '[' {
-			list := []any{}
-			for dec.More() {
-				v, err := decodeValue(dec)
-				if err != nil {
-					return nil, err
-				}
-				list = append(list, v)
-			}
-			_, err := dec.Token()
-			return list, err
-		}
-		obj := &jsonObject{vals: map[string]any{}}
-		for dec.More() {
-			kt, err := dec.Token()
-			if err != nil {
-				return nil, err
-			}
-			key := kt.(string)
-			v, err := decodeValue(dec)
-			if err != nil {
-				return nil, err
-			}
-			if _, dup := obj.vals[key]; !dup {
-				obj.keys = append(obj.keys, key)
-			}
-			obj.vals[key] = v
-		}
-		_, err := dec.Token()
-		return obj, err
-	}
-	return tok, nil
-}
-
-// parseJSON is json.loads: one value, nothing after it but white space.
-func parseJSON(data []byte) (any, bool) {
-	if !utf8.Valid(data) {
-		return nil, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	v, err := decodeValue(dec)
-	if err != nil {
-		return nil, false
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, false
-	}
-	return v, true
-}
-
-func numberText(n json.Number) string {
-	s := n.String()
-	if !strings.ContainsAny(s, ".eE") {
-		if i, ok := new(big.Int).SetString(s, 10); ok {
-			return i.String()
-		}
-		return s
-	}
-	f, _ := strconv.ParseFloat(s, 64)
-	switch {
-	case math.IsInf(f, 1):
-		return "Infinity"
-	case math.IsInf(f, -1):
-		return "-Infinity"
-	}
-	return pyFloat(f)
-}
-
-// dumps is json.dumps(v, indent=2, ensure_ascii=False) of a decoded value.
-func dumps(b *strings.Builder, v any, indent string) {
-	switch t := v.(type) {
-	case nil:
-		b.WriteString("null")
-	case bool:
-		b.WriteString(strconv.FormatBool(t))
-	case string:
-		b.WriteString(jsonStr(t))
-	case json.Number:
-		b.WriteString(numberText(t))
-	case []string:
-		list := make([]any, len(t))
-		for i, s := range t {
-			list[i] = s
-		}
-		dumps(b, list, indent)
-	case []any:
-		if len(t) == 0 {
-			b.WriteString("[]")
-			return
-		}
-		b.WriteString("[\n")
-		for i, x := range t {
-			b.WriteString(indent + "  ")
-			dumps(b, x, indent+"  ")
-			if i < len(t)-1 {
-				b.WriteString(",")
-			}
-			b.WriteString("\n")
-		}
-		b.WriteString(indent + "]")
-	case *jsonObject:
-		if len(t.keys) == 0 {
-			b.WriteString("{}")
-			return
-		}
-		b.WriteString("{\n")
-		for i, k := range t.keys {
-			b.WriteString(indent + "  " + jsonStr(k) + ": ")
-			dumps(b, t.vals[k], indent+"  ")
-			if i < len(t.keys)-1 {
-				b.WriteString(",")
-			}
-			b.WriteString("\n")
-		}
-		b.WriteString(indent + "}")
-	}
-}
-
-// tableJSON is json.dumps(table, indent=2, ensure_ascii=False) + "\n": two-space indent, insertion
-// order, the same bytes 0.4.0 wrote.
-func tableJSON(entries []tableEntry, foreign *jsonObject) string {
-	obj := &jsonObject{vals: map[string]any{}}
-	for _, e := range entries {
-		obj.keys = append(obj.keys, e.name)
-		obj.vals[e.name] = e.paths
-	}
-	if foreign != nil {
-		for _, k := range foreign.keys {
-			obj.keys = append(obj.keys, k)
-			obj.vals[k] = foreign.vals[k]
-		}
-	}
-	var b strings.Builder
-	dumps(&b, obj, "")
-	return b.String() + "\n"
-}
-
-// jsonEqual is Python's == on two decoded JSON values (objects without regard to key order).
-func jsonEqual(a, b any) bool {
-	switch x := a.(type) {
-	case *jsonObject:
-		y, ok := b.(*jsonObject)
-		if !ok || len(x.keys) != len(y.keys) {
-			return false
-		}
-		for k, v := range x.vals {
-			w, has := y.vals[k]
-			if !has || !jsonEqual(v, w) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		y, ok := b.([]any)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for i := range x {
-			if !jsonEqual(x[i], y[i]) {
-				return false
-			}
-		}
-		return true
-	case json.Number:
-		y, ok := b.(json.Number)
-		if !ok {
-			return false
-		}
-		if numberText(x) == numberText(y) {
-			return true
-		}
-		fx, errX := strconv.ParseFloat(x.String(), 64)
-		fy, errY := strconv.ParseFloat(y.String(), 64)
-		return errX == nil && errY == nil && fx == fy
-	}
-	return a == b
 }
 
 // generatorOf is the generator named by the file's header; "" for a hand-written, unreadable or
 // non-UTF-8 file.
 func generatorOf(path string) (string, error) {
 	if strings.ContainsRune(path, 0) {
-		return "", &pyError{"ValueError", "embedded null byte"}
+		return "", &uncaughtError{Name: "ValueError", Text: "embedded null byte"}
 	}
 	data, err := fileio.Read(path, MaxReadBytes) // over the cap or not a regular file: unreadable
 	if err != nil || !utf8.Valid(data) {
@@ -639,7 +155,7 @@ func generatorOf(path string) (string, error) {
 	}
 	gen, _, err := parseHeader(pycompat.UniversalNewlines(string(data)))
 	if err != nil {
-		return "", errf("%s: %s; this script knows v%d", path, err, version)
+		return "", errf("%s: %s; this script knows v%d", path, err, headerVersion)
 	}
 	return gen, nil
 }
@@ -661,48 +177,12 @@ func lossyHeaderOf(path string) (string, error) {
 	}
 	gen, _, err := parseHeader(pycompat.UniversalNewlines(strings.ToValidUTF8(string(data), "\ufffd")))
 	if err != nil {
-		return "", errf("%s: %s; this script knows v%d", path, err, version)
+		return "", errf("%s: %s; this script knows v%d", path, err, headerVersion)
 	}
 	return gen, nil
 }
 
-// foreignEntries are the entries of the existing glob table for files another generator wrote, sorted.
-func foreignEntries(root string, own map[string]bool) (*jsonObject, error) {
-	data, err := fileio.Read(filepath.Join(root, outDir, "glob-table.json"), MaxReadBytes)
-	if err != nil {
-		return nil, nil
-	}
-	old, ok := parseJSON(data)
-	if !ok {
-		return nil, nil
-	}
-	obj, isObj := old.(*jsonObject)
-	if !isObj {
-		return nil, nil
-	}
-	keys := append([]string(nil), obj.keys...)
-	sort.Strings(keys)
-	out := &jsonObject{vals: map[string]any{}}
-	for _, k := range keys {
-		if own[k] {
-			continue
-		}
-		if _, isList := obj.vals[k].([]any); !isList {
-			continue
-		}
-		gen, err := generatorOf(pyJoin(filepath.Join(root, outDir), k))
-		if err != nil {
-			return nil, err
-		}
-		if gen != "" && gen != generator {
-			out.keys = append(out.keys, k)
-			out.vals[k] = obj.vals[k]
-		}
-	}
-	return out, nil
-}
-
-// pyJoin is os.path.join(base, rel): an absolute rel replaces base.
+// pyJoin joins base and rel: an absolute rel replaces base.
 func pyJoin(base, rel string) string {
 	if isAbs(rel) {
 		return rel
@@ -711,8 +191,8 @@ func pyJoin(base, rel string) string {
 }
 
 // plan is every file the run writes: the rule files and glob-table.json last.
-func plan(root string, cfg *Config, mode *[2]string, stderr io.Writer) ([]outFile, error) {
-	playbook, sha, err := locate(root, cfg, mode, stderr)
+func plan(ctx context.Context, root string, cfg *Config, mode *[2]string, stderr io.Writer) ([]outFile, error) {
+	playbook, sha, err := locate(ctx, root, cfg, mode, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -735,7 +215,7 @@ func plan(root string, cfg *Config, mode *[2]string, stderr io.Writer) ([]outFil
 // inspected, so a header of an unknown version anywhere in the folder fails the run.
 func extras(root string, files []outFile) ([]string, error) {
 	d := filepath.Join(root, outDir)
-	if !pycompat.IsDir(d) {
+	if !fileio.IsDir(d) {
 		return nil, nil
 	}
 	names, err := readDirNames(d)
@@ -777,7 +257,7 @@ func same(rel, found, expected string) bool {
 // check compares the files with the disk: 0 up to date, 1 drift.
 func check(root string, files []outFile, stale []string, regenerate string, stdout io.Writer) (int, error) {
 	sorted := append([]outFile(nil), files...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].rel < sorted[j].rel })
+	slices.SortStableFunc(sorted, func(a, b outFile) int { return cmp.Compare(a.rel, b.rel) })
 	var problems []string
 	for _, f := range sorted {
 		path := filepath.Join(root, f.rel)
@@ -791,7 +271,7 @@ func check(root string, files []outFile, stale []string, regenerate string, stdo
 			problems = append(problems, "rules: "+f.rel+" is changed") // never what fetch-rules writes
 			continue
 		case err != nil:
-			return 0, osFail(path, "", err)
+			return 0, osCallFailed(path, "", err)
 		case !utf8.Valid(data):
 			problems = append(problems, "rules: "+f.rel+" is changed")
 			continue
@@ -816,7 +296,7 @@ func check(root string, files []outFile, stale []string, regenerate string, stdo
 func writeFile(path, text string) error {
 	d := filepath.Dir(path)
 	if err := os.MkdirAll(d, 0o777); err != nil {
-		return osFail(d, "", err)
+		return osCallFailed(d, "", err)
 	}
 	var f *os.File
 	var tmp string
@@ -828,7 +308,7 @@ func writeFile(path, text string) error {
 			break
 		}
 		if !errors.Is(err, fs.ErrExist) {
-			return osFail(tmp, "", err)
+			return osCallFailed(tmp, "", err)
 		}
 	}
 	_, err := f.WriteString(text)
@@ -840,16 +320,24 @@ func writeFile(path, text string) error {
 	}
 	if err != nil {
 		os.Remove(tmp)
-		return osFail(path, "", err)
+		return osCallFailed(path, "", err)
 	}
 	return nil
 }
 
-// IsUmbrella reads the mix.exs at the given path and reports whether it holds apps_path: as code;
-// the read, its cap and the decode are the reader's. The binary sets it to the Elixir stack's one
-// mix.exs reader (core/go/cmd/buenzli wires stacks/elixir/hooks/mixscan.UmbrellaFile), so the core
-// imports no stack; unset, a run that needs it is an internal error, never a silent skip.
-var IsUmbrella func(mixExs string) (bool, error)
+// UmbrellaReader reads the mix.exs at the given path and reports whether it holds apps_path: as
+// code; the read, its cap and the decode are the reader's.
+type UmbrellaReader func(mixExs string) (bool, error)
+
+// umbrellaReader is the registered UmbrellaReader, nil until RegisterUmbrellaReader.
+var umbrellaReader UmbrellaReader
+
+// RegisterUmbrellaReader sets the reader of the umbrella warning. It is the layering seam: the
+// reader is the Elixir stack's one mix.exs reader (the binary's wiring registers
+// stacks/elixir/hooks/mixscan.UmbrellaFile once at start), and core imports no stack. Unregistered,
+// a run that needs it is an internal error, never a silent skip. Call it once at start, before any
+// run: it is not safe for concurrent use.
+func RegisterUmbrellaReader(r UmbrellaReader) { umbrellaReader = r }
 
 // warnUmbrella: in an Elixir umbrella the core globs name lib/ of one app, so each delivered core
 // file needs `paths` (a core file whose globs name no app, such as the spec rules on docs/, does not).
@@ -857,10 +345,10 @@ func warnUmbrella(root string, cfg *Config, files []outFile, stderr io.Writer) e
 	if cfg.Elixir == nil || !cfg.Core {
 		return nil
 	}
-	if IsUmbrella == nil {
-		return errf("internal error: umbrella reader not wired (fetchrules.IsUmbrella is nil)")
+	if umbrellaReader == nil {
+		return errf("internal error: umbrella reader not wired (fetchrules.RegisterUmbrellaReader was not called)")
 	}
-	umbrella, err := IsUmbrella(filepath.Join(root, "mix.exs"))
+	umbrella, err := umbrellaReader(filepath.Join(root, "mix.exs"))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			fmt.Fprintf(stderr, "fetch-rules: warning: %v; the umbrella check is skipped\n", err)
@@ -877,7 +365,7 @@ func warnUmbrella(root string, cfg *Config, files []outFile, stderr io.Writer) e
 			missing = append(missing, n)
 		}
 	}
-	sort.Strings(missing)
+	slices.Sort(missing)
 	if len(missing) > 0 {
 		fmt.Fprintf(stderr, "fetch-rules: warning: mix.exs has apps_path (an umbrella) and %s sets no [overrides.\"<file>\"] paths for %s; their globs name lib/ and test/ of one app (core/rules/README.md, Elixir umbrellas)\n",
 			ConfigName, strings.Join(missing, ", "))
@@ -887,12 +375,12 @@ func warnUmbrella(root string, cfg *Config, files []outFile, stderr io.Writer) e
 
 // generate is the rest of a plain or Elixir-mode run after the option checks: plan, refuse, then
 // compare (--check) or write and prune. Returns the exit code.
-func generate(root string, cfg *Config, opts options, stdout, stderr io.Writer) (int, error) {
+func generate(ctx context.Context, root string, cfg *Config, opts options, stdout, stderr io.Writer) (int, error) {
 	var mode *[2]string
 	if opts.checkout != "" {
 		mode = &[2]string{opts.checkout, strings.ToLower(opts.sha)}
 	}
-	files, err := plan(root, cfg, mode, stderr)
+	files, err := plan(ctx, root, cfg, mode, stderr)
 	if err != nil {
 		return 0, err
 	}
@@ -954,7 +442,7 @@ func generate(root string, cfg *Config, opts options, stdout, stderr io.Writer) 
 	}
 	for _, rel := range stale {
 		if err := os.Remove(filepath.Join(root, rel)); err != nil {
-			return 0, osFail(filepath.Join(root, rel), "", err)
+			return 0, osCallFailed(filepath.Join(root, rel), "", err)
 		}
 		fmt.Fprintf(stderr, "fetch-rules: deleted %s (generated by this script, no longer configured)\n", rel)
 	}

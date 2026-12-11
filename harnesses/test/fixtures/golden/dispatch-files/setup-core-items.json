@@ -174,7 +174,7 @@
             "optional": true,
             "requires": [],
             "message": "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional.",
-            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. The || exit 1 is what stops the commit, so keep it. Outside Elixir the buenzli binary must be on PATH: README section CI and machines without the plugin. Without a binary the hook refuses every commit: tell the user `git commit --no-verify` skips it for one commit, and BUENZLI_BIN names the binary for the Mix form.",
+            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. `.git/hooks` is shared by the main checkout and every linked worktree; the guard skips the gate in a checkout whose `mix.lock` has no `buenzli_elixir` yet. A fresh linked worktree runs `mix deps.get` before its first commit: its lock has the dependency, so the gate runs and needs it fetched. The || exit 1 is what stops the commit, so keep it. Outside Elixir the buenzli binary must be on PATH: README section CI and machines without the plugin. Without a binary the hook refuses every commit: tell the user `git commit --no-verify` skips it for one commit, and BUENZLI_BIN names the binary for the Mix form.",
             "options": {
               "vars": [
                 "command",

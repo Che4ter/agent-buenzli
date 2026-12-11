@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -11,25 +12,15 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/adapter"
 	"github.com/Che4ter/agent-buenzli/core/go/docs"
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
-	"github.com/Che4ter/agent-buenzli/core/go/instlog"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/rulecompare"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
-
-// Version is set at build time (-X); never read from a file at run time.
-var Version = "0.0.0-dev"
-
-// The two logs stamp every record with the binary version but cannot import cli: hand it over at
-// start (-X sets Version at link time, before any init runs).
-func init() {
-	hooklog.Version = Version
-	instlog.Version = Version
-	fetchrules.Version = Version
-}
 
 const usage = "usage: buenzli version | buenzli hook <harness> <event> | buenzli explain <harness> <event> | buenzli setup decline|reset ... | buenzli fetch-rules [options] | buenzli spec-check [--root <dir>] <spec.md>... | buenzli docs inventory [--root <dir>] [--json] | buenzli docs check [--root <dir>] | buenzli docs template --list | <name> | buenzli rules compare --root <dir> [--ref <ref>] [--repo <url>] [--json]\n"
 
@@ -55,37 +46,35 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, usage+"\nbuenzli <subcommand> --help prints the help of explain, setup, fetch-rules, spec-check, docs and rules.\n")
 		return 0
 	}
-	if len(args) > 0 && args[0] == "version" {
-		fmt.Fprintln(stdout, Version)
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "version":
+		fmt.Fprintln(stdout, version.String())
 		return 0
-	}
-	if len(args) > 0 && args[0] == "hook" {
-		return hook(args[1:], stdin, stdout, stderr)
-	}
-	if len(args) > 0 && args[0] == "explain" {
-		return explainCmd(args[1:], stdin, stdout, stderr)
-	}
-	if len(args) > 0 && args[0] == "setup" {
+	case "hook":
+		return hook(exeHooksDir, args[1:], stdin, stdout, stderr)
+	case "explain":
+		return explainCmd(exeHooksDir, args[1:], stdin, stdout, stderr)
+	case "setup":
 		return setupCmd(args[1:], stdout, stderr)
-	}
-	if len(args) > 0 && args[0] == "fetch-rules" {
+	case "fetch-rules":
 		return fetchrules.Main(args[1:], stdout, stderr)
-	}
-	if len(args) > 0 && args[0] == "spec-check" {
+	case "spec-check":
 		return speccheck.Main(args[1:], stdout, stderr)
-	}
-	if len(args) > 0 && args[0] == "rules" {
+	case "rules":
 		return rulecompare.Main(args[1:], stdout, stderr)
-	}
-	if len(args) > 0 && args[0] == "docs" {
-		return docs.Main(args[1:], stdout, stderr, setup.MaxFiles, setup.MaxFileBytes)
+	case "docs":
+		return docs.Options{MaxBytes: setup.MaxFileBytes}.Main(args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2
 }
 
-// hooksDir is where the hook files sit: <folder of the binary>/../hooks, symlinks resolved.
-var hooksDir = func() (string, error) {
+// exeHooksDir is where the hook files sit: <folder of the binary>/../hooks, symlinks resolved.
+func exeHooksDir() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -99,8 +88,8 @@ var hooksDir = func() (string, error) {
 // hook runs `buenzli hook <harness> <event>`: the payload on stdin, the response on stdout. It
 // never fails the session: exit 0 on every own error (adapter.Run logs a failure inside the run
 // as stage "adapter"); a failure before the run logs stage "entry"; exit 2 only when a post_edit
-// hook blocks.
-func hook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
+// hook blocks. hooksDir locates the hook files (exeHooksDir in the binary).
+func hook(hooksDir func() (string, error), args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	harness, kind := "", ""
 	if len(args) > 0 {
 		harness = args[0]
@@ -109,31 +98,33 @@ func hook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		kind = args[1]
 	}
 	defer func() {
-		if r := recover(); r != nil {
-			logFailure(harness, kind, fmt.Sprintf("%T", r))
+		if r := recover(); r != nil { // the hook entry's crash guard: a hook never fails the session
+			logFailure(harness, kind, string(errkind.Panic))
 			code = 0
 		}
 	}()
-	if !slices.Contains(model.Harnesses, harness) {
+	h, ok := model.ParseHarness(harness)
+	if !ok {
 		logFailure(harness, kind, "unknown harness")
 		return 0
 	}
 	dir, err := hooksDir()
 	if err != nil {
-		logFailure(harness, kind, fmt.Sprintf("%T", err))
+		logFailure(harness, kind, string(errkind.Of(err)))
 		return 0
 	}
-	return adapter.Run(harness, kind, stdin, dir, adapter.DataDir(harness), stdout, stderr)
+	return adapter.Run(h, kind, stdin, dir, adapter.DataDir(h), stdout, stderr)
 }
 
-func logFailure(harness, kind, name string) {
-	hooklog.Event(map[string]any{"outcome": "error", "event": kind, "error": name, "stage": "entry"}, harness+"_entry")
+// logFailure logs a failure before the run; what is an error kind or a fixed reason ("unknown harness").
+func logFailure(harness, kind, what string) {
+	hooklog.Event(context.Background(), map[string]any{"outcome": "error", "event": kind, "error": what, "stage": "entry"}, harness+"_entry")
 }
 
 // explainCmd runs `buenzli explain <harness> <event>`: the report of what the hooks would do for the
-// payload on stdin (adapter.Explain). The logs are muted for the whole run, so it writes no record.
+// payload on stdin (adapter.Explain, whose run carries a muted logger, so it writes no record).
 // Exit 0 whatever the payload; exit 2 only for a usage error.
-func explainCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func explainCmd(hooksDir func() (string, error), args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
 		fmt.Fprint(stdout, explainUsage)
 		return 0
@@ -142,13 +133,14 @@ func explainCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, explainUsage)
 		return 2
 	}
-	harness, kind := args[0], args[1]
-	if !slices.Contains(model.Harnesses, harness) {
-		fmt.Fprintf(stderr, "unknown harness %q (claude or codex)\n%s", harness, explainUsage)
+	harness, ok := model.ParseHarness(args[0])
+	if !ok {
+		fmt.Fprintf(stderr, "unknown harness %q (claude or codex)\n%s", args[0], explainUsage)
 		return 2
 	}
-	if _, ok := model.HarnessEvents[kind][harness]; !ok {
-		fmt.Fprintf(stderr, "%s has no event %q (%s)\n%s", harness, kind, strings.Join(harnessEventNames(harness), ", "), explainUsage)
+	kind, known := model.ParseEventKind(args[1])
+	if _, ok := model.HarnessEventOf(kind, harness); !known || !ok {
+		fmt.Fprintf(stderr, "%s has no event %q (%s)\n%s", harness, args[1], strings.Join(harnessEventNames(harness), ", "), explainUsage)
 		return 2
 	}
 	if f, ok := stdin.(*os.File); ok {
@@ -161,18 +153,15 @@ func explainCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		dir = ""
 	}
-	prev := hooklog.Muted
-	hooklog.Muted = true
-	defer func() { hooklog.Muted = prev }()
 	adapter.Explain(harness, kind, stdin, dir, adapter.DataDir(harness), stdout)
 	return 0
 }
 
-func harnessEventNames(harness string) []string {
+func harnessEventNames(harness model.Harness) []string {
 	var names []string
-	for _, kind := range model.Events {
-		if _, ok := model.HarnessEvents[kind][harness]; ok {
-			names = append(names, kind)
+	for _, kind := range model.Events() {
+		if _, ok := model.HarnessEventOf(kind, harness); ok {
+			names = append(names, string(kind))
 		}
 	}
 	return names

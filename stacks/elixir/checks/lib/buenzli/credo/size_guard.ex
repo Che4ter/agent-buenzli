@@ -31,6 +31,18 @@ defmodule Buenzli.Credo.SizeGuard do
       `{path, function_name | :module, reason}`; `{path, {:module, cap}, reason}` holds a
       module of at most `cap` lines (a ceiling that leaves room to edit it). An entry that
       is no longer an outlier is itself an issue, so the list can only shrink.
+
+      How to shrink an outlier: Elixir has no function visible only inside a package, and `@doc false` /
+      `@moduledoc false` hide a function or module from the docs but "do not make a function
+      private" (Elixir, "Writing documentation"). So split only where a sub-module has its own
+      coherent API, and give such sub-modules `@moduledoc false`; do not move `defp` helpers
+      into public `def`s just to get under the limit (they can then be called around the
+      checks the parent does first). A cohesive large context is better held by an allowlist
+      entry with a reason than opened up. The check counts module lines, not event clauses: a
+      LiveView's pattern-matched `handle_event/3` clauses are the idiomatic form (Phoenix
+      LiveView, "Bindings"), so never trade them for a runtime dispatcher
+      (`cond event in Mod.events() -> ...`). Split a LiveView through function components, or
+      through LiveComponents where a part needs its own state and events.
       """,
       params: [
         allowlist:

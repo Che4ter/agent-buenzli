@@ -2,12 +2,13 @@
 
 // Package testhooks holds the handlers of the golden cases (names `test.*`, built only with the
 // goldentest tag; the shipped binary never carries them). They stand in for real hooks in the cases of
-// harnesses/test/fixtures/golden (the 0.4.0 Python stand-ins went with the reference mode).
+// harnesses/test/fixtures/golden.
 package testhooks
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -41,7 +42,7 @@ func Detectors() map[string]stacks.Detector {
 
 // markerRoot is the detector of a second stack in the golden cases: the nearest folder from start
 // up to top (start only without a top) holding a file named STACK_B.
-func markerRoot(start, top string) (string, error) {
+func markerRoot(_ context.Context, start, top string) (string, error) {
 	for dir := start; ; dir = filepath.Dir(dir) {
 		if _, err := os.Stat(filepath.Join(dir, "STACK_B")); err == nil {
 			return dir, nil
@@ -74,7 +75,7 @@ type recordJSON struct {
 	DataDir    *string        `json:"data_dir"`
 }
 
-// nilIfEmpty maps the empty string (Python's None) to JSON null.
+// nilIfEmpty maps the empty string to JSON null.
 func nilIfEmpty(s string) *string {
 	if s == "" {
 		return nil
@@ -84,7 +85,7 @@ func nilIfEmpty(s string) *string {
 
 // record appends the neutral event as one JSON line to options.record; options.print also prints a
 // string to stdout, options.print_child lets a child process print one (inheriting stdout).
-func record(_ context.Context, ev model.Event, env model.HookEnv) model.Decision {
+func record(_ context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
 	edits := make([]editJSON, 0, len(ev.Edits))
 	for _, e := range ev.Edits {
 		item := editJSON{Path: e.Path}
@@ -98,24 +99,24 @@ func record(_ context.Context, ev model.Event, env model.HookEnv) model.Decision
 	if rec == nil {
 		rec = map[string]any{}
 	}
-	line, err := json.Marshal(recordJSON{Kind: ev.Kind, Harness: ev.Harness, Cwd: ev.Cwd, Start: ev.Start,
+	line, err := json.Marshal(recordJSON{Kind: string(ev.Kind), Harness: string(ev.Harness), Cwd: ev.Cwd, Start: ev.Start,
 		Root: nilIfEmpty(ev.Root), SessionID: nilIfEmpty(ev.SessionID), AgentID: nilIfEmpty(ev.AgentID),
 		AgentType: nilIfEmpty(ev.AgentType), ToolUseID: nilIfEmpty(ev.ToolUseID), Source: nilIfEmpty(ev.Source),
 		Record: rec, Edits: edits, PluginRoot: env.PluginRoot, DataDir: nilIfEmpty(env.DataDir)})
 	if err != nil {
-		panic(err)
+		return model.Decision{}, err
 	}
 	if path, ok := env.Options["record"].(string); ok {
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
-			panic(err)
+			return model.Decision{}, err
 		}
 		_, err = f.Write(append(line, '\n'))
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
 		if err != nil {
-			panic(err)
+			return model.Decision{}, err
 		}
 	}
 	if s, ok := env.Options["print"].(string); ok {
@@ -126,28 +127,28 @@ func record(_ context.Context, ev model.Event, env model.HookEnv) model.Decision
 		cmd.Stdout = os.Stdout
 		_ = cmd.Run() // a child that cannot start prints nothing; the case would notice
 	}
-	return model.Decision{}
+	return model.Decision{}, nil
 }
 
-// linesTimeout is the git timeout of the helper (0.4.0 changes.changed_lines default; unit: time.Duration).
+// linesTimeout is the git timeout of the helper (unit: time.Duration).
 const linesTimeout = 5 * time.Second
 
-// lines is the former test_conformance.py LINES of 0.4.0: one context line per edited file with the changed lines the
-// shared helper finds. Like the Python hook it fails loudly (a panic, logged by dispatch as an error)
-// when it has no project root, an edit outside it or a lookup error (a git timeout, an unreadable file).
-func lines(_ context.Context, ev model.Event, _ model.HookEnv) model.Decision {
+// lines is the handler of the golden cases that answers one context line per edited file with the changed lines the
+// shared helper finds. It fails (an error, logged by dispatch) when it has no project root, an edit
+// outside it or a lookup error (a git timeout, an unreadable file).
+func lines(ctx context.Context, ev model.Event, _ model.HookEnv) (model.Decision, error) {
 	if ev.Root == "" {
-		panic("test.lines called without a usable project root")
+		return model.Decision{}, errors.New("test.lines called without a usable project root")
 	}
 	var found []string
 	for _, edit := range ev.Edits {
-		set, all, err := changes.ChangedLines(ev.Root, edit, linesTimeout)
+		set, all, err := changes.ChangedLines(ctx, ev.Root, edit, linesTimeout)
 		if err != nil {
-			panic(err)
+			return model.Decision{}, err
 		}
 		rel, err := filepath.Rel(ev.Root, edit.Path)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			panic(fmt.Sprintf("test.lines: %s is not under the project root", edit.Path))
+			return model.Decision{}, fmt.Errorf("test.lines: %s is not under the project root", edit.Path)
 		}
 		desc := "whole file"
 		if !all {
@@ -164,10 +165,11 @@ func lines(_ context.Context, ev model.Event, _ model.HookEnv) model.Decision {
 		}
 		found = append(found, filepath.ToSlash(rel)+": "+desc)
 	}
-	return model.Decision{Context: found}
+	return model.Decision{Context: found}, nil
 }
 
-func raise(_ context.Context, _ model.Event, _ model.HookEnv) model.Decision {
+// raise panics on purpose: the golden cases prove the dispatch's per-handler recover fails open.
+func raise(_ context.Context, _ model.Event, _ model.HookEnv) (model.Decision, error) {
 	panic("test.raise asked to fail")
 }
 
@@ -191,18 +193,18 @@ func repeated(env model.HookEnv) (string, bool) {
 	return strings.Repeat(s, n), true
 }
 
-func block(_ context.Context, _ model.Event, env model.HookEnv) model.Decision {
+func block(_ context.Context, _ model.Event, env model.HookEnv) (model.Decision, error) {
 	if s, ok := repeated(env); ok {
-		return model.Decision{Block: []string{s}}
+		return model.Decision{Block: []string{s}}, nil
 	}
-	return model.Decision{}
+	return model.Decision{}, nil
 }
 
-func text(_ context.Context, _ model.Event, env model.HookEnv) model.Decision {
+func text(_ context.Context, _ model.Event, env model.HookEnv) (model.Decision, error) {
 	if s, ok := repeated(env); ok {
-		return model.Decision{Context: []string{s}}
+		return model.Decision{Context: []string{s}}, nil
 	}
-	return model.Decision{}
+	return model.Decision{}, nil
 }
 
 // SetupDetectors returns the setup detectors of the golden cases (the goldentest build of main
@@ -227,7 +229,7 @@ func SetupDetectors() map[string]setup.Detector {
 			return setup.Result{Root: root(p), Vars: vars(p)}, nil
 		},
 		"test.error": func(context.Context, setup.Probe) (setup.Result, error) {
-			return setup.Result{}, fmt.Errorf("test.error asked to fail")
+			return setup.Result{}, errors.New("test.error asked to fail")
 		},
 		"test.slow": func(context.Context, setup.Probe) (setup.Result, error) {
 			time.Sleep(time.Minute) // ignores the deadline on purpose: the hook must abandon it

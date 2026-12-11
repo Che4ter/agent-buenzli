@@ -32,8 +32,20 @@ defmodule Buenzli.Binary do
   projects whose `SHA256SUMS` differ; each run re-checks the cache against its own sums, but
   another run may replace the file between the check and the start.
 
-  Every error is `{:error, {:no_binary, line}}`: one line that starts with `buenzli.rules_sync: `,
-  says what happened and names `BUENZLI_BIN` as the way out.
+  Every error is `{:error, {:no_binary, line}}`: one line that starts with the caller's label
+  (the `:task` option, default `buenzli.rules_sync: `; `resolve_for_task!/3` passes the calling
+  task, such as `buenzli.spec_check: `; `run/2` uses `Buenzli.Binary.run: `), says what happened and names
+  `BUENZLI_BIN` as the way out.
+
+  ## From a project test or CI
+
+  `run/2` is the public way to run the binary from a project's own ExUnit test or CI step: it
+  loads the OTP applications (`ensure_apps!/0`), resolves the binary as the Mix tasks do and
+  returns its output and exit code. `mix buenzli.docs_check` is built on it.
+
+      test "the docs guard is green" do
+        assert {out, 0} = Buenzli.Binary.run(["docs", "check"], stderr_to_stdout: true), out
+      end
   """
 
   require Logger
@@ -50,9 +62,72 @@ defmodule Buenzli.Binary do
   @hint " (set BUENZLI_BIN to a buenzli binary that matches SHA256SUMS to skip the download)"
   @unverified_hint " (to run a binary you built, set BUENZLI_BIN and BUENZLI_BIN_UNVERIFIED=1)"
   @stale_tmp_seconds 3600
+  @run_task "Buenzli.Binary.run"
+  # The OTP applications of the download (`Buenzli.Binary.Download`): TLS, the OS CA store and
+  # :httpc. Mix >= 1.15 prunes the code path of every OTP application no project application
+  # lists, and a `runtime: false` dependency's extra_applications do not count.
+  @apps [:crypto, :public_key, :ssl, :inets]
 
   @type source :: :env | :env_unverified | :cache | :download
   @type result :: {:ok, %{path: Path.t(), source: source()}} | {:error, {:no_binary, String.t()}}
+
+  @doc """
+  Puts the OTP applications the download needs (`:crypto`, `:public_key`, `:ssl`, `:inets`) on
+  the code path and loads them (`Mix.ensure_application!/1`). Every Mix task of this package
+  that resolves the binary calls it first: in a consumer with the dependency `runtime: false`
+  Mix has pruned them, and `:public_key.cacerts_get/0` would be undefined. Raises `Mix.Error`
+  when the Erlang install lacks one of them.
+  """
+  @spec ensure_apps!() :: :ok
+  def ensure_apps!, do: Enum.each(@apps, &Mix.ensure_application!/1)
+
+  @doc """
+  Runs the `buenzli` binary with `args` and returns `{output, exit_status}`; a non-zero exit is
+  returned, not raised. Calls `ensure_apps!/0`, then resolves the binary the way the Mix tasks
+  do: the `:buenzli_elixir` checkout from the project's deps (the lookup of
+  `mix buenzli.rules_sync`), then `resolve/3`, with the same warnings on stderr. The binary
+  runs in the root; its stderr is inherited unless `stderr_to_stdout: true`.
+
+  Options: `:root` (the Mix project root, default the working folder), `:task` (the name that
+  starts every message, default `Buenzli.Binary.run`), `:stderr_to_stdout` (default `false`);
+  the others go to `resolve/3` (tests: `:env` and the like).
+
+  Without a usable binary it raises `Mix.Error` (exit status 2) with the one line of
+  `resolve/3`, and runs nothing.
+  """
+  @spec run([String.t()], keyword()) :: {String.t(), non_neg_integer()}
+  def run(args, opts \\ []) when is_list(args) do
+    ensure_apps!()
+    root = Keyword.get_lazy(opts, :root, &File.cwd!/0)
+    task = Keyword.get(opts, :task, @run_task)
+    resolve_opts = Keyword.drop(opts, [:root, :task, :stderr_to_stdout])
+    bin = resolve_for_task!(root, task, resolve_opts)
+
+    # unsafe-ok: cmd: the binary is the verified (or explicitly unverified) buenzli binary,
+    # the args are the caller's own argv, no shell
+    System.cmd(bin, args,
+      cd: root,
+      stderr_to_stdout: Keyword.get(opts, :stderr_to_stdout, false)
+    )
+  end
+
+  # The resolve of a task that runs the binary: the checkout from the project's deps, the
+  # unverified and the pin warning, a failure as one exit-2 line.
+  @doc false
+  @spec resolve_for_task!(Path.t(), String.t(), keyword()) :: Path.t()
+  def resolve_for_task!(root, task, opts \\ []) do
+    playbook = Options.playbook(root, Options.mix_deps_paths())
+
+    case resolve(root, Path.expand(playbook, root), Keyword.put(opts, :task, task)) do
+      {:ok, %{path: path, source: source}} ->
+        if source == :env_unverified, do: warn_unverified(task)
+        if source in [:download, :cache], do: warn_unpinned(root, @version, task)
+        path
+
+      {:error, {:no_binary, message}} ->
+        Mix.raise(message, exit_status: 2)
+    end
+  end
 
   @doc "The version of this package (the release the binary is downloaded from)."
   @spec default_version() :: String.t()

@@ -2,7 +2,9 @@ defmodule Buenzli.Credo.Common.Writes do
   @moduledoc false
   # Stream calls, assign writes and domain write counting for the event-handler checks.
 
+  alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.ProjectIndex
 
   @default_write_prefixes ~w(create update delete put set insert save reorder leave mark copy duplicate move add remove replace attach apply reply reopen close start end fire send schedule register deliver request join submit approve reject revoke rename merge issue ask accept dismiss find_or_create get_or_create)
 
@@ -16,7 +18,9 @@ defmodule Buenzli.Credo.Common.Writes do
   # `resolve_entity`, `pick/2` of a value) as often as writes. A project whose own verbs write adds
   # them through `write_prefixes:`. `accept`, `dismiss`, `find_or_create` and `get_or_create` are
   # in: they name a write and read as a lookup nowhere (`find` and `get` alone stay out; a prefix
-  # ends at `_`, so the controller's `accepts/2` does not match `accept`).
+  # ends at `_`, so the controller's `accepts/2` does not match `accept`). `copy` stays (rc.3
+  # ruling: no hit on the public apps, one read misnamed `copy_*` in the field; a project
+  # whose `copy_*` functions read drops it through `write_prefixes:`).
   def default_write_prefixes, do: @default_write_prefixes
 
   @doc "Calls of `stream/3,4` in the AST: `[{name_atom, rows_ast, opts_ast, line}]` (pipes resolved)."
@@ -73,16 +77,63 @@ defmodule Buenzli.Credo.Common.Writes do
     end
   end
 
-  @doc "True when `mod.fun` is in the domain layer (`ctx.prefix`) and named like a write (`ctx.writes`)."
+  @doc """
+  True when `mod.fun` is in the domain layer (`ctx.prefix`), named like a write (`ctx.writes`,
+  see `write_name?/2`) and `mod` is not a schema module of the run (`ctx.schemas`, a schema
+  index of `ProjectIndex.build_schemas/1` or its table; absent: none).
+  """
   def domain_write?(mod, fun, ctx) when is_binary(mod) and is_atom(fun),
-    do: String.starts_with?(mod <> ".", ctx.prefix) and write_name?(fun, ctx.writes)
+    do:
+      String.starts_with?(mod <> ".", ctx.prefix) and write_name?(fun, ctx.writes) and
+        not schema_module?(ctx, mod)
 
   def domain_write?(_mod, _fun, _ctx), do: false
 
-  defp write_name?(fun, prefixes) do
+  @doc """
+  True when `fun` is one of `prefixes` or starts with one followed by `_`, and is not a
+  changeset builder: a name ending in `_changeset` (`create_changeset`, `update_changeset!`)
+  builds a changeset and writes nothing.
+  """
+  def write_name?(fun, prefixes) when is_atom(fun) do
     name = Atom.to_string(fun)
-    Enum.any?(prefixes, fn p -> name == p or String.starts_with?(name, p <> "_") end)
+
+    not String.ends_with?(String.trim_trailing(name, "!"), "_changeset") and
+      Enum.any?(prefixes, fn p -> name == p or String.starts_with?(name, p <> "_") end)
   end
+
+  @doc "True when `mod` is a schema module in `ctx.schemas` (see `domain_write?/3`)."
+  def schema_module?(ctx, mod), do: ProjectIndex.schema_module?(Map.get(ctx, :schemas, %{}), mod)
+
+  @doc "The schema index the per-file run gets from `with_schema_index/5`, else an empty one."
+  def schema_index(params), do: Keyword.get_lazy(params, :schema_index, &ProjectIndex.empty/0)
+
+  @doc """
+  Calls `fun` with the params for the per-file runs of a write check
+  (`run_on_all_source_files/3`). When `build?` (the check is configured and uses the write
+  scope) and the run has files, the schema index spans every file of the run, not only the
+  ones the check's `files:` filter passes (the schemas sit outside the web scope), and the
+  params carry only a handle to it (`ProjectIndex.with_table/2`, key `:schema_index`). With
+  no schema module in the run, or `build?` false, `fun` gets the params unchanged. A one-file
+  run (the Credo hook after an edit) indexes that file only.
+  """
+  def with_schema_index(exec, source_files, params, build?, fun) do
+    schemas =
+      if build? and source_files != [] do
+        exec
+        |> Credo.Execution.get_source_files()
+        |> Kernel.++(source_files)
+        |> ProjectIndex.build_schemas()
+      else
+        ProjectIndex.empty()
+      end
+
+    if schemas == %{},
+      do: fun.(params),
+      else: ProjectIndex.with_table(schemas, &fun.([{:schema_index, &1} | params]))
+  end
+
+  @doc "True when the write params of `check` are set (`context_prefix:` is no placeholder)."
+  def configured?(params, check), do: Common.unconfigured(params, check, [:context_prefix]) == nil
 
   @doc """
   The largest number of domain writes on one execution path of `ast`:

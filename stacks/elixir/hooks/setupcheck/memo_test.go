@@ -12,28 +12,25 @@ import (
 )
 
 // TestOneSetupRunWalksTheRootOnce: the five Elixir detectors of one setup.Handle share one root
-// walk and one read of each rule file (GO-22: each detector walked the Mix root and read every rule
-// file again).
+// walk and one read of each rule file.
 func TestOneSetupRunWalksTheRootOnce(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("needs git")
 	}
 	_, p := home(t)
 	write(t, filepath.Join(p, "mix.exs"), plain)
-	write(t, filepath.Join(p, ".claude", "rules", "liveview.md"), GENERATED+" x -->\n# LiveView\n")
+	write(t, filepath.Join(p, ".claude", "rules", "liveview.md"), generatedHeader+" x -->\n# LiveView\n")
 	if out, err := exec.Command("git", "init", "-q", p).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
 	RegisterDetectors()
 	var mu sync.Mutex
 	counts := map[string]int{}
-	old := trace
-	trace = func(kind, path string) {
+	ctx := withTracer(context.Background(), func(kind, path string) {
 		mu.Lock()
 		defer mu.Unlock()
 		counts[kind+" "+path]++
-	}
-	t.Cleanup(func() { trace = old })
+	})
 	var list []any
 	for _, name := range []string{"package", "config", "rules", "version", "ci"} {
 		list = append(list, map[string]any{"id": "elixir." + name, "stack": "elixir", "detect": "elixir." + name,
@@ -42,7 +39,7 @@ func TestOneSetupRunWalksTheRootOnce(t *testing.T) {
 	ev := model.Event{Kind: "session_start", Harness: "claude", Start: p, Cwd: p, Root: p, Source: "startup"}
 	env := model.HookEnv{PluginRoot: "/p/hooks", Options: map[string]any{"setup_items": list},
 		Stacks: []string{"elixir"}, StackRoots: map[string]string{"elixir": p}, Budget: model.Budget{Unit: "utf16", Max: 10000}}
-	setup.Handle(context.Background(), ev, env)
+	setup.Handle(ctx, ev, env)
 	walks, reads := 0, 0
 	for k, n := range counts {
 		switch {

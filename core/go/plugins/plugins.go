@@ -24,14 +24,14 @@
 // --plugin-dir session, hand registration). Found is always filled from whatever state was read.
 //
 // A state file that is missing is the normal case (Known false, no log). A file that is unreadable,
-// larger than MaxStateBytes (INPUT-03, bytes) or not valid gives Known false, nothing found from it
-// and one log line naming the file (fail open, INPUT-01).
+// larger than MaxStateBytes (rule INPUT-03, bytes) or not valid gives Known false, nothing found from it
+// and one log line naming the file (fail open, rule INPUT-01).
 package plugins
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -39,13 +39,14 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
-// MaxStateBytes is the read cap of one state or settings file, in bytes (INPUT-03).
+// MaxStateBytes is the read cap of one state or settings file, in bytes (rule INPUT-03).
 const MaxStateBytes = 1 << 20
 
 // selfName is the name of this plugin in the install state.
@@ -72,25 +73,26 @@ type Options struct {
 }
 
 // Read returns the installed and enabled plugins of names for projectRoot, sorted by id then scope.
-// pluginRoot is the running plugin's root (the parent of the tree's hooks folder).
-func Read(harness, projectRoot, pluginRoot string, names []string) State {
-	return ReadWith(Options{}, harness, projectRoot, pluginRoot, names)
+// pluginRoot is the running plugin's root (the parent of the tree's hooks folder). A skipped file is
+// logged through the hooklog.Logger of ctx.
+func Read(ctx context.Context, harness model.Harness, projectRoot, pluginRoot string, names []string) State {
+	return ReadWith(ctx, Options{}, harness, projectRoot, pluginRoot, names)
 }
 
 // ReadWith is Read with options.
-func ReadWith(o Options, harness, projectRoot, pluginRoot string, names []string) State {
+func ReadWith(ctx context.Context, o Options, harness model.Harness, projectRoot, pluginRoot string, names []string) State {
 	if o.Event == "" {
 		o.Event = "plugin_state"
 	}
 	if o.Hook == "" {
 		o.Hook = "plugins"
 	}
-	r := reader{o: o, names: names, pluginRoot: pluginRoot, logged: map[string]bool{}}
+	r := reader{o: o, names: names, pluginRoot: pluginRoot, logged: map[string]bool{}, log: hooklog.FromContext(ctx)}
 	var s State
 	switch harness {
-	case "claude":
+	case model.Claude:
 		s = r.claude(projectRoot)
-	case "codex":
+	case model.Codex:
 		s = r.codex()
 	}
 	slices.SortFunc(s.Found, func(a, b Found) int {
@@ -107,6 +109,7 @@ type reader struct {
 	names      []string
 	pluginRoot string
 	logged     map[string]bool // files already logged by skipped: one line per file and run
+	log        hooklog.Logger
 }
 
 // nameOf returns the requested name of an id "<name>@<marketplace>", or "".
@@ -123,13 +126,16 @@ func (r reader) skipped(file string, err error) {
 		return
 	}
 	r.logged[file] = true
-	hooklog.Event(map[string]any{"event": r.o.Event, "outcome": "skipped", "file": filepath.Base(file),
-		"error": fmt.Sprintf("%T", err)}, r.o.Hook)
+	r.log.Event(map[string]any{"event": r.o.Event, "outcome": "skipped", "file": filepath.Base(file),
+		"error": string(errkind.Of(err))}, r.o.Hook)
 }
 
 type tooLargeError struct{}
 
 func (tooLargeError) Error() string { return "state file larger than the read cap" }
+
+// Kind is errkind.TooLarge.
+func (tooLargeError) Kind() errkind.Kind { return errkind.TooLarge }
 
 // readFile reads file up to MaxStateBytes. exists is false for a file that is not there (not
 // logged); ok is false for a file that exists but cannot be used (logged).
@@ -200,7 +206,7 @@ func (r reader) claude(projectRoot string) State {
 	var doc struct {
 		Plugins map[string][]claudeEntry `json:"plugins"`
 	}
-	if err := json.Unmarshal(data, &doc); err != nil { // INPUT-01: untrusted file, typed decode
+	if err := json.Unmarshal(data, &doc); err != nil { // rule INPUT-01: untrusted file, typed decode
 		r.skipped(file, err)
 		return State{}
 	}
@@ -262,7 +268,7 @@ func (r reader) claudeEnabled(id, projectRoot string) (enabled, readable bool) {
 		var doc struct {
 			Enabled map[string]any `json:"enabledPlugins"`
 		}
-		if err := json.Unmarshal(data, &doc); err != nil { // INPUT-01
+		if err := json.Unmarshal(data, &doc); err != nil { // rule INPUT-01
 			r.skipped(file, err)
 			return false, false
 		}
@@ -289,7 +295,7 @@ func (r reader) codex() State {
 		return State{}
 	}
 	if exists {
-		if err := toml.Unmarshal(data, &cfg); err != nil { // INPUT-01
+		if err := toml.Unmarshal(data, &cfg); err != nil { // rule INPUT-01
 			r.skipped(file, err)
 			return State{}
 		}
@@ -319,7 +325,7 @@ func (r reader) codex() State {
 		marketDir := filepath.Join(cache, m.Name())
 		entries, err := os.ReadDir(marketDir)
 		if err != nil {
-			r.skipped(marketDir, err) // INPUT-01
+			r.skipped(marketDir, err) // rule INPUT-01
 			continue
 		}
 		for _, p := range entries {
@@ -335,7 +341,7 @@ func (r reader) codex() State {
 				pluginDir := filepath.Join(marketDir, p.Name())
 				versions, err := os.ReadDir(pluginDir)
 				if err != nil {
-					r.skipped(pluginDir, err) // INPUT-01
+					r.skipped(pluginDir, err) // rule INPUT-01
 				}
 				for _, v := range versions {
 					if v.IsDir() && samePath(filepath.Join(pluginDir, v.Name()), r.pluginRoot) {

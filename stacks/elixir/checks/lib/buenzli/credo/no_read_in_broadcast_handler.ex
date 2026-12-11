@@ -49,10 +49,17 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       presence (`def refresh(%{assigns: %{content: _}} = s)` then `def refresh(s)`:
       the key is absent, the same degraded mount).
       Marker: `# broadcast-read-ok: <reason>` on the handler line or the call line.
+
+      `messages:` defaults to `[]`, which watches no handler and reports one issue per run
+      (on the first file of the run without a `credo:disable-for-this-file` comment; nothing when
+      the check's `files:` passes no file) until it is set;
+      list only messages that carry data; never list `{event, ids}` pings
+      (PING-01: the re-read there is required, so the check stays off for ping topics). A project whose broadcasts are all pings
+      switches the check off with `{Buenzli.Credo.NoReadInBroadcastHandler, false}`.
       """,
       params: [
         messages:
-          "Message keys (atoms) whose handlers must not read. Required: empty by default, reported until set.",
+          "Message keys (atoms) whose handlers must not read; list only messages that carry data, never `{event, ids}` pings. Defaults to `[]`, which watches no handler and reports one issue per run until set.",
         forbidden:
           "Calls that read (\"Mod.fun\", \"Mod.prefix*\", \"Mod.*\"; `*` matches any part).",
         page_behaviours: "Behaviours whose page callbacks run per broadcast and tick.",
@@ -81,7 +88,9 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
           __MODULE__,
           "#{inspect(__MODULE__)}: param :messages is empty; this check reports nothing " <>
             "until you set it to your app's broadcast message atoms in config/.credo.exs " <>
-            "(see config.credo.exs.example).",
+            "(see config.credo.exs.example). A project whose broadcasts are all `{event, ids}` " <>
+            "pings switches the check off (PING-01: it stays off for ping topics): " <>
+            "`{Buenzli.Credo.NoReadInBroadcastHandler, false}`.",
           1
         )
       ]
@@ -93,9 +102,24 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
   @typedoc "Runs the check on the files with the given params."
   @type per_file_run(result) :: (keyword() -> result)
 
+  # An empty `messages:` is one configuration error, reported once per run, not once per file:
+  # on the first file of the run that has no `credo:disable-for-this-file` comment (one there
+  # would drop the issue). A run whose `files:` filter passes no file reports nothing.
   @impl true
-  def run_on_all_source_files(exec, source_files, params),
-    do: with_project_index(exec, source_files, params, &super(exec, source_files, &1))
+  def run_on_all_source_files(exec, source_files, params) do
+    if Params.get(params, :messages, __MODULE__) == [] do
+      source_files
+      |> Enum.find(
+        &(not String.contains?(Credo.SourceFile.source(&1), "credo:disable-for-this-file"))
+      )
+      |> List.wrap()
+      |> Enum.each(&run_on_source_file(exec, &1, params))
+
+      :ok
+    else
+      with_project_index(exec, source_files, params, &super(exec, source_files, &1))
+    end
+  end
 
   @doc false
   # Calls `fun` with the params for the per-file runs. At `remote_depth: 0` nothing is

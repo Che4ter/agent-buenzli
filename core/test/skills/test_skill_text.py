@@ -87,6 +87,15 @@ def test_docs_migrate_steps_and_styles():
     assert "git worktree add" in body
 
 
+def test_docs_migrate_guard_names_the_mix_task_for_elixir_projects():
+    """Step 6: an Elixir project wires the guard as `mix buenzli.docs_check` (ExUnit or CI)."""
+    migrate = text("docs-migrate")
+    step6 = migrate[migrate.index("## 6. ") : migrate.index("## 7. ")]
+    assert "buenzli docs check --root <git root>" in step6
+    assert "mix buenzli.docs_check" in step6
+    assert "ExUnit" in step6
+
+
 def test_spec_upgrade_marks_the_drafted_table_and_names_spec_check():
     body = text("spec-upgrade")
     assert "drafted by the agent, unreviewed" in body
@@ -197,13 +206,13 @@ def test_stops_on_an_existing_branch_before_the_worktree(name):
 
 INVENTORY_STOP = (
     'An exit code other than 0 stops the skill (2 with "the inventory is incomplete" on stderr: '
-    "the scan ran out of time): tell the user and plan nothing from that partial inventory."
+    "the scan ran out of time or past its file cap): tell the user and plan nothing from that partial inventory."
 )
 
 
 @pytest.mark.parametrize("name", NAMES)
 def test_stops_on_a_failed_inventory(name):
-    # `buenzli docs inventory` exits 2 on a partial scan (GO-17); both skills stop on it
+    # `buenzli docs inventory` exits 2 on a partial scan; both skills stop on it
     body = text(name)
     assert INVENTORY_STOP in body
     assert body.index("buenzli docs inventory") < body.index(INVENTORY_STOP)
@@ -481,3 +490,23 @@ def test_fetches_and_compares_main_before_the_worktree(name):
     if name != "rules-migrate":
         # the fetch runs only after the owner's yes
         assert body.index("On a yes: find the main branch") < body.index(FETCH)
+
+
+def test_spec_upgrade_commits_the_status_line_with_the_flow_section_per_spec():
+    """FR-11: spec-check --staged refuses a status line without a flow section, so no status-only commit."""
+    body = text("spec-upgrade")
+    assert "## 1. Status lines (one commit for all open specs)" not in body
+    step1 = body[body.index("## 1. ") : body.index("## 2. ")]
+    step2 = body[body.index("## 2. ") : body.index("## 3. ")]
+    assert "no commit of its own" in step1 and "buenzli spec-check --staged" in step1
+    assert "one commit per spec: its status line and its flow section together" in step2
+    assert "status line and flow section" in step2
+
+
+def test_the_files_of_a_folder_spec_need_a_status_line_and_an_index_needs_links():
+    """FR-12 and FR-9."""
+    assert "need a status line" in text("spec-upgrade")
+    migrate = text("docs-migrate")
+    assert "a backticked path does not count" in migrate
+    step4 = migrate[migrate.index("## 4. ") : migrate.index("## 5. ")]
+    assert "Markdown link" in step4

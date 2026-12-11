@@ -52,4 +52,31 @@ defmodule Buenzli.Credo.CommonHeexTest do
     for {offset, _kind, _code} <- Heex.heex_expressions(text),
         do: assert(binary_part(text, offset, 1) in ["{", "<"])
   end
+
+  test "heex_expressions with spreads: true lists the bare {...} attribute parts too" do
+    text = ~S[<.x a={@a} {@rest} title="{no}">{b}</.x>]
+
+    assert Heex.heex_expressions(text, spreads: true) == [
+             {6, :attr, "@a"},
+             {11, :spread, "@rest"},
+             {32, :body, "b"}
+           ]
+  end
+
+  test "expression_ast: parsing writes no warning to stderr" do
+    stderr =
+      ExUnit.CaptureIO.capture_io(:stderr, fn ->
+        # closed with `end`, an `fn` opener parses with an empty clause body, which warns
+        assert {:fn, _, _} = Heex.expression_ast(:eex, " fn f -> ")
+      end)
+
+    assert stderr == ""
+  end
+
+  test "expression_ast: an EEx block opener parses once closed, other broken code is nil" do
+    assert {:@, _, [{:x, _, _}]} = Heex.expression_ast(:body, "@x")
+    assert {:if, _, _} = Heex.expression_ast(:eex, " if @x do ")
+    assert Heex.expression_ast(:body, "if @x do") == nil
+    assert Heex.expression_ast(:eex, " {:ok, v} -> ") == nil
+  end
 end

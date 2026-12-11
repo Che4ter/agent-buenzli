@@ -2,6 +2,7 @@ defmodule Buenzli.Credo.NoInlineStyle do
   use Credo.Check,
     base_priority: :high,
     category: :warning,
+    param_defaults: [csp_allows_inline_style: true],
     explanations: [
       check: """
       No new inline `style=` attribute in HEEx: with a Content-Security-Policy that has no
@@ -17,33 +18,73 @@ defmodule Buenzli.Credo.NoInlineStyle do
       Phoenix.Component built-ins, which pass it on to an HTML element). A
       `<style>` element is not an attribute and is out of scope. Existing sites are held by the
       per-file count in `config/buenzli_baseline.exs` (key `NoInlineStyle`), which only
-      falls; there is no marker kind, every inline style attribute is debt until it is a class.
+      falls. A deliberate site takes `<%!-- inline-style-ok: <reason> --%>` on the attribute's
+      line, the tag's line, or the comment block directly above either (the reason is
+      required); every other inline style attribute is debt until it is a class.
+
+      Two fixes work under a strict CSP: set the style from a JS hook through the CSSOM
+      (`el.style.width = ...`; MDN: properties set directly on the element's `style` are not
+      blocked by `style-src` without `'unsafe-inline'`, while `setAttribute("style", ...)` and
+      `style.cssText` are), or a finite set of classes.
+
+      The param `csp_allows_inline_style:` (default `true`) says whether the project's CSP
+      allows inline styles today. With `true` the message says the style will break when the CSP
+      drops `'unsafe-inline'`; with `false` the CSP already blocks it. Any other value is
+      reported once per file, on line 1.
 
       Scope the check with Credo's `files:` (the web layer).
-      """
+      """,
+      params: [
+        csp_allows_inline_style:
+          "Whether the CSP currently allows inline styles (default `true`); selects the " <>
+            "message: `true` warns that the style will break when the CSP drops " <>
+            "`'unsafe-inline'`, `false` that the CSP blocks it now."
+      ]
     ]
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Heex
+  alias Credo.Check.Params
 
   @doc false
   @impl true
   def run(%SourceFile{} = source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
+    lines = Credo.SourceFile.lines(source_file)
+    allows? = Params.get(params, :csp_allows_inline_style, __MODULE__)
 
     source_file
     |> Common.heex_texts()
     |> Enum.flat_map(fn {first, text} -> sites(first, text) end)
-    |> Enum.map(fn {line, tag} ->
-      Common.issue(
-        issue_meta,
-        __MODULE__,
-        "CSP: inline style= on <#{tag}> is blocked without style-src 'unsafe-inline'; use a class",
-        line,
-        "style"
-      )
+    |> Enum.reject(fn {line, tag_line, _tag} ->
+      Common.marked?(lines, line, ["inline-style"], previous_line: false) or
+        Common.marked?(lines, tag_line, ["inline-style"], previous_line: false)
+    end)
+    |> Enum.map(fn {line, _tag_line, tag} ->
+      Common.issue(issue_meta, __MODULE__, message(tag, allows?), line, "style")
     end)
     |> Common.finish(__MODULE__, source_file, issue_meta)
+    |> Kernel.++(bad_param_issue(allows?, issue_meta))
+  end
+
+  # A value that is not a boolean (`"false"`) would silently pick the default message.
+  defp bad_param_issue(allows?, _issue_meta) when is_boolean(allows?), do: []
+
+  defp bad_param_issue(allows?, issue_meta) do
+    message =
+      "#{inspect(__MODULE__)}: :csp_allows_inline_style must be true or false (got #{inspect(allows?)})."
+
+    [Common.issue(issue_meta, __MODULE__, message, 1)]
+  end
+
+  defp message(tag, false) do
+    "CSP: inline style= on <#{tag}> is blocked without style-src 'unsafe-inline'; use a class, " <>
+      "a JS hook that sets el.style, or mark it: <%!-- inline-style-ok: <reason> --%>"
+  end
+
+  defp message(tag, _allows) do
+    "CSP: inline style= on <#{tag}> will break when the CSP drops 'unsafe-inline'; use a class, " <>
+      "a JS hook that sets el.style, or mark it: <%!-- inline-style-ok: <reason> --%>"
   end
 
   # On a component call (`<.x>`, `<Mod.x>`) a `style={...}` whose expression is not a string
@@ -71,7 +112,7 @@ defmodule Buenzli.Credo.NoInlineStyle do
   defp passthrough?("Phoenix.Component." <> name), do: name in @passthrough
   defp passthrough?(_tag), do: false
 
-  # `{line, tag}` per `style` attribute of a tag.
+  # `{line, tag_line, tag}` per `style` attribute of a tag.
   defp sites(first, text) do
     ~r/<(?:\.|[A-Z])[\w.]*|<[a-z][\w-]*/
     |> Regex.scan(text, return: :index)
@@ -81,7 +122,8 @@ defmodule Buenzli.Credo.NoInlineStyle do
 
       for [{pos, match_len}] <- Regex.scan(~r/(?<![\w:.@-])style\s*=/, attrs, return: :index),
           not component_value?(tag, text, idx + len + pos + match_len) do
-        {Heex.heex_line_at(first, text, idx + len + pos), tag}
+        {Heex.heex_line_at(first, text, idx + len + pos), Heex.heex_line_at(first, text, idx),
+         tag}
       end
     end)
   end

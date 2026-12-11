@@ -1,5 +1,4 @@
-// Package digest is rule digest selection and delivery: one selection for both harnesses. A port of
-// 0.4.0 digest.py.
+// Package digest is rule digest selection and delivery: one selection for both harnesses.
 //
 // Select: $BUENZLI_DIGEST (that one file); else the nearest `.claude/rules` holding `digest.md` or a
 // `*-digest.md` from the start folder up to its Git worktree root (the start folder only outside
@@ -22,17 +21,17 @@
 //     file is unreadable, the "did not load" guidance instead.
 //
 // Both log one delivery record through instlog. A digest is decoded as UTF-8 with every invalid
-// subpart replaced by U+FFFD, as Python's errors="replace" does (INPUT-01: the replacement is
-// silent in 0.4.0 and stays so), and read with universal newlines.
+// subpart replaced by U+FFFD (rule INPUT-01: the replacement is not logged, as before; kept
+// byte-identical with 0.4.0 output), and read with universal newlines.
 package digest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
@@ -43,21 +42,21 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
-// The texts sent to the agent; byte-equal to 0.4.0.
+// The texts sent to the agent; kept byte-identical with 0.4.0 output, tests pin them.
 const (
-	PREAMBLE = "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before " +
+	preamble = "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before " +
 		"editing. Project-specific rules take precedence over the upstream Bünzli guidance."
-	NOT_LOADED        = "Bünzli did not load a rule digest. "
-	OVERRIDE_GUIDANCE = "Check that BUENZLI_DIGEST names a readable file, or unset it to use project " +
+	notLoaded        = "Bünzli did not load a rule digest. "
+	overrideGuidance = "Check that BUENZLI_DIGEST names a readable file, or unset it to use project " +
 		"discovery."
 )
 
-var harnessNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
+var harnessNames = map[model.Harness]string{model.Claude: "Claude Code", model.Codex: "Codex"}
 
-func worktreeGuidance(harness string) string {
+func worktreeGuidance(harness model.Harness) string {
 	name, ok := harnessNames[harness]
 	if !ok {
-		name = harness
+		name = string(harness)
 	}
 	return "Start " + name + " in the intended worktree " +
 		"(BUENZLI_PROJECT_ROOT applies only outside any Git repository), or set " +
@@ -76,11 +75,11 @@ func digestsIn(rules string) []string {
 	}
 	var names []string
 	for _, e := range entries {
-		if isDigestName(e.Name()) && pycompat.IsFile(filepath.Join(rules, e.Name())) {
+		if isDigestName(e.Name()) && fileio.IsFile(filepath.Join(rules, e.Name())) {
 			names = append(names, e.Name())
 		}
 	}
-	sort.Strings(names) // Go compares strings bytewise
+	slices.Sort(names) // Go compares strings bytewise
 	out := make([]string, len(names))
 	for i, n := range names {
 		out[i] = filepath.Join(rules, n)
@@ -134,7 +133,7 @@ func newestFirst(folders []string) []string {
 	}
 	var list []stamped
 	for _, f := range folders {
-		if !pycompat.IsDir(f) {
+		if !fileio.IsDir(f) {
 			continue
 		}
 		st, err := os.Lstat(f)
@@ -143,11 +142,11 @@ func newestFirst(folders []string) []string {
 		}
 		list = append(list, stamped{st.ModTime().UnixNano(), f})
 	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].mtime != list[j].mtime {
-			return list[i].mtime > list[j].mtime
+	slices.SortFunc(list, func(a, b stamped) int {
+		if a.mtime != b.mtime {
+			return cmp.Compare(b.mtime, a.mtime)
 		}
-		return list[i].path < list[j].path
+		return cmp.Compare(a.path, b.path)
 	})
 	out := make([]string, len(list))
 	for i, s := range list {
@@ -160,7 +159,7 @@ func newestFirst(folders []string) []string {
 func Select(start, root string) []string {
 	if override := os.Getenv("BUENZLI_DIGEST"); override != "" {
 		path := pycompat.Path(project.ExpandUser(override))
-		if pycompat.IsFile(path) {
+		if fileio.IsFile(path) {
 			return []string{path}
 		}
 		return nil
@@ -195,7 +194,7 @@ func markerFound(start, root string, markers []string) bool {
 	}
 	for _, dir := range walk(start, root) {
 		for _, m := range names {
-			if pycompat.IsFile(joinPath(dir, m)) {
+			if fileio.IsFile(joinPath(dir, m)) {
 				return true
 			}
 		}
@@ -221,20 +220,20 @@ func noProjectDigest(start, root string) bool {
 	return os.Getenv("BUENZLI_DIGEST") == "" && len(Select(start, root)) == 0
 }
 
-// MaxDigestBytes caps one digest file (INPUT-03); a larger one is skipped with a log line. Only
+// MaxDigestBytes caps one digest file (rule INPUT-03); a larger one is skipped with a log line. Only
 // 10,000 characters of a digest are sent anyway.
 const MaxDigestBytes = 1024 * 1024
 
 type loadedDigest struct{ path, body string }
 
-func load(paths []string) []loadedDigest {
+func load(ctx context.Context, paths []string) []loadedDigest {
 	var out []loadedDigest
 	for _, p := range paths {
 		data, err := fileio.Read(p, MaxDigestBytes)
 		if err != nil {
 			var big *fileio.TooLargeError
 			if errors.As(err, &big) || errors.Is(err, fileio.ErrNotRegular) {
-				hooklog.Event(map[string]any{"event": "digest", "outcome": "skipped", "file": p, "error": err.Error()}, "digest")
+				hooklog.Event(ctx, map[string]any{"event": "digest", "outcome": "skipped", "file": p, "error": err.Error()}, "digest")
 			}
 			continue
 		}
@@ -247,7 +246,7 @@ func render(loaded []loadedDigest) string {
 	if len(loaded) == 0 {
 		return ""
 	}
-	parts := []string{PREAMBLE}
+	parts := []string{preamble}
 	for _, d := range loaded {
 		parts = append(parts, "Project rule digest ("+d.path+"), binding:\n"+strings.TrimRight(d.body, "\n"))
 	}
@@ -255,10 +254,10 @@ func render(loaded []loadedDigest) string {
 }
 
 func guidance(text string) model.Decision {
-	return model.Decision{Context: []string{PREAMBLE + "\n\n" + NOT_LOADED + text}}
+	return model.Decision{Context: []string{preamble + "\n\n" + notLoaded + text}}
 }
 
-func logDelivery(ev model.Event, outcome string, delivered []string) {
+func logDelivery(ctx context.Context, ev model.Event, outcome string, delivered []string) {
 	record := map[string]any{"event": ev.Kind, "harness": ev.Harness}
 	for k, v := range map[string]string{"session_id": ev.SessionID, "agent_id": ev.AgentID, "agent_type": ev.AgentType} {
 		if v != "" {
@@ -276,7 +275,7 @@ func logDelivery(ev model.Event, outcome string, delivered []string) {
 	record["project_root"] = root
 	record["outcome"] = outcome
 	record["delivered_digest_paths"] = delivered
-	instlog.Append(record)
+	instlog.Append(ctx, record)
 }
 
 func paths(loaded []loadedDigest) []string {
@@ -288,9 +287,9 @@ func paths(loaded []loadedDigest) []string {
 }
 
 // Handle is the core hook "digest" (options {"bundle_markers": [...]}).
-func Handle(_ context.Context, ev model.Event, env model.HookEnv) model.Decision {
+func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
 	selected := Select(ev.Start, ev.Root)
-	loaded := load(selected)
+	loaded := load(ctx, selected)
 	if len(loaded) > 0 {
 		d := model.Decision{Context: []string{render(loaded)}}
 		if env.Explain.Enabled() {
@@ -298,25 +297,25 @@ func Handle(_ context.Context, ev model.Event, env model.HookEnv) model.Decision
 				env.Explain.Line(2, "project digest: %s", l.path)
 			}
 			explainDecision(env, "send the project digest", d)
-			return model.Decision{}
+			return model.Decision{}, nil
 		}
-		logDelivery(ev, "delivered", paths(loaded))
-		return d
+		logDelivery(ctx, ev, "delivered", paths(loaded))
+		return d, nil
 	}
 	d, why := noDigest(ev, env, selected)
 	if env.Explain.Enabled() {
 		env.Explain.Line(2, "project digest: none found")
 		explainDecision(env, why, d)
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	logDelivery(ev, "no_digest", nil)
-	return d
+	logDelivery(ctx, ev, "no_digest", nil)
+	return d, nil
 }
 
 // noDigest is the decision when no project digest could be read: the guidance (and why), or nothing.
 func noDigest(ev model.Event, env model.HookEnv, selected []string) (model.Decision, string) {
 	if os.Getenv("BUENZLI_DIGEST") != "" {
-		return guidance(OVERRIDE_GUIDANCE), "send guidance: BUENZLI_DIGEST names no readable file"
+		return guidance(overrideGuidance), "send guidance: BUENZLI_DIGEST names no readable file"
 	}
 	if len(selected) > 0 {
 		// digests were found but none could be read: say so, marker or not (no bundle applies)
@@ -373,12 +372,12 @@ func bundleApplies(ev model.Event, env model.HookEnv) bool {
 
 // HandleBundled is the stack hook "digest_bundled" (options {"file": "<hooks-relative path>",
 // "marker": "<file name>"}).
-func HandleBundled(_ context.Context, ev model.Event, env model.HookEnv) model.Decision {
+func HandleBundled(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
 	file, _ := env.Options["file"].(string)
 	marker, _ := env.Options["marker"].(string)
 	if file == "" || marker == "" {
 		env.Explain.Line(2, "decision: nothing (the entry names no file or marker)")
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
 	var selected []string
 	if env.Stacks != nil {
@@ -393,22 +392,22 @@ func HandleBundled(_ context.Context, ev model.Event, env model.HookEnv) model.D
 		if env.Explain.Enabled() {
 			env.Explain.Line(2, "decision: skip, the project has its own digest or BUENZLI_DIGEST is set")
 		}
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	if loaded := load(selected); len(loaded) > 0 {
+	if loaded := load(ctx, selected); len(loaded) > 0 {
 		d := model.Decision{Context: []string{render(loaded)}}
 		if env.Explain.Enabled() {
 			explainDecision(env, "send the bundled digest "+selected[0], d)
-			return model.Decision{}
+			return model.Decision{}, nil
 		}
-		logDelivery(ev, "bundled", selected)
-		return d
+		logDelivery(ctx, ev, "bundled", selected)
+		return d, nil
 	}
 	d := guidance(worktreeGuidance(ev.Harness))
 	if env.Explain.Enabled() {
 		explainDecision(env, "send guidance: the bundled digest "+selected[0]+" cannot be read", d)
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	logDelivery(ev, "no_digest", nil)
-	return d
+	logDelivery(ctx, ev, "no_digest", nil)
+	return d, nil
 }

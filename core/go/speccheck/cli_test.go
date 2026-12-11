@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,8 +41,8 @@ func put(t *testing.T, root, rel, content string) {
 func setup(t *testing.T) {
 	t.Helper()
 	ResetResolversForTest(t)
-	stacks.Register("fake.always", func(start, _ string) (string, error) { return start, nil })
-	stacks.Register("fake.never", func(_, _ string) (string, error) { return "", nil })
+	stacks.Register("fake.always", func(_ context.Context, start, _ string) (string, error) { return start, nil })
+	stacks.Register("fake.never", func(_ context.Context, _, _ string) (string, error) { return "", nil })
 	RegisterResolver("fake", "fake.always", fakeResolver{})
 }
 
@@ -63,9 +64,11 @@ func TestExitCodes(t *testing.T) {
 		t.Fatalf("finding: %d", code)
 	}
 	for _, args := range [][]string{{}, {"--root"}, {"--bogus", "x.md"}, {"--root", root}} {
-		if code, _, errs := run(args...); code != 2 || !strings.Contains(errs, "usage") {
-			t.Fatalf("%v: %d %q", args, code, errs)
-		}
+		t.Run(fmt.Sprint(args), func(t *testing.T) {
+			if code, _, errs := run(args...); code != 2 || !strings.Contains(errs, "usage") {
+				t.Fatalf("%v: %d %q", args, code, errs)
+			}
+		})
 	}
 	if code, _, _ := run("--root", filepath.Join(root, "nope"), "x.md"); code != 2 {
 		t.Fatalf("missing root must be a usage error: %d", code)
@@ -146,7 +149,7 @@ func TestHooklogSkippedLine(t *testing.T) {
 	if err := json.Unmarshal(bytes.TrimSpace(data), &rec); err != nil {
 		t.Fatalf("%v: %s", err, data)
 	}
-	if rec["event"] != "spec_phase" || rec["outcome"] != "skipped" || rec["file"] != "docs" || !strings.HasPrefix(rec["error"].(string), "*") {
+	if rec["event"] != "spec_phase" || rec["outcome"] != "skipped" || rec["file"] != "docs" || rec["error"] != "not_regular" {
 		t.Fatalf("%v", rec)
 	}
 }
@@ -169,9 +172,11 @@ func TestRepeatedPlanRefusedInEveryForm(t *testing.T) {
 		{"--root", root, "--plan", "x.md", "--plan=y.md"},
 		{"--root", root, "--plan=x.md", "--plan", "y.md"},
 	} {
-		if code, _, errs := run(args...); code != 2 || !strings.Contains(errs, "--plan takes one plan") {
-			t.Fatalf("%v: %d %q", args, code, errs)
-		}
+		t.Run(fmt.Sprint(args[2:]), func(t *testing.T) {
+			if code, _, errs := run(args...); code != 2 || !strings.Contains(errs, "--plan takes one plan") {
+				t.Fatalf("%v: %d %q", args, code, errs)
+			}
+		})
 	}
 }
 
@@ -184,9 +189,11 @@ func TestModesUsageErrors(t *testing.T) {
 		{"--root", root, "--staged", "x.md"},
 		{"--root", root, "--staged", "--plan", "p.md"},
 	} {
-		if code, _, errs := run(args...); code != 2 || !strings.Contains(errs, "usage: buenzli spec-check") {
-			t.Fatalf("%v: %d %q", args, code, errs)
-		}
+		t.Run(fmt.Sprint(args[2:]), func(t *testing.T) {
+			if code, _, errs := run(args...); code != 2 || !strings.Contains(errs, "usage: buenzli spec-check") {
+				t.Fatalf("%v: %d %q", args, code, errs)
+			}
+		})
 	}
 	if code, _, errs := run("--root", root, "--plan", "missing.md"); code != 2 || !strings.Contains(errs, "no such plan: missing.md") {
 		t.Fatalf("%d %q", code, errs)
@@ -243,7 +250,7 @@ func TestStagedCLI(t *testing.T) {
 // working folder is a detection start (the spec lives elsewhere in the repository).
 func TestWorkingFolderIsDetectionStart(t *testing.T) {
 	root := repo(t)
-	stacks.Register("fake.mixfile", func(start, _ string) (string, error) {
+	stacks.Register("fake.mixfile", func(_ context.Context, start, _ string) (string, error) {
 		if _, err := os.Stat(filepath.Join(start, "mix.exs")); err == nil {
 			return start, nil
 		}
@@ -291,7 +298,7 @@ const monorepoSpec = "## Screens, actors and data flow\n\n" + header + sep +
 func registerMixfile(t *testing.T, res Resolver) {
 	t.Helper()
 	setup(t)
-	stacks.Register("fake.mixfile", func(start, _ string) (string, error) {
+	stacks.Register("fake.mixfile", func(_ context.Context, start, _ string) (string, error) {
 		if _, err := os.Stat(filepath.Join(start, "mix.exs")); err == nil {
 			return start, nil
 		}
@@ -338,11 +345,11 @@ func TestDetectStacksDepthOneSkipList(t *testing.T) {
 		put(t, top, d+"/mix.exs", "x\n")
 	}
 	put(t, top, "file.txt", "x\n")
-	if got := detectStacks([]string{top}, top); len(got) != 0 {
+	if got := detectStacks(context.Background(), []string{top}, top); len(got) != 0 {
 		t.Fatalf("skipped folders found a stack: %v", got)
 	}
 	put(t, top, "app/mix.exs", "x\n")
-	if got := detectStacks([]string{top}, top); len(got) != 1 || got[0].Root != filepath.Join(top, "app") {
+	if got := detectStacks(context.Background(), []string{top}, top); len(got) != 1 || got[0].Root != filepath.Join(top, "app") {
 		t.Fatalf("%v", got)
 	}
 }
@@ -353,7 +360,7 @@ func TestDetectStacksStartWinsOverChildren(t *testing.T) {
 	put(t, top, "mix.exs", "x\n")
 	put(t, top, "admin/mix.exs", "x\n")
 	put(t, top, "backend/mix.exs", "x\n")
-	got := detectStacks([]string{top}, top)
+	got := detectStacks(context.Background(), []string{top}, top)
 	if len(got) != 1 || got[0].Root != top {
 		t.Fatalf("a start that finds a stack skips the child pass: %v", got)
 	}

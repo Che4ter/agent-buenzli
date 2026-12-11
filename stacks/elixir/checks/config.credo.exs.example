@@ -126,12 +126,15 @@ forbidden_calls = [
     paths: ["lib/"],
     marker: "pterm-ok"
   },
-  # TEST-13: test a worker with perform_job/3 (only with Oban; modules/oban.md).
+  # TEST-13: test a worker with perform_job/3 (only with Oban; modules/oban.md); only perform/1,
+  # the Oban.Worker callback (a perform/2 test seam is not reported); # perform-ok: <reason>.
   %{
     id: "TEST-13",
     message: "TEST-13: test a worker with perform_job/3, never Worker.perform/1",
     calls: [ctx <> "*.perform"],
-    paths: ["test/"]
+    arity: 1,
+    paths: ["test/"],
+    marker: "perform-ok"
   },
   # UNSAFE-18, CFG-04, ECTO-09: forbidden shapes.
   %{
@@ -280,9 +283,7 @@ sobelow_categories = %{
   "DOS.BinToAtom" => "atom",
   "DOS.StringToAtom" => "atom",
   "DOS.ListToAtom" => "atom",
-  "DOS.ModuleConcat" => "atom",
-  "DOS.Regex" => "regex",
-  "Crypto.WeakHash" => "weak-hash"
+  "Misc.FilePath" => "path"
 }
 
 %{
@@ -296,7 +297,9 @@ sobelow_categories = %{
            [
              # REPLACE these example atoms with your app's broadcast message atoms (the first
              # element of a tuple message counts): left as they are, the check watches nothing.
-             # An empty list is reported.
+             # List only messages that carry data; never list `{event, ids}` pings. An empty
+             # list reports one issue per run. A project whose broadcasts are all pings
+             # (PING-01) switches the check off: `{Buenzli.Credo.NoReadInBroadcastHandler, false}`.
              messages: [:entry_events, :clock_tick, :user_seen],
              forbidden: [
                "MyApp.Repo.*",
@@ -361,8 +364,12 @@ sobelow_categories = %{
           {Module.concat(g, CatchAllElse),
            [context_prefix: ctx, write_prefixes: writes, files: %{included: ["lib/"]}]},
           {Module.concat(g, CatchAllRescue), [files: %{included: ["lib/"]}]},
-          # safe_reason_calls: modules whose {:error, reason} carries no row data (default ["File"])
-          {Module.concat(g, NoRawErrorInLogger), [files: %{included: ["lib/"]}]},
+          # safe_reason_calls: modules whose {:error, reason} carries no row data (default ["File"]);
+          # a module entry covers every function of it, `{Module, :fun}` covers one.
+          # describe: what the message tells the author to use (default: the project's
+          # error-kind helper); NoRawErrorInFlash takes the same param.
+          {Module.concat(g, NoRawErrorInLogger),
+           [describe: "MyApp.ErrorText.describe_error/1", files: %{included: ["lib/"]}]},
           {Module.concat(g, NoRawErrorNearLogger),
            [
              describe: "MyApp.ErrorText.describe_error/1",

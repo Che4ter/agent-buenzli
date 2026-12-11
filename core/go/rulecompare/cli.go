@@ -2,6 +2,7 @@ package rulecompare
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/argparse"
 )
 
 // Usage is the help of `buenzli rules compare`.
@@ -39,10 +41,23 @@ allowed, so check that the ref belongs to that repo.
 Exit 0 with the report on stdout; exit 2 on any error, with nothing on stdout.
 `
 
+// cliConfig is the argument grammar of rules compare: no "--name=value" form, an empty value is no
+// value, the first unknown argument ends the parse, and help stops it where it stands.
+var cliConfig = argparse.Config{
+	Options: []argparse.Option{
+		{Names: []string{"-h", "--help"}, Help: true},
+		{Names: []string{"--json"}},
+		{Names: []string{"--root"}, Value: true},
+		{Names: []string{"--ref"}, Value: true},
+		{Names: []string{"--repo"}, Value: true},
+	},
+	EmptyIsNoValue: true,
+}
+
 // Main runs `buenzli rules <args>`; only the subcommand compare exists.
 func Main(args []string, stdout, stderr io.Writer) (code int) {
 	defer func() {
-		if r := recover(); r != nil {
+		if r := recover(); r != nil { // crash guard: exit 2 with one line, never a traceback
 			fmt.Fprintf(stderr, "rules compare: %v\n", r)
 			code = 2
 		}
@@ -51,35 +66,29 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 		fmt.Fprint(stderr, Usage)
 		return 2
 	}
-	var opts Options
-	asJSON := false
-	rest := args[1:]
-	for i := 0; i < len(rest); i++ {
-		switch a := rest[i]; a {
-		case "-h", "--help":
-			fmt.Fprint(stdout, Usage)
-			return 0
-		case "--json":
-			asJSON = true
-		case "--root", "--ref", "--repo":
-			if i+1 >= len(rest) || rest[i+1] == "" {
-				fmt.Fprintf(stderr, "%s needs a value\n%s", a, Usage)
-				return 2
-			}
-			i++
-			switch a {
-			case "--root":
-				opts.Root = rest[i]
-			case "--ref":
-				opts.Ref = rest[i]
-			default:
-				opts.Repo = rest[i]
-			}
+	parsed, perr := argparse.Parse(cliConfig, args[1:])
+	if perr != nil {
+		switch perr.Kind {
+		case argparse.MissingValue:
+			fmt.Fprintf(stderr, "%s needs a value\n%s", perr.Option, Usage)
+		case argparse.Unknown:
+			fmt.Fprintf(stderr, "unknown argument %q\n%s", perr.Args[0], Usage)
 		default:
-			fmt.Fprintf(stderr, "unknown argument %q\n%s", a, Usage)
-			return 2
+			// cliConfig cannot produce the other kinds: there is no "--name=value" form and no
+			// Once option.
+			fmt.Fprintf(stderr, "rules compare: %v\n%s", perr, Usage)
 		}
+		return 2
 	}
+	if parsed.Help {
+		fmt.Fprint(stdout, Usage)
+		return 0
+	}
+	var opts Options
+	opts.Root, _ = parsed.Value("--root")
+	opts.Ref, _ = parsed.Value("--ref")
+	opts.Repo, _ = parsed.Value("--repo")
+	asJSON := parsed.Has("--json")
 	if opts.Root == "" {
 		fmt.Fprintf(stderr, "--root is required\n%s", Usage)
 		return 2
@@ -98,7 +107,7 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 		}
 		opts.Repo = fetchrules.ResolveRepo(wd, opts.Repo)
 	}
-	r, err := Compare(opts, stderr)
+	r, err := Compare(context.Background(), opts, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "rules compare: %v\n", err)
 		return 2
@@ -131,7 +140,7 @@ func writeText(w io.Writer, r Report) {
 	if r.Checkout != "" {
 		read = ", read from " + r.Checkout
 	}
-	fmt.Fprintf(w, "playbook %s at %s (%s%s); stacks: %s\n", r.Repo, r.Ref, r.Sha[:min(12, len(r.Sha))], read, stacks)
+	fmt.Fprintf(w, "playbook %s at %s (%s%s); stacks: %s\n", r.Repo, r.Ref, r.SHA[:min(12, len(r.SHA))], read, stacks)
 	if len(r.Files) == 0 {
 		fmt.Fprintln(w, "\nno hand-copied rule files in .claude/rules")
 		return

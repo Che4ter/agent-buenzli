@@ -432,4 +432,53 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
       assert length(issues) == 3
     end
   end
+
+  describe "an empty messages list" do
+    test "reports once per run, not once per file, and names the switch-off" do
+      files =
+        for n <- 1..3,
+            do:
+              to_source_file(
+                "defmodule Sample#{n} do\n  def handle_info(:x, s), do: {:noreply, s}\nend\n",
+                "lib/sample#{n}.ex"
+              )
+
+      exec = Execution.build() |> Execution.put_source_files(files)
+
+      assert :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, files, [])
+
+      issues = Enum.flat_map(files, &ExecutionIssues.get(exec, &1))
+      assert [issue] = issues
+      assert issue.line_no == 1
+      assert issue.message =~ "{Buenzli.Credo.NoReadInBroadcastHandler, false}"
+      assert issue.message =~ "PING-01"
+    end
+
+    test "skips a first file that disables Credo for the whole file" do
+      disabled =
+        to_source_file(
+          "# credo:disable-for-this-file\ndefmodule Sample0 do\nend\n",
+          "lib/sample0.ex"
+        )
+
+      other = to_source_file("defmodule Sample1 do\nend\n", "lib/sample1.ex")
+      exec = Execution.build() |> Execution.put_source_files([disabled, other])
+
+      assert :ok =
+               NoReadInBroadcastHandler.run_on_all_source_files(exec, [disabled, other], [])
+
+      assert ExecutionIssues.get(exec, disabled) == []
+      assert [%{line_no: 1}] = ExecutionIssues.get(exec, other)
+    end
+
+    test "no source file, no issue" do
+      exec = Execution.build()
+      assert :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, [], [])
+    end
+
+    test "the explain text says what to list" do
+      assert NoReadInBroadcastHandler.explanations()[:check] =~
+               "list only messages that carry data; never list `{event, ids}` pings"
+    end
+  end
 end

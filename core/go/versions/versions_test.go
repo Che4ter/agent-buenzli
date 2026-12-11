@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestParse: the table holds the SemVer 2.0.0 examples (https://semver.org, INPUT-02) next to the
+// TestParse: the table holds the SemVer 2.0.0 examples (https://semver.org, rule INPUT-02) next to the
 // forms the setup check meets (a leading v, build metadata) and the pins it must refuse.
 func TestParse(t *testing.T) {
 	ok := []struct {
@@ -23,16 +23,20 @@ func TestParse(t *testing.T) {
 		{"1.0.0-x.7.z.92", V{1, 0, 0, "x.7.z.92"}},
 	}
 	for _, c := range ok {
-		got, err := Parse(c.in)
-		if err != nil || got != c.want {
-			t.Errorf("Parse(%q) = %+v, %v; want %+v", c.in, got, err, c.want)
-		}
+		t.Run(c.in, func(t *testing.T) {
+			got, err := Parse(c.in)
+			if err != nil || got != c.want {
+				t.Errorf("Parse(%q) = %+v, %v; want %+v", c.in, got, err, c.want)
+			}
+		})
 	}
 	for _, in := range []string{"0.5", "05.0.0", "0.5.0-", "1.0.0-01", "v", "",
 		"0123456789abcdef0123456789abcdef01234567", "1.0.0-a..b", "1.0.0+", "1.2.x.4", "1.2"} {
-		if v, err := Parse(in); err == nil {
-			t.Errorf("Parse(%q) = %+v, want an error", in, v)
-		}
+		t.Run(fmt.Sprintf("%q", in), func(t *testing.T) {
+			if v, err := Parse(in); err == nil {
+				t.Errorf("Parse(%q) = %+v, want an error", in, v)
+			}
+		})
 	}
 }
 
@@ -42,13 +46,15 @@ func TestCheck(t *testing.T) {
 		"0.6.0": ProjectNewer, "1.0.0": ProjectNewer,
 	}
 	for in, want := range cases {
-		v, err := Parse(in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := Check(v); got != want {
-			t.Errorf("Check(%s) = %v, want %v", in, got, want)
-		}
+		t.Run(in, func(t *testing.T) {
+			v, err := Parse(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := Check(v); got != want {
+				t.Errorf("Check(%s) = %v, want %v", in, got, want)
+			}
+		})
 	}
 }
 
@@ -95,7 +101,17 @@ func TestParseRefusesTenDigitComponent(t *testing.T) {
 }
 
 func TestHeadersIsV1(t *testing.T) {
-	if len(Headers) != 1 || Headers[0] != 1 {
-		t.Errorf("Headers = %v", Headers)
+	if len(headers) != 1 || headers[0] != 1 {
+		t.Errorf("got headers %v, want [1]", headers)
+	}
+	for _, c := range []struct {
+		n    int
+		want bool
+	}{{0, false}, {1, true}, {2, false}} {
+		t.Run(fmt.Sprint(c.n), func(t *testing.T) {
+			if got := ReadsHeader(c.n); got != c.want {
+				t.Errorf("got ReadsHeader(%d) %v, want %v", c.n, got, c.want)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,7 +52,7 @@ func TestReadClaudeUserScope(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(cfg, "plugins", "installed_plugins.json"),
 		`{"version":2,"plugins":{"superpowers@claude-plugins-official":[{"scope":"user"}],`+selfEntry(root)+`}}`)
-	s := Read("claude", "/tmp/anywhere", root, names)
+	s := Read(context.Background(), "claude", "/tmp/anywhere", root, names)
 	if !s.Known || len(s.Found) != 1 || s.Found[0] != (Found{ID: "superpowers@claude-plugins-official", Name: "superpowers", Scope: "user"}) {
 		t.Fatalf("got %+v", s)
 	}
@@ -62,10 +63,10 @@ func TestReadClaudeProjectScopeOtherProject(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(cfg, "plugins", "installed_plugins.json"),
 		`{"plugins":{"superpowers@m":[{"scope":"project","projectPath":"/tmp/a"}],`+selfEntry(root)+`}}`)
-	if s := Read("claude", "/tmp/b", root, names); !s.Known || len(s.Found) != 0 {
+	if s := Read(context.Background(), "claude", "/tmp/b", root, names); !s.Known || len(s.Found) != 0 {
 		t.Fatalf("other project: %+v", s)
 	}
-	if s := Read("claude", "/tmp/a", root, names); len(s.Found) != 1 {
+	if s := Read(context.Background(), "claude", "/tmp/a", root, names); len(s.Found) != 1 {
 		t.Fatalf("own project: %+v", s)
 	}
 }
@@ -76,7 +77,7 @@ func TestReadClaudeDisabledInLocalSettings(t *testing.T) {
 	write(t, filepath.Join(cfg, "plugins", "installed_plugins.json"),
 		`{"plugins":{"superpowers@m":[{"scope":"user"}],`+selfEntry(root)+`}}`)
 	write(t, filepath.Join(proj, ".claude", "settings.local.json"), `{"enabledPlugins":{"superpowers@m":false}}`)
-	if s := Read("claude", proj, root, names); !s.Known || len(s.Found) != 0 {
+	if s := Read(context.Background(), "claude", proj, root, names); !s.Known || len(s.Found) != 0 {
 		t.Fatalf("got %+v", s)
 	}
 }
@@ -85,7 +86,7 @@ func TestReadUnknownWithoutSelf(t *testing.T) {
 	cfg, _ := env(t)
 	write(t, filepath.Join(cfg, "plugins", "installed_plugins.json"),
 		`{"plugins":{"superpowers@x":[{"scope":"user"}],"agent-buenzli@x":[{"scope":"user","installPath":"/elsewhere/other"}]}}`)
-	s := Read("claude", "/tmp/p", t.TempDir(), names)
+	s := Read(context.Background(), "claude", "/tmp/p", t.TempDir(), names)
 	if s.Known || len(s.Found) != 1 {
 		t.Fatalf("got %+v", s)
 	}
@@ -99,14 +100,14 @@ func TestReadSelfInOtherMarketplaceThroughLink(t *testing.T) {
 		t.Skip("no symlinks")
 	}
 	write(t, filepath.Join(cfg, "plugins", "installed_plugins.json"), `{"plugins":{`+selfEntry(link)+`}}`)
-	if s := Read("claude", "/tmp/p", real, names); !s.Known {
+	if s := Read(context.Background(), "claude", "/tmp/p", real, names); !s.Known {
 		t.Fatalf("got %+v", s)
 	}
 }
 
 func TestReadMissingFile(t *testing.T) {
 	_, logPath := env(t)
-	if s := Read("claude", "/tmp/p", t.TempDir(), names); s.Known || len(s.Found) != 0 {
+	if s := Read(context.Background(), "claude", "/tmp/p", t.TempDir(), names); s.Known || len(s.Found) != 0 {
 		t.Fatalf("got %+v", s)
 	}
 	if l := logLines(t, logPath); len(l) != 0 {
@@ -118,7 +119,7 @@ func TestReadOversizeFile(t *testing.T) {
 	cfg, logPath := env(t)
 	pad := strings.Repeat(" ", MaxStateBytes)
 	write(t, filepath.Join(cfg, "plugins", "installed_plugins.json"), `{"plugins":{}}`+pad)
-	if s := Read("claude", "/tmp/p", t.TempDir(), names); s.Known || len(s.Found) != 0 {
+	if s := Read(context.Background(), "claude", "/tmp/p", t.TempDir(), names); s.Known || len(s.Found) != 0 {
 		t.Fatalf("got %+v", s)
 	}
 	l := logLines(t, logPath)
@@ -138,7 +139,7 @@ func TestReadBrokenSettingsIsUnknown(t *testing.T) {
 	write(t, filepath.Join(cfg, "plugins", "installed_plugins.json"),
 		`{"plugins":{"superpowers@m":[{"scope":"user"}],`+selfEntry(root)+`}}`)
 	write(t, filepath.Join(cfg, "settings.json"), "{nope")
-	if s := Read("claude", "/tmp/p", root, names); s.Known || len(s.Found) != 0 {
+	if s := Read(context.Background(), "claude", "/tmp/p", root, names); s.Known || len(s.Found) != 0 {
 		t.Fatalf("got %+v", s)
 	}
 	if l := logLines(t, logPath); len(l) != 1 {
@@ -158,19 +159,19 @@ func TestReadCodexCacheAndDisabled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := Read("codex", "/tmp/p", self, names)
+	s := Read(context.Background(), "codex", "/tmp/p", self, names)
 	if !s.Known || len(s.Found) != 1 || s.Found[0].ID != "superpowers@official" || s.Found[0].Scope != "" {
 		t.Fatalf("got %+v", s)
 	}
 	write(t, filepath.Join(home, "config.toml"), "[plugins.\"superpowers@official\"]\nenabled = false\n")
-	if s := Read("codex", "/tmp/p", self, names); !s.Known || len(s.Found) != 0 {
+	if s := Read(context.Background(), "codex", "/tmp/p", self, names); !s.Known || len(s.Found) != 0 {
 		t.Fatalf("disabled: %+v", s)
 	}
-	if s := Read("codex", "/tmp/p", t.TempDir(), names); s.Known {
+	if s := Read(context.Background(), "codex", "/tmp/p", t.TempDir(), names); s.Known {
 		t.Fatalf("not this home's plugin: %+v", s)
 	}
 	write(t, filepath.Join(home, "config.toml"), "[[[broken")
-	if s := Read("codex", "/tmp/p", self, names); s.Known || len(s.Found) != 0 {
+	if s := Read(context.Background(), "codex", "/tmp/p", self, names); s.Known || len(s.Found) != 0 {
 		t.Fatalf("broken config: %+v", s)
 	}
 	if l := logLines(t, logPath); len(l) != 1 || !strings.Contains(l[0], "config.toml") {
@@ -195,7 +196,7 @@ func TestCodexUnreadablePluginDirLogged(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(locked, 0o755)
-	s := Read("codex", "/tmp/p", t.TempDir(), names)
+	s := Read(context.Background(), "codex", "/tmp/p", t.TempDir(), names)
 	if len(s.Found) != 1 {
 		t.Fatalf("got %+v", s)
 	}
@@ -211,7 +212,7 @@ func TestCodexUnreadablePluginDirLogged(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(self, 0o755)
-	Read("codex", "/tmp/p", t.TempDir(), names)
+	Read(context.Background(), "codex", "/tmp/p", t.TempDir(), names)
 	if l := logLines(t, logPath); len(l) != 1 || !strings.Contains(l[0], "agent-buenzli") {
 		t.Fatalf("log: %v", l)
 	}
@@ -226,7 +227,7 @@ func TestCodexUnreadablePluginDirLogged(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(market, 0o755)
-	Read("codex", "/tmp/p", t.TempDir(), names)
+	Read(context.Background(), "codex", "/tmp/p", t.TempDir(), names)
 	if l := logLines(t, logPath); len(l) != 1 || !strings.Contains(l[0], `"file":"official"`) {
 		t.Fatalf("market log: %v", l)
 	}
@@ -238,18 +239,18 @@ func TestKnownOnlyForThisSessionsEntry(t *testing.T) {
 	inst := filepath.Join(cfg, "plugins", "installed_plugins.json")
 	other := `"agent-buenzli@local":[{"scope":"project","projectPath":"/tmp/elsewhere","installPath":` + jsonStr(root) + `}]`
 	write(t, inst, `{"plugins":{"superpowers@m":[{"scope":"user"}],`+other+`}}`)
-	if s := Read("claude", proj, root, names); s.Known {
+	if s := Read(context.Background(), "claude", proj, root, names); s.Known {
 		t.Errorf("another project's self entry: %+v", s)
 	}
 	write(t, inst, `{"plugins":{"superpowers@m":[{"scope":"user"}],`+selfEntry(root)+`}}`)
 	write(t, filepath.Join(proj, ".claude", "settings.local.json"), `{"enabledPlugins":{"agent-buenzli@local":false}}`)
-	if s := Read("claude", proj, root, names); s.Known {
+	if s := Read(context.Background(), "claude", proj, root, names); s.Known {
 		t.Errorf("disabled self entry: %+v", s)
 	}
 	if err := os.Remove(filepath.Join(proj, ".claude", "settings.local.json")); err != nil {
 		t.Fatal(err)
 	}
-	if s := Read("claude", proj, root, names); !s.Known || len(s.Found) != 1 {
+	if s := Read(context.Background(), "claude", proj, root, names); !s.Known || len(s.Found) != 1 {
 		t.Errorf("enabled user-scope self entry: %+v", s)
 	}
 }
@@ -259,7 +260,7 @@ func TestCodexByConfig(t *testing.T) {
 	t.Setenv("CODEX_HOME", home)
 	write(t, filepath.Join(home, "config.toml"),
 		"[plugins.\"superpowers@a\"]\nenabled = true\n\n[plugins.\"superpowers@b\"]\nenabled = false\n\n[plugins.\"superpowers@c\"]\n")
-	s := ReadWith(Options{CodexByConfig: true}, "codex", "/tmp/p", "", names)
+	s := ReadWith(context.Background(), Options{CodexByConfig: true}, "codex", "/tmp/p", "", names)
 	ids := map[string]bool{}
 	for _, f := range s.Found {
 		ids[f.ID] = true

@@ -15,10 +15,18 @@ defmodule Buenzli.Credo.RenderSubmitWithValues do
       Scope it to the test files with Credo's `files:`. Existing sites are held by the per-file count in
       `config/buenzli_baseline.exs` (key `RenderSubmitWithValues`), which only falls.
 
+      Before you reach for the marker, check the usual causes of a field the markup seems to
+      lack: a type or mode switch that renders the field only after a `render_change`; a validate
+      `render_change` that adds the rows; a pin or create step that renders the form first; a
+      hidden key that `form/3` renders anyway. Each of these is a rewrite to `form/3`, not a marker.
+
       Marker: `# raw-event-ok: <reason>` above the call or at the end of its line, for a test
       that `form/3` cannot express: a hostile payload (a map where the input sends a string), a
       form that is not in the markup, a hidden input `form/3` refuses. A marker trailing the
-      line before does not count (sites often follow each other).
+      line before does not count (sites often follow each other). The reason names the markup
+      fact it relies on, so a reviewer can check it; when more than about 20% of the sites in a
+      fix pass carry a marker, an adversarial marker review runs first
+      (https://github.com/Che4ter/agent-buenzli/blob/main/core/process/checks.md, "Marker review").
 
       `render_change` is out of scope; TEST-16 names it, but its values are the hand-typed
       change payload of a single field, which `form/3` data cannot replace one for one.

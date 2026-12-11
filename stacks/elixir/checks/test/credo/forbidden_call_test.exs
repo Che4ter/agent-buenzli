@@ -407,4 +407,274 @@ defmodule Buenzli.Credo.ForbiddenCallTest do
       assert message =~ "R-2" and message =~ ":pth"
     end
   end
+
+  describe "arity" do
+    @perform %{
+      id: "R-10",
+      calls: ["Acme.*.perform"],
+      arity: 1,
+      paths: ["test/"],
+      marker: "perform-ok"
+    }
+
+    defp perform_test(body),
+      do:
+        run(
+          "defmodule A.WorkerTest do\n  test \"t\", %{job: job} do\n#{body}\n  end\nend\n",
+          "test/a/worker_test.exs",
+          [@perform]
+        )
+
+    test "a call with that many arguments is reported" do
+      assert [%{trigger: "Acme.Mail.Worker.perform", line_no: 3}] =
+               perform_test("    Acme.Mail.Worker.perform(job)")
+    end
+
+    test "a call with another number of arguments is not" do
+      assert [] == perform_test("    Acme.Mail.Worker.perform(job, fn _ -> :ok end)")
+      assert [] == perform_test("    Acme.Mail.Worker.perform()")
+    end
+
+    test "a pipe counts the piped argument" do
+      assert [%{line_no: 3}] = perform_test("    job |> Acme.Mail.Worker.perform()")
+      assert [] == perform_test("    job |> Acme.Mail.Worker.perform(fn _ -> :ok end)")
+
+      assert [%{line_no: 3}] =
+               perform_test("    job |> Map.put(:x, 1) |> Acme.Mail.Worker.perform()")
+    end
+
+    test "a capture counts its written arity" do
+      assert [_] = perform_test("    Enum.map([job], &Acme.Mail.Worker.perform/1)")
+      assert [] == perform_test("    Enum.map([job], &Acme.Mail.Worker.perform/2)")
+    end
+
+    test "a row without arity matches every arity" do
+      row = Map.delete(@perform, :arity)
+
+      assert [_] =
+               run(
+                 "defmodule A.WorkerTest do\n  test \"t\", do: Acme.W.perform(1, 2)\nend\n",
+                 "test/a/worker_test.exs",
+                 [row]
+               )
+    end
+
+    test "arity applies to locals too" do
+      row = %{id: "R-7", locals: [:ship], arity: 2}
+      assert [_] = lib("defmodule A do\n  def f, do: ship(1, 2)\nend\n", [row])
+      assert [] == lib("defmodule A do\n  def f, do: ship(1)\nend\n", [row])
+    end
+
+    test "the perform-ok marker exempts" do
+      assert [] ==
+               perform_test(
+                 "    # perform-ok: perform/1 is the seam the job runner calls\n" <>
+                   "    Acme.Mail.Worker.perform(job)"
+               )
+    end
+
+    test "an arity that is not a non-negative integer is reported once, on line 1" do
+      rules = [Map.put(@perform, :arity, "1"), %{id: "R-11", calls: ["Acme.X.run"], arity: -1}]
+
+      assert [%{message: message}] =
+               "defmodule A.WorkerTest do\n  test \"t\", do: :ok\nend\n"
+               |> run("test/a/worker_test.exs", rules)
+               |> Enum.filter(&(&1.line_no == 1))
+
+      assert message =~ ":arity" and message =~ "R-10" and message =~ "R-11"
+    end
+
+    test "arity: 0 does not read the call inside a capture as arity 0" do
+      row = %{id: "R-12", calls: ["Acme.W.f"], arity: 0, paths: ["lib/"]}
+      assert [] == lib(one_call("Enum.map(x, &Acme.W.f/2)"), [row])
+      assert [_] = lib(one_call("Enum.map(x, &Acme.W.f/0)"), [row])
+      assert [_] = lib(one_call("Acme.W.f()"), [row])
+    end
+
+    test "arity is a known key" do
+      assert [] ==
+               perform_test("    Acme.Mail.Worker.perform(job, :runner)")
+               |> Enum.filter(&(&1.line_no == 1))
+    end
+  end
+
+  describe "an alias a `use` injects (bare last segment of the configured module)" do
+    @repo %{
+      id: "E-11",
+      calls: ["Acme.Repo.transaction"],
+      marker: "repo-transaction-ok",
+      skip_pipe_from: ["Ecto.Multi"]
+    }
+
+    defp case_test(body, rows \\ [@repo]) do
+      run(
+        """
+        defmodule Acme.ThingTest do
+          use Acme.DataCase
+
+          test "t" do
+        #{body}
+          end
+        end
+        """,
+        "test/acme/thing_test.exs",
+        rows
+      )
+    end
+
+    test "`use Acme.DataCase` with no alias, then `Repo.transaction`: hit" do
+      assert [issue] = case_test("    Repo.transaction(fn -> :ok end)")
+      assert issue.line_no == 5 and issue.message =~ "E-11"
+      assert issue.trigger == "Acme.Repo.transaction"
+    end
+
+    test "the same in `lib/` (a `use AcmeWeb, :live_view` injects aliases too): hit" do
+      assert [_] =
+               run(
+                 "defmodule AcmeWeb.L do\n  use AcmeWeb, :live_view\n" <>
+                   "  def f, do: Repo.transaction(fn -> :ok end)\nend\n",
+                 "lib/acme_web/l.ex",
+                 [@repo]
+               )
+    end
+
+    test "a capture and a pipeline not rooted at the skipped module: hit" do
+      assert [_] = case_test("    f = &Repo.transaction/1\n    f.(fn -> :ok end)")
+      assert [_] = case_test("    fn -> :ok end |> Repo.transaction()")
+      assert [] = case_test("    Ecto.Multi.new() |> Repo.transaction()")
+    end
+
+    test "a pipeline rooted at an injected `Multi` (the `use` aliases `Ecto.Multi`): no hit" do
+      assert [] =
+               case_test(
+                 "    Multi.new() |> Multi.run(:a, fn _, _ -> {:ok, 1} end) |> Repo.transaction()"
+               )
+    end
+
+    test "a pipeline rooted at a `Multi` the file aliases to another module: hit" do
+      assert [_] =
+               run(
+                 """
+                 defmodule Acme.ThingTest do
+                   use Acme.DataCase
+                   alias Other.Multi
+
+                   test "t", do: Multi.new() |> Repo.transaction()
+                 end
+                 """,
+                 "test/acme/thing_test.exs",
+                 [@repo]
+               )
+    end
+
+    test "`alias Other.Repo`, then `Repo.transaction`: no hit" do
+      assert [] =
+               run(
+                 """
+                 defmodule Acme.ThingTest do
+                   use Acme.DataCase
+                   alias Other.Repo
+
+                   test "t", do: Repo.transaction(fn -> :ok end)
+                 end
+                 """,
+                 "test/acme/thing_test.exs",
+                 [@repo]
+               )
+    end
+
+    test "an alias of `Repo` in a sibling module of the file: no hit" do
+      assert [] =
+               run(
+                 """
+                 defmodule Acme.Helper do
+                   alias Other.Repo
+                   def g, do: Repo.all(:x)
+                 end
+
+                 defmodule Acme.ThingTest do
+                   use Acme.DataCase
+                   test "t", do: Repo.transaction(fn -> :ok end)
+                 end
+                 """,
+                 "test/acme/thing_test.exs",
+                 [@repo]
+               )
+    end
+
+    test "`defmodule Repo` in the file: no hit" do
+      for name <- ["Repo", "Fake.Repo"] do
+        assert [] =
+                 run(
+                   """
+                   defmodule #{name} do
+                     def transaction(fun), do: fun.()
+                   end
+
+                   defmodule Acme.ThingTest do
+                     use Acme.DataCase
+                     test "t", do: Repo.transaction(fn -> :ok end)
+                   end
+                   """,
+                   "test/acme/thing_test.exs",
+                   [@repo]
+                 )
+      end
+    end
+
+    test "a glob row with a bare alias: no change" do
+      # the module part `Acme.*.Worker` ends in the written segment, so only the `*` exclusion
+      # keeps the fallback off
+      glob = %{id: "R-10", calls: ["Acme.*.Worker.execute"]}
+      assert [] = run(one_call("Worker.execute(x)"), "test/x_test.exs", [glob])
+      assert [_] = run(one_call("Acme.Jobs.Worker.execute(x)"), "test/x_test.exs", [glob])
+    end
+
+    test "a bare segment that names a loaded top-level module is not read as configured" do
+      task = %{id: "R-11", calls: ["Task.Supervisor.start_child"], paths: ["lib/"]}
+      assert [] = lib(one_call("Supervisor.start_child(A.Sup, x)"), [task])
+      assert [_] = lib(one_call("Task.Supervisor.start_child(A.Sup, x)"), [task])
+
+      log = %{id: "R-12", calls: ["Acme.Logger.info"]}
+      assert [] = lib(one_call("Logger.info(x)"), [log])
+    end
+
+    test "a pipeline rooted at a loaded top-level module is not read as configured" do
+      row = Map.put(@repo, :skip_pipe_from, ["Acme.Enum"])
+      assert [_] = case_test("    [] |> Enum.map(& &1) |> Repo.transaction()", [row])
+
+      assert [_] =
+               run(one_call("Enum.map([], & &1) |> Acme.Repo.transaction()"), "lib/x.ex", [row])
+    end
+
+    test "a two-segment call or another last segment: no hit" do
+      assert [] = case_test("    Other.Repo.transaction(fn -> :ok end)")
+      assert [] = case_test("    Store.transaction(fn -> :ok end)")
+      assert [] = case_test("    Repo.insert(fn -> :ok end)")
+    end
+
+    test "`alias Acme.Repo, as: R`, then `R.transaction`: hit, as before" do
+      assert [issue] =
+               run(
+                 """
+                 defmodule Acme.ThingTest do
+                   alias Acme.Repo, as: R
+                   test "t", do: R.transaction(fn -> :ok end)
+                 end
+                 """,
+                 "test/acme/thing_test.exs",
+                 [@repo]
+               )
+
+      assert issue.trigger == "Acme.Repo.transaction"
+    end
+
+    test "a marker: no hit" do
+      assert [] =
+               case_test(
+                 "    # repo-transaction-ok: the test drives a rollback\n" <>
+                   "    Repo.transaction(fn -> :ok end)"
+               )
+    end
+  end
 end

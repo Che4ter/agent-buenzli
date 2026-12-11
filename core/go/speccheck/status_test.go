@@ -26,10 +26,12 @@ func TestSpecStatus(t *testing.T) {
 		{"empty", "", "", false},
 	}
 	for _, c := range cases {
-		state, ok := SpecStatus([]byte(c.data))
-		if state != c.state || ok != c.ok {
-			t.Errorf("%s: got (%q, %v), want (%q, %v)", c.name, state, ok, c.state, c.ok)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			state, ok := SpecStatus([]byte(c.data))
+			if state != c.state || ok != c.ok {
+				t.Errorf("%s: got (%q, %v), want (%q, %v)", c.name, state, ok, c.state, c.ok)
+			}
+		})
 	}
 }
 

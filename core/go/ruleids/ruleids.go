@@ -30,9 +30,9 @@ func (l Line) Item() string {
 	return strings.Join(append([]string{l.Text}, l.Body...), "\n")
 }
 
-// Prefixes maps each registered rule-id prefix to its stack ("core" for core prefixes). It is
+// prefixes maps each registered rule-id prefix to its stack ("core" for core prefixes). It is
 // hand-kept and equals the second column of core/id-prefixes.txt (a test pins that).
-var Prefixes = map[string]string{
+var prefixes = map[string]string{
 	"WRITE": "core", "TIME": "core", "INPUT": "core", "SPEC": "core",
 	"LV": "elixir", "ECTO": "elixir", "FP": "elixir", "OTP": "elixir", "UNSAFE": "elixir",
 	"TEST": "elixir", "CFG": "elixir", "WEB": "elixir", "SEC": "elixir", "OBAN": "elixir",
@@ -44,12 +44,12 @@ var Prefixes = map[string]string{
 
 // Registered reports whether prefix is a registered rule-id prefix.
 func Registered(prefix string) bool {
-	_, ok := Prefixes[prefix]
+	_, ok := prefixes[prefix]
 	return ok
 }
 
 // StackOf returns the stack of a registered prefix, or "" for an unregistered one.
-func StackOf(prefix string) string { return Prefixes[prefix] }
+func StackOf(prefix string) string { return prefixes[prefix] }
 
 var (
 	lineRe = regexp.MustCompile(`^\s*[-*]\s+\*\*([A-Z][A-Z0-9]*-[0-9]{2,3})\*\*\s*(.*)$`)
@@ -127,24 +127,29 @@ func Parse(text string) []Line {
 		if m == nil {
 			continue
 		}
-		id := m[1]
-		l := Line{
-			ID:     id,
-			Prefix: id[:strings.LastIndex(id, "-")],
-			Text:   collapse(m[2]),
-			No:     i + 1,
-			End:    i + 1,
-		}
-		if strings.HasPrefix(l.Text, "Retired:") {
-			l.Retired = true
-			if loc := seeRe.FindStringIndex(l.Text); loc != nil {
-				l.See = idRe.FindAllString(l.Text[loc[1]:], -1)
-			}
-		}
-		out = append(out, l)
+		out = append(out, ruleLine(m[1], m[2], i+1))
 		cur, curIndent = len(out)-1, ind
 	}
 	return out
+}
+
+// ruleLine is the rule line of id with the item text rest at line no; a text that starts with
+// "Retired:" marks it retired, and the ids after its "see" are its successors.
+func ruleLine(id, rest string, no int) Line {
+	l := Line{
+		ID:     id,
+		Prefix: id[:strings.LastIndex(id, "-")],
+		Text:   collapse(rest),
+		No:     no,
+		End:    no,
+	}
+	if strings.HasPrefix(l.Text, "Retired:") {
+		l.Retired = true
+		if loc := seeRe.FindStringIndex(l.Text); loc != nil {
+			l.See = idRe.FindAllString(l.Text[loc[1]:], -1)
+		}
+	}
+	return l
 }
 
 var listRe = regexp.MustCompile(`^\s*([-*+]|[0-9]+[.)])(\s|$)`)

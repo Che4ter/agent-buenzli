@@ -7,14 +7,16 @@
 // registered under the item's `detect` name) only reads; the hook itself writes nothing, the one
 // writer is `buenzli setup decline|reset` (store.go), run by the agent after the user's answer.
 //
-// Fail open (INPUT-01): a detector that fails, panics or is late skips its item (one log line,
+// Fail open (rule INPUT-01): a detector that fails, panics or is late skips its item (one log line,
 // event setup_check), and so do the items that require it; a broken decline file reads as no
-// declines. All detectors of one event share one deadline (Deadline); the hook answers when it
+// declines. All detectors of one event share one deadline (Options.Deadline); the hook answers when it
 // is over and a detector still running is abandoned.
 package setup
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,25 +27,70 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
-// runtimeGOOS is runtime.GOOS; a variable so a test can render for another OS.
-var runtimeGOOS = runtime.GOOS
+// DefaultDeadline is the time all detectors of one event share (the hook's own timeout is 10 s).
+const DefaultDeadline = 6 * time.Second
 
-// Deadline is the time all detectors of one event share (the hook's own timeout is 10 s).
-var Deadline = 6 * time.Second
+// Options tune the setup check. The zero Options are the release binary's.
+type Options struct {
+	// Deadline is the time all detectors of one event share; 0 means DefaultDeadline. Only the
+	// goldentest build sets it (core/go/cmd/buenzli), so a golden case can run a late detector fast.
+	Deadline time.Duration
+
+	goos     string                            // the OS the commands are rendered for; "" = runtime.GOOS (tests)
+	exePath  func() string                     // the running binary; nil = runningBinary (tests)
+	readFile func(path string) ([]byte, error) // reads a root's buenzli.toml; nil = readConfigFile (tests)
+}
+
+func (o Options) deadline() time.Duration {
+	if o.Deadline > 0 {
+		return o.Deadline
+	}
+	return DefaultDeadline
+}
+
+func (o Options) targetOS() string {
+	if o.goos != "" {
+		return o.goos
+	}
+	return runtime.GOOS
+}
+
+func (o Options) exe() string {
+	if o.exePath != nil {
+		return o.exePath()
+	}
+	return runningBinary()
+}
+
+// Handler is the hook `core.setup_check` run with o.
+func Handler(o Options) model.Handler {
+	return func(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
+		return o.handle(ctx, ev, env)
+	}
+}
+
+// Handle is the hook `core.setup_check` with the zero Options.
+func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
+	return Options{}.handle(ctx, ev, env)
+}
 
 // OptOutFile is the file, below .claude/ at the Git root or a stack root, that silences the check.
 const OptOutFile = ".claude/buenzli-setup-check-off"
 
-// IDPattern is the item-id grammar: the handler-name grammar of core/go/dispatch (callPattern).
-var IDPattern = regexp.MustCompile(`^[a-z][a-z0-9]*\.[a-z][a-z0-9_]*$`)
+// idPattern is the item-id grammar: the handler-name grammar of core/go/dispatch (callPattern).
+var idPattern = regexp.MustCompile(`^[a-z][a-z0-9]*\.[a-z][a-z0-9_]*$`)
+
+// ValidID reports whether id follows the item-id grammar.
+func ValidID(id string) bool { return idPattern.MatchString(id) }
 
 // Probe is what a detector gets.
 type Probe struct {
-	Harness    string            // claude | codex
+	Harness    model.Harness
 	Start      string            // the session's start folder
 	Top        string            // the Git worktree root, "" without Git
 	DataDir    string            // the plugin data folder, "" when the hook has none
@@ -59,6 +106,18 @@ type Probe struct {
 	configs *configCache
 	// memo is the run's shared answers of Memo (nil: each detector computes its own).
 	memo *runMemo
+	// log is the run's logger, read once from the handler's context (the zero Logger writes);
+	// this package's detectors log through it (packages they call log through their ctx).
+	log hooklog.Logger
+	// goos is the OS commands are rendered for ("" = runtime.GOOS).
+	goos string
+}
+
+func (p Probe) targetOS() string {
+	if p.goos != "" {
+		return p.goos
+	}
+	return runtime.GOOS
 }
 
 // runMemo holds the answers detectors of one run share through Probe.Memo, each key computed once
@@ -75,7 +134,7 @@ type memoEntry struct {
 }
 
 // Memo is f's answer for key, computed once per setup run and shared by every detector of the run
-// (a stack's detectors walk the same root and read the same files; GO-22). Outside a run (a
+// (a stack's detectors walk the same root and read the same files). Outside a run (a
 // detector called directly) f runs every time. key should name the stack and what it caches.
 func (p Probe) Memo(key string, f func() (any, error)) (any, error) {
 	if p.memo == nil {
@@ -104,6 +163,7 @@ type Result struct {
 }
 
 // Detector tells whether one item is missing. It must only read; an error means "could not tell".
+// ctx is the parent of every git call it makes.
 type Detector func(ctx context.Context, p Probe) (Result, error)
 
 var (
@@ -111,7 +171,10 @@ var (
 	registry   = map[string]Detector{}
 )
 
-// Register makes a detector callable by the `detect` name of a setup item.
+// Register makes a stack's detector callable by the `detect` name of a setup item. It is the
+// layering seam: core imports no stack, so a stack package plugs its detectors in here (the binary's
+// wiring calls it once at start). The core items' detectors are built in (coreDetectors) and win
+// over a registered one of the same name.
 func Register(name string, d Detector) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
@@ -119,6 +182,9 @@ func Register(name string, d Detector) {
 }
 
 func detector(name string) (Detector, bool) {
+	if d, ok := coreDetectors[name]; ok {
+		return d, true
+	}
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	d, ok := registry[name]
@@ -133,7 +199,7 @@ type item struct {
 	Options                                map[string]any
 }
 
-func logItem(id, outcome string, extra map[string]any) {
+func logItem(l hooklog.Logger, id, outcome string, extra map[string]any) {
 	rec := map[string]any{"event": "setup_check", "outcome": outcome}
 	if id != "" {
 		rec["item"] = id
@@ -141,7 +207,7 @@ func logItem(id, outcome string, extra map[string]any) {
 	for k, v := range extra {
 		rec[k] = v
 	}
-	hooklog.Event(rec, "setup_check")
+	l.Event(rec, "setup_check")
 }
 
 func str(m map[string]any, key string) (string, bool) {
@@ -149,14 +215,14 @@ func str(m map[string]any, key string) (string, bool) {
 	return s, ok
 }
 
-// parseItems reads options.setup_items; a malformed element is skipped and logged.
-func parseItems(options map[string]any) []item {
+// parseItems reads options.setup_items; a malformed element is skipped and logged through log.
+func parseItems(log hooklog.Logger, options map[string]any) []item {
 	raw, _ := options["setup_items"].([]any)
 	var items []item
 	for i, v := range raw {
 		m, ok := v.(map[string]any)
 		if !ok {
-			logItem("", "skipped", map[string]any{"reason": "setup item is not an object", "error": "setup item is not an object", "index": i})
+			logItem(log, "", "skipped", map[string]any{"reason": "setup item is not an object", "error": "setup item is not an object", "index": i})
 			continue
 		}
 		it := item{Options: map[string]any{}}
@@ -178,8 +244,8 @@ func parseItems(options map[string]any) []item {
 		if o, isMap := m["options"].(map[string]any); isMap {
 			it.Options = o
 		}
-		if !(ok1 && ok2 && ok3 && ok4 && ok5) || !IDPattern.MatchString(it.ID) || (it.Scope != "project" && it.Scope != "machine") {
-			logItem(it.ID, "skipped", map[string]any{"reason": "malformed setup item", "error": "malformed setup item", "index": i})
+		if !(ok1 && ok2 && ok3 && ok4 && ok5) || !idPattern.MatchString(it.ID) || (it.Scope != "project" && it.Scope != "machine") {
+			logItem(log, it.ID, "skipped", map[string]any{"reason": "malformed setup item", "error": "malformed setup item", "index": i})
 			continue
 		}
 		items = append(items, it)
@@ -187,14 +253,20 @@ func parseItems(options map[string]any) []item {
 	return items
 }
 
-// A late detector's error and a panic's error, named so the log line's %T says which.
+// A late detector's error and a panic's error; their kinds tell the log line which.
 type deadlineError struct{}
 
 func (deadlineError) Error() string { return "setup detector missed the shared deadline" }
 
+// Kind is errkind.Timeout.
+func (deadlineError) Kind() errkind.Kind { return errkind.Timeout }
+
 type panicError struct{ value any }
 
 func (e panicError) Error() string { return fmt.Sprintf("setup detector panicked: %v", e.value) }
+
+// Kind is errkind.Panic.
+func (panicError) Kind() errkind.Kind { return errkind.Panic }
 
 type outcome struct {
 	res Result
@@ -205,7 +277,7 @@ type outcome struct {
 func runDetector(ctx context.Context, d Detector, p Probe, out chan<- outcome) {
 	go func() {
 		defer func() {
-			if r := recover(); r != nil {
+			if r := recover(); r != nil { // fail-open isolation: one detector's crash is its error, never the session's
 				out <- outcome{err: panicError{r}}
 			}
 		}()
@@ -214,20 +286,23 @@ func runDetector(ctx context.Context, d Detector, p Probe, out chan<- outcome) {
 	}()
 }
 
-// status values of one item's evaluation.
+// status is the outcome of one item's evaluation ("" while it is still being evaluated).
+type status string
+
+// The status values; the explain report prints them as they are.
 const (
-	stMissing   = "missing"
-	stPresent   = "present"
-	stDeclined  = "declined"
-	stSkipped   = "skipped"
-	stRequires  = "requires"
-	stAbsent    = "absent"
-	stNoProject = "noproject"
+	stMissing   status = "missing"
+	stPresent   status = "present"
+	stDeclined  status = "declined"
+	stSkipped   status = "skipped"
+	stRequires  status = "requires"
+	stAbsent    status = "absent"
+	stNoProject status = "noproject"
 )
 
 type evaluated struct {
 	it     item
-	status string
+	status status
 	detail string // the error type, the blocking id or the absent stack
 	res    Result
 	root   string // the root a project item is keyed by
@@ -276,33 +351,55 @@ func pluginRoot(env model.HookEnv) string {
 }
 
 // evaluate runs the detectors of the items whose stack is present (all at once, under the shared
-// deadline) and settles every item's status in order.
-func evaluate(ctx context.Context, ev model.Event, env model.HookEnv, items []item) []evaluated {
+// deadline derived from ctx) and settles every item's status in order. Its log lines, and the
+// detectors' (Probe.log), go through log.
+func (o Options) evaluate(ctx context.Context, log hooklog.Logger, ev model.Event, env model.HookEnv, items []item) []evaluated {
 	present := func(it item) bool { return it.Stack == "core" || slices.Contains(env.Stacks, it.Stack) }
-	declines := LoadDeclines(env.DataDir)
+	declines := loadDeclines(log, env.DataDir)
 	base := Probe{Harness: ev.Harness, Start: ev.Start, Top: ev.Root, DataDir: env.DataDir, PluginRoot: pluginRoot(env),
-		Stacks: env.Stacks, StackRoots: env.StackRoots, Declined: declines.Has, configs: newConfigCache(), memo: &runMemo{keys: map[string]*memoEntry{}}}
-	dctx, cancel := context.WithTimeout(ctx, Deadline)
+		Stacks: env.Stacks, StackRoots: env.StackRoots, Declined: declines.Has, configs: newConfigCache(o.readFile), memo: &runMemo{keys: map[string]*memoEntry{}}, log: log, goos: o.targetOS()}
+	dctx, cancel := context.WithTimeout(ctx, o.deadline())
 	defer cancel()
+	chans := startDetectors(dctx, base, items, present)
+	st := settler{log: log, ev: ev, env: env, items: items, present: present, declines: declines,
+		outs: collectOutcomes(dctx, chans), byID: map[string]int{}, memo: map[string]*evaluated{}}
+	for i, it := range items {
+		st.byID[it.ID] = i
+	}
+	out := make([]evaluated, len(items))
+	for i := range items {
+		out[i] = *st.eval(i)
+	}
+	return out
+}
+
+// startDetectors starts the detector of every item whose stack is present; the outcome comes on
+// the item's channel (nil for an item that runs none). An unknown detector is an outcome at once.
+func startDetectors(dctx context.Context, base Probe, items []item, present func(item) bool) []chan outcome {
 	chans := make([]chan outcome, len(items))
 	for i, it := range items {
 		if !present(it) {
 			continue
 		}
+		chans[i] = make(chan outcome, 1)
 		d, ok := detector(it.Detect)
 		if !ok {
-			chans[i] = make(chan outcome, 1)
-			chans[i] <- outcome{err: fmt.Errorf("unknown setup detector")}
+			chans[i] <- outcome{err: errors.New("unknown setup detector")}
 			continue
 		}
-		chans[i] = make(chan outcome, 1)
 		p := base
 		p.Options = it.Options
 		p.ItemID = it.ID
 		runDetector(dctx, d, p, chans[i])
 	}
-	outs := make([]outcome, len(items))
-	for i := range items {
+	return chans
+}
+
+// collectOutcomes waits for each started detector until the shared deadline; a detector that has
+// not answered by then is a deadlineError.
+func collectOutcomes(dctx context.Context, chans []chan outcome) []outcome {
+	outs := make([]outcome, len(chans))
+	for i := range chans {
 		if chans[i] == nil {
 			continue
 		}
@@ -320,96 +417,95 @@ func evaluate(ctx context.Context, ev model.Event, env model.HookEnv, items []it
 			}
 		}
 	}
-	byID := map[string]int{}
-	for i, it := range items {
-		byID[it.ID] = i
-	}
-	memo := map[string]*evaluated{}
-	var eval func(i int) *evaluated
-	eval = func(i int) *evaluated {
-		it := items[i]
-		if e, ok := memo[it.ID]; ok {
-			return e // an entry still in evaluation (status "") is a requires cycle: not present
-		}
-		// memo is set before the requirements are walked, so a cycle re-enters through the
-		// in-progress entry above and ends: every item of it is "requires", none is offered
-		e := &evaluated{it: it}
-		memo[it.ID] = e
-		if !present(it) {
-			e.status, e.detail = stAbsent, it.Stack
-			return e
-		}
-		for _, need := range it.Requires {
-			j, known := byID[need]
-			if !known {
-				continue // a required item the harness filtered out counts as satisfied
-			}
-			if eval(j).status != stPresent {
-				e.status, e.detail = stRequires, need
-				return e
-			}
-		}
-		o := outs[i]
-		if o.err != nil {
-			e.status, e.detail = stSkipped, fmt.Sprintf("%T", o.err)
-			logItem(it.ID, "skipped", map[string]any{"error": e.detail})
-			return e
-		}
-		e.res = o.res
-		e.root = ""
-		if it.Scope == "project" {
-			e.root = o.res.Root
-			if e.root == "" {
-				e.root = ev.Root
-			}
-			if e.root == "" {
-				e.root = env.StackRoots[it.Stack]
-			}
-			if e.root == "" {
-				// outside any project (no Git root, no root from the detector): a project item has
-				// nothing to be about, only machine items apply
-				e.status = stNoProject
-				return e
-			}
-		}
-		switch {
-		case !o.res.Missing:
-			e.status = stPresent
-		case declines.Has(it.ID, e.root):
-			e.status = stDeclined
-		default:
-			e.status = stMissing
-		}
-		return e
-	}
-	out := make([]evaluated, len(items))
-	for i := range items {
-		out[i] = *eval(i)
-	}
-	return out
+	return outs
 }
 
-// Handle is the hook `core.setup_check`.
-func Handle(ctx context.Context, ev model.Event, env model.HookEnv) model.Decision {
+// settler settles the status of each item from the detector outcomes and the requirements.
+type settler struct {
+	log      hooklog.Logger
+	ev       model.Event
+	env      model.HookEnv
+	items    []item
+	present  func(item) bool
+	declines Declines
+	outs     []outcome
+	byID     map[string]int
+	memo     map[string]*evaluated
+}
+
+// eval settles item i once (memoized).
+func (st *settler) eval(i int) *evaluated {
+	it := st.items[i]
+	if e, ok := st.memo[it.ID]; ok {
+		return e // an entry still in evaluation (status "") is a requires cycle: not present
+	}
+	// memo is set before the requirements are walked, so a cycle re-enters through the
+	// in-progress entry above and ends: every item of it is "requires", none is offered
+	e := &evaluated{it: it}
+	st.memo[it.ID] = e
+	if !st.present(it) {
+		e.status, e.detail = stAbsent, it.Stack
+		return e
+	}
+	for _, need := range it.Requires {
+		j, known := st.byID[need]
+		if !known {
+			continue // a required item the harness filtered out counts as satisfied
+		}
+		if st.eval(j).status != stPresent {
+			e.status, e.detail = stRequires, need
+			return e
+		}
+	}
+	o := st.outs[i]
+	if o.err != nil {
+		e.status, e.detail = stSkipped, string(errkind.Of(o.err))
+		logItem(st.log, it.ID, "skipped", map[string]any{"error": e.detail})
+		return e
+	}
+	e.res = o.res
+	e.root = ""
+	if it.Scope == "project" {
+		e.root = cmp.Or(o.res.Root, st.ev.Root, st.env.StackRoots[it.Stack])
+		if e.root == "" {
+			// outside any project (no Git root, no root from the detector): a project item has
+			// nothing to be about, only machine items apply
+			e.status = stNoProject
+			return e
+		}
+	}
+	switch {
+	case !o.res.Missing:
+		e.status = stPresent
+	case st.declines.Has(it.ID, e.root):
+		e.status = stDeclined
+	default:
+		e.status = stMissing
+	}
+	return e
+}
+
+func (o Options) handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
 	rep := env.Explain
 	if off, why := optedOut(ev, env); off {
 		rep.Line(2, "decision: nothing (opted out: %s)", why)
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	items := parseItems(env.Options)
+	log := hooklog.FromContext(ctx) // the one read of the run's logger; everything below takes log
+	items := parseItems(log, env.Options)
 	if len(items) == 0 {
 		rep.Line(2, "setup items: none declared")
 		rep.Line(2, "decision: nothing")
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	results := evaluate(ctx, ev, env, items)
+	results := o.evaluate(ctx, log, ev, env, items)
 	var missing []evaluated
 	for _, e := range results {
 		if e.status == stMissing {
 			missing = append(missing, e)
 		}
 	}
-	text := render(ev, env, missing)
+	text := o.render(log, ev, env, missing)
 	if rep.Enabled() {
 		for _, e := range results {
 			switch e.status {
@@ -431,12 +527,12 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) model.Decisi
 		} else {
 			rep.Line(2, "decision: nothing")
 		}
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
 	if text == "" {
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	return model.Decision{Context: []string{text}}
+	return model.Decision{Context: []string{text}}, nil
 }
 
 // placeholderRe matches {{ and }} (a literal brace) or a {name} placeholder (group 1), left to right;
@@ -448,15 +544,15 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(strings.NewReplacer("\r", " ", "\n", " ").Replace(s)), " ")
 }
 
-// expand fills {buenzli}, {root} and the item's vars; any other placeholder stays as written and is logged.
-// {{ and }} render a literal { and }.
-func expand(text string, e evaluated, buenzli, root string) string {
-	return expandText(text, e, buenzli, root, true)
+// expand fills {buenzli}, {root} and the item's vars; any other placeholder stays as written and is
+// logged through log. {{ and }} render a literal { and }.
+func expand(log hooklog.Logger, text string, e evaluated, buenzli, root string) string {
+	return expandText(log, text, e, buenzli, root, true)
 }
 
 // expandText is the one scan for item text (withVars) and var values (not withVars: a var may name
 // {buenzli} and {root} and use {{ }}, but no other var, so there is no recursion and no log line).
-func expandText(text string, e evaluated, buenzli, root string, withVars bool) string {
+func expandText(log hooklog.Logger, text string, e evaluated, buenzli, root string, withVars bool) string {
 	allowed, _ := e.it.Options["vars"].([]any)
 	return placeholderRe.ReplaceAllStringFunc(text, func(m string) string {
 		switch m {
@@ -478,11 +574,11 @@ func expandText(text string, e evaluated, buenzli, root string, withVars bool) s
 		for _, a := range allowed {
 			if a == name {
 				if v, ok := e.res.Vars[name]; ok {
-					return oneLine(expandText(v, e, buenzli, root, false))
+					return oneLine(expandText(log, v, e, buenzli, root, false))
 				}
 			}
 		}
-		logItem(e.it.ID, "unknown_placeholder", map[string]any{"reason": "unknown placeholder", "placeholder": name})
+		logItem(log, e.it.ID, "unknown_placeholder", map[string]any{"reason": "unknown placeholder", "placeholder": name})
 		return m
 	})
 }
@@ -513,12 +609,12 @@ func counts(missing []evaluated) string {
 }
 
 // render is the context text of the missing items; "" when none.
-func render(ev model.Event, env model.HookEnv, missing []evaluated) string {
+func (o Options) render(log hooklog.Logger, ev model.Event, env model.HookEnv, missing []evaluated) string {
 	if len(missing) == 0 {
 		return ""
 	}
-	sh := newShell(runtimeGOOS, ev.Harness)
-	prRoot, exe := pluginRoot(env), exePath()
+	sh := newShell(o.targetOS(), ev.Harness)
+	prRoot, exe := pluginRoot(env), o.exe()
 	buenzli := ""
 	if sh.hasBinary(prRoot, exe) {
 		buenzli = sh.command(prRoot, exe) // else no way to name the binary: no decline command to print
@@ -543,8 +639,8 @@ func render(ev model.Event, env model.HookEnv, missing []evaluated) string {
 			}
 			decline += " --data-dir " + sh.quote(env.DataDir)
 		}
-		out := oneLine(expand(e.it.Message, e, named, quotedRoot))
-		if fix := oneLine(expand(e.it.Fix, e, named, quotedRoot)); fix != "" {
+		out := oneLine(expand(log, e.it.Message, e, named, quotedRoot))
+		if fix := oneLine(expand(log, e.it.Fix, e, named, quotedRoot)); fix != "" {
 			out += " Fix: " + fix
 		}
 		return out + " Decline: " + decline

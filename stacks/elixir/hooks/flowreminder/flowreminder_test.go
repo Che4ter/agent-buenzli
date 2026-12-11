@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
@@ -76,7 +77,7 @@ func text(d model.Decision) string { return strings.Join(d.Context, "\n\n") }
 func TestTwoLiveViewsNoSpec(t *testing.T) {
 	p := newProj(t)
 	p.twoLiveViews(t)
-	d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())
+	d := handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()))
 	got := text(d)
 	for _, want := range []string{"Flow | Screen | Actor | Reads from | Updated by", "SPEC-01", "desk_live.ex", "shelf_live.ex"} {
 		if !strings.Contains(got, want) {
@@ -93,7 +94,7 @@ func TestTwoLiveViewsCommittedOnBranch(t *testing.T) {
 	p.twoLiveViews(t)
 	git(t, p.root, "add", ".")
 	git(t, p.root, "commit", "-q", "-m", "two screens")
-	if got := text(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())); !strings.Contains(got, "SPEC-01") {
+	if got := text(handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()))); !strings.Contains(got, "SPEC-01") {
 		t.Fatalf("a committed branch change must count: %q", got)
 	}
 }
@@ -102,7 +103,7 @@ func TestSpecInBranchSilent(t *testing.T) {
 	p := newProj(t)
 	p.twoLiveViews(t)
 	put(t, p.root, "docs/superpowers/specs/2026-01-01-lending-design.md", "# Lending\n")
-	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())); len(d.Context) != 0 {
 		t.Fatalf("a spec in the branch silences it: %v", d)
 	}
 }
@@ -111,7 +112,7 @@ func TestOneLiveViewSilent(t *testing.T) {
 	p := newProj(t)
 	put(t, p.root, "lib/demo_app_web/live/desk_live.ex", "defmodule DemoAppWeb.DeskLive do\n  # changed\nend\n")
 	put(t, p.root, "lib/demo_app/lending.ex", "defmodule DemoApp.Lending do\nend\n")
-	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/desk_live.ex"), p.env()); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/desk_live.ex"), p.env())); len(d.Context) != 0 {
 		t.Fatalf("one LiveView stays silent: %v", d)
 	}
 }
@@ -120,7 +121,7 @@ func TestNonLiveViewEditSilent(t *testing.T) {
 	p := newProj(t)
 	p.twoLiveViews(t)
 	put(t, p.root, "lib/demo_app/lending.ex", "defmodule DemoApp.Lending do\nend\n")
-	if d := Handle(context.Background(), p.event("s", "lib/demo_app/lending.ex"), p.env()); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app/lending.ex"), p.env())); len(d.Context) != 0 {
 		t.Fatalf("an edit outside lib/*_web/live stays silent: %v", d)
 	}
 }
@@ -129,13 +130,13 @@ func TestOncePerSession(t *testing.T) {
 	p := newProj(t)
 	p.twoLiveViews(t)
 	ev := p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex")
-	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 1 {
+	if d := handled(t)(Handle(context.Background(), ev, p.env())); len(d.Context) != 1 {
 		t.Fatalf("first call: %v", d)
 	}
-	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), ev, p.env())); len(d.Context) != 0 {
 		t.Fatalf("the repeat is a no-op: %v", d)
 	}
-	if d := Handle(context.Background(), p.event("other", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 1 {
+	if d := handled(t)(Handle(context.Background(), p.event("other", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())); len(d.Context) != 1 {
 		t.Fatalf("a new session gets it again: %v", d)
 	}
 }
@@ -150,7 +151,7 @@ func TestNoGitSilent(t *testing.T) {
 	p := proj{filepath.Join(base, "demo_app"), filepath.Join(base, "data")}
 	put(t, p.root, "mix.exs", "x")
 	p.twoLiveViews(t)
-	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 0 || len(d.Block) != 0 {
+	if d := handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())); len(d.Context) != 0 || len(d.Block) != 0 {
 		t.Fatalf("no Git is silent: %v", d)
 	}
 }
@@ -159,7 +160,7 @@ func TestNoBaseBranchFallsBackToWorkingTree(t *testing.T) {
 	p := newProj(t)
 	git(t, p.root, "branch", "-q", "-m", "trunk")
 	p.twoLiveViews(t)
-	if got := text(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())); !strings.Contains(got, "SPEC-01") {
+	if got := text(handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()))); !strings.Contains(got, "SPEC-01") {
 		t.Fatalf("working tree against HEAD: %q", got)
 	}
 }
@@ -171,10 +172,10 @@ func TestBudgetRoomRecordsOnlyWhatIsSent(t *testing.T) {
 	env.Budget = model.Budget{Max: 10, Unit: "utf16"}
 	env.Room = 10
 	ev := p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex")
-	if d := Handle(context.Background(), ev, env); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), ev, env)); len(d.Context) != 0 {
 		t.Fatalf("too long for the room: %v", d)
 	}
-	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 1 {
+	if d := handled(t)(Handle(context.Background(), ev, p.env())); len(d.Context) != 1 {
 		t.Fatalf("not recorded, so sent when there is room: %v", d)
 	}
 }
@@ -186,10 +187,10 @@ func TestUsedUpBudgetSendsNothingAndRecordsNothing(t *testing.T) {
 	env.Budget = model.Budget{Max: 10000, Unit: "utf16"}
 	env.Room = 0
 	ev := p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex")
-	if d := Handle(context.Background(), ev, env); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), ev, env)); len(d.Context) != 0 {
 		t.Fatalf("a used-up budget is not no cap: %v", d)
 	}
-	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 1 {
+	if d := handled(t)(Handle(context.Background(), ev, p.env())); len(d.Context) != 1 {
 		t.Fatalf("not recorded, so sent when there is room: %v", d)
 	}
 }
@@ -219,7 +220,7 @@ func TestSpecAtGitRootWithAppInSubfolderSilent(t *testing.T) {
 	put(t, top, "backend/lib/demo_app_web/live/a_live.ex", "a\n")
 	put(t, top, "backend/lib/demo_app_web/live/b_live.ex", "b\n")
 	put(t, top, "docs/superpowers/specs/2026-01-01-lending-design.md", "# Lending\n")
-	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/b_live.ex"), p.env()); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/b_live.ex"), p.env())); len(d.Context) != 0 {
 		t.Fatalf("a spec at the Git root counts for an app below it: %v", d)
 	}
 }
@@ -229,7 +230,7 @@ func TestAppInSubfolderReminds(t *testing.T) {
 	put(t, top, "backend/lib/demo_app_web/live/a_live.ex", "a\n")
 	put(t, top, "backend/lib/demo_app_web/live/b_live.ex", "b\n")
 	put(t, top, "other_app/lib/other_web/live/c_live.ex", "c\n")
-	got := text(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/b_live.ex"), p.env()))
+	got := text(handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/b_live.ex"), p.env())))
 	if !strings.Contains(got, "a_live.ex") || strings.Contains(got, "c_live.ex") {
 		t.Fatalf("only this app's LiveViews count: %q", got)
 	}
@@ -239,7 +240,7 @@ func TestUmbrellaAppsCount(t *testing.T) {
 	top, p := newLayout(t, ".", "mix.exs")
 	put(t, top, "apps/x_web/lib/x_web/live/a_live.ex", "a\n")
 	put(t, top, "apps/y_web/lib/y_web/live/sub/b_live.ex", "b\n")
-	got := text(Handle(context.Background(), p.event("s", "apps/x_web/lib/x_web/live/a_live.ex"), p.env()))
+	got := text(handled(t)(Handle(context.Background(), p.event("s", "apps/x_web/lib/x_web/live/a_live.ex"), p.env())))
 	if !strings.Contains(got, "SPEC-01") || !strings.Contains(got, "apps/x_web/lib/x_web/live/a_live.ex") {
 		t.Fatalf("umbrella LiveViews must remind: %q", got)
 	}
@@ -250,23 +251,26 @@ func TestExpiredContextSilentAndLogged(t *testing.T) {
 	p.twoLiveViews(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if d := Handle(ctx, p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 0 {
+	if d := handled(t)(Handle(ctx, p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env())); len(d.Context) != 0 {
 		t.Fatalf("an expired context is silent: %v", d)
 	}
 	logged, _ := os.ReadFile(os.Getenv("BUENZLI_CREDO_LOG"))
-	if !strings.Contains(string(logged), `"skipped"`) {
+	if !strings.Contains(string(logged), `"skipped"`) || !strings.Contains(string(logged), `"error":"timeout"`) {
 		t.Fatalf("one skip line expected, got %q", logged)
+	}
+	env := p.env()
+	env.Explain = explain.New()
+	handled(t)(Handle(ctx, p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), env))
+	if rep := env.Explain.String(); !strings.Contains(rep, "decision: nothing (the branch changes cannot be read: timeout)") {
+		t.Errorf("explain:\n%s", rep)
 	}
 }
 
 func TestGitBudgetBoundsTheWholePhase(t *testing.T) {
 	p := newProj(t)
 	p.twoLiveViews(t)
-	old := gitBudget
 	// An expired deadline, not time.Nanosecond: a 1 ns timer can fire after a short scan on a coarse clock (Windows).
-	gitBudget = -time.Second
-	defer func() { gitBudget = old }()
-	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env()); len(d.Context) != 0 {
+	if d := handled(t)(handle(context.Background(), p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex"), p.env(), -time.Second)); len(d.Context) != 0 {
 		t.Fatalf("an exhausted git budget is silent: %v", d)
 	}
 }
@@ -278,7 +282,7 @@ func TestSentReminderCostsNoGitCall(t *testing.T) {
 	p := newProj(t)
 	p.twoLiveViews(t)
 	ev := p.event("s", "lib/demo_app_web/live/guest/shelf_live.ex")
-	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 1 {
+	if d := handled(t)(Handle(context.Background(), ev, p.env())); len(d.Context) != 1 {
 		t.Fatalf("first call: %v", d)
 	}
 	bin := t.TempDir()
@@ -288,7 +292,7 @@ func TestSentReminderCostsNoGitCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if d := Handle(context.Background(), ev, p.env()); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), ev, p.env())); len(d.Context) != 0 {
 		t.Fatalf("repeat: %v", d)
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -308,7 +312,19 @@ func TestDeletedLiveViewsDoNotCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, p.root, "lib/demo_app_web/live/new_live.ex", "new\n")
-	if d := Handle(context.Background(), p.event("s", "lib/demo_app_web/live/new_live.ex"), p.env()); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), p.event("s", "lib/demo_app_web/live/new_live.ex"), p.env())); len(d.Context) != 0 {
 		t.Fatalf("a deleted LiveView is not a changed screen: %v", d)
+	}
+}
+
+// handled is the decision of a handler call; a handler error fails the test.
+func handled(t *testing.T) func(model.Decision, error) model.Decision {
+	t.Helper()
+	return func(d model.Decision, err error) model.Decision {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("handler error: %v", err)
+		}
+		return d
 	}
 }

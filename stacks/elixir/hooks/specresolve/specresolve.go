@@ -1,14 +1,14 @@
 // Package specresolve is the Elixir resolver of `buenzli spec-check` (SPEC-02): it recognises
 // module and function names in a backtick span and looks them up in the project's .ex files.
 //
-// Two steps (INPUT-04). The coarse step reads only lines that mention defmodule, def or
+// Two steps (rule INPUT-04). The coarse step reads only lines that mention defmodule, def or
 // defdelegate; a name counts as found only by the stricter match on the parsed line: `defmodule
 // <Exact.Name> do` for a module, `def <fun>(` / `def <fun> ` / `defdelegate <fun>(` with the arity
 // for `Mod.fun/arity` inside that module. `defp` never counts (a spec names public functions); a
-// comment line and a heredoc line never count. Read limits (INPUT-03): 1 MiB per file, 20,000
+// comment line and a heredoc line never count. Read limits (rule INPUT-03): 1 MiB per file, 20,000
 // files walked; `deps/` and `_build/` at the root and `.git/` and `node_modules/` anywhere are
 // skipped. Every skip (a cap, an unreadable folder or file, a cancelled context) marks the index
-// incomplete and logs one line (INPUT-01); a name not found in an incomplete index is a note,
+// incomplete and logs one line (rule INPUT-01); a name not found in an incomplete index is a note,
 // never a finding.
 //
 // A module that is neither in the project nor in one of the project's own namespaces (the first
@@ -27,7 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,7 +39,9 @@ import (
 // Detector is the name of the stack's detector (stacks/elixir/stack.toml `detect`; a test pins it).
 const Detector = "elixir.mix_root"
 
-var maxFiles = 20000
+// maxFiles caps the .ex files one index reads (count of files; rule INPUT-03); past it the index is
+// incomplete.
+const maxFiles = 20000
 
 // stdlibRoots are the first name segments of Elixir and OTP modules; a module under one of them
 // never makes the segment an own namespace (a Mix task is `Mix.Tasks.X`, not a project `Mix`).
@@ -80,14 +82,18 @@ type index struct {
 }
 
 type resolver struct {
-	mu   sync.Mutex
-	repo map[string]*index
-	deps map[string]*index
+	mu       sync.Mutex
+	repo     map[string]*index
+	deps     map[string]*index
+	maxFiles int // the file cap of one index (New: maxFiles)
 }
 
 // New returns the resolver to register for the "elixir" stack.
-func New() speccheck.Resolver {
-	return &resolver{repo: map[string]*index{}, deps: map[string]*index{}}
+func New() speccheck.Resolver { return newResolver(maxFiles) }
+
+// newResolver is a resolver whose indexes read at most limit files each.
+func newResolver(limit int) *resolver {
+	return &resolver{repo: map[string]*index{}, deps: map[string]*index{}, maxFiles: limit}
 }
 
 // Names recognises `Mod.Sub` (module), `Mod.fun/arity` and `fun/arity` (function).
@@ -182,7 +188,7 @@ func (r *resolver) function(ctx context.Context, root string, repo *index, modNa
 		for a := range ar {
 			list = append(list, fun+"/"+strconv.Itoa(a))
 		}
-		sort.Strings(list)
+		slices.Sort(list)
 		return false, &speccheck.MissingError{Msg: modName + " defines " + strings.Join(list, ", ") + " only, not " + fun + "/" + strconv.Itoa(arity)}
 	}
 	if mod.private[fun] {
@@ -197,7 +203,7 @@ func (r *resolver) repoIndex(ctx context.Context, root string) *index {
 	if ix, ok := r.repo[root]; ok {
 		return ix
 	}
-	ix := walk(ctx, root, []string{root}, true)
+	ix := walk(ctx, root, []string{root}, true, r.maxFiles)
 	if ctx.Err() == nil {
 		r.repo[root] = ix
 	}
@@ -205,8 +211,7 @@ func (r *resolver) repoIndex(ctx context.Context, root string) *index {
 }
 
 // depsIndex is nil when root/deps does not exist. A deps/ that cannot be read (permission, not a
-// folder) is an empty index with err set, logged once and cached (GO-26: it read as "deps/ is
-// absent", with no log line, and was read again for each name), so the answer is "could not tell".
+// folder) is an empty index with err set, logged once and cached, so the answer is "could not tell".
 func (r *resolver) depsIndex(ctx context.Context, root string) *index {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -218,9 +223,9 @@ func (r *resolver) depsIndex(ctx context.Context, root string) *index {
 		return nil
 	}
 	if err != nil {
-		speccheck.LogSkipped("deps", err)
+		speccheck.LogSkipped(ctx, "deps", err)
 		ix := &index{mods: map[string]*module{}, ns: map[string]bool{},
-			err: fmt.Errorf("not all files were read (deps/ could not be read); a name may be in a file not read")}
+			err: errors.New("not all files were read (deps/ could not be read); a name may be in a file not read")}
 		r.deps[root] = ix
 		return ix
 	}
@@ -230,7 +235,7 @@ func (r *resolver) depsIndex(ctx context.Context, root string) *index {
 			libs = append(libs, filepath.Join(root, "deps", e.Name(), "lib"))
 		}
 	}
-	ix := walk(ctx, root, libs, false)
+	ix := walk(ctx, root, libs, false, r.maxFiles)
 	if ctx.Err() == nil {
 		r.deps[root] = ix
 	}
@@ -239,15 +244,15 @@ func (r *resolver) depsIndex(ctx context.Context, root string) *index {
 
 // walk indexes the .ex files under starts. project: the walk is of the project root, where `deps/`
 // and `_build/` at the root are skipped (deeper ones are project folders); `.git/` and
-// `node_modules/` are skipped anywhere.
-func walk(ctx context.Context, root string, starts []string, project bool) *index {
+// `node_modules/` are skipped anywhere. Past limit files the walk stops and the index is incomplete.
+func walk(ctx context.Context, root string, starts []string, project bool, limit int) *index {
 	ix := &index{mods: map[string]*module{}, ns: map[string]bool{}}
 	files := 0
 	skip := func(rel string, err error, why string) {
 		if ix.err == nil {
 			ix.err = fmt.Errorf("not all files were read (%s); a name may be in a file not read", why)
 		}
-		speccheck.LogSkipped(rel, err)
+		speccheck.LogSkipped(ctx, rel, err)
 	}
 	for _, start := range starts {
 		_ = filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
@@ -275,8 +280,8 @@ func walk(ctx context.Context, root string, starts []string, project bool) *inde
 				return nil
 			}
 			files++
-			if files > maxFiles {
-				skip(rel, fmt.Errorf("more than %d files", maxFiles), fmt.Sprintf("stopped after %d files", maxFiles))
+			if files > limit {
+				skip(rel, fmt.Errorf("more than %d files", limit), fmt.Sprintf("stopped after %d files", limit))
 				return filepath.SkipAll
 			}
 			if !strings.HasSuffix(path, ".ex") {
@@ -306,8 +311,8 @@ type frame struct {
 // lines that mention defmodule, def or defdelegate are matched; strict step: the regexps above).
 // own: the file is under lib/, so its modules' first segments are own namespaces.
 func parse(ix *index, src string, own bool) {
-	// mixscan blanks every comment, string, heredoc, sigil and ?c literal (GO-19: a `"""` inside a
-	// comment opened a heredoc and hid the functions after it), so only code is matched
+	// mixscan blanks every comment, string, heredoc, sigil and ?c literal (a `"""` inside a
+	// comment opens no heredoc), so only code is matched
 	scanned := mixscan.Decode([]byte(src))
 	lines := make([]string, len(scanned))
 	for k, l := range scanned {

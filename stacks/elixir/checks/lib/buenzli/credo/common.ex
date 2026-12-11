@@ -69,6 +69,51 @@ defmodule Buenzli.Credo.Common do
     end
   end
 
+  @doc """
+  True when the module(s) in `ast` (a file's AST, a module body or its statement list) may render
+  templates this one-file check cannot see: `embed_templates`, `use Phoenix.View`, `use X, :view`,
+  or a LiveView or LiveComponent (`use X, :live_view` or `:live_component`, `use Phoenix.LiveView`
+  or `Phoenix.LiveComponent`) without a `render/1` definition in the same module, which renders
+  its colocated `.html.heex`.
+  """
+  def external_templates?(ast) do
+    colocated_template?(statements(ast)) or
+      elem(Macro.prewalk(ast, false, &external_template_node/2), 1)
+  end
+
+  defp external_template_node(node, true), do: {node, true}
+  defp external_template_node({:embed_templates, _, _} = node, _), do: {node, true}
+
+  defp external_template_node({:use, _, [{:__aliases__, _, [:Phoenix, :View]} | _]} = node, _),
+    do: {node, true}
+
+  defp external_template_node({:use, _, [_module, :view]} = node, _), do: {node, true}
+
+  defp external_template_node({:defmodule, _, [_name, [do: body]]} = node, _),
+    do: {node, colocated_template?(statements(body))}
+
+  defp external_template_node(node, acc), do: {node, acc}
+
+  defp statements({:__block__, _, statements}), do: statements
+  defp statements(statements) when is_list(statements), do: statements
+  defp statements(statement), do: [statement]
+
+  defp colocated_template?(statements),
+    do: Enum.any?(statements, &live_use?/1) and not Enum.any?(statements, &render_def?/1)
+
+  defp live_use?({:use, _, [_module, kind | _]}) when kind in [:live_view, :live_component],
+    do: true
+
+  defp live_use?({:use, _, [{:__aliases__, _, [:Phoenix, kind]} | _]})
+       when kind in [:LiveView, :LiveComponent],
+       do: true
+
+  defp live_use?(_), do: false
+
+  defp render_def?({:def, _, [{:when, _, [{:render, _, [_]} | _]} | _]}), do: true
+  defp render_def?({:def, _, [{:render, _, [_]} | _]}), do: true
+  defp render_def?(_), do: false
+
   # The marker reader and the HEEx text reader live in `Common.Markers` and `Common.Heex`;
   # these names stay here because the marker contract (CLAUDE.md) and the README name them.
   alias Buenzli.Credo.Common.Heex

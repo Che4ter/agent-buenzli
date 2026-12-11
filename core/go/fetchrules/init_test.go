@@ -2,12 +2,15 @@ package fetchrules
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
 // withInits replaces the registry for one test.
@@ -19,7 +22,7 @@ func withInits(t *testing.T, m map[string]InitFunc) {
 }
 
 func fakeElixir(present bool, err error) InitFunc {
-	return func(root string) (InitPart, bool, error) {
+	return func(_ context.Context, root string) (InitPart, bool, error) {
 		if err != nil {
 			return InitPart{}, false, err
 		}
@@ -64,15 +67,17 @@ func TestInitContributorError(t *testing.T) {
 func TestInitOtherFlagRefused(t *testing.T) {
 	withInits(t, map[string]InitFunc{"elixir": fakeElixir(true, nil)})
 	for _, extra := range [][]string{{"--check"}, {"--sha", strings.Repeat("a", 40)}, {"--elixir-config"}, {"--checkout", "x"}} {
-		root := t.TempDir()
-		code, so, stderr := initMain(append([]string{"--init", "--root", root}, extra...)...)
-		stderr += so // --elixir-config answers on stdout (machine mode)
-		if code != 2 || !strings.Contains(stderr, "--init takes no other option than --root and --stack") {
-			t.Errorf("%v: code %d, stderr %q", extra, code, stderr)
-		}
-		if _, err := os.Stat(filepath.Join(root, "buenzli.toml")); err == nil {
-			t.Errorf("%v: a file was written", extra)
-		}
+		t.Run(strings.Join(extra[:1], " "), func(t *testing.T) {
+			root := t.TempDir()
+			code, so, stderr := initMain(append([]string{"--init", "--root", root}, extra...)...)
+			stderr += so // --elixir-config answers on stdout (machine mode)
+			if code != 2 || !strings.Contains(stderr, "--init takes no other option than --root and --stack") {
+				t.Errorf("%v: code %d, stderr %q", extra, code, stderr)
+			}
+			if _, err := os.Stat(filepath.Join(root, "buenzli.toml")); err == nil {
+				t.Errorf("%v: a file was written", extra)
+			}
+		})
 	}
 }
 
@@ -90,7 +95,7 @@ func TestInitOutputParses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Elixir == nil || cfg.OtpApp == nil || *cfg.OtpApp != "demo" || len(cfg.Elixir.Files) != 1 {
+	if cfg.Elixir == nil || cfg.OTPApp == nil || *cfg.OTPApp != "demo" || len(cfg.Elixir.Files) != 1 {
 		t.Errorf("config %+v", cfg)
 	}
 	// the mode is exactly 0644 under the process umask (POSIX only: Windows has no such mode bits)
@@ -110,7 +115,7 @@ func TestInitOutputParses(t *testing.T) {
 }
 
 func TestInitInvalidComposedTextIsNotWritten(t *testing.T) {
-	withInits(t, map[string]InitFunc{"elixir": func(string) (InitPart, bool, error) {
+	withInits(t, map[string]InitFunc{"elixir": func(context.Context, string) (InitPart, bool, error) {
 		return InitPart{Stack: "elixir", Body: "[elixir\n"}, true, nil
 	}})
 	root := t.TempDir()
@@ -134,15 +139,12 @@ func readToml(t *testing.T, root string) string {
 
 func TestInitCoreOnly(t *testing.T) {
 	withInits(t, map[string]InitFunc{"elixir": fakeElixir(false, nil)})
-	old := Version
-	Version = "1.2.3"
-	t.Cleanup(func() { Version = old })
 	root := t.TempDir()
 	code, _, stderr := initMain("--init", "--root", root)
 	if code != 0 {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
-	want := "repo   = \"https://github.com/Che4ter/agent-buenzli.git\"\nref    = \"v1.2.3\"\nstacks = []\n"
+	want := "repo   = \"https://github.com/Che4ter/agent-buenzli.git\"\nref    = \"v" + version.String() + "\"\nstacks = []\n"
 	if got := readToml(t, root); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}

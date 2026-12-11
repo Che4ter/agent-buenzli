@@ -38,7 +38,7 @@ paths:
 
 ## Templates
 
-- **LV-18** `:key` on every `:for` whose items change (plain lists included); it works on tags and components, and does not compile on a slot. HEEx syntax: `{@x}` in text and attributes, `:for`/`:if` attributes, `<%!-- --%>` comments. *(check: ForWithoutKey, ratchet)*
+- **LV-18** `:key` on every `:for` whose items change (plain lists included); the key must be unique within the list (a duplicate raises at render): use a row id, never a label or content; when no unique id exists, mark the site (`for-key-ok`) instead of inventing a key. It works on tags and components, and does not compile on a slot. An inner `:for` over the outer loop's variable is not checked (only a `:for` over an assign is), so a marked outer block hides it. A filtered `:for={x <- @list, cond}` may not format; filter in the assign instead. HEEx syntax: `{@x}` in text and attributes, `:for`/`:if` attributes, `<%!-- --%>` comments. *(check: ForWithoutKey, ratchet)*
 - **LV-19** Function components declare attrs and slots, with `default:` on optional component attrs; never `Map.get(assigns, :x, default)` or `assigns[:x]`. *(check: ComponentWithoutAttrs, ratchet)*
 - **LV-40** DOM ids are built from the row's unique key (`"entry-#{entry.id}"`), never from a hash of its content (`:erlang.phash2/1`) or another value that can collide. *prevents* two elements with one id, which breaks patches, streams and hooks. *(planned check: HashedDomId)*
 
@@ -101,7 +101,7 @@ Streams
 
 Templates
 - [ ] `render/1` and function components only format assigns: no context calls, folds or clock reads (LV-06). *(checks: NoWorkInRender, NoContextCallInComponent)*
-- [ ] Function components declare attrs and slots, with defaults on optional component attrs (LV-19). Changing tag and component comprehensions have `:key`. Slot comprehensions have no `:key` support (LV-18).
+- [ ] Function components declare attrs and slots, with defaults on optional component attrs (LV-19). Changing tag and component comprehensions have `:key`; the key must be unique within the list (a duplicate raises at render): use a row id, never a label or content; when no unique id exists, mark the site (`for-key-ok`) instead of inventing a key. Slot comprehensions have no `:key` support (LV-18).
 - [ ] Named attrs only: no `{assigns}`, `streams={@streams}`, closures or template locals (LV-07, LV-09). *(check: NoFunctionInAssigns)*
 - [ ] Shared house components are reused; no copied markup.
 

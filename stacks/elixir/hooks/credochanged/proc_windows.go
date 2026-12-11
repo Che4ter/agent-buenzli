@@ -11,8 +11,7 @@ import (
 )
 
 // confine makes the timeout kill the whole process tree: `taskkill /T /F /PID <pid>` from
-// %SystemRoot%\System32, then the process itself. Untested on Windows until P0b (0.4.0 never ran
-// there: it imported fcntl); see stacks/elixir/hooks/README.md.
+// %SystemRoot%\System32, then the process itself. Untested on Windows until P0b; see stacks/elixir/hooks/README.md.
 func confine(cmd *exec.Cmd) {
 	cmd.Cancel = func() error {
 		root := os.Getenv("SystemRoot")

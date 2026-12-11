@@ -82,6 +82,9 @@ type probe struct {
 	otherOverflow int
 	// spec decides which files are specs and plans: the [spec] globs, as docs check decides them.
 	spec specView
+	// readDir reads the next n entries of an open folder; nil = (*os.File).ReadDir (a test sees the
+	// chunk sizes through it).
+	readDir func(f *os.File, n int) ([]fs.DirEntry, error)
 }
 
 // specView is what buenzli.toml's [spec] table says about the docs: the spec and plan globs (the
@@ -195,9 +198,13 @@ func collect(ctx context.Context, root string, sv specView, maxFiles, maxBytes, 
 	return p, nil
 }
 
-// readDirChunk reads the next n entries of an open folder; a variable so a test sees the chunk
-// sizes.
-var readDirChunk = func(f *os.File, n int) ([]fs.DirEntry, error) { return f.ReadDir(n) }
+// readDirChunk reads the next n entries of an open folder, through p.readDir when set.
+func (p *probe) readDirChunk(f *os.File, n int) ([]fs.DirEntry, error) {
+	if p.readDir != nil {
+		return p.readDir(f, n)
+	}
+	return f.ReadDir(n)
+}
 
 // listDocs walks docs/ without following a symlink. It keeps at most maxFiles Markdown files, the
 // files of a decision folder (decisionDirs) first and then the first in path order, whatever order
@@ -243,7 +250,7 @@ func (p *probe) walkDocs(ctx context.Context, dir string, l *listing) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entries, rerr := readDirChunk(f, max(p.maxFiles, 0)+1)
+		entries, rerr := p.readDirChunk(f, max(p.maxFiles, 0)+1)
 		for _, d := range entries {
 			full := filepath.Join(dir, d.Name())
 			rel := p.rel(full)

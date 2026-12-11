@@ -3,19 +3,19 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
-	"github.com/Che4ter/agent-buenzli/core/go/instlog"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
 func TestVersion(t *testing.T) {
 	var out, errb bytes.Buffer
 	code := Main([]string{"version"}, strings.NewReader(""), &out, &errb)
-	if code != 0 || out.String() != Version+"\n" {
+	if code != 0 || out.String() != version.String()+"\n" {
 		t.Errorf("code %d, stdout %q", code, out.String())
 	}
 }
@@ -41,22 +41,22 @@ func TestRulesCompareIsRouted(t *testing.T) {
 
 func TestUnknownSubcommand(t *testing.T) {
 	for _, args := range [][]string{{"nope"}, {}} {
-		var out, errb bytes.Buffer
-		code := Main(args, strings.NewReader(""), &out, &errb)
-		if code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), "usage") {
-			t.Errorf("args %v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
-		}
+		t.Run(fmt.Sprint(args), func(t *testing.T) {
+			var out, errb bytes.Buffer
+			code := Main(args, strings.NewReader(""), &out, &errb)
+			if code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), "usage") {
+				t.Errorf("args %v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
+			}
+		})
 	}
 }
 
 func TestHookFailureBeforeTheRunLogsStageEntry(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "hook.log")
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
-	old := hooksDir
-	hooksDir = func() (string, error) { return "", errors.New("no executable") }
-	t.Cleanup(func() { hooksDir = old })
+	noExe := func() (string, error) { return "", errors.New("no executable") }
 	var out, errb bytes.Buffer
-	if code := Main([]string{"hook", "claude", "session_start"}, strings.NewReader("{}"), &out, &errb); code != 0 || out.Len() != 0 {
+	if code := hook(noExe, []string{"claude", "session_start"}, strings.NewReader("{}"), &out, &errb); code != 0 || out.Len() != 0 {
 		t.Errorf("code %d stdout %q", code, out.String())
 	}
 	raw, _ := os.ReadFile(logPath)
@@ -79,52 +79,55 @@ func TestHookUnknownHarnessExitsZeroAndLogs(t *testing.T) {
 	}
 }
 
-// The build sets cli.Version (-X); the two logs read it through their own variable (they cannot
-// import cli), so the cli package hands it over at start.
-func TestLogsShareTheBuildVersion(t *testing.T) {
-	if hooklog.Version != Version || instlog.Version != Version {
-		t.Errorf("hooklog %q, instlog %q, cli %q", hooklog.Version, instlog.Version, Version)
-	}
-}
-
 func TestExplainHelpIsPlainTextExitZero(t *testing.T) {
 	for _, args := range [][]string{{"explain", "--help"}, {"explain", "claude", "post_edit", "-h"}} {
-		var out, errb bytes.Buffer
-		if code := Main(args, strings.NewReader(""), &out, &errb); code != 0 || errb.Len() != 0 ||
-			!strings.Contains(out.String(), "usage: buenzli explain <harness> <event>") {
-			t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
-		}
+		t.Run(fmt.Sprint(args), func(t *testing.T) {
+			var out, errb bytes.Buffer
+			if code := Main(args, strings.NewReader(""), &out, &errb); code != 0 || errb.Len() != 0 ||
+				!strings.Contains(out.String(), "usage: buenzli explain <harness> <event>") {
+				t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
+			}
+		})
 	}
 }
 
 func TestExplainUsageErrorsExitTwo(t *testing.T) {
 	for _, args := range [][]string{{"explain"}, {"explain", "claude"}, {"explain", "claude", "post_edit", "x"},
 		{"explain", "vim", "post_edit"}, {"explain", "claude", "bogus"}, {"explain", "codex", "instructions_loaded"}} {
-		var out, errb bytes.Buffer
-		if code := Main(args, strings.NewReader("{}"), &out, &errb); code != 2 || out.Len() != 0 ||
-			!strings.Contains(errb.String(), "usage: buenzli explain") {
-			t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
-		}
+		t.Run(fmt.Sprint(args), func(t *testing.T) {
+			var out, errb bytes.Buffer
+			if code := Main(args, strings.NewReader("{}"), &out, &errb); code != 2 || out.Len() != 0 ||
+				!strings.Contains(errb.String(), "usage: buenzli explain") {
+				t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
+			}
+		})
 	}
 }
 
-// A payload the hooks could not read is a line of the report (INPUT-01), the exit stays 0, nothing
+// A payload the hooks could not read is a line of the report (rule INPUT-01), the exit stays 0, nothing
 // is logged and the logs are unmuted again afterwards.
 func TestExplainUnreadablePayloadIsReportedAndLogsNothing(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "hook.log")
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
 	for _, payload := range []string{"", "not json", "[1]", `{"cwd": 5} trailing`} {
-		var out, errb bytes.Buffer
-		if code := Main([]string{"explain", "claude", "session_start"}, strings.NewReader(payload), &out, &errb); code != 0 || errb.Len() != 0 ||
-			!strings.Contains(out.String(), "buenzli explain claude session_start") || !strings.Contains(out.String(), "the hooks would skip this event") {
-			t.Errorf("%q: code %d, stdout %q, stderr %q", payload, code, out.String(), errb.String())
-		}
+		t.Run(fmt.Sprintf("%q", payload), func(t *testing.T) {
+			var out, errb bytes.Buffer
+			if code := Main([]string{"explain", "claude", "session_start"}, strings.NewReader(payload), &out, &errb); code != 0 || errb.Len() != 0 ||
+				!strings.Contains(out.String(), "buenzli explain claude session_start") || !strings.Contains(out.String(), "the hooks would skip this event") {
+				t.Errorf("%q: code %d, stdout %q, stderr %q", payload, code, out.String(), errb.String())
+			}
+		})
 	}
 	if _, err := os.Stat(logPath); err == nil {
 		t.Error("explain wrote the hook log")
 	}
-	if hooklog.Muted {
-		t.Error("the logs stay muted after explain")
+	// the mute was the explain run's own logger: a hook run of the same process still logs
+	var out, errb bytes.Buffer
+	if code := Main([]string{"hook", "nope", "session_start"}, strings.NewReader("{}"), &out, &errb); code != 0 {
+		t.Fatalf("hook: code %d", code)
+	}
+	if raw, err := os.ReadFile(logPath); err != nil || !strings.Contains(string(raw), `"error":"unknown harness"`) {
+		t.Errorf("the hook run after explain logged nothing: %q, %v", raw, err)
 	}
 }
 
@@ -143,10 +146,47 @@ func TestExplainReportsAFieldItCouldNotRead(t *testing.T) {
 
 func TestTopLevelHelpIsExitZeroOnStdout(t *testing.T) {
 	for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}} {
-		var out, errb bytes.Buffer
-		code := Main(args, strings.NewReader(""), &out, &errb)
-		if code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), "buenzli fetch-rules") {
-			t.Errorf("args %v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
+		t.Run(fmt.Sprint(args), func(t *testing.T) {
+			var out, errb bytes.Buffer
+			code := Main(args, strings.NewReader(""), &out, &errb)
+			if code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), "buenzli fetch-rules") {
+				t.Errorf("args %v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
+			}
+		})
+	}
+}
+
+// TestHookUnknownHarnessNameLogsIt: an unknown harness string from the command line is logged
+// under its own name and never reaches the adapter (IDIOM-6).
+func TestHookUnknownHarnessNameLogsIt(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "hook.log")
+	t.Setenv("BUENZLI_CREDO_LOG", logPath)
+	var out, errb bytes.Buffer
+	if code := Main([]string{"hook", "vim", "post_edit"}, strings.NewReader("{}"), &out, &errb); code != 0 || out.Len()+errb.Len() != 0 {
+		t.Errorf("code %d stdout %q stderr %q", code, out.String(), errb.String())
+	}
+	raw, _ := os.ReadFile(logPath)
+	for _, want := range []string{`"hook":"vim_entry"`, `"outcome":"error"`, `"error":"unknown harness"`, `"stage":"entry"`, `"event":"post_edit"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("log lacks %s: %s", want, raw)
 		}
+	}
+}
+
+// TestExplainUnknownNamesExactMessages pins the stderr of an unknown harness and an unknown event.
+func TestExplainUnknownNamesExactMessages(t *testing.T) {
+	for args, first := range map[[2]string]string{
+		{"vim", "post_edit"}:             "unknown harness \"vim\" (claude or codex)\n",
+		{"Claude", "post_edit"}:          "unknown harness \"Claude\" (claude or codex)\n",
+		{"claude", "bogus"}:              "claude has no event \"bogus\" (session_start, subagent_start, instructions_loaded, pre_shell, post_edit, post_shell)\n",
+		{"codex", "instructions_loaded"}: "codex has no event \"instructions_loaded\" (session_start, subagent_start, pre_shell, post_edit, post_shell)\n",
+	} {
+		t.Run(fmt.Sprint(args), func(t *testing.T) {
+			var out, errb bytes.Buffer
+			if code := Main([]string{"explain", args[0], args[1]}, strings.NewReader("{}"), &out, &errb); code != 2 || out.Len() != 0 ||
+				errb.String() != first+explainUsage {
+				t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
+			}
+		})
 	}
 }

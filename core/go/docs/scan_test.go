@@ -161,9 +161,11 @@ func TestScanMadrClose(t *testing.T) {
 		t.Errorf("style %q, want close", inv.Style)
 	}
 	for _, name := range []string{"decision_log", "decision_index", "status_lines", "docs_index", "architecture"} {
-		if c := capability(t, inv, name); c.State != Present {
-			t.Errorf("%s %+v, want present", name, c)
-		}
+		t.Run(name, func(t *testing.T) {
+			if c := capability(t, inv, name); c.State != Present {
+				t.Errorf("%s %+v, want present", name, c)
+			}
+		})
 	}
 	if c := capability(t, inv, "status_lines"); !strings.Contains(c.Detail, "without a status line: docs/notes.md") {
 		t.Errorf("status_lines detail %q does not list docs/notes.md", c.Detail)
@@ -324,13 +326,15 @@ func TestScanInvalidUTF8(t *testing.T) {
 
 func TestQuickMatchesScan(t *testing.T) {
 	for _, root := range []string{ownRegister(t), "testdata/madr-close", "testdata/empty"} {
-		q, err := Quick(context.Background(), root)
-		if err != nil {
-			t.Fatalf("Quick(%s): %v", root, err)
-		}
-		if s := scan(t, root).Style; q != s {
-			t.Errorf("%s: Quick %q, Scan %q", root, q, s)
-		}
+		t.Run(filepath.Base(root), func(t *testing.T) {
+			q, err := Quick(context.Background(), root)
+			if err != nil {
+				t.Fatalf("Quick(%s): %v", root, err)
+			}
+			if s := scan(t, root).Style; q != s {
+				t.Errorf("%s: Quick %q, Scan %q", root, q, s)
+			}
+		})
 	}
 }
 
@@ -364,9 +368,11 @@ func TestMapStatus(t *testing.T) {
 		{"", "proposed", false},
 	}
 	for _, c := range cases {
-		if got, ok := MapStatus(c.in); got != c.want || ok != c.ok {
-			t.Errorf("MapStatus(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
-		}
+		t.Run(c.in, func(t *testing.T) {
+			if got, ok := MapStatus(c.in); got != c.want || ok != c.ok {
+				t.Errorf("MapStatus(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
+			}
+		})
 	}
 }
 
@@ -384,15 +390,6 @@ func TestListDocsCapSummarises(t *testing.T) {
 		}
 		writeFile(t, filepath.Join(root, filepath.FromSlash(dir), "n"+strconv.Itoa(i)+".md"), "> **Status (2026-01-01):** current — note\n")
 	}
-	var asked, largest int
-	orig := readDirChunk
-	readDirChunk = func(f *os.File, n int) ([]fs.DirEntry, error) {
-		asked = max(asked, n)
-		entries, err := orig(f, n)
-		largest = max(largest, len(entries))
-		return entries, err
-	}
-	t.Cleanup(func() { readDirChunk = orig })
 	inv, err := Scan(context.Background(), root, maxFiles, 1<<20)
 	if err != nil {
 		t.Fatal(err)
@@ -409,6 +406,20 @@ func TestListDocsCapSummarises(t *testing.T) {
 	}
 	if len(inv.Docs) != maxFiles {
 		t.Errorf("%d docs listed, want %d (the cap)", len(inv.Docs), maxFiles)
+	}
+	// the same listing, its folder reads observed
+	var asked, largest int
+	p := &probe{root: root, data: map[string][]byte{}, maxFiles: maxFiles, readDir: func(f *os.File, n int) ([]fs.DirEntry, error) {
+		asked = max(asked, n)
+		entries, err := f.ReadDir(n)
+		largest = max(largest, len(entries))
+		return entries, err
+	}}
+	if err := p.listDocs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p.overflow != 3 {
+		t.Errorf("overflow %d, want 3", p.overflow)
 	}
 	if asked != maxFiles+1 || largest > maxFiles+1 {
 		t.Errorf("folder reads asked %d entries (largest chunk %d), want %d", asked, largest, maxFiles+1)

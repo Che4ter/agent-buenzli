@@ -3,6 +3,7 @@
 package project
 
 import (
+	"context"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -69,7 +70,7 @@ type jobTree struct {
 //
 // Race window: a child the launcher spawns before AssignProcessToJobObject completes is outside the job
 // (os/exec gives no CREATE_SUSPENDED plus resume); only children spawned later are caught.
-func startTree(cmd *exec.Cmd) (tree, error) {
+func startTree(ctx context.Context, cmd *exec.Cmd) (tree, error) {
 	t := &jobTree{cmd: cmd}
 	cmd.Cancel = t.kill
 	t.mu.Lock()
@@ -80,7 +81,7 @@ func startTree(cmd *exec.Cmd) (tree, error) {
 	job, err := assignJob(cmd.Process.Pid)
 	if err != nil {
 		jobFallbackLogged.Do(func() {
-			hooklog.Event(map[string]any{"outcome": "job_object_unavailable", "error": err.Error()}, "project")
+			hooklog.Event(ctx, map[string]any{"outcome": "job_object_unavailable", "error": err.Error()}, "project")
 		})
 		return t, nil
 	}

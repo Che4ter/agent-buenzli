@@ -5,8 +5,11 @@
 //     project root may hold `[`, `*`, `?` or `\`, which a glob reads as syntax (and then matches
 //     nothing, silently).
 //   - Read and Head open a file without blocking (O_NONBLOCK), check on the open descriptor that it
-//     is a regular file, and read at most a stated number of bytes (INPUT-03): a FIFO, a device or a
+//     is a regular file, and read at most a stated number of bytes (rule INPUT-03): a FIFO, a device or a
 //     folder named like a project file is an error, never a hang.
+//   - IsFile and IsDir answer a yes or no about a path (links followed, any error is no), and Within
+//     is the one lexical containment test of a path below a root (Windows: case folded, "/" and
+//     "\" alike).
 //
 // Core and stack packages import it; it imports only the standard library.
 package fileio

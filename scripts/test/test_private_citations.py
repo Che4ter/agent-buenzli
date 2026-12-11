@@ -56,3 +56,83 @@ def test_no_private_document_citation():
             if any(p.search(line) for p in PATTERNS):
                 hits.append(f"{rel}:{n}")
     assert not hits, "private document cited in public text:\n" + "\n".join(hits)
+
+
+# Consumer-delivered text never names a repo-internal path bare (final rc.3 review I1). A consumer
+# project has no `core/` or `stacks/` folder of the playbook, so the agent reading the text could
+# not open the file; the text links it on GitHub instead (`[core/x.md](https://github.com/...)`).
+# Scanned: the files that reach a consumer as text an agent reads: the generated rules (core and
+# stack rule files, the stack modules), the skills (core, stack and Codex-only), the hook texts of
+# the stack.toml files (comment lines are builder notes, not shipped), the Credo check sources
+# (explanations and messages; `mix credo explain` prints them) and the workflow templates a
+# project copies. The rule folders' README files and the Mix tasks' docs about the playbook
+# checkout are maintainer text and are not scanned.
+BARE_PATH = re.compile(r"(?<![\w/.:-])(?:core|stacks)/[\w.-]+(?:/[\w.#-]+)*")
+LINKED = re.compile(r"\[[^\]]*\]\(https?://[^)]*\)")
+URL = re.compile(r"https?://\S+")
+ORIGIN = re.compile(r"^<!-- (?:core|stacks)/\S+ · ")  # a rule file's own origin line
+CONSUMER_GLOBS = (
+    "core/rules/core-*.md",
+    "stacks/*/rules/*.md",
+    "stacks/*/modules/*.md",
+    "core/skills/*/**/*.md",
+    "stacks/*/skills/*/**/*.md",
+    "harnesses/codex/manifests/*/skills/**/*.md",
+    "core/stack.toml",
+    "stacks/*/stack.toml",
+    "stacks/elixir/checks/lib/buenzli/credo/**/*.ex",
+    "harnesses/claude/templates/workflow/*",
+)
+# (file, path): a bare path that names a value, not a file to read. rules-migrate reads the
+# `playbook_file` field of `buenzli rules compare`, whose values are playbook paths.
+BARE_PATH_ALLOWED = {("core/skills/rules-migrate/SKILL.md", "stacks/elixir/")}
+
+
+def _consumer_files():
+    seen = set()
+    for pattern in CONSUMER_GLOBS:
+        for path in sorted(ROOT.glob(pattern)):
+            rel = path.relative_to(ROOT).as_posix()
+            if path.is_file() and not rel.endswith("/README.md") and rel not in seen:
+                seen.add(rel)
+                yield rel
+
+
+def bare_repo_paths(rel, text):
+    """The (line, path) pairs of bare `core/…` or `stacks/…` paths in text of file rel."""
+    hits = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if ORIGIN.match(line) or (rel.endswith(".toml") and line.lstrip().startswith("#")):
+            continue
+        rest = URL.sub("", LINKED.sub("", line))
+        for m in BARE_PATH.finditer(rest):
+            if rest[m.end() : m.end() + 1] == "<":  # a placeholder form, `core/rules/core-<x>.md`
+                continue
+            path = m.group(0) + ("/" if rest[m.end() : m.end() + 1] == "/" else "")
+            if (rel, path) not in BARE_PATH_ALLOWED:
+                hits.append((n, path))
+    return hits
+
+
+def test_bare_repo_path_finder():
+    assert bare_repo_paths("a.md", "see `core/process/checks.md` first") == [(1, "core/process/checks.md")]
+    assert bare_repo_paths("a.md", "(stacks/elixir/checks/README.md, x)") == [(1, "stacks/elixir/checks/README.md")]
+    linked = "see [core/process/checks.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/process/checks.md)"
+    assert bare_repo_paths("a.md", linked) == []
+    assert bare_repo_paths("a.js", "(https://github.com/Che4ter/agent-buenzli/blob/main/core/process/checks.md)") == []
+    assert bare_repo_paths("a.md", "<!-- core/rules/core-spec.md · loads on specs -->") == []
+    assert bare_repo_paths("a.md", "`core/rules/core-<x>.md` needs") == []
+    assert bare_repo_paths("a.md", "lib/core/x.ex and deps/stacks/y") == []
+    assert bare_repo_paths("s.toml", "# see core/process/x.md") == []
+    assert bare_repo_paths("s.toml", 'fix = "read core/process/x.md"') == [(1, "core/process/x.md")]
+
+
+def test_no_bare_repo_path_in_consumer_text():
+    files = list(_consumer_files())
+    assert any(f.startswith("core/rules/") for f in files) and any(f.endswith(".ex") for f in files)
+    hits = [
+        f"{rel}:{n}: {path}"
+        for rel in files
+        for n, path in bare_repo_paths(rel, (ROOT / rel).read_text(encoding="utf-8"))
+    ]
+    assert not hits, "bare repo path in consumer text (link it on GitHub instead):\n" + "\n".join(hits)

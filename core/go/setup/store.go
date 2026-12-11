@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
@@ -30,7 +31,7 @@ import (
 // StoreFile is the decline file's name inside the data folder.
 const StoreFile = "setup-declines.json"
 
-// MaxStoreBytes is the largest decline file read (unit: bytes; INPUT-03).
+// MaxStoreBytes is the largest decline file read (unit: bytes; rule INPUT-03).
 const MaxStoreBytes = 65536
 
 const storeVersion = 1
@@ -50,11 +51,11 @@ type Declines struct {
 	list []record
 }
 
-// goos is runtime.GOOS; a variable so a test can fold paths the Windows way.
-var goos = runtime.GOOS
-
 // normRoot is root cleaned, with links resolved when it resolves and case folded on Windows.
-func normRoot(root string) string {
+func normRoot(root string) string { return normRootFor(runtime.GOOS, root) }
+
+// normRootFor is normRoot for the operating system goos (a runtime.GOOS value).
+func normRootFor(goos, root string) string {
 	if root == "" {
 		return ""
 	}
@@ -86,12 +87,12 @@ func (d Declines) Has(id, root string) bool {
 // Len is the number of declined pairs.
 func (d Declines) Len() int { return len(d.list) }
 
-func logStore(reason string, err error) {
+func logStore(log hooklog.Logger, reason string, err error) {
 	rec := map[string]any{"event": "setup_check", "outcome": "skipped", "reason": reason, "file": StoreFile}
 	if err != nil {
-		rec["error"] = fmt.Sprintf("%T", err)
+		rec["error"] = string(errkind.Of(err))
 	}
-	hooklog.Event(rec, "setup_check")
+	log.Event(rec, "setup_check")
 }
 
 // errFutureVersion is a decline file written by a newer binary.
@@ -129,16 +130,16 @@ func read(dataDir string) (Declines, error) {
 	return out, nil
 }
 
-// LoadDeclines reads the store of dataDir. It never fails: a missing file is empty, and a file
+// loadDeclines reads the store of dataDir. It never fails: a missing file is empty, and a file
 // that cannot be read (corrupt, over the cap, a newer version) reads as no declines, one line
-// logged (INPUT-01: the items show again, nothing crashes). dataDir "" is empty.
-func LoadDeclines(dataDir string) Declines {
+// logged through log (rule INPUT-01: the items show again, nothing crashes). dataDir "" is empty.
+func loadDeclines(log hooklog.Logger, dataDir string) Declines {
 	if dataDir == "" {
 		return Declines{}
 	}
 	d, err := read(dataDir)
 	if err != nil {
-		logStore("decline file not readable", err)
+		logStore(log, "decline file not readable", err)
 		return Declines{}
 	}
 	return d
@@ -230,7 +231,7 @@ func write(dataDir string, doc document) error {
 		err = os.Chmod(name, 0o600)
 	}
 	if err == nil {
-		err = replace.File(name, filepath.Join(dataDir, StoreFile)) // retries a transient Windows lock (GO-14)
+		err = replace.File(name, filepath.Join(dataDir, StoreFile)) // retries a transient Windows lock
 	}
 	if err != nil {
 		_ = os.Remove(name)

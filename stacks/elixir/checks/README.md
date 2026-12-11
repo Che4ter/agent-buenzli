@@ -6,6 +6,11 @@ inside its data-flow, error-handling and security rules. Project vocabulary (mod
 names, message keys, helper names, the clock) is a check param with `MyApp`/`MyAppWeb`
 placeholder defaults; nothing in the package names a real project.
 
+Not every check weighs the same. Checks backed by an official deprecation or doc
+(ECTO-11's `Repo.transaction` row, `RenderSubmitWithValues`) are worth enforcing hard; the
+size and house-style checks (`SizeGuard` among them) are tools to use with judgment, and a
+project may keep them advisory or allowlist a site with a reason.
+
 - `lib/buenzli/credo/`: the checks, plus `common.ex` (AST helpers: aliases,
   function index, transitive local-call walk, branch-aware write counting, HEEx
   expression scan, the marker grammar) and `baseline.ex` (per-file issue ratchet).
@@ -54,6 +59,17 @@ output in the same commit (otherwise `--check` fails on the next run). A `rules:
 stdout, stderr and the exit code (0 no findings, 1 findings, 2 usage or config error). The arguments go to the binary
 verbatim and it parses them strictly (ELX-05); `--root` is added unless you pass your own. A gate alias:
 `gate: [..., "buenzli.spec_check --staged"]`.
+
+**Docs check.** `mix buenzli.docs_check [--root PATH]` is the docs guard of an Elixir project: it resolves the binary
+like `mix buenzli.spec_check`, runs `buenzli docs check --root <Git root>` (or the given `--root`) and exits with the
+binary's code (0 no findings, 1 findings, 2 usage or config error); outside a Git repository without `--root` it
+exits 2. A gate alias: `gate: [..., "buenzli.docs_check"]`. From a project's own ExUnit test,
+`Buenzli.Binary.run(args, opts)` runs the binary and returns `{output, exit_status}`.
+
+**OTP applications.** With the dependency `runtime: false`, Mix prunes `:crypto`, `:public_key`, `:ssl` and `:inets`
+from the code path. Every task that resolves the binary, and `Buenzli.Binary.run/2`, loads them first through
+`Buenzli.Binary.ensure_apps!/0`; code of your own that calls `Buenzli.Binary.resolve/3` calls it first too. A missing
+`:public_key` is reported as a missing OTP application, not as a CA store problem.
 
 **CSS sources.** `mix buenzli.css_sources [--file PATH]...` backs JS-15: it reads every `@source "<path>";` and
 `@source not "<path>";` line of the stylesheet (default `assets/css/app.css`; `@source inline(...)` is ignored),
@@ -105,30 +121,30 @@ listed in each check's explanation (`mix credo explain <Check>`).
 
 | Check | Rule | Params |
 |---|---|---|
-| NoReadInBroadcastHandler | a PubSub `handle_info/2` (and page callbacks) reads no database; for projects on the payload module (PAY-04); off for ping topics (PING-01), on in a hybrid project with `messages:` naming only the payload messages | `messages` (required, default `[]`: an empty list reports an issue on every file; set your broadcast message atoms), `forbidden` (`MyApp.Repo.*`, `Ecto.Query.*`, `MyApp.*.get_*`, `MyApp.*.fetch_*`, `MyApp.*.list_*`), `page_behaviours`, `page_callbacks`, `derive_modules`, `depth`, `remote_depth` (hops into the project's other modules, default 0 = off; raise it only after measuring your project, see Precision) |
+| NoReadInBroadcastHandler | a PubSub `handle_info/2` (and page callbacks) reads no database; for projects on the payload module (PAY-04); off for ping topics (PING-01), on in a hybrid project with `messages:` naming only the payload messages | `messages` (required, default `[]`: an empty list reports one issue per run, naming the switch-off `{Buenzli.Credo.NoReadInBroadcastHandler, false}` for a pure-ping project (PING-01); list only messages that carry data, never `{event, ids}` pings), `forbidden` (`MyApp.Repo.*`, `Ecto.Query.*`, `MyApp.*.get_*`, `MyApp.*.fetch_*`, `MyApp.*.list_*`), `page_behaviours`, `page_callbacks`, `derive_modules`, `depth`, `remote_depth` (hops into the project's other modules, default 0 = off; raise it only after measuring your project, see Precision) |
 | NoWorkInRender | `render/1` and function components only format assigns | `allow`, `pure_names`, `context_prefix`, `forbidden` (clock calls) |
 | NoContextCallInComponent | a components module composes no read model | `allow`, `pure_names`, `context_prefix`, `forbidden` |
 | NoContextReadInUpdate | a LiveComponent's `update/2` reads no database on every parent render; a message clause (first argument a map pattern that does not bind the whole map and holds a value that is not a bare variable, `update(%{refresh: true}, socket)`; `update(%{id: id}, socket)` stays checked) is not reported | `context_prefix`, `allow`, `guards`, `depth` |
 | StreamRowsInAssigns | stream rows are not kept in assigns too | `track_sources` (default `false`; also a field of the streamed variable and the assign the rows are read from, LV-11; advisory until measured) |
-| StreamResetPlacement | `reset: true` only where the list's filter changes; `stream(socket, :name, [], reset: true)` (a literal `[]`: clear, first paint) is never reported | `allowed_functions`, `allowed_name_parts`, `reach_from` (default `[]` = off; `[:handle_info]` also reports a marked reset a `handle_info` clause reaches, LV-12), `reach_depth` (3), `reach_exempt_reasons` (`[]`; a marker whose reason starts with one of these strings, such as `"position unknown:"`, stays exempt); the reach part is advisory until measured |
+| StreamResetPlacement | `reset: true` only where the list's filter changes; `stream(socket, :name, [], reset: true)` (a literal `[]`: clear, first paint) is never reported | `allowed_functions`, `allowed_name_parts`, `reach_from` (default `[]` = off; `[:handle_info]` also reports a marked reset a `handle_info` clause reaches, LV-12; a reset a `handle_info` clause reaches (unmarked outside an allowed function, or marked with a reason that is not exempt) gets a message that names PUB-06: coalesce the burst first; with `reach_exempt_reasons: []` no marker silences a reached reset, so the message names the params), `reach_depth` (3), `reach_exempt_reasons` (`[]`; a marker whose reason starts with one of these strings, such as `"position unknown:"`, stays exempt); the reach part is advisory until measured |
 | NoFunctionInAssigns | no closures in assigns; a literal `fn` that captures no variable (equal on every render) is not reported; neither is the argument `&1` of a captured assign call | - |
 | NoPollingTick | a LiveView does not poll | - |
 | UnmarkedSelfTimer | a self-timer states why | `markers` |
-| ForWithoutKey | `:for` over an assign carries `:key`; streams, slot entries (`slot :name` declared on the same function) and rows with an `id=` directly under a `phx-update="stream"` (or dynamic `phx-update={...}`) container, and `<.error :for={msg <- @errors}>` where the function declares `attr :errors, :list` (the `phx.new` `input/1`) pass; a list replaced as a whole takes `for-key-ok:` | - |
+| ForWithoutKey | `:for` over an assign carries `:key`; streams, slot entries (`slot :name` declared on the same function) and rows with an `id=` directly under a `phx-update="stream"` (or dynamic `phx-update={...}`) container, and `<.error :for={msg <- @errors}>` where the function declares `attr :errors, :list` (the `phx.new` `input/1`) pass; `message_components:` (default `["error", "errors"]`) names more such components (`<.name :for={msg <- @errors}>`, or a `:for` over `@errors` in a listed component's body); a `defp` helper's `attr :name, :list` that every use in the file feeds with slot entries (`<.helper name={@slot}>` from a function declaring `slot :slot`, or `helper(assigns)` from one declaring `slot :name` that does not rebind `assigns`) passes; a list replaced as a whole takes `for-key-ok:` | `message_components` (default `["error", "errors"]`; a project whose message component has another name, such as `error_line`, lists it) |
 | ForBlockWithoutKey | no block `for` in HEEx (it cannot carry `:key`); a single-generator `for` over a declared `slot` (the `phx.new` table shape) passes; `for-ok:` | - |
 | NoDynamicAttrSpread | no bare `{...}` part on a component tag (it turns change tracking off); `{@rest}` on a component call is reported too (marker `spread-ok: passthrough of declared globals`) | - |
 | NoAssignsAsValue | the whole assigns is never one attribute value or an argument of a call in a HEEx expression (body `{...}`, EEx tag, attribute value; local or remote, piped or not; one-key reads allowed) | - |
-| ComponentWithoutAttrs | a function component declares `attr`/`slot`; one whose head is the bare `assigns` and whose every read key is set by its own `assign(assigns, ...)` of a value that does not use `assigns` is not reported (`assign_new/3`, a pattern head such as `%{part: p} = assigns` and a bare `assigns` in the template do not count) | - |
-| SizeGuard | template, LiveView, context and function size limits and an advisory 800-line cap for every file, with a shrinking allowlist | `allowlist`, `allowlist_file` (`config/size_allowlist.exs`; missing file: no entries), `excluded` (path prefixes skipped, data catalogs), `web_path`, `context_path`, `web_module`, `max_template`, `max_live_view`, `max_context`, `max_function`, `max_file` (800; `false` turns the cap off) |
+| ComponentWithoutAttrs | a function component declares `attr`/`slot`; one whose head is the bare `assigns` and whose every read key is set by its own `assign(assigns, ...)` of a value that does not use `assigns` is not reported (`assign_new/3`, a pattern head such as `%{part: p} = assigns` and a bare `assigns` in the template do not count); only template code counts as a read (`{…}`, EEx tags, attribute values and spreads, read from their AST): an `@` in text, in a quoted attribute value or in a string literal, such as an email address, is no read | `follow_plain_calls` (default true: a private clause the module only calls as `name(assigns)` or `name(%{...})`, piped too, from callers that declare `attr`/`slot`, from `render/1` or from another such clause is not reported; a `<.name>` use, a capture, another argument, a caller without attrs, a public clause or a module with `embed_templates`/a `:view` module keeps it reported) |
+| SizeGuard | template, LiveView, context and function size limits and an advisory 800-line cap for every file, with a shrinking allowlist | `allowlist`, `allowlist_file` (`config/size_allowlist.exs`; missing file: no entries), `excluded` (path prefixes skipped, data catalogs), `web_path`, `context_path`, `web_module`, `max_template`, `max_live_view`, `max_context`, `max_function`, `max_file` (800; `false` turns the cap off). To shrink an outlier, split only where a sub-module has its own coherent API and give it `@moduledoc false`; for a cohesive large context prefer an allowlist entry with a reason; never replace pattern-matched `handle_event/3` clauses with a runtime dispatcher (split through function components first, LiveComponents only where a part needs its own state and events) |
 | OneWritePerEvent | one user action is one context write | `context_prefix`, `write_prefixes`, `depth` |
 | BangInEvent | an event handler does not crash on a race (bang getters, bare `{:ok, _} =` on writes) | `context_prefix`, `contexts` (empty: every module under the prefix), `bang_prefixes`, `write_prefixes`, `depth`, `helper_modules`, `wrapper_modules` |
-| SwallowedChangesetError | a form submit hands the changeset error back to the form | `context_prefix`, `write_prefixes`, `submit_events`, `submit_patterns`, `depth`, `dynamic_receivers` |
+| SwallowedChangesetError | a form submit hands the changeset error back to the form | `context_prefix`, `write_prefixes`, `submit_events`, `submit_patterns`, `depth`, `dynamic_receivers`, `trust_specs` (default false: skip a write whose callee's `@spec`, in any file of the run, cannot return a changeset; the one-file hook sees only the edited file's specs, so it can report a site a full run skips) |
 | CatchAllElse | a `with` whose head writes (FP-03) has no catch-all `else`; `scope: :any` reports every `with` | `scope` (`:writing` default, `:any`), `context_prefix`, `write_prefixes`, `write_calls` (`{Module, :fun}` extra writes), `depth` |
 | NoCatchAllWithElse | every other catch-all `with` else clause; one exemption grammar with CatchAllElse | `disable_check` |
 | CatchAllRescue | rescue named exceptions; a catch-all clause that ends by re-raising its exception (`reraise e, __STACKTRACE__`, `raise e`) is not reported | - |
-| NoRawErrorInLogger | no `Exception.message/1` or `inspect(reason)` inside a Logger call; only the five conventional names are checked (a `cs` is NoRawErrorNearLogger's or review's); a reason proven an atom by the innermost clause that binds it (`when is_atom(reason)`, `reason in [:a, :b]`, `reason = :a`, a `case reason do :enoent ->` clause) passes; so does a reason bound as `{:error, reason}` by a clause matching only calls of a `safe_reason_calls` module (a `case` subject, a `<-` generator, or every `<-` of a `with` for its `else`) | `safe_reason_calls` (`["File"]`; full module names as strings or module atoms, aliases expanded, an entry covers the modules under it, `File` never `FileStore`) |
-| NoRawErrorInFlash | no `inspect(...)` or `Exception.message/1` in the message of a flash call or in a gettext binding (the rule NoRawErrorInLogger names, plus WRITE-05's one reason-to-message place); the same atom-proof and `safe_reason_calls` proof as NoRawErrorInLogger pass; marker `# raw-error-ok: <reason>` (on the flagged line or the call's first line); scope it with `files:` (the web layer); Elixir code only, `~H` templates are not scanned; advisory, not in the example config | `flash_calls` (`[{Phoenix.LiveView, :put_flash}, {Phoenix.Controller, :put_flash}, :put_flash]`; `:name` is a bare call, `{Module, :name}` a remote one, matched on the module's last segment), `gettext_calls` (`[:gettext, :dgettext, :ngettext, :dngettext, :pgettext]`), `safe_reason_calls` (`["File"]`) |
-| NoRawErrorNearLogger | the forms NoRawErrorInLogger misses | `describe`, `describers` |
+| NoRawErrorInLogger | no `Exception.message/1` or `inspect(reason)` inside a Logger call; only the five conventional names are checked (a `cs` is NoRawErrorNearLogger's or review's); a reason proven an atom by the innermost clause that binds it (`when is_atom(reason)`, `reason in [:a, :b]`, `reason = :a`, a `case reason do :enoent ->` clause) passes; so does a reason bound as `{:error, reason}` by a clause matching only calls of a `safe_reason_calls` module (a `case` subject, a `<-` generator, or every `<-` of a `with` for its `else`) | `describe` (the helper the message names; default "the project's error-kind helper"), `safe_reason_calls` (`["File"]`; full module names as strings or module atoms, aliases expanded, an entry covers every function of the module and the modules under it, `File` never `FileStore`, so a context module is rarely valid; `{Module, :fun}` covers one function) |
+| NoRawErrorInFlash | no `inspect(...)` or `Exception.message/1` in the message of a flash call or in a gettext binding (the rule NoRawErrorInLogger names, plus WRITE-05's one reason-to-message place); the same atom-proof and `safe_reason_calls` proof as NoRawErrorInLogger pass; marker `# raw-error-ok: <reason>` (on the flagged line or the call's first line); scope it with `files:` (the web layer); Elixir code only, `~H` templates are not scanned; advisory, not in the example config | `flash_calls` (`[{Phoenix.LiveView, :put_flash}, {Phoenix.Controller, :put_flash}, :put_flash]`; `:name` is a bare call, `{Module, :name}` a remote one, matched on the module's last segment), `gettext_calls` (`[:gettext, :dgettext, :ngettext, :dngettext, :pgettext]`), `describe` (as NoRawErrorInLogger), `safe_reason_calls` (`["File"]`, `{Module, :fun}` entries as in NoRawErrorInLogger) |
+| NoRawErrorNearLogger | the forms NoRawErrorInLogger misses | `describe` (default "the project's error-kind helper"), `describers` |
 | NoSystemClock | wall-clock reads go through the injectable clock | `calls`, `clock` (`MyApp.TimeSource.utc_now/0`), `marker_aliases` (`[]`; legacy spellings of `clock-ok`) |
 | ExitCatchAll | a `GenServer.call` wrapper does not turn every exit into one error | - |
 | NoIoInInit | `init/1` does no database, file or network work | `forbidden`, `depth` |
@@ -145,12 +161,12 @@ listed in each check's explanation (`mix credo explain <Check>`).
 | NoBareGetStateSyncInTests | a LiveView test does not sync with a bare `:sys.get_state(view.pid)`, discarded (`_ =`, `_state =`, a statement of a block but its last, or a pipe; the last expression of a block is its value, except in a `test`/`setup` body) (TEST-02) | `barrier` (`MyApp.TestSync.settle/2`); `# one-hop-ok: <reason>` |
 | NoApplicationPutEnvInTests | no `Application.put_env` in tests (TEST-06); `test/test_helper.exs` (suite setup) is not reported | `exempt_moduletags` (`[]`; `[:integration]`; atom, keyword and list forms of `@moduletag`, which exempts its own module, `@describetag` its describe, `@tag` the next test); also `Application.delete_env`, `:application.set_env/unset_env`; the undo of a write (a `put_env` of a variable saved from `get_env`/`fetch_env`, or a `delete_env` of a key the same test put, inside `on_exit` or an `after` block; also one call into a local `def`/`defp` from there, a `case` unwrap `{:ok, old}` of a saved `fetch_env`, a literal module-alias key, and a delete of a key a test of the same module puts) is not reported; a put of a literal default in `on_exit` is not proven a restore and takes the marker; marker `# app-env-ok: <reason>` for a deliberate put in an `async: false` module |
 | RenderSubmitWithValues | forms are filled through `form/3`, `render_submit/1` carries no values (TEST-16); `render_submit(view, "event")` and the qualified `Phoenix.LiveViewTest` form are read; the message names `put_submitter/2` as the way to set the clicked button's name and value; `# raw-event-ok: <reason>` exempts a test `form/3` cannot express (a hostile payload, a form not in the markup, a hidden input) | - |
-| ForbiddenCall | a table of forbidden calls, keyword pairs and field reads per path scope: ECTO-11, ECTO-09, FP-12, OTP-09, OTP-14, OTP-15, OTP-16, OTP-19, OTP-20, TEST-13, UNSAFE-18, CFG-04, WEB-10, WEB-15, LV-08 | `rules` (default empty, the example config has the set; a table still holding `MyApp` reports once per file in scope, on line 1, `placeholders: :allow` skips that); per rule `id`, `message`, `calls` (default `[]`), `pairs`, `fields`, `locals`, `paths`, `except`, `marker`, `first_arg_var`, `skip_key_prefix`, `skip_pipe_from`, `skip_in`, `only_with_option` (absent `paths`: every file; an unknown rule key is reported once on line 1) |
+| ForbiddenCall | a table of forbidden calls, keyword pairs and field reads per path scope: ECTO-11, ECTO-09, FP-12, OTP-09, OTP-14, OTP-15, OTP-16, OTP-19, OTP-20, TEST-13, UNSAFE-18, CFG-04, WEB-10, WEB-15, LV-08 | `rules` (default empty, the example config has the set; a table still holding `MyApp` reports once per file in scope, on line 1, `placeholders: :allow` skips that); per rule `id`, `message`, `calls` (default `[]`), `pairs`, `fields`, `locals`, `paths`, `except`, `marker`, `first_arg_var`, `skip_key_prefix`, `skip_pipe_from`, `skip_in`, `only_with_option`, `arity` (a non-negative integer, any other value reported on line 1; only calls with that many arguments, a pipeline step's piped argument counted, a capture by its written arity; TEST-13's row: `arity: 1`, marker `# perform-ok: <reason>`) (absent `paths`: every file; an unknown rule key is reported once on line 1) |
 | UnsafeApi | every call of an unsafe API carries `# unsafe-ok: <category>: <reason>`; a non-literal SQL string is never allowed; every `sobelow_skip` carries its marker (UNSAFE-01, -03, -04, -06 to -17, -19; -11 and -14 through the opt-in `:path` and `:timing` detectors) | `categories` (default empty, the example config has the table; a row's `except_calls:` drops calls its `calls:` would match, so the example's decompression row skips compression and zlib cleanup calls; an `atom` row skips compile-time conversions (a macro body outside `quote`, function heads, module-body code; the `def`s inside a module-level `if`/`for` stay runtime; inside `quote` only a conversion of a literal) and a variable bounded by `in` a literal list until it is rebound; a table still holding `MyApp` reports once per file in scope, on line 1, `placeholders: :allow` skips that), `sobelow`, `detectors` (default `[:weak_hash, :ssrf, :redirect, :html]`, opt-in `:timing` and `:path`, `[]` turns all off; each reported in the UNSAFE-02 category of its name, `weak-hash` for `:weak_hash`; `:path` reports a `File` call only when a path argument traces to outside data in its function clause (web handler params, `params`/`*_params`, `conn.params` and siblings, a variable bound from them), never a server-built path; `:timing` skips a comparison of a side named like an identifier (`*_name`, `*_slug`, `*_id`, `.name`, `.slug`) with a side not named like a secret; `:ssrf` and `:redirect` take a URL with a literal scheme and host (or a leading module attribute) as fixed, also through a variable its function clause binds only to such a URL, and `:ssrf` reports a request on a client variable (`Req.get(client, url: "/x")`) because its base is unknown; sites a detector reports take `# unsafe-ok: <category>: <reason>` or a baseline refresh) |
 | HandleInfoCatchAllViaHelper | a catch-all `handle_info/2` logs through one helper, directly or through a local function that does (OTP-17) | `helper` (`{MyApp.Messages, :ignore}`, or a list of such tuples), `exempt_on_mount` |
 | InfinityNeedsReason | a wait with `:infinity` in the timeout position carries `# infinity-ok: <reason>` (OTP-07) | `calls` (`GenServer.call`/`multi_call`, `Task.await`/`await_many`/`yield`/`yield_many`, `Agent.get`/`update`/`get_and_update`; or `{pattern, index}`) |
 | PhxClickOnlyOnButtonOrLink | `phx-click` only on a native control (A11Y-03); `role="button"` with a key binding and a non-negative `tabindex` (a window binding needs none) also passes | `allowed_tags` |
-| NoInlineStyle | no inline `style=` in HEEx, for a CSP without `style-src 'unsafe-inline'` (WEB-22) | - |
+| NoInlineStyle | no inline `style=` in HEEx, for a CSP without `style-src 'unsafe-inline'` (WEB-22); a deliberate site takes `inline-style-ok:` | `csp_allows_inline_style` (default `true`: the message says the style will break when the CSP drops `'unsafe-inline'`; `false`: the CSP blocks it now) |
 
 ### Placeholder params
 
@@ -183,19 +199,24 @@ file. Two kinds of param:
 
 The write checks (OneWritePerEvent, BangInEvent, SwallowedChangesetError) share one
 `write_prefixes` list; `config.credo.exs.example` passes it once and a test pins that
-it equals the defaults. A `forbidden:`/`allow:` pattern is `"Mod.fun"`,
+it equals the defaults. In all four (CatchAllElse too) a name ending in `_changeset` is no
+write, nor is a call into a schema module of the run: a module with `use Ecto.Schema`, or with
+`use` of a project module whose `defmacro __using__` brings it in (quotes it outside any
+branch, or, for `use Mod, :which`, selects a function `which` that quotes it; a quote outside
+`__using__` does not count). The one-file hook sees only the edited file's schemas, so it can report a call that
+a full run skips. A `forbidden:`/`allow:` pattern is `"Mod.fun"`,
 `"Mod.prefix*"`, `"Mod.*"` or a glob with `*` inside (`"MyApp.*.get_*"`).
 
 ## Markers
 
-One grammar, `# <name>-ok: <reason>` (HEEx `<%!-- <name>-ok: <reason> --%>`) on the
+One grammar, `# <name>-ok: <reason>` (HEEx `<%!-- <name>-ok: <reason> --%>`); the reason names the checkable fact it relies on (the markup, the type, the call a reviewer can look up), not a bare "does not apply"; a marker is a precision workaround, and a fix pass with more than about 20% of a check's sites marked gets an adversarial marker review first (`core/process/checks.md`, "Marker review"). The marker sits on the
 flagged line, the line above, or anywhere in the comment block directly above it; a
 bare marker does not exempt. A flagged line inside a multi-line element that `mix format`
 keeps no comment in (a keyword value such as a multi-line `where:`, an `and` or `==`
 chain, the right side of `=`) also takes the marker above that element, where the
-formatter moves it (`Common.Anchors`). `Common.marked?/3` implements it once (and
-`Common.marked_between?/4` for multi-line tags). NoPollingTick, the `raw_form_tags` ratchet
-and ForWithoutKey (with the `for_without_key` ratchet) pass `previous_line: false`
+formatter moves it (`Common.Anchors`). `UnsafeApi` also reads the span of the flagged call: for a site of a `categories:` row (not a detector site), a marker above any line from the call's line to its closing paren counts; where several calls with one trigger start on one line (one issue), the narrowest call's span counts. For a table or a detector site, a binding whose pipeline starts on the next line (`x =` then `|>` stages) takes the marker above the binding line, for the sites on the pipeline's own stage lines; a site inside the body of an `fn` in a stage needs its own marker. `Common.marked?/3` implements it once (and
+`Common.marked_between?/4` for multi-line tags). NoPollingTick, the `raw_form_tags` ratchet,
+ForWithoutKey (with the `for_without_key` ratchet), NoInlineStyle and the span and binding reads of UnsafeApi pass `previous_line: false`
 (`Common.marked?/4`): their sites can follow each other, so a marker trailing one site must
 not also exempt the next; there the marker sits on the flagged line or in the comment block
 above. A marker counts only in a real comment: the same text inside a string, a charlist or
@@ -203,7 +224,7 @@ a heredoc does not (a HEEx `<%!-- --%>` marker counts in a `~H` sigil or a `.hee
 Elixir string). A project's legacy spellings are a per-check `marker_aliases:` param (empty by default;
 `config.credo.exs.example` shows `["system-clock"]` for NoSystemClock and `["internal"]` for
 NoStatePeek, each still needs its reason); `app-env-ok:` exempts a deliberate `Application.put_env` in an `async: false` module (NoApplicationPutEnvInTests); `# one-hop-ok:` exempts a one-message
-`_ = :sys.get_state(view.pid)` sync (NoBareGetStateSyncInTests); `for-key-ok:` exempts a
+`_ = :sys.get_state(view.pid)` sync (NoBareGetStateSyncInTests); `inline-style-ok:` exempts a deliberate `style=` (NoInlineStyle, HEEx form, reason required); `for-key-ok:` exempts a
 `:for` over an assign that is replaced as a whole (ForWithoutKey), `for-ok:` a block `for`
 (ForBlockWithoutKey), and `static-for: <declaration|slot entries|fixed options|stream>` an
 older closed-set form, an alias of `for-key-ok` read through `Common.marked?/4`; ForWithoutKey
@@ -237,12 +258,12 @@ example carries with its advisory note.
 | BangInEvent | – | – | 25% s | – | 100% s | 67% s | – | hard | rework planned (0.5.x) |
 | CatchAllElse | – | 50% | 100% s | 50% s | 100% s | – | 100% | hard | default writing scope; B measured before the 0.5.0 verb list |
 | CatchAllRescue | – | – | 100% s | 100% s | – | 100% s | 76% | hard | G's FP group (a clause that re-raises) removed in 0.5.0 |
-| ComponentWithoutAttrs | – | 86% | 80% | 89% | 100% s | 97% | – | hard |  |
+| ComponentWithoutAttrs | 96% | 86% | 82% | 100% | 100% s | 97% | – | hard | an `@` in text or a string is no assign read (0.5.0-rc.3): 1 site removed in C, 1 in D, both static fragments the check exempts, so false positives (the 0.5.0 classification had counted them true); A: field report (rc.2), 28 sites, 1 FP of this kind, now not reported (as reported, not measured); a private clause called only as `name(assigns)` from `render/1` or a declared component is not reported (0.5.0-rc.3, `follow_plain_calls`): 2 sites removed in C, 1 in D, all false positives, no true site lost (C before 79%, D 88%); C's remaining false positives are 5 public clauses of the same shape, still reported; a LiveView or LiveComponent without `render/1` counts as having external templates (its colocated `.html.heex`), which changes no site in C or D |
 | ControllerParamGuards | – | – | 50% s | 33% | 50% s | 38% s | – | hard | every FP was the fallback-clause half, dropped in 0.5.0 |
 | ExitCatchAll | – | – | 100% s | 100% s | – | 100% s | 100% | hard |  |
 | ForBlockWithoutKey | – | 93% | 100% s | 70% s | – | 100% s | – | hard | rework planned (0.5.x) |
-| ForWithoutKey | – | 93% | 100% s | 80% s | – | 100% s | – | hard |  |
-| ForbiddenCall | n/a | 93% | 100% s | 100% s | – | 80% s | – | hard |  |
+| ForWithoutKey | ≥75% | 93% | 94% | 100% | – | 100% s | – | hard | every site of C and D read (0.5.0-rc.3): `message_components:` with its default `["error", "errors"]` removes D's one false positive, an `errors/1` component (D 98% → 100%, no true site lost); C's one false positive, upload error strings in a private clause without attrs, stays (a marker is the path); a slot-fed private helper, the wider rebind reading (`with`, `case` and pattern heads) and the colocated-template rule for LiveViews without `render/1` change no site in C or D; A: field report (rc.2), at least 184 of 245 sites needed a key (as reported, not measured) |
+| ForbiddenCall | n/a | 93% | 100% | 100% | – | 80% s | – | hard | ECTO-11 through an alias a `use` injects (0.5.0-rc.3): 12 new sites in C, 110 in D, all true; every non-exempt `Repo.transaction(` site of C and D now reported; A measured 36% recall in its tests before; TEST-13 with `arity: 1` (0.5.0-rc.3): C 65% → 100% from the scope decision (the row matches TEST-13's `perform/1` wording; 56 `perform/2` and `perform/3` test seams are out of scope by design, not false alarms; 105 `perform/1` calls kept), D 100% (15 of 15, unchanged), no `perform/1` site lost in either; A had renamed a `perform/2` seam to get past the row |
 | ForbiddenLocalHelper | 0% s | 46% | 100% s | 0% s | – | 100% s | – | hard (`names:`); `shapes:` opt-in | `shapes:` below the bar in A and B |
 | GenServerCallInOwner | – | 100% s | – | – | – | 100% s | 44% s | hard | G's FP group (`use Phoenix.Channel`) removed in 0.5.0 |
 | HandleInfoCatchAllViaHelper | – | 100% s | n/a | n/a | – | n/a | n/a | hard | helper-specific; rework planned (0.5.x) |
@@ -259,7 +280,7 @@ example carries with its advisory note.
 | NoFunctionInAssigns | – | 67% s | – | – | – | – | – | hard |  |
 | NoInlineStyle | – | 100% | 0% s | 0% s | – | 0% s | – | hard (CSP projects) | C, F send no style CSP (premise absent); D's group (a component's `style={@style}`) removed in 0.5.0 |
 | NoIoInInit | – | 0% s | 100% s | – | – | 100% s | 100% s | hard |  |
-| NoPollingTick | – | 80% s | – | 100% s | – | 100% s | – | hard |  |
+| NoPollingTick | 100% s | 80% s | – | 100% s | – | 100% s | – | hard | a tuple tagged with a module is keyed by the module plus the atom after it (0.5.0-rc.3): C has no hit, D's 2 sites are atom-tagged (unchanged); A: field report (rc.2), 5 sites, 1 FP (two messages of one module tag merged), now not reported (as reported, not measured) |
 | NoPrivateWaitHelper | – | n/a | n/a | n/a | – | n/a | n/a | hard | helper-specific |
 | NoProcessSleep | – | 100% s | 90% s | 100% s | – | 80% s | 62% | hard | C's, F's and G's FP group (`sleep(:infinity)`) removed in 0.5.0 |
 | NoRawErrorInFlash | – | – | – | 100% s | – | – | – | advisory | unmeasured (2 hits); not in the example |
@@ -270,16 +291,16 @@ example carries with its advisory note.
 | NoSystemClock | n/a | n/a | n/a | n/a | n/a | n/a | n/a | hard | clock-specific |
 | NoTokenInLog | – | – | 0% s | 0% s | – | – | – | hard |  |
 | NoWorkInRender | – | 20% | 50% s | 10% s | – | 0% s | – | hard | rework planned (0.5.x) |
-| OneWritePerEvent | – | 17% | 100% s | – | 100% s | 60% s | – | hard | B measured before the 0.5.0 verb list; rework planned (0.5.x) |
+| OneWritePerEvent | 83% s | 17% | 100% s | – | 100% s | 60% s | – | hard | B measured before the 0.5.0 verb list; `*_changeset` names and calls into schema modules are no writes (0.5.0-rc.3): C keeps its 2 sites (one names a schema call fewer), D has no hit; A: field report (rc.2), 7 sites, 2 FP, the `*_changeset` one now not reported, `copy_*` kept (as reported, not measured); rework planned (0.5.x) |
 | PhxClickOnlyOnButtonOrLink | – | – | 33% s | 100% s | 100% s | 90% s | – | hard |  |
 | RenderSubmitWithValues | 73% | 100% | 100% s | 100% s | 100% s | 100% s | – | hard |  |
 | SizeGuard | 93% | 100% | 100% s | 100% s | 100% s | 100% s | – | hard |  |
-| StreamResetPlacement | – | 100% | – | – | 100% s | – | – | hard |  |
+| StreamResetPlacement | – | 100% | – | – | 100% s | – | – | hard | A: field report (rc.2, as reported, not measured), not in the A cell because its basis differs: 13% if the marked re-reads count as false alarms (the reporter's count), 100% if they count as MARKER; owner decision pending. 15 sites, 2 true, 13 marked full re-reads after a filter change, a cursor jump or a page load; one marked site was on a `handle_info` path, the kind of site `reach_from: [:handle_info]` reports, now with a PUB-06 message (0.5.0-rc.3). C, D and F have no reported site (F's one `reset: true` is in `update/2`), so the `reach_from` default (`[]`) is unmeasured and unchanged |
 | StreamRowsInAssigns | – | 100% s | – | – | – | – | – | hard; `track_sources:` opt-in | `track_sources:` unmeasured (4 hits) |
-| SwallowedChangesetError | – | 33% s | 0% s | – | – | 33% s | – | hard | rework planned (0.5.x) |
+| SwallowedChangesetError | 25% s | 33% s | 0% s | – | – | 33% s | – | hard | A: field report (rc.2), 4 sites, 3 FP (calls whose spec returns only atom codes). Opt-in `trust_specs:` (the callee's `@spec` from any file of the run, 0.5.0-rc.3): C's 3 sites call functions without a spec (unchanged), D has no hits, so C and D cannot measure it; A reports 3 of 4 sites skipped, not measured; calls into schema modules are no writes (0.5.0-rc.3): C's site count is unchanged (one site now names `Repo.update` instead of a schema's changeset builder); rework planned (0.5.x) |
 | UnboundedIdParse | – | 37% | n/a | – | – | – | – | advisory | no single pattern lifts it (ids matched against loaded rows, topic names, bounded inputs) |
 | UnmarkedSelfTimer | – | 100% | 100% s | 100% s | – | 100% s | – | hard |  |
-| UnsafeApi (table, Sobelow) | 100% | 93% | 93% | 77% | – | 75% | 53% | hard | D's, F's and G's FP groups (compression calls, compile-time and bounded atoms) removed in 0.5.0 |
+| UnsafeApi (table, Sobelow) | 100% | 93% | 93% | 77% | – | 75% | 53% | hard | D's, F's and G's FP groups (compression calls, compile-time and bounded atoms) removed in 0.5.0; the marker span and binding-line reads (0.5.0-rc.3) change no site in C or D, which hold no `unsafe-ok` marker |
 | UnsafeApi `:weak_hash`, `:ssrf`, `:redirect`, `:html` | – | 100% | 100% | 100% | – | 100% | 96% | hard (default) | 117 sites classified in C-G, 1 FP |
 | UnsafeApi `:timing` | 0% s | 0% s | 50% s | – | – | 0% s | – | opt-in | 14% in C-G; A's `digest` group removed in 0.5.0 |
 | UnsafeApi `:path` | – | – | – | 100% s | – | 100% s | – | opt-in | unmeasured (2 hits) |
@@ -345,7 +366,9 @@ tightening added these knobs:
 - ForbiddenLocalHelper: per-name `body:` and `except_paths:`.
 - SwallowedChangesetError: only submit handlers (`phx-submit` events of the module,
   `submit_events:`, `submit_patterns:`); `dynamic_receivers:` (`a.store.save`);
-  write-name prefixes and local calls followed to `depth:` 4.
+  write-name prefixes and local calls followed to `depth:` 4; `trust_specs:` (opt-in) reads the
+  callee's `@spec` from every file of the run (a spec index built once per run, like
+  NoReadInBroadcastHandler's `remote_depth:`); a callee without a spec is checked.
 - OneWritePerEvent: a capture is one write; the shared `write_prefixes:` list.
   The shared default leaves out `resolve`, `open` and `pick` (lookups as often as writes) and holds `accept`, `dismiss`, `find_or_create` and `get_or_create`; a project
   whose own verbs write adds them through `write_prefixes:`. CatchAllElse: a capture `&Mod.fun/1`
@@ -382,11 +405,18 @@ Checks added later (measured on project A, then tightened; every row was read hi
 
 - ForbiddenCall: a table, so each rule is measured on its own. ECTO-11 (`Repo.transaction`)
   skips a pipeline that starts at `Ecto.Multi` (`skip_pipe_from:`): those were the legitimate
-  sites of the first measurement; FP-12 (`Req.*!`) is scoped to runtime code minus mix tasks, where a raised
+  sites of the first measurement. A call written with a bare segment (`Repo.transaction`) that
+  is the last segment of a row's module counts as that module when the file neither aliases nor
+  defines the segment: a `use` (a case template, `use MyAppWeb, :live_view`) injects the alias,
+  which the file does not show; the same holds for the root of a `skip_pipe_from` pipeline
+  (`Multi.new()`). Glob rows such as `MyApp.*.perform` keep the written name, and so does a
+  segment that is a loadable top-level module (`Supervisor.start_child` is not
+  `Task.Supervisor.start_child`). Cost if wrong: a bare segment that a `use` aliases to a module
+  other than the configured one is reported, or exempted at a pipeline root; FP-12 (`Req.*!`) is scoped to runtime code minus mix tasks, where a raised
   error is the CLI's failure report (cost if wrong: a bang in a mix task goes unflagged);
   OTP-09 skips `Task.start_link` inside `def start_link/1` (`skip_in:`), the start function of
   a supervised child; OTP-14 flags a `:public` `:ets.new` (`only_with_option:`; an options list that is not a
-  literal counts as public) and takes `# ets-ok:`; OTP-20 exempts `"$"`-prefixed keys. Rules that guard a shape that does not occur
+  literal counts as public) and takes `# ets-ok:`; OTP-20 exempts `"$"`-prefixed keys; TEST-13 matches only `perform/1` (`arity: 1`, the `Oban.Worker` callback, piped argument counted), so a `perform/2` that takes a runner as a test seam is not reported, and takes `# perform-ok: <reason>` (cost if wrong: a `perform/N` seam (N≠1) bypasses `perform_job/3`'s checks unflagged). Rules that guard a shape that does not occur
   (`:xmerl_scan`, `verify: :verify_none`, `on_conflict: :replace_all`) are hard from the start.
 - UnsafeApi: precise once a non-literal SQL argument is hard (a variable or a call counts like an
   interpolation; a helper that takes SQL as a parameter must take a literal at each call). Every

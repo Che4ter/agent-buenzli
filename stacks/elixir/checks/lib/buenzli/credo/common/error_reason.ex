@@ -48,9 +48,10 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   True when the innermost one of the `binders` that binds the variable `name` binds it as
   `{:error, name}` and every call it matches against (see the module comment) is a remote call to
   one of `modules` (full names; an entry also covers the modules under it, `File` covers
-  `File.Stream`, never `FileStore`). `aliases` is the file's table (`Aliases.aliases/1`).
+  `File.Stream`, never `FileStore`; a `{module, fun}` entry covers that module's function
+  only). `aliases` is the file's table (`Aliases.aliases/1`).
   """
-  @spec safe_bound?([Macro.t()], atom(), [String.t()], map()) :: boolean()
+  @spec safe_bound?([Macro.t()], atom(), [String.t() | {String.t(), atom()}], map()) :: boolean()
   def safe_bound?(_binders, _name, [], _aliases), do: false
 
   def safe_bound?(binders, name, modules, aliases) when is_list(binders) and is_atom(name) do
@@ -70,14 +71,24 @@ defmodule Buenzli.Credo.Common.ErrorReason do
 
   @doc """
   The `safe_reason_calls:` entries as full module names: a module atom (`File`) becomes its name
-  (`"File"`), a string stays; anything else raises an `ArgumentError` naming the param.
+  (`"File"`), a string stays, and `{Module, :fun}` (or `{"Module", :fun}`) becomes
+  `{"Module", :fun}`, which covers that one function; anything else raises an `ArgumentError`
+  naming the param. A module entry covers every function of the module.
   """
-  @spec safe_modules!(list()) :: [String.t()]
+  @spec safe_modules!(list()) :: [String.t() | {String.t(), atom()}]
   def safe_modules!(entries) when is_list(entries) do
     Enum.map(entries, fn
-      entry when is_binary(entry) -> entry
-      entry when is_atom(entry) -> inspect(entry)
-      other -> raise ArgumentError, "safe_reason_calls: #{inspect(other)} is no module or string"
+      entry when is_binary(entry) ->
+        entry
+
+      entry when is_atom(entry) ->
+        inspect(entry)
+
+      {mod, fun} when (is_atom(mod) or is_binary(mod)) and is_atom(fun) and not is_nil(fun) ->
+        {if(is_binary(mod), do: mod, else: inspect(mod)), fun}
+
+      other ->
+        raise ArgumentError, "safe_reason_calls: #{inspect(other)} is no module or string"
     end)
   end
 
@@ -116,13 +127,18 @@ defmodule Buenzli.Credo.Common.ErrorReason do
 
   defp safe_call?(call, modules, aliases) do
     case Calls.call_of(call, aliases) do
-      {:remote, module, _fun, _arity, _line} when is_binary(module) ->
-        Enum.any?(modules, &(module == &1 or String.starts_with?(module, &1 <> ".")))
+      {:remote, module, fun, _arity, _line} when is_binary(module) ->
+        Enum.any?(modules, &safe_entry?(&1, module, fun))
 
       _ ->
         false
     end
   end
+
+  defp safe_entry?({mod, fun}, module, called), do: module == mod and called == fun
+
+  defp safe_entry?(mod, module, _called),
+    do: module == mod or String.starts_with?(module, mod <> ".")
 
   @doc """
   Walks `ast` in order, calling `fun.(node, binders, acc)` (returns the new `acc`) for every node;

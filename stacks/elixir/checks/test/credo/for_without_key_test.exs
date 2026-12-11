@@ -106,6 +106,16 @@ defmodule Buenzli.Credo.ForWithoutKeyTest do
     end)
   end
 
+  test "the message asks for a unique row id and warns that a duplicate raises" do
+    check(~s|<li :for={item <- @items}>{item.name}</li>|)
+    |> assert_issue(fn issue ->
+      assert issue.message =~ "a unique row id, never a label or content"
+      assert issue.message =~ "a duplicate raises at render"
+      assert issue.message =~ "when no unique id exists"
+      refute issue.message =~ "stable id"
+    end)
+  end
+
   describe "for-key-ok marker" do
     test "exempts a :for with a reasoned HEEx comment above" do
       check("""
@@ -445,6 +455,338 @@ defmodule Buenzli.Credo.ForWithoutKeyTest do
         <tr :for={row <- @rows} id={"row-" <> row.id}>{row.name}</tr>
       </tbody>
       """)
+      |> assert_issue()
+    end
+  end
+
+  describe "message_components" do
+    defp messages(decls, heex, params \\ []) do
+      """
+      defmodule Sample do
+        use Phoenix.Component
+
+      #{decls}
+        def input(assigns) do
+          ~H\"\"\"
+      #{heex}
+          \"\"\"
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(ForWithoutKey, params)
+    end
+
+    test "the default lists error and errors: another message component is flagged" do
+      messages("  attr :errors, :list", "<.error_line :for={msg <- @errors}>{msg}</.error_line>")
+      |> assert_issue()
+    end
+
+    test "a listed component name is exempt like <.error>" do
+      heex = "<.error_line :for={msg <- @errors}>{msg}</.error_line>"
+
+      messages("  attr :errors, :list", heex, message_components: ["error", "error_line"])
+      |> refute_issues()
+
+      messages("  attr :errors, :list", heex, message_components: [:error_line])
+      |> refute_issues()
+    end
+
+    test "the param replaces the default list" do
+      messages("  attr :errors, :list", "<.error :for={msg <- @errors}>{msg}</.error>",
+        message_components: ["error_line"]
+      )
+      |> assert_issue()
+    end
+
+    test "a listed name keeps the other conditions: attr :errors, :list and a :for over @errors" do
+      opts = [message_components: ["error_line"]]
+
+      messages("", "<.error_line :for={msg <- @errors}>{msg}</.error_line>", opts)
+      |> assert_issue()
+
+      messages(
+        "  attr :errors, :list",
+        "<.error_line :for={m <- @warnings}>{m}</.error_line>",
+        opts
+      )
+      |> assert_issue()
+
+      messages(
+        "  attr :errors, :list",
+        "<.error_lines :for={m <- @errors}>{m}</.error_lines>",
+        opts
+      )
+      |> assert_issue()
+    end
+
+    test "a :for over @errors inside the body of a listed component is exempt" do
+      source = fn decls ->
+        """
+        defmodule Sample do
+          use Phoenix.Component
+
+        #{decls}
+          def errors(assigns) do
+            ~H\"\"\"
+            <p :for={msg <- @errors} class="error">{msg}</p>
+            \"\"\"
+          end
+        end
+        """
+        |> to_source_file()
+      end
+
+      source.("  attr :errors, :list, default: []") |> run_check(ForWithoutKey) |> refute_issues()
+
+      source.("  attr :errors, :list, default: []")
+      |> run_check(ForWithoutKey, message_components: ["error"])
+      |> assert_issue()
+
+      source.("  attr :errors, :any") |> run_check(ForWithoutKey) |> assert_issue()
+
+      source.("  attr :errors, :any")
+      |> run_check(ForWithoutKey, message_components: ["errors"])
+      |> assert_issue()
+    end
+  end
+
+  describe "slot-fed list attrs" do
+    defp table(caller_decls, call, helper \\ "defp", extra \\ "") do
+      """
+      defmodule Sample do
+        use Phoenix.Component
+      #{extra}
+      #{caller_decls}
+        def table(assigns) do
+          ~H\"\"\"
+          <table>#{call}</table>
+          \"\"\"
+        end
+
+        attr :col, :list, required: true
+        #{helper} header_row(assigns) do
+          ~H\"\"\"
+          <tr><th :for={col <- @col}>{col.label}</th></tr>
+          \"\"\"
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(ForWithoutKey)
+    end
+
+    test "a private helper whose list attr every caller feeds from its own slot is exempt" do
+      table("  slot :col do\n    attr :label, :string\n  end", "<.header_row col={@col} />")
+      |> refute_issues()
+    end
+
+    test "a plain call name(assigns) from a function declaring the slot is exempt" do
+      table("  slot :col", "{header_row(assigns)}")
+      |> refute_issues()
+    end
+
+    test "a plain call outside a template from a function declaring the slot is exempt" do
+      """
+      defmodule Sample do
+        use Phoenix.Component
+
+        slot :col
+        def table(assigns), do: header_row(assigns)
+
+        attr :col, :list, required: true
+        defp header_row(assigns) do
+          ~H\"\"\"
+          <tr><th :for={col <- @col}>{col.label}</th></tr>
+          \"\"\"
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(ForWithoutKey)
+      |> refute_issues()
+    end
+
+    test "a caller that passes a list attr, not a slot, keeps it flagged" do
+      table("  attr :columns, :list", "<.header_row col={@columns} />")
+      |> assert_issue()
+    end
+
+    test "a caller that passes an expression keeps it flagged" do
+      table("  slot :col", "<.header_row col={Enum.reverse(@col)} />")
+      |> assert_issue()
+    end
+
+    test "a tag call without the attr keeps it flagged" do
+      table("  slot :col", "<.header_row />")
+      |> assert_issue()
+    end
+
+    test "one caller with data among slot callers keeps it flagged" do
+      table("  slot :col", "<.header_row col={@col} /><.header_row col={@rows} />")
+      |> assert_issue()
+    end
+
+    test "a plain call from a function without the slot keeps it flagged" do
+      table("  attr :col, :list", "{header_row(assigns)}")
+      |> assert_issue()
+    end
+
+    test "a public helper may have callers in other files: flagged" do
+      table("  slot :col", "<.header_row col={@col} />", "def")
+      |> assert_issue()
+    end
+
+    test "a capture or a call with another argument keeps it flagged" do
+      table("  slot :col", "<.header_row col={@col} />{Enum.map([1], &header_row/1)}")
+      |> assert_issue()
+
+      table("  slot :col", "<.header_row col={@col} />{header_row(%{col: [1]})}")
+      |> assert_issue()
+    end
+
+    test "a block tag use does not cancel a data call next to it" do
+      table("  slot :col", "<.header_row col={@col}>x</.header_row>{header_row(%{col: @rows})}")
+      |> assert_issue()
+    end
+
+    test "a block tag use alone is slot-fed" do
+      table("  slot :col", "<.header_row col={@col}>x</.header_row>")
+      |> refute_issues()
+    end
+
+    test "a caller that rebinds assigns before a plain call keeps it flagged" do
+      """
+      defmodule Sample do
+        use Phoenix.Component
+
+        slot :col
+        def table(assigns) do
+          assigns = assign(assigns, :col, [%{label: "a"}])
+          header_row(assigns)
+        end
+
+        attr :col, :list, required: true
+        defp header_row(assigns) do
+          ~H\"\"\"
+          <tr><th :for={col <- @col}>{col.label}</th></tr>
+          \"\"\"
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(ForWithoutKey)
+      |> assert_issue()
+    end
+
+    test "a caller that rebinds assigns in a pattern, a with or a case head keeps it flagged" do
+      for rebind <- [
+            "{:ok, assigns} = {:ok, assign(assigns, :col, [%{label: \"a\"}])}\n    header_row(assigns)",
+            "with {:ok, assigns} <- {:ok, assign(assigns, :col, [%{label: \"a\"}])} do\n      header_row(assigns)\n    end",
+            "case assign(assigns, :col, [%{label: \"a\"}]) do\n      assigns -> header_row(assigns)\n    end"
+          ] do
+        """
+        defmodule Sample do
+          use Phoenix.Component
+
+          slot :col
+          def table(assigns) do
+            #{rebind}
+          end
+
+          attr :col, :list, required: true
+          defp header_row(assigns) do
+            ~H\"\"\"
+            <tr><th :for={col <- @col}>{col.label}</th></tr>
+            \"\"\"
+          end
+        end
+        """
+        |> to_source_file()
+        |> run_check(ForWithoutKey)
+        |> assert_issue()
+      end
+    end
+
+    test "a pinned ^assigns in a pattern is no rebind: exempt" do
+      """
+      defmodule Sample do
+        use Phoenix.Component
+
+        slot :col
+        def table(assigns) do
+          case assigns do
+            ^assigns -> header_row(assigns)
+          end
+        end
+
+        attr :col, :list, required: true
+        defp header_row(assigns) do
+          ~H\"\"\"
+          <tr><th :for={col <- @col}>{col.label}</th></tr>
+          \"\"\"
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(ForWithoutKey)
+      |> refute_issues()
+    end
+
+    test "a helper nobody calls in the file keeps it flagged" do
+      table("  slot :col", "<p>none</p>")
+      |> assert_issue()
+    end
+
+    test "external templates may call the helper: flagged" do
+      table("  slot :col", "<.header_row col={@col} />", "defp", "  embed_templates \"x/*\"")
+      |> assert_issue()
+    end
+
+    test "a LiveView or LiveComponent without render/1 has a colocated template: flagged" do
+      for extra <- [
+            "  use MyAppWeb, :live_view",
+            "  use MyAppWeb, :live_component",
+            "  use Phoenix.LiveView",
+            "  use Phoenix.LiveComponent"
+          ] do
+        table("  slot :col", "<.header_row col={@col} />", "defp", extra)
+        |> assert_issue()
+      end
+    end
+
+    test "a LiveView with its own render/1 has no colocated template: exempt" do
+      table(
+        "  slot :col",
+        "<.header_row col={@col} />",
+        "defp",
+        "  use MyAppWeb, :live_view\n  def render(assigns), do: ~H\"<p/>\""
+      )
+      |> refute_issues()
+    end
+
+    test "a filtered comprehension over the slot-fed attr keeps it flagged" do
+      """
+      defmodule Sample do
+        use Phoenix.Component
+
+        slot :col
+        def table(assigns) do
+          ~H\"\"\"
+          <.header_row col={@col} />
+          \"\"\"
+        end
+
+        attr :col, :list, required: true
+        defp header_row(assigns) do
+          ~H\"\"\"
+          <th :for={col <- @col, col.visible}>{col.label}</th>
+          \"\"\"
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(ForWithoutKey)
       |> assert_issue()
     end
   end

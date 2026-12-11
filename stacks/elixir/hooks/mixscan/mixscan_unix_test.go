@@ -12,8 +12,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 )
 
-// TestUmbrellaFileNeverBlocksOnAFIFO: a FIFO named mix.exs is an error, never a blocking read
-// (GO-20: an Elixir-mode fetch-rules hung there).
+// TestUmbrellaFileNeverBlocksOnAFIFO: a FIFO named mix.exs is an error, never a blocking read.
 func TestUmbrellaFileNeverBlocksOnAFIFO(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mix.exs")
 	if err := syscall.Mkfifo(path, 0o644); err != nil {

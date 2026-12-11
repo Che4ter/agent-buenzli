@@ -17,7 +17,7 @@ import (
 )
 
 // confine starts cmd in its own process group and makes its context's cancel kill the whole group,
-// so a background grandchild of a fake tool (`sleep 60 &`) dies with it (GO-28).
+// so a background grandchild of a fake tool (`sleep 60 &`) dies with it.
 func confine(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -31,7 +31,7 @@ func confine(cmd *exec.Cmd) {
 }
 
 // TestRunBoundedKillsTheGroup: a runner subprocess that outlives its time is killed with its
-// background child and reported as a timeout, never left to Go's 10-minute test timeout (GO-28).
+// background child and reported as a timeout, never left to Go's 10-minute test timeout.
 func TestRunBoundedKillsTheGroup(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "child.pid")
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)

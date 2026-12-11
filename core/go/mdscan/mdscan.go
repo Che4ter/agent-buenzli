@@ -1,8 +1,6 @@
 // Package mdscan holds the one front matter reader and the one fenced-code tracker of the Markdown
 // the binary reads (docs check and inventory, spec-check and --plan, the setup check's rule
-// headers, fetch-rules' rule sources), so one file is read the same way by every command (the 0.5.0
-// code review, GO-10: three front matter readers, one of them LF-only, and three fence trackers
-// with different rules).
+// headers, fetch-rules' rule sources), so one file is read the same way by every command (one front matter reader and one fence tracker, not one per command).
 package mdscan
 
 import "strings"

@@ -8,7 +8,9 @@ defmodule Buenzli.Binary.Download do
 
     * **TLS** (CFG-04): `verify: :verify_peer`, the OS CA store (`:public_key.cacerts_get/0`)
       and the hostname check of `:public_key.pkix_verify_hostname_match_fun(:https)`. No CA
-      store is `{:tls, "no CA certificates in the OS store"}`.
+      store is `{:tls, "no CA certificates in the OS store"}`. `:public_key` missing from the
+      code path (Mix prunes OTP applications no project application lists; the Mix tasks call
+      `Buenzli.Binary.ensure_apps!/0` first) is `{:missing_app, :public_key}`, never a CA error.
     * **Redirects** (UNSAFE-13): followed by hand (`autoredirect: false`), at most 5, only to
       hosts in `:allowed_hosts`, never from `https` to `http`. The host of the start URL must
       be in the list too.
@@ -72,6 +74,7 @@ defmodule Buenzli.Binary.Download do
           | {:too_large, non_neg_integer()}
           | {:network, String.t()}
           | {:tls, String.t()}
+          | {:missing_app, atom()}
 
   @profile :buenzli
   @max_bytes 67_108_864
@@ -97,7 +100,8 @@ defmodule Buenzli.Binary.Download do
   Options (defaults are the constraints above): `:allowed_hosts`, `:max_bytes`,
   `:max_redirects`, `:connect_timeout` (ms), `:timeout` (ms, whole call), `:env` (a map, default
   `System.get_env()`, read for the proxy). Tests only: `:cacerts` (DER list, default the OS
-  store). The wait for the profile lock is half of `:timeout`, in milliseconds; when it
+  store) and `:cacerts_fun` (the zero-arity function that reads the OS store, default
+  `:public_key.cacerts_get/0`). The wait for the profile lock is half of `:timeout`, in milliseconds; when it
   runs out the call returns `{:error, {:network, "another download in this Mix run holds
   the download lock"}}`.
   """
@@ -109,7 +113,8 @@ defmodule Buenzli.Binary.Download do
       max_redirects: Keyword.get(opts, :max_redirects, @max_redirects),
       connect_timeout: Keyword.get(opts, :connect_timeout, @connect_timeout),
       deadline: now() + Keyword.get(opts, :timeout, @timeout),
-      cacerts: Keyword.get(opts, :cacerts)
+      cacerts: Keyword.get(opts, :cacerts),
+      cacerts_fun: Keyword.get(opts, :cacerts_fun, &:public_key.cacerts_get/0)
     }
 
     env = Keyword.get_lazy(opts, :env, &System.get_env/0)
@@ -183,7 +188,7 @@ defmodule Buenzli.Binary.Download do
 
   # One request, streamed. Returns {:ok, body} | {:redirect, location} | {:error, reason}.
   defp request(url, cfg) do
-    with {:ok, ssl} <- ssl_options(url, cfg.cacerts) do
+    with {:ok, ssl} <- ssl_options(url, cfg.cacerts, cfg.cacerts_fun) do
       remaining = max(cfg.deadline - now(), 1)
 
       http_opts = [
@@ -212,8 +217,8 @@ defmodule Buenzli.Binary.Download do
     end
   end
 
-  defp ssl_options("https://" <> _, given) do
-    with {:ok, cacerts} <- if(given, do: {:ok, given}, else: cacerts()) do
+  defp ssl_options("https://" <> _, given, fun) do
+    with {:ok, cacerts} <- if(given, do: {:ok, given}, else: cacerts(fun)) do
       {:ok,
        [
          verify: :verify_peer,
@@ -225,14 +230,17 @@ defmodule Buenzli.Binary.Download do
     end
   end
 
-  defp ssl_options(_http_url, _cacerts), do: {:ok, []}
+  defp ssl_options(_http_url, _cacerts, _fun), do: {:ok, []}
 
-  # rescue-ok: boundary: :public_key.cacerts_get/0 raises when the OS has no readable CA
-  # store; that is a TLS failure with its own message, not a crash
-  defp cacerts do
-    {:ok, :public_key.cacerts_get()}
+  # rescue-ok: boundary: two failures of the OS CA read get their own message: :undef is
+  # :public_key missing from the code path (a missing OTP application, not a CA problem), and
+  # {:failed_load_cacerts, _} is an OS without a readable CA store (a TLS failure); any other
+  # error is a bug and is not caught
+  defp cacerts(fun) do
+    {:ok, fun.()}
   catch
-    :error, _ -> {:error, {:tls, "no CA certificates in the OS store"}}
+    :error, :undef -> {:error, {:missing_app, :public_key}}
+    :error, {:failed_load_cacerts, _} -> {:error, {:tls, "no CA certificates in the OS store"}}
   end
 
   defp receive_response(id, cfg) do
@@ -366,6 +374,9 @@ defmodule Buenzli.Binary.Download do
   def error_text({:too_large, bytes}), do: "the download exceeds the size limit (#{bytes} bytes)"
   def error_text({:network, summary}), do: "network error: #{summary}"
   def error_text({:tls, summary}), do: "TLS error: #{summary}"
+
+  def error_text({:missing_app, app}),
+    do: "the OTP application #{app} is not loaded (Buenzli.Binary.ensure_apps!/0 loads it)"
 
   # -- profile and proxy ----------------------------------------------------------------
 

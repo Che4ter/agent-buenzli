@@ -20,7 +20,7 @@
 16. Every wait has a chosen bound: `timeout/1` on every worker, `# infinity-ok:` on every `:infinity` call, call wrappers on user paths return a tagged error. (OTP-07, OBAN-06, OTP-22)
 17. Every Oban worker is safe to run twice; `{:cancel, _}` for what a retry cannot fix; `unique` always with `period`. (OBAN-02, OBAN-03, OBAN-04)
 18. Live data arrives by PubSub, never by polling; subscribe once, when connected; the payload style, and whether a broadcast handler may read, follow the project's pubsub module. (PUB-01, PUB-02, PING-01 or PAY-01/PAY-04)
-19. Growing lists are streams with no second copy in assigns; `:key` on changing tag and component comprehensions; no database work in `render/1` or a function component. (LV-11, LV-18, LV-06)
+19. Growing lists are streams with no second copy in assigns; `:key` on changing tag and component comprehensions, and the key must be unique within the list (a duplicate raises at render): use a row id, never a label or content; when no unique id exists, mark the site (`for-key-ok`) instead of inventing a key. No database work in `render/1` or a function component. (LV-11, LV-18, LV-06)
 20. Forms are `to_form` + `<.form id phx-change phx-submit>` + `<.input field>`; the changeset is the only validator. (LV-20, ECTO-02)
 21. `patch` within a LiveView, `navigate` within a `live_session`, `href`/`redirect` only across sessions or to controllers; shareable state lives in the URL; layouts and shared components pick the link kind through one session-aware helper. (LV-25, LV-26, LV-37)
 22. Function component first; a LiveComponent only for its own state and events; JS commands before hooks; slow loads through `assign_async`, never capturing `socket`. (LV-27, LV-01, LV-03)

@@ -6,10 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/internal/argparse"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
@@ -37,48 +37,51 @@ Findings print as "<rel path>:<line>: SPEC-0N: <text>", notes as "<rel path>: no
 Exit 0 no findings, 1 findings, 2 usage or config error.
 `
 
+// cliConfig is the argument grammar of spec-check: "--name=value" only for --root and --plan,
+// positionals between the options, the first unknown option ends the parse, a second --plan is
+// an error. Help is any "-h" or "--help" among the arguments (argparse.HasHelp).
+var cliConfig = argparse.Config{
+	Options: []argparse.Option{
+		{Names: []string{"--root"}, Value: true},
+		{Names: []string{"--plan"}, Value: true, Once: true},
+		{Names: []string{"--staged"}},
+	},
+	Equals:      argparse.EqualsValues,
+	Positionals: true,
+}
+
+// usageMessage words a usage error of spec-check.
+func usageMessage(err *argparse.Error) string {
+	switch {
+	case err.Kind == argparse.Repeated:
+		return "--plan takes one plan"
+	case err.Kind == argparse.MissingValue && err.Option == "--plan":
+		return "--plan needs a plan file"
+	case err.Kind == argparse.MissingValue:
+		return "--root needs a folder"
+	case err.Kind == argparse.Unknown:
+		return "unknown option " + err.Args[0]
+	default:
+		// cliConfig cannot produce an ExplicitValue: "--name=value" is only split for --root and
+		// --plan.
+		return err.Error()
+	}
+}
+
 // Main runs `buenzli spec-check` and returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
-	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+	if argparse.HasHelp(args) {
 		fmt.Fprint(stdout, Usage)
 		return 0
 	}
-	root, rootGiven := "", false
-	plan, stagedMode := "", false
-	var files []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--root":
-			if i+1 >= len(args) {
-				return usageError(stderr, "--root needs a folder")
-			}
-			i++
-			root, rootGiven = args[i], true
-		case strings.HasPrefix(a, "--root="):
-			root, rootGiven = strings.TrimPrefix(a, "--root="), true
-		case a == "--plan":
-			if i+1 >= len(args) {
-				return usageError(stderr, "--plan needs a plan file")
-			}
-			i++
-			if plan != "" {
-				return usageError(stderr, "--plan takes one plan")
-			}
-			plan = args[i]
-		case strings.HasPrefix(a, "--plan="):
-			if plan != "" {
-				return usageError(stderr, "--plan takes one plan")
-			}
-			plan = strings.TrimPrefix(a, "--plan=")
-		case a == "--staged":
-			stagedMode = true
-		case strings.HasPrefix(a, "-") && a != "-":
-			return usageError(stderr, "unknown option "+a)
-		default:
-			files = append(files, a)
-		}
+	r, perr := argparse.Parse(cliConfig, args)
+	if perr != nil {
+		return usageError(stderr, usageMessage(perr))
 	}
+	root, rootGiven := r.Value("--root")
+	plan, _ := r.Value("--plan")
+	stagedMode := r.Has("--staged")
+	files := r.Args
 	switch {
 	case stagedMode && (plan != "" || len(files) > 0):
 		return usageError(stderr, "--staged takes no spec and no --plan")
@@ -87,64 +90,91 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case !stagedMode && plan == "" && len(files) == 0:
 		return usageError(stderr, "no spec given")
 	}
+	f, msg := resolveFolders(root, rootGiven)
+	if msg != "" {
+		return usageError(stderr, msg)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	switch {
+	case stagedMode:
+		return runStaged(ctx, f, stdout, stderr)
+	case plan != "":
+		return runPlan(ctx, f, plan, stdout, stderr)
+	}
+	return runSpecs(ctx, f, files, stdout, stderr)
+}
+
+// folders are the folders of one run: the working folder (symlinks resolved), the project root
+// and the base the given paths are relative to (the root with --root, else the working folder).
+type folders struct{ cwd, root, base string }
+
+// resolveFolders resolves the folders of a run; msg is a usage error ("" when none).
+func resolveFolders(root string, rootGiven bool) (f folders, msg string) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return usageError(stderr, "cannot read the working folder")
+		return folders{}, "cannot read the working folder"
 	}
 	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = resolved
 	}
 	if !rootGiven {
-		root = project.GitRootOrSelf(cwd)
+		root = project.GitRootOrSelf(context.Background(), cwd)
 	}
 	root, err = filepath.Abs(root)
 	if err != nil {
-		return usageError(stderr, "bad --root")
+		return folders{}, "bad --root"
 	}
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
-		return usageError(stderr, "--root is not a folder: "+root)
+		return folders{}, "--root is not a folder: " + root
 	}
-	base := cwd
+	f = folders{cwd: cwd, root: root, base: cwd}
 	if rootGiven {
-		base = root
+		f.base = root
 	}
+	return f, ""
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	if stagedMode {
-		g, err := LoadGlobs(root)
-		if err != nil {
-			return usageError(stderr, err.Error())
-		}
-		findings, notes, err := CheckStaged(ctx, root, g, cwd)
-		if err != nil {
-			return usageError(stderr, err.Error())
-		}
-		return report(stdout, findings, notes)
+// runStaged is `spec-check --staged`.
+func runStaged(ctx context.Context, f folders, stdout, stderr io.Writer) int {
+	g, err := LoadGlobs(f.root)
+	if err != nil {
+		return usageError(stderr, err.Error())
 	}
-	if plan != "" {
-		abs := plan
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(base, plan)
-		}
-		if info, err := os.Stat(abs); err != nil || info.IsDir() {
-			return usageError(stderr, "no such plan: "+plan)
-		}
-		rel, err := filepath.Rel(root, abs)
-		if err != nil || strings.HasPrefix(filepath.ToSlash(rel), "../") {
-			return usageError(stderr, "the plan is outside the root: "+plan)
-		}
-		findings, notes, err := CheckPlan(ctx, root, filepath.ToSlash(rel))
-		if err != nil {
-			notes = append(notes, Note{Rel: filepath.ToSlash(rel), Text: "not checked: " + err.Error()})
-		}
-		return report(stdout, findings, notes)
+	findings, notes, err := CheckStaged(ctx, f.root, g, f.cwd)
+	if err != nil {
+		return usageError(stderr, err.Error())
 	}
+	return report(stdout, findings, notes)
+}
+
+// runPlan is `spec-check --plan <plan>`.
+func runPlan(ctx context.Context, f folders, plan string, stdout, stderr io.Writer) int {
+	abs := plan
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(f.base, plan)
+	}
+	if info, err := os.Stat(abs); err != nil || info.IsDir() {
+		return usageError(stderr, "no such plan: "+plan)
+	}
+	rel, err := filepath.Rel(f.root, abs)
+	if err != nil || strings.HasPrefix(filepath.ToSlash(rel), "../") {
+		return usageError(stderr, "the plan is outside the root: "+plan)
+	}
+	findings, notes, err := CheckPlan(ctx, f.root, filepath.ToSlash(rel))
+	if err != nil {
+		notes = append(notes, Note{Rel: filepath.ToSlash(rel), Text: "not checked: " + err.Error()})
+	}
+	return report(stdout, findings, notes)
+}
+
+// runSpecs is `spec-check <spec.md>...`: every spec must exist before any is checked.
+func runSpecs(ctx context.Context, f folders, files []string, stdout, stderr io.Writer) int {
 	var abss []string
 	for _, file := range files {
 		abs := file
 		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(base, file)
+			abs = filepath.Join(f.base, file)
 		}
 		if info, err := os.Stat(abs); err != nil || info.IsDir() {
 			return usageError(stderr, "no such spec: "+file)
@@ -157,13 +187,13 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		// Detection starts at the spec's folder, then the working folder, then the root: a Mix root in
 		// a monorepo subfolder is found from a spec below it or from the folder the command runs in,
 		// and the resolver searches that root.
-		present := detectStacks([]string{filepath.Dir(abs), cwd, root}, root)
-		rel, err := filepath.Rel(root, abs)
+		present := detectStacks(ctx, []string{filepath.Dir(abs), f.cwd, f.root}, f.root)
+		rel, err := filepath.Rel(f.root, abs)
 		if err != nil {
 			rel = file
 		}
 		rel = filepath.ToSlash(rel)
-		findings, notes, err := CheckSpec(ctx, root, rel, present)
+		findings, notes, err := CheckSpec(ctx, f.root, rel, present)
 		if err != nil {
 			notes = append(notes, Note{Rel: rel, Text: "not checked: " + err.Error()})
 		}

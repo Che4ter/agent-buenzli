@@ -5,17 +5,19 @@
 // and the marker file names it looks for (stack.toml `markers`; documentation and `buenzli explain`
 // only, the detector decides). Present runs the detectors of the defs against the start folders
 // of an event. A detector only stats and reads files; an error counts as "absent" and is logged
-// once per stack (INPUT-01: a broken file system never breaks a session). A def without a
+// once per stack (rule INPUT-01: a broken file system never breaks a session). A def without a
 // detector is always present. The core hooks are not a stack: they always run.
 package stacks
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 )
 
@@ -27,16 +29,18 @@ type Def struct {
 }
 
 // Detector returns the root of its stack found from start, "" when there is none. top is the Git
-// toplevel of the project, "" without Git (the detector then stops where the 0.4.0 walk did, below
-// $HOME). An error means "could not tell"; Present counts it as absent.
-type Detector func(start, top string) (root string, err error)
+// toplevel of the project, "" without Git (the detector then stops below
+// $HOME, as the walk always did). An error means "could not tell"; Present counts it as absent. ctx carries the run's
+// logger (hooklog.FromContext).
+type Detector func(ctx context.Context, start, top string) (root string, err error)
 
 var (
 	registryMu sync.RWMutex
 	registry   = map[string]Detector{}
 )
 
-// Register makes a detector callable by name from dispatch.json (`detect`).
+// Register makes a detector callable by name from dispatch.json (`detect`). It is the layering
+// seam: core imports no stack, so a stack's detector is registered by the binary's wiring.
 func Register(name string, d Detector) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
@@ -50,22 +54,30 @@ func detector(name string) (Detector, bool) {
 	return d, ok
 }
 
-func logStack(name, reason, err string) {
+func logStack(ctx context.Context, name, reason, err string) {
 	record := map[string]any{"outcome": "error", "reason": reason, "stack": name}
 	if err != "" {
 		record["error"] = err
 	}
-	hooklog.Event(record, "stacks")
+	hooklog.Event(ctx, record, "stacks")
 }
 
+// panicError is the error of a detector that panicked with value.
+type panicError struct{ value any }
+
+func (e panicError) Error() string { return fmt.Sprintf("panic: %v", e.value) }
+
+// Kind is errkind.Panic.
+func (panicError) Kind() errkind.Kind { return errkind.Panic }
+
 // run calls d; a panic is an error.
-func run(d Detector, start, top string) (root string, err error) {
+func run(ctx context.Context, d Detector, start, top string) (root string, err error) {
 	defer func() {
-		if r := recover(); r != nil {
-			root, err = "", fmt.Errorf("panic: %T", r)
+		if r := recover(); r != nil { // fail-open isolation: one detector's crash is its error, never the hook's
+			root, err = "", panicError{r}
 		}
 	}()
-	return d(start, top)
+	return d(ctx, start, top)
 }
 
 // Finding is what detection says about one declared stack.
@@ -80,8 +92,9 @@ type Finding struct {
 }
 
 // Detect is, for each def, whether its stack is present and why: the one detection both the hooks and
-// `buenzli explain` use, so the report says exactly what the hooks decide.
-func Detect(starts []string, top string, defs []Def) []Finding {
+// `buenzli explain` use, so the report says exactly what the hooks decide. ctx carries the log of
+// the run (hooklog.FromContext).
+func Detect(ctx context.Context, starts []string, top string, defs []Def) []Finding {
 	var dirs []string
 	for _, s := range starts {
 		if s != "" && !slices.Contains(dirs, s) {
@@ -98,13 +111,13 @@ func Detect(starts []string, top string, defs []Def) []Finding {
 		}
 		d, ok := detector(def.Detect)
 		if !ok {
-			logStack(def.Name, "unknown detector", "")
+			logStack(ctx, def.Name, "unknown detector", "")
 			f.Err = fmt.Errorf("unknown detector %s", def.Detect)
 			out = append(out, f)
 			continue
 		}
 		for _, start := range dirs {
-			root, err := run(d, start, top)
+			root, err := run(ctx, d, start, top)
 			if err != nil {
 				if f.Err == nil {
 					f.Err = err
@@ -122,7 +135,7 @@ func Detect(starts []string, top string, defs []Def) []Finding {
 			}
 		}
 		if !f.Present && f.Err != nil {
-			logStack(def.Name, "stack detection", fmt.Sprintf("%T", f.Err))
+			logStack(ctx, def.Name, "stack detection", string(errkind.Of(f.Err)))
 		}
 		out = append(out, f)
 	}

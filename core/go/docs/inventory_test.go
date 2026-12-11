@@ -13,7 +13,7 @@ import (
 
 func TestInventoryJSONShape(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := Main([]string{"inventory", "--root", "testdata/own-register", "--json"}, &out, &errOut, 200, 1<<20); code != 0 {
+	if code := testOptions.Main([]string{"inventory", "--root", "testdata/own-register", "--json"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	var top map[string]json.RawMessage
@@ -38,7 +38,7 @@ func TestInventoryJSONShape(t *testing.T) {
 	}
 	// Empty lists are [] not null, so the skill reads every key the same way.
 	out.Reset()
-	Main([]string{"inventory", "--root", "testdata/empty", "--json"}, &out, &errOut, 200, 1<<20)
+	testOptions.Main([]string{"inventory", "--root", "testdata/empty", "--json"}, &out, &errOut)
 	if strings.Contains(out.String(), "null") {
 		t.Errorf("null in %s", out.String())
 	}
@@ -46,7 +46,7 @@ func TestInventoryJSONShape(t *testing.T) {
 
 func TestInventoryText(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := Main([]string{"inventory", "--root=testdata/own-register"}, &out, &errOut, 200, 1<<20); code != 0 {
+	if code := testOptions.Main([]string{"inventory", "--root=testdata/own-register"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	for _, want := range []string{
@@ -66,12 +66,12 @@ func TestInventoryText(t *testing.T) {
 func TestInventoryUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"frobnicate"}, {"inventory", "--bogus"}, {"inventory", "--root"}, {"inventory", "--root", "testdata/no-such-folder"}} {
 		var out, errOut bytes.Buffer
-		if code := Main(args, &out, &errOut, 200, 1<<20); code != 2 {
+		if code := testOptions.Main(args, &out, &errOut); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
 	}
 	var out, errOut bytes.Buffer
-	if code := Main([]string{"inventory", "--help"}, &out, &errOut, 200, 1<<20); code != 0 || !strings.Contains(out.String(), "usage: buenzli docs inventory") {
+	if code := testOptions.Main([]string{"inventory", "--help"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "usage: buenzli docs inventory") {
 		t.Errorf("--help: exit %d, %q", code, out.String())
 	}
 }
@@ -84,9 +84,11 @@ func TestRecordDestinationPadsTo4Digits(t *testing.T) {
 		{"docs/decisions/" + dr(112) + "-x.md", "docs/decisions/0112-x.md", adr(112)},
 	}
 	for _, c := range cases {
-		if d, id := recordDestination(c.in); d != c.dest || id != c.id {
-			t.Errorf("recordDestination(%q) = %q, %q; want %q, %q", c.in, d, id, c.dest, c.id)
-		}
+		t.Run(c.in, func(t *testing.T) {
+			if d, id := recordDestination(c.in); d != c.dest || id != c.id {
+				t.Errorf("recordDestination(%q) = %q, %q; want %q, %q", c.in, d, id, c.dest, c.id)
+			}
+		})
 	}
 }
 
@@ -139,15 +141,13 @@ func TestScanRejectsFiveDigitRecordName(t *testing.T) {
 }
 
 // TestInventoryDeadlineIsExitTwo: a scan that runs out of time prints the partial inventory and
-// exits 2 with the cause on stderr (GO-17: it exited 0, and the docs-migrate skill planned from an
-// inventory that looked complete).
+// exits 2 with the cause on stderr.
 func TestInventoryDeadlineIsExitTwo(t *testing.T) {
-	old := scanTimeout
+	o := testOptions
 	// An expired deadline, not time.Nanosecond: a 1 ns timer can fire after a short scan on a coarse clock (Windows).
-	scanTimeout = -time.Second
-	defer func() { scanTimeout = old }()
+	o.scanTimeout = -time.Second
 	var out, errOut bytes.Buffer
-	code := Main([]string{"inventory", "--root", "testdata/own-register", "--json"}, &out, &errOut, 200, 1<<20)
+	code := o.Main([]string{"inventory", "--root", "testdata/own-register", "--json"}, &out, &errOut)
 	if code != 2 || !strings.Contains(errOut.String(), "the inventory is incomplete: context deadline exceeded") {
 		t.Fatalf("code %d, stderr %q", code, errOut.String())
 	}

@@ -2,7 +2,7 @@ package golden
 
 import (
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,7 +92,7 @@ func TestGoldenConfigsAreValid(t *testing.T) {
 			bad = append(bad, name+": listed in invalidOnPurpose, but no case has that name")
 		}
 	}
-	sort.Strings(bad)
+	slices.Sort(bad)
 	for _, b := range bad {
 		t.Error(b)
 	}

@@ -5,6 +5,7 @@
 package rulecompare
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 	"github.com/Che4ter/agent-buenzli/core/go/ruleids"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
@@ -85,7 +87,7 @@ type Report struct {
 	Repo         string        `json:"repo"`
 	Checkout     string        `json:"checkout"`
 	Ref          string        `json:"ref"`
-	Sha          string        `json:"sha"`
+	SHA          string        `json:"sha"`
 	Stacks       []string      `json:"stacks"`
 	Rows         []Row         `json:"rows"`
 	Files        []FileSummary `json:"files"`
@@ -111,22 +113,60 @@ type localFile struct {
 }
 
 // Compare builds the Report. Notes that do not stop the run (the file cap) go to stderr.
-func Compare(opts Options, stderr io.Writer) (Report, error) {
+func Compare(ctx context.Context, opts Options, stderr io.Writer) (Report, error) {
 	repo, ref, err := source(opts)
 	if err != nil {
 		return Report{}, err
 	}
-	scan := setup.HandCopies(opts.Root)
-	var files []localFile
-	stackSet := map[string]bool{}
+	files, stacks, err := readHandCopies(opts.Root, stderr)
+	if err != nil {
+		return Report{}, err
+	}
+	dir, sha, err := fetchrules.Source(ctx, opts.Root, repo, ref, stacks, true, stderr)
+	if err != nil {
+		return Report{}, err
+	}
+	for _, s := range stacks {
+		if !isDir(filepath.Join(dir, "stacks", s)) {
+			fmt.Fprintf(stderr, "rules compare: warning: the playbook at %s has no stacks/%s/; its rule lines are unknown\n", ref, s)
+		}
+	}
+	index, names, pbLines, err := playbookIndex(dir, stacks)
+	if err != nil {
+		return Report{}, err
+	}
+
+	generated, err := generatedIDs(opts.Root)
+	if err != nil {
+		return Report{}, err
+	}
+	r := Report{Root: opts.Root, Repo: fetchrules.ResolveRepo(opts.Root, repo), Ref: ref, SHA: sha, Stacks: stacks,
+		Rows: []Row{}, Files: []FileSummary{}, GeneratedIDs: generated}
+	if checkout := os.Getenv("BUENZLI_CHECKOUT"); checkout != "" {
+		r.Checkout = "BUENZLI_CHECKOUT=" + checkout // the playbook read; repo is not used
+	}
+	for _, lf := range files {
+		rows, sum := judgeFile(lf, names[lf.name], index, pbLines)
+		r.Rows = append(r.Rows, rows...)
+		r.Files = append(r.Files, sum)
+	}
+	return r, nil
+}
+
+// readHandCopies reads the hand copies under root (at most setup.MaxFiles, a warning on stderr
+// past that) and the sorted stacks, other than core, whose rule ids they name.
+func readHandCopies(root string, stderr io.Writer) ([]localFile, []string, error) {
+	scan := setup.HandCopies(root)
 	if scan.DirErr != nil {
-		return Report{}, scan.DirErr
+		return nil, nil, scan.DirErr
 	}
 	if scan.Truncated {
 		fmt.Fprintf(stderr, "rules compare: warning: more than %d rule files in .claude/rules; only the first %d in name order are compared\n", setup.MaxFiles, setup.MaxFiles)
 	}
+	var files []localFile
+	stackSet := map[string]bool{}
 	for _, f := range scan.Files {
-		lf := localFile{name: setup.RulePath(opts.Root, f.Path)}
+		lf := localFile{name: setup.RulePath(root, f.Path)}
 		switch {
 		case f.Err != nil:
 			lf.reason = f.Err.Error()
@@ -149,64 +189,42 @@ func Compare(opts Options, stderr io.Writer) (Report, error) {
 		stacks = append(stacks, s)
 	}
 	slices.Sort(stacks)
+	return files, stacks, nil
+}
 
-	dir, sha, err := fetchrules.Source(opts.Root, repo, ref, stacks, true, stderr)
-	if err != nil {
-		return Report{}, err
+// judgeFile is the rows of one hand copy (one per rule line, or one Unreadable row) and its
+// summary; generatedName reports whether its name is one a generator writes.
+func judgeFile(lf localFile, generatedName bool, index map[string]entry, pbLines map[string]bool) ([]Row, FileSummary) {
+	sum := FileSummary{File: lf.name, GeneratedName: generatedName}
+	if lf.reason != "" {
+		sum.Rest = RestOwn
+		return []Row{{File: lf.name, Verdict: Unreadable, Local: lf.reason, See: []string{}}}, sum
 	}
-	for _, s := range stacks {
-		if !isDir(filepath.Join(dir, "stacks", s)) {
-			fmt.Fprintf(stderr, "rules compare: warning: the playbook at %s has no stacks/%s/; its rule lines are unknown\n", ref, s)
+	lines := ruleids.Parse(lf.text)
+	sum.OtherLines = nonBlank(lf.text)
+	for _, l := range lines {
+		sum.OtherLines -= 1 + len(l.Body)
+	}
+	var rows []Row
+	for _, l := range lines {
+		row := judge(l, index)
+		row.File = lf.name
+		rows = append(rows, row)
+		switch row.Verdict {
+		case Covered:
+			sum.Covered++
+		case Edited:
+			sum.Edited++
+		case Retired:
+			sum.Retired++
+		case Unknown:
+			sum.Unknown++
+		case Own:
+			sum.Own++
 		}
 	}
-	index, names, pbLines, err := playbookIndex(dir, stacks)
-	if err != nil {
-		return Report{}, err
-	}
-
-	generated, err := generatedIDs(opts.Root)
-	if err != nil {
-		return Report{}, err
-	}
-	r := Report{Root: opts.Root, Repo: fetchrules.ResolveRepo(opts.Root, repo), Ref: ref, Sha: sha, Stacks: stacks,
-		Rows: []Row{}, Files: []FileSummary{}, GeneratedIDs: generated}
-	if checkout := os.Getenv("BUENZLI_CHECKOUT"); checkout != "" {
-		r.Checkout = "BUENZLI_CHECKOUT=" + checkout // the playbook read; repo is not used
-	}
-	for _, lf := range files {
-		sum := FileSummary{File: lf.name, GeneratedName: names[lf.name]}
-		if lf.reason != "" {
-			r.Rows = append(r.Rows, Row{File: lf.name, Verdict: Unreadable, Local: lf.reason, See: []string{}})
-			sum.Rest = RestOwn
-			r.Files = append(r.Files, sum)
-			continue
-		}
-		lines := ruleids.Parse(lf.text)
-		sum.OtherLines = nonBlank(lf.text)
-		for _, l := range lines {
-			sum.OtherLines -= 1 + len(l.Body)
-		}
-		for _, l := range lines {
-			row := judge(l, index)
-			row.File = lf.name
-			r.Rows = append(r.Rows, row)
-			switch row.Verdict {
-			case Covered:
-				sum.Covered++
-			case Edited:
-				sum.Edited++
-			case Retired:
-				sum.Retired++
-			case Unknown:
-				sum.Unknown++
-			case Own:
-				sum.Own++
-			}
-		}
-		sum.Rest = rest(lf.text, r.Rows[len(r.Rows)-len(lines):], pbLines)
-		r.Files = append(r.Files, sum)
-	}
-	return r, nil
+	sum.Rest = rest(lf.text, rows, pbLines)
+	return rows, sum
 }
 
 // rest judges the lines of text that stay once the covered and edited rows (their lines no..end)
@@ -268,7 +286,7 @@ func judge(l ruleids.Line, index map[string]entry) Row {
 }
 
 // source is the repo and ref to compare against: the options, else the root's buenzli.toml (repo,
-// ref; an Elixir-form file has neither), else fetchrules.DefaultRepo at v<fetchrules.Version>.
+// ref; an Elixir-form file has neither), else fetchrules.DefaultRepo at v<the binary's version>.
 func source(opts Options) (repo, ref string, err error) {
 	repo, ref = opts.Repo, opts.Ref
 	if repo == "" || ref == "" {
@@ -288,7 +306,7 @@ func source(opts Options) (repo, ref string, err error) {
 		repo = fetchrules.DefaultRepo
 	}
 	if ref == "" {
-		ref = "v" + fetchrules.Version
+		ref = "v" + version.String()
 	}
 	return repo, ref, nil
 }
@@ -347,7 +365,7 @@ func playbookIndex(dir string, stacks []string) (map[string]entry, map[string]bo
 
 // generatedIDs reads the rule ids of the regular .md files directly under root/.claude/rules whose
 // start carries a generated header (setup.HasGeneratedHeader); at most setup.MaxFiles files, each
-// up to setup.MaxFileBytes after its first setup.HeaderBytes showed the header (INPUT-03). A missing folder is no id; an unreadable folder or file is
+// up to setup.MaxFileBytes after its first setup.HeaderBytes showed the header (rule INPUT-03). A missing folder is no id; an unreadable folder or file is
 // an error (the skill's check must not pass on a partial read).
 func generatedIDs(root string) ([]string, error) {
 	ids := []string{}

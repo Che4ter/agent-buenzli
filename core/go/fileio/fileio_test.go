@@ -23,6 +23,7 @@ func write(t *testing.T, path, text string) {
 // globSyntaxDir is a folder whose name a glob reads as syntax (`*` and `?` are not valid in a
 // Windows file name, so only `[` there).
 func globSyntaxDir(t *testing.T) string {
+	t.Helper()
 	name := "app[1]*?"
 	if runtime.GOOS == "windows" {
 		name = "app[1]"

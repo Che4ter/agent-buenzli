@@ -3,7 +3,7 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
     base_priority: :high,
     category: :warning,
     param_defaults: [
-      describe: "MyApp.ErrorText.describe_error/1",
+      describe: "the project's error-kind helper",
       describers: ["MyApp.ErrorText.*"]
     ],
     explanations: [
@@ -24,7 +24,8 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
       Marker: `# raw-error-ok: <reason>`.
       """,
       params: [
-        describe: "The safe describer the message points to.",
+        describe:
+          "The safe describer the message points to (default: the project's error-kind helper); name your own, such as `MyApp.ErrorText.describe_error/1`.",
         describers: "Safe describer calls (\"Mod.fun\", \"Mod.*\"), delegates included."
       ]
     ]

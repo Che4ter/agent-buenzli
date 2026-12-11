@@ -13,7 +13,8 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
       depth: 4,
       dynamic_receivers: [:store],
       stale_calls: [],
-      stale_wrapper: nil
+      stale_wrapper: nil,
+      trust_specs: false
     ],
     explanations: [
       check: """
@@ -31,10 +32,31 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
       `to_form/1,2` counts as handled. A toggle or delete button is not a form submit.
       A write through a pluggable store (`a.store.save(...)`, `dynamic_receivers:`)
       counts as a domain write.
+      Not a write: a name ending in `_changeset` (a changeset builder), and a call into a
+      schema module of the `mix credo` run: a module with `use Ecto.Schema`, or with `use`
+      of a project module whose `defmacro __using__` brings it in (quotes it outside any
+      branch, or, for `use Mod, :which`, selects a function `which` that quotes it). A
+      quote outside `__using__` does not count. Hook limit: a one-file run (the Credo hook after an edit)
+      sees no schema module of another file, so it can count a call into one that a full
+      run skips.
       Known limit: a module whose form lives in another module, or whose write helper is not
       reached from a submit-named event, is not seen (a form component that submits to its
       parent, a write helper called from a differently named event); review covers those.
-      Marker: `# changeset-ok: <reason>` (the write cannot return a changeset).
+      Opt-in (`trust_specs: true`, off by default): a write whose callee has a `@spec` (same
+      function and arity) whose `{:error, _}` branches cannot carry a changeset is skipped.
+      The specs of every file of the `mix credo` run are read, so a context function in
+      another file counts. The return type is split into its union members (named `@type`s
+      and `when` constraints expanded); `{:ok, _}` and other tuples tagged with another atom
+      are ignored. An `{:error, x}` member counts when `x` names an `Ecto.Changeset` (any
+      alias ending in `Changeset`), `term()`, `any()`, `map()`, `struct()`, a free type
+      variable, an unknown local type, or a remote type that no file of the run defines and
+      that is not a known safe one (`String.t()`, `DateTime.t()`, ...); any other member that
+      could be an error tuple (`term()`, `tuple()`, a variable, an unresolved type) counts
+      too. A callee without a spec is checked. Hook limit: a one-file run (the Credo hook after an edit) sees only
+      that file's specs, so it can report a site that a full `mix credo` run skips.
+      Marker: `# changeset-ok: <reason>` (the write cannot return a changeset),
+      directly above the `case`/`with` line that calls the function (the reported line),
+      not above the `{:error, _}` clause.
 
       Opt-in (`stale_calls:`, empty by default): a write that fails with a stale changeset
       when its row was deleted meanwhile (`{Module, :fun}`, e.g. an update by id) must not
@@ -53,13 +75,19 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
         stale_calls:
           "Writes (`{Module, :fun}`) whose stale changeset must be wrapped (default []).",
         stale_wrapper:
-          "Name of the wrapper the message suggests (e.g. `\"MyAppWeb.Stale.to_not_found/1\"`)."
+          "Name of the wrapper the message suggests (e.g. `\"MyAppWeb.Stale.to_not_found/1\"`).",
+        trust_specs:
+          "Skip a write whose callee's `@spec` (any file of the run) has no `{:error, x}` branch that can carry a changeset " <>
+            "(`x` a changeset, `term()`, `any()`, `map()`, `struct()`, free type variable, unknown local or unresolved " <>
+            "remote type) and no member that could be one (`term()`, `tuple()`, an unresolved type) (default false)."
       ]
     ]
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.ProjectIndex
+  alias Buenzli.Credo.Common.Specs
   alias Credo.IssueMeta
 
   @impl true
@@ -73,6 +101,49 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
         &configured_run/2
       )
 
+  @typedoc "Runs the check on the files with the given params."
+  @type per_file_run(result) :: (keyword() -> result)
+
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    Writes.with_schema_index(
+      exec,
+      source_files,
+      params,
+      Writes.configured?(params, __MODULE__),
+      fn run_params ->
+        with_spec_index(exec, source_files, run_params, &super(exec, source_files, &1))
+      end
+    )
+  end
+
+  @doc false
+  # Calls `fun` with the params for the per-file runs. With `trust_specs: true` the spec index
+  # spans every file of the run, not only the ones this check's `files:` filter passes (the
+  # contexts are outside the web scope), and the params carry only a handle to it
+  # (`ProjectIndex.with_table/2`). Off, or with `context_prefix:` unconfigured, no index is built.
+  @spec with_spec_index(
+          Credo.Execution.t(),
+          [Credo.SourceFile.t()],
+          keyword(),
+          per_file_run(result)
+        ) :: result
+        when result: var
+  def with_spec_index(exec, source_files, params, fun) do
+    # Unconfigured (`context_prefix:` still the placeholder), every file reports only that,
+    # so no index is needed.
+    if Params.get(params, :trust_specs, __MODULE__) == true and source_files != [] and
+         Common.unconfigured(params, __MODULE__, [:context_prefix]) == nil do
+      exec
+      |> Credo.Execution.get_source_files()
+      |> Kernel.++(source_files)
+      |> ProjectIndex.build_specs()
+      |> ProjectIndex.with_table(&fun.([{:spec_index, &1} | params]))
+    else
+      fun.(params)
+    end
+  end
+
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
@@ -85,7 +156,11 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
       writes: Params.get(params, :write_prefixes, __MODULE__),
       dynamic: Params.get(params, :dynamic_receivers, __MODULE__),
       stale: params |> Params.get(:stale_calls, __MODULE__) |> Enum.map(&call_name/1),
-      stale_wrapper: Params.get(params, :stale_wrapper, __MODULE__)
+      stale_wrapper: Params.get(params, :stale_wrapper, __MODULE__),
+      trust_specs: Params.get(params, :trust_specs, __MODULE__) == true,
+      specs: if(Params.get(params, :trust_specs, __MODULE__) == true, do: Specs.collect(ast)),
+      spec_index: Keyword.get_lazy(params, :spec_index, &ProjectIndex.empty/0),
+      schemas: Writes.schema_index(params)
     }
 
     source = Credo.SourceFile.source(source_file)
@@ -199,8 +274,17 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
 
   defp bound_write(_subject, _ctx), do: nil
 
+  # A write that can return a changeset: a domain or store write, unless a same-file `@spec`
+  # of the callee says it cannot.
+  defp write_call(call, ctx) do
+    case any_write(call, ctx) do
+      nil -> nil
+      name -> if spec_without_changeset?(call, ctx), do: nil, else: name
+    end
+  end
+
   # A domain write, or a write through a pluggable store (`a.store.save(...)`).
-  defp write_call({{:., _, [receiver, fun]}, _, args} = call, ctx)
+  defp any_write({{:., _, [receiver, fun]}, _, args} = call, ctx)
        when is_atom(fun) and is_list(args) do
     case receiver_name(receiver) do
       name when is_atom(name) and name != nil ->
@@ -213,7 +297,7 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
     end
   end
 
-  defp write_call(call, ctx), do: Writes.write_call(call, ctx)
+  defp any_write(call, ctx), do: Writes.write_call(call, ctx)
 
   defp receiver_name({{:., _, [_base, field]}, _, []}) when is_atom(field), do: field
   defp receiver_name({name, _, ctx}) when is_atom(name) and is_atom(ctx), do: name
@@ -318,4 +402,23 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
 
     found
   end
+
+  # --- trust_specs: a `@spec` of the callee that names no changeset ---
+
+  # The run's spec index first (it holds every file of a full run); without an entry, the
+  # file's own specs (a one-file run, or a check run without `run_on_all_source_files/3`).
+  defp spec_without_changeset?(call, %{trust_specs: true} = ctx) do
+    case Calls.call_of(call, ctx.aliases) do
+      {:remote, mod, fun, arity, _line} ->
+        case ProjectIndex.spec_changeset(ctx.spec_index, {mod, fun, arity}) do
+          {:ok, may} -> not may
+          :error -> not Specs.may_return_changeset?(ctx.specs, mod, fun, arity)
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  defp spec_without_changeset?(_call, _ctx), do: false
 end

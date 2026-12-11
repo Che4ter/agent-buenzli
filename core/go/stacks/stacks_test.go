@@ -1,6 +1,7 @@
 package stacks
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 
 // markerDetector finds a file named marker in start itself (a stand-in for a real detector).
 func markerDetector(marker string) Detector {
-	return func(start, _ string) (string, error) {
+	return func(_ context.Context, start, _ string) (string, error) {
 		if _, err := os.Stat(filepath.Join(start, marker)); err == nil {
 			return start, nil
 		}
@@ -64,7 +65,7 @@ func TestPresentNeedsOneStartToHit(t *testing.T) {
 
 func TestPresentSkipsEmptyAndRepeatedStartsAndPassesTop(t *testing.T) {
 	var seen []string
-	withDetectors(t, map[string]Detector{"t.a": func(start, top string) (string, error) {
+	withDetectors(t, map[string]Detector{"t.a": func(_ context.Context, start, top string) (string, error) {
 		seen = append(seen, start+"|"+top)
 		return "", nil
 	}})
@@ -81,10 +82,10 @@ func TestStackWithoutDetectorIsAlwaysOn(t *testing.T) {
 	}
 }
 
-// INPUT-01: a detector error counts as absent and is logged once per stack, not per start.
+// rule INPUT-01: a detector error counts as absent and is logged once per stack, not per start.
 func TestDetectorErrorIsAbsentAndLoggedOnce(t *testing.T) {
 	log := logLines(t)
-	withDetectors(t, map[string]Detector{"t.bad": func(string, string) (string, error) {
+	withDetectors(t, map[string]Detector{"t.bad": func(context.Context, string, string) (string, error) {
 		return "", errors.New("boom")
 	}})
 	if got := present([]string{"/x", "/y", "/z"}, "", []Def{{Name: "bad", Detect: "t.bad"}}); len(got) != 0 {
@@ -100,7 +101,7 @@ func TestDetectorErrorIsAbsentAndLoggedOnce(t *testing.T) {
 func TestErrorOnOneStartDoesNotHideAHitOnAnother(t *testing.T) {
 	log := logLines(t)
 	hit := t.TempDir()
-	withDetectors(t, map[string]Detector{"t.a": func(start, _ string) (string, error) {
+	withDetectors(t, map[string]Detector{"t.a": func(_ context.Context, start, _ string) (string, error) {
 		if start == "/bad" {
 			return "", errors.New("boom")
 		}
@@ -127,11 +128,11 @@ func TestUnknownDetectorIsAbsentAndLogged(t *testing.T) {
 
 func TestDetectorPanicIsAnError(t *testing.T) {
 	log := logLines(t)
-	withDetectors(t, map[string]Detector{"t.p": func(string, string) (string, error) { panic("x") }})
+	withDetectors(t, map[string]Detector{"t.p": func(context.Context, string, string) (string, error) { panic("x") }})
 	if got := present([]string{"/x"}, "", []Def{{Name: "p", Detect: "t.p"}}); len(got) != 0 {
 		t.Errorf("got %v", got)
 	}
-	if data, _ := os.ReadFile(log); !strings.Contains(string(data), `"stack":"p"`) {
+	if data, _ := os.ReadFile(log); !strings.Contains(string(data), `"stack":"p"`) || !strings.Contains(string(data), `"error":"panic"`) {
 		t.Errorf("log: %q", data)
 	}
 }
@@ -141,7 +142,7 @@ func TestDetectSaysWhyAndPresentAgrees(t *testing.T) {
 	os.WriteFile(filepath.Join(a, "A"), nil, 0o644)
 	withDetectors(t, map[string]Detector{"t.a": markerDetector("A"), "t.b": markerDetector("B")})
 	defs := []Def{{Name: "a", Detect: "t.a", Markers: []string{"A", "A2"}}, {Name: "b", Detect: "t.b", Markers: []string{"B"}}, {Name: "always"}}
-	got := Detect([]string{"", a, a}, "", defs)
+	got := Detect(context.Background(), []string{"", a, a}, "", defs)
 	if len(got) != 3 || !got[0].Present || got[0].Root != a || got[0].Start != a || !slices.Equal(got[0].Markers, []string{"A"}) {
 		t.Fatalf("a: %+v", got)
 	}
@@ -154,10 +155,10 @@ func TestDetectSaysWhyAndPresentAgrees(t *testing.T) {
 }
 
 // present is the names of the present stacks of Detect, in defs order: the reading every caller of
-// Detect makes (the exported Present had no caller outside this test; GO-7).
+// Detect makes.
 func present(starts []string, top string, defs []Def) []string {
 	out := []string{}
-	for _, f := range Detect(starts, top, defs) {
+	for _, f := range Detect(context.Background(), starts, top, defs) {
 		if f.Present {
 			out = append(out, f.Name)
 		}

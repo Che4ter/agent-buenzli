@@ -9,7 +9,7 @@ import (
 	"syscall"
 )
 
-// confine puts the Credo run in its own session (0.4.0 start_new_session) and makes the timeout kill
+// confine puts the Credo run in its own session and makes the timeout kill
 // the whole process group with SIGKILL, so mise, the BEAM and anything they started die with it. A
 // grandchild that still holds a pipe cannot hang the hook: WaitDelay closes the pipes after killWait.
 func confine(cmd *exec.Cmd) {

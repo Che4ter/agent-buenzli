@@ -3,6 +3,7 @@
 package setupcheck
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func within(t *testing.T, what string, f func()) {
 }
 
 // TestReadersNeverBlockOnAFIFO: a FIFO mix.lock, apps/*/mix.exs or rule file is skipped, never a
-// blocking read that holds a detector past the setup deadline (GO-20, GO-21).
+// blocking read that holds a detector past the setup deadline.
 func TestReadersNeverBlockOnAFIFO(t *testing.T) {
 	root := t.TempDir()
 	mkfifo(t, filepath.Join(root, "mix.lock"))
@@ -49,14 +50,14 @@ func TestReadersNeverBlockOnAFIFO(t *testing.T) {
 	}
 	mkfifo(t, filepath.Join(root, "apps", "x", "mix.exs"))
 	within(t, "hasDependency", func() {
-		if hasDependency(root) {
+		if hasDependency(context.Background(), root) {
 			t.Error("no dependency in a FIFO")
 		}
 	})
 	rule := filepath.Join(root, ".claude", "rules", "a.md")
 	mkfifo(t, rule)
 	within(t, "ruleHeader", func() {
-		if ruleHeader(rule) != "" {
+		if ruleHeader(context.Background(), rule) != "" {
 			t.Error("a FIFO has no header")
 		}
 	})

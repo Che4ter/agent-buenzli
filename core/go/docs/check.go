@@ -1,13 +1,14 @@
 package docs
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -26,10 +27,10 @@ type Finding struct {
 }
 
 // The check's read caps: the guard runs in a project's tests or CI, not in the setup hook, so
-// it reads a whole docs tree (INPUT-03 still bounds it); a file it does not read is a finding.
-var (
-	checkMaxFiles = 10000 // a variable so a test can lower it
-	checkMaxBytes = 1 << 20
+// it reads a whole docs tree (rule INPUT-03 still bounds it); a file it does not read is a finding.
+const (
+	defaultCheckMaxFiles = 10000 // Options.checkMaxFiles lowers it in a test
+	checkMaxBytes        = 1 << 20
 )
 
 const (
@@ -77,18 +78,18 @@ type adrRecord struct {
 // D<n> in a citation context when docs/product/decisions.md exists (see productCites). Any error
 // reading buenzli.toml (an invalid [docs] or [spec] answer among them) is a *ConfigError.
 func Check(ctx context.Context, root string) ([]Finding, error) {
-	out, _, err := runCheck(ctx, root)
+	out, _, err := runCheck(ctx, root, defaultCheckMaxFiles)
 	return out, err
 }
 
 // runCheck is Check that also returns the symlinks under docs/ it skipped (never followed, no
 // finding; the CLI notes each on stderr).
-func runCheck(ctx context.Context, root string) ([]Finding, []string, error) {
+func runCheck(ctx context.Context, root string, maxFiles int) ([]Finding, []string, error) {
 	sv, err := readSpecView(root) // one parse for the [spec] answers and globs
 	if err != nil {
 		return nil, nil, &ConfigError{Err: err}
 	}
-	p, err := collect(ctx, root, sv, checkMaxFiles, checkMaxBytes, 0, checkMaxFiles)
+	p, err := collect(ctx, root, sv, maxFiles, checkMaxBytes, 0, maxFiles)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -99,15 +100,14 @@ func runCheck(ctx context.Context, root string) ([]Finding, []string, error) {
 	c.docsIndex()
 	c.decisionIndex()
 	c.citations()
-	sort.SliceStable(c.out, func(i, j int) bool {
-		a, b := c.out[i], c.out[j]
+	slices.SortStableFunc(c.out, func(a, b Finding) int {
 		if a.Path != b.Path {
-			return a.Path < b.Path
+			return cmp.Compare(a.Path, b.Path)
 		}
 		if a.Line != b.Line {
-			return a.Line < b.Line
+			return cmp.Compare(a.Line, b.Line)
 		}
-		return a.Rule < b.Rule
+		return cmp.Compare(a.Rule, b.Rule)
 	})
 	return c.out, c.symlinks, nil
 }
@@ -159,7 +159,7 @@ func isTemplateCopy(rel string) bool {
 
 // skipped turns every file of docs/ the probe did not read into a finding: the guard cannot vouch
 // for it. The files past the cap are one finding on docs. A symlink is the exception: it is
-// never followed and raises no finding, only a note (inventory still lists it as skipped).
+// never followed and adds no finding, only a note (inventory still lists it as skipped).
 func (c *checker) skipped() {
 	for _, s := range c.p.skipped {
 		rel, reason, _ := strings.Cut(s, ": ")
@@ -343,7 +343,7 @@ func linkLines(rel string, data []byte) (targets []string, line map[string]int) 
 			}
 		}
 	}
-	sort.Strings(targets)
+	slices.Sort(targets)
 	return targets, line
 }
 

@@ -1,16 +1,18 @@
-// Package fetchrules is `buenzli fetch-rules`, the Go port of the 0.4.0 Python script:
-// the one reader of a project's buenzli.toml and the generator of .claude/rules/ for the stacks
+// Package fetchrules is `buenzli fetch-rules`: the one reader of a project's buenzli.toml and the generator of .claude/rules/ for the stacks
 // whose rule files are plain playbook files. Exit codes: 0 ok, 1 drift (--check), 2 config, fetch
 // or usage error.
 package fetchrules
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"io"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/argparse"
 )
 
 const (
@@ -18,14 +20,6 @@ const (
 )
 
 var hex40 = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
-
-// loadConfig is replaced by a test to prove an unexpected failure is answered, never a crash.
-var loadConfig = Load
-
-// Version is the binary's version, set by package cli at start; a non-Elixir --init pins
-// `ref = "v<Version>"`. Release builds set it through scripts/build-binary (the one file holding the
-// release build flags); a dev build keeps this default, so its --init pins `ref = "v0.0.0-dev"`.
-var Version = "0.0.0-dev"
 
 type options struct {
 	check        bool
@@ -38,7 +32,7 @@ type options struct {
 	stacks       []string // --stack, repeatable (with --init)
 }
 
-// usageText is argparse's usage line for these options (80 columns).
+// usageText is the usage line for these options (80 columns), kept byte-identical with 0.4.0 output.
 const usageText = "usage: fetch-rules [-h] [--check] [--root ROOT] [--elixir-config]\n" +
 	"                   [--checkout CHECKOUT] [--sha SHA] [--init]\n" +
 	"                   [--stack NAME]\n"
@@ -63,62 +57,58 @@ options:
   --stack NAME          with --init: also list this stack (repeatable)
 `
 
-// parse is argparse with allow_abbrev=False for the six options; the error is the text argparse
-// puts after "error: ".
+// cliConfig is the argument grammar of fetch-rules: argparse with allow_abbrev=False (kept
+// byte-identical with the 0.4.0 argument parser; tests pin it): "--name=value" for every option, a
+// following argument that starts with "-" is no value, every unknown argument is reported at
+// the end, help stops the parse where it stands.
+var cliConfig = argparse.Config{
+	Options: []argparse.Option{
+		{Names: []string{"-h", "--help"}, Help: true},
+		{Names: []string{"--check"}},
+		{Names: []string{"--root"}, Value: true},
+		{Names: []string{"--elixir-config"}},
+		{Names: []string{"--checkout"}, Value: true},
+		{Names: []string{"--sha"}, Value: true},
+		{Names: []string{"--init"}},
+		{Names: []string{"--stack"}, Value: true},
+	},
+	Equals:        argparse.EqualsAll,
+	Unknown:       argparse.UnknownCollect,
+	DashIsNoValue: true,
+}
+
+// parse reads the options; the error is the text printed after "error: " (kept byte-identical
+// with the 0.4.0 argument parser; tests pin it).
 func parse(args []string) (options, string) {
-	opts := options{root: "."}
-	var extra []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		name, val, hasVal := a, "", false
-		if strings.HasPrefix(a, "--") {
-			name, val, hasVal = strings.Cut(a, "=")
-		}
-		switch name {
-		case "-h", "--help":
-			if hasVal {
-				return opts, "argument -h/--help: ignored explicit argument " + pyReprStr(val)
-			}
-			opts.help = true
-			return opts, "" // argparse prints help the moment it sees the option, before a later error
-		case "--check", "--elixir-config", "--init":
-			if hasVal {
-				return opts, fmt.Sprintf("argument %s: ignored explicit argument %s", name, pyReprStr(val))
-			}
-			switch name {
-			case "--check":
-				opts.check = true
-			case "--init":
-				opts.init = true
-			default:
-				opts.elixirConfig = true
-			}
-		case "--root", "--checkout", "--sha", "--stack":
-			if !hasVal {
-				if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && len(args[i+1]) > 1) {
-					return opts, fmt.Sprintf("argument %s: expected one argument", name)
-				}
-				i++
-				val = args[i]
-			}
-			switch name {
-			case "--root":
-				opts.root = val
-			case "--checkout":
-				opts.checkout = val
-			case "--stack":
-				opts.stacks = append(opts.stacks, val)
-			default:
-				opts.sha = val
-			}
-		default:
-			extra = append(extra, a)
-		}
+	r, err := argparse.Parse(cliConfig, args)
+	if err != nil {
+		return options{}, usageMessage(err)
 	}
-	if len(extra) > 0 {
-		return opts, "unrecognized arguments: " + strings.Join(extra, " ")
+	opts := options{help: r.Help, root: ".", stacks: r.Values("--stack")}
+	if root, ok := r.Value("--root"); ok {
+		opts.root = root
 	}
+	opts.checkout, _ = r.Value("--checkout")
+	opts.sha, _ = r.Value("--sha")
+	opts.check = r.Has("--check")
+	opts.init = r.Has("--init")
+	opts.elixirConfig = r.Has("--elixir-config")
 	return opts, ""
+}
+
+// usageMessage words a usage error as argparse does.
+func usageMessage(err *argparse.Error) string {
+	switch err.Kind {
+	case argparse.MissingValue:
+		return fmt.Sprintf("argument %s: expected one argument", err.OptionNames)
+	case argparse.ExplicitValue:
+		return fmt.Sprintf("argument %s: ignored explicit argument %s", err.OptionNames, pyReprStr(err.Value))
+	case argparse.Unknown:
+		return "unrecognized arguments: " + strings.Join(err.Args, " ")
+	default:
+		// cliConfig has no Once option, so it cannot produce a Repeated error.
+		return err.Error()
+	}
 }
 
 // jsonStr is json.dumps(s, ensure_ascii=False): only the quote, the backslash and the control
@@ -161,14 +151,15 @@ func jsonList(items []string) string {
 }
 
 // ElixirConfigJSON is the Elixir part of a validated config as `--elixir-config` prints it:
-// json.dumps(..., ensure_ascii=False) with Python's default ", " and ": " separators.
+// the JSON of the config with ", " and ": " separators and no ASCII escaping (kept
+// byte-identical with 0.4.0 output).
 func ElixirConfigJSON(cfg *Config) (string, error) {
 	if cfg.Elixir == nil {
 		return "", errf("%s: --elixir-config needs \"elixir\" in `stacks`", ConfigName)
 	}
 	otp := "null"
-	if cfg.Core && cfg.OtpApp != nil {
-		otp = jsonStr(*cfg.OtpApp)
+	if cfg.Core && cfg.OTPApp != nil {
+		otp = jsonStr(*cfg.OTPApp)
 	}
 	files := make([]string, len(cfg.Elixir.Files))
 	for i, f := range cfg.Elixir.Files {
@@ -185,6 +176,12 @@ func ElixirConfigJSON(cfg *Config) (string, error) {
 
 // Main runs one `fetch-rules` invocation; args exclude the subcommand name.
 func Main(args []string, stdout, stderr io.Writer) int {
+	return mainWith(Load, args, stdout, stderr)
+}
+
+// mainWith is Main with buenzli.toml read by load (Load in the binary; a test proves through it
+// that an unexpected failure is answered, never a crash).
+func mainWith(load func(root string) (*Config, error), args []string, stdout, stderr io.Writer) int {
 	machine := false
 	for _, a := range args {
 		if a == "--elixir-config" {
@@ -211,22 +208,24 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%sfetch-rules: error: %s\n", usageText, usageErr)
 		return 2
 	}
-	return run(opts, machine, stdout, stderr, fail)
+	return run(context.Background(), load, opts, machine, stdout, stderr, fail)
 }
 
-func run(opts options, machine bool, stdout, stderr io.Writer, fail func(string) int) (code int) {
-	defer func() { // never a traceback: exit 2 is "could not do it", 1 is drift
+func run(ctx context.Context, load func(root string) (*Config, error), opts options, machine bool, stdout, stderr io.Writer, fail func(string) int) (code int) {
+	defer func() { // crash guard, never a traceback: exit 2 is "could not do it", 1 is drift
 		if r := recover(); r != nil {
-			name, text, ok := pyExceptionText(r)
-			if !ok {
-				name, text = fmt.Sprintf("%T", r), fmt.Sprint(r)
-			}
-			code = fail(fmt.Sprintf("unexpected %s: %s", name, text))
+			code = fail(fmt.Sprintf("unexpected %s: %v", errkind.Panic, r))
 		}
 	}()
+	failErr := func(err error) int { // an uncaught failure is "unexpected <Name>: <text>"
+		if text, ok := unexpectedText(err); ok {
+			return fail(text)
+		}
+		return fail(err.Error())
+	}
 	root, err := filepath.Abs(opts.root)
 	if err != nil {
-		return fail(fmt.Sprintf("unexpected %T: %v", err, err))
+		return fail(fmt.Sprintf("unexpected %s: %v", errkind.Of(err), err))
 	}
 	if len(opts.stacks) > 0 && !opts.init {
 		return fail("--stack is used only with --init")
@@ -235,15 +234,15 @@ func run(opts options, machine bool, stdout, stderr io.Writer, fail func(string)
 		if opts.check || opts.elixirConfig || opts.checkout != "" || opts.sha != "" {
 			return fail("--init takes no other option than --root and --stack")
 		}
-		return runInit(root, opts.stacks, stdout, fail)
+		return runInit(ctx, root, opts.stacks, stdout, fail)
 	}
 	if opts.elixirConfig {
 		if opts.check || opts.checkout != "" || opts.sha != "" {
 			return fail("--elixir-config takes no --check, --checkout or --sha")
 		}
-		cfg, err := loadConfig(root)
+		cfg, err := load(root)
 		if err != nil {
-			return fail(err.Error())
+			return failErr(err)
 		}
 		text, err := ElixirConfigJSON(cfg)
 		if err != nil {
@@ -255,9 +254,9 @@ func run(opts options, machine bool, stdout, stderr io.Writer, fail func(string)
 	if (opts.checkout != "") != (opts.sha != "") {
 		return fail("--checkout and --sha go together (Elixir mode, run by `mix buenzli.rules_sync`)")
 	}
-	cfg, err := loadConfig(root)
+	cfg, err := load(root)
 	if err != nil {
-		return fail(err.Error())
+		return failErr(err)
 	}
 	elixir := cfg.Elixir != nil
 	if opts.checkout != "" {
@@ -270,13 +269,9 @@ func run(opts options, machine bool, stdout, stderr io.Writer, fail func(string)
 	} else if elixir {
 		return fail(fmt.Sprintf("%s lists \"elixir\": run `mix buenzli.rules_sync` (it writes the Elixir and the core rules from the dependency checkout); this script alone delivers the other stacks", ConfigName))
 	}
-	code, err = generate(root, cfg, opts, stdout, stderr)
+	code, err = generate(ctx, root, cfg, opts, stdout, stderr)
 	if err != nil {
-		var py *pyError
-		if errors.As(err, &py) {
-			return fail(fmt.Sprintf("unexpected %s: %s", py.Name, py.Text))
-		}
-		return fail(err.Error())
+		return failErr(err)
 	}
 	return code
 }

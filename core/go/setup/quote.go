@@ -4,17 +4,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
 // shell is how the printed commands are quoted for the agent's shell: Codex on Windows runs
 // PowerShell, every other case a POSIX shell (Claude Code on Windows uses Git Bash).
 type shell struct {
-	goos, harness string
+	goos    string
+	harness model.Harness
 }
 
-func newShell(goos, harness string) shell { return shell{goos, harness} }
+func newShell(goos string, harness model.Harness) shell { return shell{goos, harness} }
 
-func (s shell) powershell() bool { return s.goos == "windows" && s.harness == "codex" }
+func (s shell) powershell() bool { return s.goos == "windows" && s.harness == model.Codex }
 
 // forward is p with forward slashes where the shell is a POSIX one on Windows.
 func (s shell) forward(p string) string {
@@ -58,8 +61,8 @@ func (s shell) hasBinary(pluginRoot, exe string) bool {
 	return pluginRoot != "" || exe != ""
 }
 
-// exePath is the running binary, symlinks resolved ("" when unknown); a variable for tests.
-var exePath = func() string {
+// runningBinary is the running binary, symlinks resolved ("" when unknown).
+func runningBinary() string {
 	exe, err := os.Executable()
 	if err != nil {
 		return ""

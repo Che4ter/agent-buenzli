@@ -4,10 +4,10 @@ defmodule Buenzli.Credo.Common.Slots do
 
   @doc """
   The `slot` and `attr` declarations attached to each function of a source file, as a list
-  of `%{line:, slots:, attrs:}` (one per function, at its first clause: the declarations
+  of `%{line:, name:, kind:, slots:, attrs:}` (one per function, at its first clause: the declarations
   written between the previous function and that clause belong to it, and its later
   clauses share them). `slots` is a `MapSet` of names, `attrs` a `MapSet` of
-  `{name, type}`. Look one up with `declarations_at/2`.
+  `{name, type}`, `kind` is `:def` or `:defp`. Look one up with `declarations_at/2`.
   """
   def declared_slots(source_file) do
     {_, events} =
@@ -24,7 +24,7 @@ defmodule Buenzli.Credo.Common.Slots do
         {kind, meta, [head | _]} = node, acc when kind in [:def, :defp] ->
           case fun_head(head) do
             nil -> {node, acc}
-            key -> {node, [{:def, key, meta[:line] || 0} | acc]}
+            key -> {node, [{:def, {kind, key}, meta[:line] || 0} | acc]}
           end
 
         node, acc ->
@@ -40,11 +40,11 @@ defmodule Buenzli.Credo.Common.Slots do
       {:attr, decl, _}, {out, seen, pending} ->
         {out, seen, %{pending | attrs: MapSet.put(pending.attrs, decl)}}
 
-      {:def, key, line}, {out, seen, pending} ->
+      {:def, {kind, {name, _} = key}, line}, {out, seen, pending} ->
         if Map.has_key?(seen, key) do
           {out, seen, pending}
         else
-          entry = Map.put(pending, :line, line)
+          entry = Map.merge(pending, %{line: line, name: name, kind: kind})
           {[entry | out], Map.put(seen, key, true), %{slots: MapSet.new(), attrs: MapSet.new()}}
         end
     end)

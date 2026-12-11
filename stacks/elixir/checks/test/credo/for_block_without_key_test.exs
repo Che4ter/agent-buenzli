@@ -165,4 +165,21 @@ defmodule Buenzli.Credo.ForBlockWithoutKeyTest do
     |> check()
     |> assert_issue()
   end
+
+  test "the message asks for a unique row id and converts only a one-root block" do
+    """
+    <ul>
+      <% for x <- @xs do %>
+        <li>{x}</li>
+      <% end %>
+    </ul>
+    """
+    |> check("sample.html.heex")
+    |> assert_issue(fn issue ->
+      assert issue.message =~ "a unique row id, never a label or content"
+      assert issue.message =~ "a duplicate raises at render"
+      assert issue.message =~ "only when the block renders one root element"
+      assert issue.message =~ "<%!-- for-ok: <reason> --%>"
+    end)
+  end
 end

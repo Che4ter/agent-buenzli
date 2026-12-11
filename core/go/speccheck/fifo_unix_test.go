@@ -10,8 +10,7 @@ import (
 )
 
 // TestLoadGlobsNeverBlocksOnAFIFO: a FIFO named buenzli.toml is an error and the defaults, never a
-// blocking read (GO-3: core.spec_phase reads it on every post_edit and hung until the harness
-// timeout); a FIFO spec is a note, not a hang.
+// blocking read; a FIFO spec is a note, not a hang.
 func TestLoadGlobsNeverBlocksOnAFIFO(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"buenzli.toml", "s.md"} {

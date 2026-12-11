@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
@@ -28,9 +29,10 @@ func ReadCapped(path string) (data []byte, ok bool, err error) {
 	return data, len(data) <= MaxFileBytes, nil
 }
 
-// LogSkipped writes the one log line of a file that could not be read (INPUT-01).
-func LogSkipped(rel string, err error) {
-	hooklog.Event(map[string]any{"event": "spec_phase", "outcome": "skipped", "file": rel, "error": fmt.Sprintf("%T", err)}, "speccheck")
+// LogSkipped writes the one log line of a file that could not be read (rule INPUT-01), through the
+// hooklog.Logger of ctx.
+func LogSkipped(ctx context.Context, rel string, err error) {
+	hooklog.Event(ctx, map[string]any{"event": "spec_phase", "outcome": "skipped", "file": rel, "error": string(errkind.Of(err))}, "speccheck")
 }
 
 // CheckSpec reads root/rel and returns the SPEC-01 and SPEC-02 findings; present are the stacks
@@ -39,7 +41,7 @@ func LogSkipped(rel string, err error) {
 func CheckSpec(ctx context.Context, root, rel string, present []Stack) ([]Finding, []Note, error) {
 	data, small, err := ReadCapped(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
-		LogSkipped(rel, err)
+		LogSkipped(ctx, rel, err)
 		return nil, []Note{{Rel: rel, Text: "not checked: cannot read the file", Transient: true}}, nil
 	}
 	return checkSpecData(ctx, root, rel, data, small, present)
@@ -126,8 +128,8 @@ func checkSpecData(ctx context.Context, root, rel string, data []byte, small boo
 // detectStacks are the stacks the registered resolvers' detectors find from the start folders
 // (empty and repeated starts are skipped), each with the root its detector found. When the starts
 // find none, the root's child folders are tried (depth 1; not deps, _build, node_modules or hidden).
-func detectStacks(starts []string, root string) []Stack {
-	present := detectIn(starts, root)
+func detectStacks(ctx context.Context, starts []string, root string) []Stack {
+	present := detectIn(ctx, starts, root)
 	if len(present) > 0 {
 		return present
 	}
@@ -135,7 +137,7 @@ func detectStacks(starts []string, root string) []Stack {
 	// (stack markers, then the strict check) run on each child folder of the root.
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		LogSkipped(root, err)
+		LogSkipped(ctx, root, err)
 		return nil
 	}
 	var children, ambiguous []string
@@ -150,7 +152,7 @@ func detectStacks(starts []string, root string) []Stack {
 	// stack, so SPEC-02 stays a note.
 	var found []Stack
 	for _, child := range children {
-		for _, st := range detectIn([]string{child}, root) {
+		for _, st := range detectIn(ctx, []string{child}, root) {
 			if slices.ContainsFunc(found, func(o Stack) bool { return o.Name == st.Name }) {
 				found = slices.DeleteFunc(found, func(o Stack) bool { return o.Name == st.Name })
 				ambiguous = append(ambiguous, st.Name)
@@ -162,9 +164,9 @@ func detectStacks(starts []string, root string) []Stack {
 	return found
 }
 
-func detectIn(starts []string, root string) []Stack {
+func detectIn(ctx context.Context, starts []string, root string) []Stack {
 	var present []Stack
-	for _, f := range stacks.Detect(starts, root, Defs()) {
+	for _, f := range stacks.Detect(ctx, starts, root, Defs()) {
 		if f.Present {
 			r := f.Root
 			if r == "" {

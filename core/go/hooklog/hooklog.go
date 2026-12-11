@@ -1,27 +1,50 @@
 // Package hooklog writes the hook log: one JSON line per event to $BUENZLI_CREDO_LOG when it is
 // set (the log the Elixir Credo hook and the adapters write; no new env var).
+//
+// The Logger of a run travels in its context (NewContext, FromContext): `buenzli explain`
+// constructs a muted one, so a report writes no record, while a hook run's context carries none
+// and logs. There is no process-wide switch.
 package hooklog
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
+
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
-// Version is the binary's version, set by package cli at start from its build-time cli.Version
-// (this package cannot import cli). Every record carries it as "version".
-var Version = "0.0.0-dev"
+// Logger writes the hook log of one run. The zero Logger writes; a Muted one writes nothing, and
+// so does the instruction log of package instlog under it.
+type Logger struct {
+	Muted bool
+}
 
-// Muted switches every log of the process off (the hook log here and the instruction log of
-// package instlog): `buenzli explain` sets it first, so a report writes no record.
-var Muted bool
+type loggerKey struct{}
+
+// NewContext is ctx carrying l: every log of the run under the returned context goes through l.
+func NewContext(ctx context.Context, l Logger) context.Context {
+	return context.WithValue(ctx, loggerKey{}, l)
+}
+
+// FromContext is the Logger ctx carries, the zero Logger (one that writes) when it carries none.
+func FromContext(ctx context.Context) Logger {
+	l, _ := ctx.Value(loggerKey{}).(Logger)
+	return l
+}
+
+// Event is FromContext(ctx).Event(record, hook).
+func Event(ctx context.Context, record map[string]any, hook string) {
+	FromContext(ctx).Event(record, hook)
+}
 
 // Event appends record as one JSON line with a "hook" field (hook, unless the record names one) and the binary "version".
 // It never fails: a hook that cannot log still runs.
-func Event(record map[string]any, hook string) {
+func (l Logger) Event(record map[string]any, hook string) {
 	defer func() { _ = recover() }() // a log line never breaks a hook
 	path := os.Getenv("BUENZLI_CREDO_LOG")
-	if Muted || path == "" {
+	if l.Muted || path == "" {
 		return
 	}
 	line := make(map[string]any, len(record)+1)
@@ -29,14 +52,14 @@ func Event(record map[string]any, hook string) {
 	for k, v := range record {
 		line[k] = v
 	}
-	line["version"] = Version // the binary's, never a record's own
+	line["version"] = version.String() // the binary's, never a record's own
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(line); err != nil {
 		return
 	}
-	// 0600 like the instruction log: the records name the user's project paths (GO-15)
+	// 0600 like the instruction log: the records name the user's project paths
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return

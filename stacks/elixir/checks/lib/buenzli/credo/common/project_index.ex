@@ -6,6 +6,7 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
 
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.Specs
 
   @type entry :: %{
           funs: %{{atom(), arity()} => [map()]},
@@ -44,6 +45,270 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
       end)
     end)
   end
+
+  @doc """
+  The spec index of a run: for every `{module, fun, arity}` with a `@spec` in `files` (unique
+  by filename, a file that does not parse skipped), whether one of its clauses can return an
+  `Ecto.Changeset` (`Specs.may_return_changeset?/4` over the specs and types of all files, so
+  a remote type defined in another file of the run is resolved).
+  """
+  @spec build_specs([Credo.SourceFile.t()]) :: %{
+          optional({String.t(), atom(), arity()}) => boolean()
+        }
+  def build_specs(files) do
+    files
+    |> Enum.uniq_by(& &1.filename)
+    |> Enum.sort_by(& &1.filename)
+    |> Enum.filter(&(&1.status == :valid))
+    |> Enum.reduce(%{}, &Specs.merge(&2, Specs.collect(Credo.SourceFile.ast(&1))))
+    |> Specs.changeset_returns()
+  end
+
+  @doc """
+  The schema index of a run: `%{module => :schema}` for every module of `files` (unique by
+  filename, a file that does not parse skipped) that has `use Ecto.Schema`, or, one hop,
+  `use` of a project module whose `defmacro __using__` brings in `use Ecto.Schema`
+  (`schema_provider/2`). A quote outside `__using__` counts for nothing, and the macro
+  module itself is no schema. Module names are resolved through each file's aliases.
+  """
+  @spec build_schemas([Credo.SourceFile.t()]) :: %{optional(String.t()) => :schema}
+  def build_schemas(files) do
+    files =
+      files
+      |> Enum.uniq_by(& &1.filename)
+      |> Enum.sort_by(& &1.filename)
+      |> Enum.filter(&(&1.status == :valid))
+
+    first =
+      files
+      |> Enum.filter(&String.contains?(Credo.SourceFile.source(&1), "Ecto.Schema"))
+      |> Enum.flat_map(&module_infos/1)
+
+    direct = for {name, uses, _provider} <- first, {"Ecto.Schema", _} <- uses, do: name
+
+    providers =
+      for {name, _uses, provider} <- first, provider != nil, into: %{}, do: {name, provider}
+
+    via_macro =
+      if providers == %{} do
+        []
+      else
+        tails = providers |> Map.keys() |> Enum.map(&(&1 |> String.split(".") |> List.last()))
+
+        for file <- files,
+            String.contains?(Credo.SourceFile.source(file), tails),
+            {name, uses, _provider} <- module_infos(file),
+            Enum.any?(uses, &provided?(&1, providers)),
+            uniq: true,
+            do: name
+      end
+
+    Map.new(direct ++ via_macro, &{&1, :schema})
+  end
+
+  @doc "True when `module` is in a schema index (`build_schemas/1`) or its table."
+  @spec schema_module?(map() | handle(), String.t()) :: boolean()
+  def schema_module?({:ets, table}, module) when is_binary(module), do: :ets.member(table, module)
+  def schema_module?(index, module) when is_map(index), do: Map.has_key?(index, module)
+  def schema_module?(_index, _module), do: false
+
+  defp provided?({mod, selector}, providers) do
+    case Map.get(providers, mod) do
+      {true, _atoms} -> true
+      {false, atoms} -> selector in atoms
+      nil -> false
+    end
+  end
+
+  # `{module, [{used module, first argument atom or nil}], schema provider or nil}` of every
+  # module of the file. `use` inside a `quote` or a function is not the module's own.
+  defp module_infos(file) do
+    ast = Credo.SourceFile.ast(file)
+    aliases = Aliases.aliases(ast)
+
+    for {name, body} <- modules(ast, nil) do
+      {name, own_uses(body, aliases), schema_provider(body, aliases)}
+    end
+  end
+
+  defp own_uses(body, aliases) do
+    {_ast, found} =
+      Macro.prewalk(body, [], fn
+        {kind, _, _}, acc when kind in [:quote, :def, :defp, :defmacro, :defmacrop] ->
+          {nil, acc}
+
+        {:use, _, [{:__aliases__, meta, parts} | rest]} = node, acc ->
+          selector =
+            case rest do
+              [atom | _] when is_atom(atom) -> atom
+              _ -> nil
+            end
+
+          {node, [{Aliases.full_name(parts, aliases, meta[:line]), selector} | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
+  end
+
+  # How a module's `defmacro __using__` brings in `use Ecto.Schema`: `{true, _}` for every
+  # `use` of it (a clause whose body quotes it unconditionally, outside any branch (see
+  # `unconditional/1`), without dispatching on its argument), or
+  # `{false, atoms}` for `use Mod, :atom` with one of `atoms`: a clause whose head is the
+  # atom, a `case` on the argument whose branch quotes it or calls a local function that
+  # does, or `apply(__MODULE__, arg, _)` selecting such a function (the root-module
+  # dispatcher). Any other shape counts for nothing; nil when no clause brings it in.
+  defp schema_provider(body, aliases) do
+    if quotes_schema?(body, aliases) do
+      quoting = quoting_functions(body, aliases)
+
+      {all, atoms} =
+        body
+        |> using_clauses()
+        |> Enum.map(fn {arg, clause_body} -> using_clause(arg, clause_body, quoting, aliases) end)
+        |> Enum.reduce({false, MapSet.new()}, &add_selection/2)
+
+      if all or MapSet.size(atoms) > 0, do: {all, atoms}
+    end
+  end
+
+  defp add_selection(:all, {_all, atoms}), do: {true, atoms}
+  defp add_selection(selected, {all, atoms}), do: {all, MapSet.union(atoms, MapSet.new(selected))}
+
+  defp using_clauses(body) do
+    {_ast, found} =
+      Macro.prewalk(body, [], fn
+        {:defmacro, _, [head, [do: clause_body]]} = node, acc ->
+          case strip_when(head) do
+            {:__using__, _, [arg]} -> {node, [{strip_default(arg), clause_body} | acc]}
+            _ -> {node, acc}
+          end
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
+  end
+
+  defp strip_when({:when, _, [head | _]}), do: head
+  defp strip_when(head), do: head
+
+  defp strip_default({:\\, _, [arg, _default]}), do: arg
+  defp strip_default(arg), do: arg
+
+  defp using_clause(arg, clause_body, quoting, aliases) when is_atom(arg),
+    do: if(selects_schema?(clause_body, quoting, aliases), do: [arg], else: [])
+
+  defp using_clause({var, _, ctx}, clause_body, quoting, aliases)
+       when is_atom(var) and is_atom(ctx) do
+    case dispatch(clause_body, var) do
+      {:case, branches} ->
+        for {atom, expr} <- branches, selects_schema?(expr, quoting, aliases), do: atom
+
+      :apply ->
+        MapSet.to_list(quoting)
+
+      nil ->
+        if quotes_schema?(unconditional(clause_body), aliases), do: :all, else: []
+    end
+  end
+
+  defp using_clause(_arg, clause_body, _quoting, aliases),
+    do: if(quotes_schema?(unconditional(clause_body), aliases), do: :all, else: [])
+
+  # The clause body without its branches: a quote inside `if`, `unless`, `case`, `cond`,
+  # `with`, `try`, an anonymous function, or the right side of `&&`, `||`, `and` or `or`
+  # (`if opts[:schema]`, `opts[:schema] && quote(...)`) is chosen by the options or the
+  # run, so it cannot make every `use` a schema.
+  defp unconditional(clause_body) do
+    Macro.prewalk(clause_body, fn
+      {kind, _, _} when kind in [:if, :unless, :case, :cond, :with, :try, :fn] -> nil
+      {op, meta, [left, _right]} when op in [:&&, :||, :and, :or] -> {op, meta, [left, nil]}
+      node -> node
+    end)
+  end
+
+  # How the clause dispatches on its argument `var`: the atom branches of a `case var`, or
+  # `apply(__MODULE__, var, _)`.
+  defp dispatch(clause_body, var) do
+    {_ast, found} =
+      Macro.prewalk(clause_body, nil, fn
+        {:case, _, [{^var, _, ctx}, [do: clauses]]} = node, nil when is_atom(ctx) ->
+          {node,
+           {:case, for({:->, _, [[atom], expr]} <- clauses, is_atom(atom), do: {atom, expr})}}
+
+        {:apply, _, [{:__MODULE__, _, _}, {^var, _, ctx}, _args]} = node, nil when is_atom(ctx) ->
+          {node, :apply}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
+  end
+
+  # A branch that quotes `use Ecto.Schema` itself or calls a local function that does.
+  defp selects_schema?(expr, quoting, aliases) do
+    quotes_schema?(expr, aliases) or
+      Enum.any?(local_calls(expr), &MapSet.member?(quoting, &1))
+  end
+
+  defp local_calls(expr) do
+    {_ast, found} =
+      Macro.prewalk(expr, [], fn
+        {name, _, args} = node, acc when is_atom(name) and is_list(args) -> {node, [name | acc]}
+        node, acc -> {node, acc}
+      end)
+
+    found
+  end
+
+  # Names of the module's `def`/`defp` whose body quotes `use Ecto.Schema`.
+  defp quoting_functions(body, aliases) do
+    for {{name, _arity}, clauses} <- Calls.functions(body),
+        Enum.any?(clauses, &quotes_schema?(&1.body, aliases)),
+        into: MapSet.new(),
+        do: name
+  end
+
+  # True when a `quote` in `ast` holds `use Ecto.Schema`.
+  defp quotes_schema?(ast, aliases) do
+    {_ast, found} =
+      Macro.prewalk(ast, false, fn
+        {:quote, _, _} = node, false -> {node, "Ecto.Schema" in used(node, aliases)}
+        node, acc -> {node, acc}
+      end)
+
+    found
+  end
+
+  defp used(ast, aliases) do
+    {_ast, found} =
+      Macro.prewalk(ast, [], fn
+        {:use, _, [{:__aliases__, meta, parts} | _]} = node, acc ->
+          {node, [Aliases.full_name(parts, aliases, meta[:line]) | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
+  end
+
+  @doc "`{:ok, may_return_changeset}` of `{module, fun, arity}` in a spec index, else `:error`."
+  @spec spec_changeset(map() | handle(), {String.t(), atom(), arity()}) ::
+          {:ok, boolean()} | :error
+  def spec_changeset({:ets, table}, key) do
+    case :ets.lookup(table, key) do
+      [{^key, may}] -> {:ok, may}
+      [] -> :error
+    end
+  end
+
+  def spec_changeset(index, key) when is_map(index), do: Map.fetch(index, key)
 
   @doc """
   Stores `index` in a new ETS table, one row per module, and calls `fun` with a small handle

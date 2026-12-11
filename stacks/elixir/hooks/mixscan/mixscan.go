@@ -1,31 +1,33 @@
 // Package mixscan is the one reader of a mix.exs: the setup check (stacks/elixir/hooks/setupcheck)
 // and the umbrella warning of `buenzli fetch-rules` (wired in core/go/cmd/buenzli, so core imports
 // no stack) read apps_path:, app: and the :buenzli_elixir dependency through it. Lines end at "\n",
-// "\r\n" and a lone "\r" only. Against Python's splitlines, which the 0.4.0 reads used, these are
-// not line ends here: \v, \f, U+001C to U+001E, U+0085, U+2028 and U+2029.
+// "\r\n" and a lone "\r" only. Unlike pycompat.SplitLines,
+// these are not line ends here: \v, \f, U+001C to U+001E, U+0085, U+2028 and U+2029.
 package mixscan
 
 import (
+	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
-// PySpace is the class of Python's \s for str patterns (str.isspace): ASCII whitespace, the
-// information separators U+001C to U+001F, U+0085 and every Unicode space (category Z). RE2's \s
-// is ASCII only, so the Elixir patterns spell the class out with this.
+// PySpace is the class of Unicode white space (the characters Python's str.isspace counts; kept
+// byte-identical with 0.4.0 output): ASCII whitespace, the information separators U+001C to
+// U+001F, U+0085 and every Unicode space (category Z). RE2's \s is ASCII only, so the Elixir
+// patterns spell the class out with this.
 const PySpace = `[\t\n\v\f\r \x{1c}-\x{1f}\x{85}\p{Z}]`
 
-// APPS_PATH is the apps_path: keyword with its string value.
-var APPS_PATH = regexp.MustCompile(`apps_path:` + PySpace + `*"([^"]*)"`)
+// appsPathRe is the apps_path: keyword with its string value.
+var appsPathRe = regexp.MustCompile(`apps_path:` + PySpace + `*"([^"]*)"`)
 
 // Line is one line of a mix.exs: Raw as written (without its line end), Code the same line with
 // every comment, string, charlist, sigil and heredoc span blanked to spaces (same byte length), so
@@ -33,18 +35,19 @@ var APPS_PATH = regexp.MustCompile(`apps_path:` + PySpace + `*"([^"]*)"`)
 type Line struct{ Raw, Code string }
 
 // ReadCapped reads a regular Mix project file (mix.exs, mix.lock) of at most setup.MaxFileBytes
-// (INPUT-03); a larger one is an error, and so is a FIFO, a device or a folder (core/go/fileio: never
-// a blocking open).
+// (rule INPUT-03); a larger one is an error, and so is a FIFO, a device or a folder
+// (core/go/fileio: never a blocking open).
 func ReadCapped(path string) ([]byte, error) { return fileio.Read(path, setup.MaxFileBytes) }
 
 // Lines reads a mix.exs (at most setup.MaxFileBytes; a larger or unreadable file is logged as
-// skipped, INPUT-01 and INPUT-03, and gives nil, like a missing one).
-func Lines(path string) []Line {
+// skipped through the hooklog.Logger of ctx, rules INPUT-01 and INPUT-03, and gives nil, like a missing
+// one).
+func Lines(ctx context.Context, path string) []Line {
 	data, err := ReadCapped(path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			hooklog.Event(map[string]any{"event": "setup_check", "outcome": "skipped", "file": path,
-				"reason": err.Error(), "error": fmt.Sprintf("%T", err)}, "setup_check")
+			hooklog.Event(ctx, map[string]any{"event": "setup_check", "outcome": "skipped", "file": path,
+				"reason": err.Error(), "error": string(errkind.Of(err))}, "setup_check")
 		}
 		return nil
 	}
@@ -224,7 +227,7 @@ func (l Line) IsUmbrella() bool { return strings.Contains(l.Code, "apps_path:") 
 
 // AppsPath is the "apps_path:" string value of a line whose apps_path: is code, "" when none.
 func (l Line) AppsPath() (string, bool) {
-	for _, loc := range APPS_PATH.FindAllStringSubmatchIndex(l.Raw, -1) {
+	for _, loc := range appsPathRe.FindAllStringSubmatchIndex(l.Raw, -1) {
 		if l.Code[loc[0]:loc[0]+len("apps_path:")] == "apps_path:" {
 			return l.Raw[loc[2]:loc[3]], true
 		}

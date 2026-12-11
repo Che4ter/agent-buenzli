@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,8 +13,8 @@ import (
 )
 
 func say(text string) model.Handler {
-	return func(context.Context, model.Event, model.HookEnv) model.Decision {
-		return model.Decision{Context: []string{text}}
+	return func(context.Context, model.Event, model.HookEnv) (model.Decision, error) {
+		return model.Decision{Context: []string{text}}, nil
 	}
 }
 
@@ -26,7 +27,10 @@ func setup(t *testing.T, doc string) (dir, logPath string) {
 		t.Fatal(err)
 	}
 	Register("t.ok", say("ok"))
-	Register("t.boom", func(context.Context, model.Event, model.HookEnv) model.Decision { panic("boom") })
+	Register("t.boom", func(context.Context, model.Event, model.HookEnv) (model.Decision, error) { panic("boom") })
+	Register("t.fail", func(context.Context, model.Event, model.HookEnv) (model.Decision, error) {
+		return model.Decision{Context: []string{"dropped"}}, errors.New("fail")
+	})
 	return dir, logPath
 }
 
@@ -45,7 +49,7 @@ func TestLoadRefusesBadCallsAndKeepsTheRest(t *testing.T) {
 	  {"name": "noevents", "call": "t.ok", "events": []},
 	  {"name": "badsuffix", "call": "t.ok", "events": ["post_edit"], "suffixes": ["ex"]},
 	  {"call": "t.ok", "events": ["post_edit"]}]}`)
-	entries := Read(dir).Doc().Entries
+	entries := Read(dir).Doc(context.Background()).Entries
 	if len(entries) != 1 || entries[0].Name != "ok" {
 		t.Fatalf("entries %+v", entries)
 	}
@@ -57,6 +61,53 @@ func TestLoadRefusesBadCallsAndKeepsTheRest(t *testing.T) {
 	}
 }
 
+// TestStacksNotAListIsLoggedAndIgnored: a "stacks" value that is not a list is one log line, the
+// document declares no stacks, and the hooks still load.
+func TestStacksNotAListIsLoggedAndIgnored(t *testing.T) {
+	for _, stacks := range []string{`{}`, `"elixir"`, `null`, `1`} {
+		t.Run(stacks, func(t *testing.T) {
+			dir, logPath := setup(t, `{"stacks": `+stacks+`, "hooks": [{"name": "ok", "call": "t.ok", "events": ["post_edit"]}]}`)
+			doc := Read(dir).Doc(context.Background())
+			if doc.Declared || doc.Stacks != nil || len(doc.Entries) != 1 {
+				t.Errorf("got Declared %v, stacks %v and %d entries, want false, nil and 1", doc.Declared, doc.Stacks, len(doc.Entries))
+			}
+			if text := logText(t, logPath); !strings.Contains(text, `"reason":"dispatch.json stacks is not a list"`) {
+				t.Errorf("got log %s, want the reason \"dispatch.json stacks is not a list\"", text)
+			}
+		})
+	}
+}
+
+// TestUnreadableFileLogsItsKind: a dispatch.json that cannot be read or decoded is logged with the
+// error kind, never a Go type name.
+func TestUnreadableFileLogsItsKind(t *testing.T) {
+	for doc, kind := range map[string]string{
+		`not json`:               "decode",
+		`{"hooks": []} trailing`: "decode",
+		"{\"hooks\": [\xff]}":    "decode",
+		`{"hooks": "x"`:          "decode",
+	} {
+		t.Run(doc, func(t *testing.T) {
+			dir, logPath := setup(t, doc)
+			Read(dir).Doc(context.Background())
+			if text := logText(t, logPath); !strings.Contains(text, `"error":"`+kind+`"`) {
+				t.Errorf("%q: log %s", doc, text)
+			}
+		})
+	}
+	dir, logPath := setup(t, "{}")
+	if err := os.Remove(filepath.Join(dir, File)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, File), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	Read(dir).Doc(context.Background())
+	if text := logText(t, logPath); !strings.Contains(text, `"error":"not_regular"`) {
+		t.Errorf("folder: log %s", text)
+	}
+}
+
 func TestLoadMalformedFiles(t *testing.T) {
 	for doc, reason := range map[string]string{
 		`not json`:                        "not readable",
@@ -65,16 +116,18 @@ func TestLoadMalformedFiles(t *testing.T) {
 		`{"hooks": {}}`:                   "no hooks list",
 		`{"harness": "vim", "hooks": []}`: "unknown harness",
 	} {
-		dir, logPath := setup(t, doc)
-		if got := Read(dir).Doc().Entries; got != nil {
-			t.Errorf("%s: entries %v", doc, got)
-		}
-		if !strings.Contains(logText(t, logPath), reason) {
-			t.Errorf("%s: log %s", doc, logText(t, logPath))
-		}
+		t.Run(doc, func(t *testing.T) {
+			dir, logPath := setup(t, doc)
+			if got := Read(dir).Doc(context.Background()).Entries; got != nil {
+				t.Errorf("%s: entries %v", doc, got)
+			}
+			if !strings.Contains(logText(t, logPath), reason) {
+				t.Errorf("%s: log %s", doc, logText(t, logPath))
+			}
+		})
 	}
 	t.Setenv("BUENZLI_CREDO_LOG", "")
-	if got := Read(t.TempDir()).Doc().Entries; got != nil {
+	if got := Read(t.TempDir()).Doc(context.Background()).Entries; got != nil {
 		t.Errorf("missing file: %v", got)
 	}
 }
@@ -83,8 +136,8 @@ func TestLoadTreeHarnessLimitsEntries(t *testing.T) {
 	dir, _ := setup(t, `{"harness": "claude", "hooks": [
 	  {"name": "a", "call": "t.ok", "events": ["post_edit"]},
 	  {"name": "b", "call": "t.ok", "events": ["post_edit"], "harnesses": ["codex"]}]}`)
-	entries := Read(dir).Doc().Entries
-	if len(entries) != 2 || !reflect.DeepEqual(entries[0].Harnesses, []string{"claude"}) || len(entries[1].Harnesses) != 0 {
+	entries := Read(dir).Doc(context.Background()).Entries
+	if len(entries) != 2 || !reflect.DeepEqual(entries[0].Harnesses, []model.Harness{model.Claude}) || len(entries[1].Harnesses) != 0 {
 		t.Errorf("entries %+v", entries)
 	}
 }
@@ -99,8 +152,27 @@ func TestRunMergesInFileOrderAndRecoversAPanic(t *testing.T) {
 	if !reflect.DeepEqual(d.Context, []string{"ok", "ok"}) {
 		t.Errorf("decision %+v", d)
 	}
-	if logged := logText(t, logPath); !strings.Contains(logged, `"outcome":"error"`) || !strings.Contains(logged, `"name":"boom"`) {
+	if logged := logText(t, logPath); !strings.Contains(logged, `"outcome":"error"`) || !strings.Contains(logged, `"name":"boom"`) ||
+		!strings.Contains(logged, `"error":"panic"`) {
 		t.Errorf("log %s", logged)
+	}
+}
+
+// TestRunLogsAHandlerErrorLikeAPanic: a handler's error drops its decision and is one log record
+// with the handler's name, the event and the error's kind, as a panic is.
+func TestRunLogsAHandlerErrorLikeAPanic(t *testing.T) {
+	dir, logPath := setup(t, `{"hooks": [
+	  {"name": "one", "call": "t.ok", "events": ["post_edit"]},
+	  {"name": "failing", "call": "t.fail", "events": ["post_edit"]}]}`)
+	d := Run(context.Background(), model.Event{Kind: "post_edit", Harness: "claude"}, Read(dir), "", model.Budget{})
+	if !reflect.DeepEqual(d.Context, []string{"ok"}) {
+		t.Errorf("decision %+v", d)
+	}
+	logged := logText(t, logPath)
+	for _, want := range []string{`"outcome":"error"`, `"name":"failing"`, `"event":"post_edit"`, `"error":"other"`} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("log lacks %s: %s", want, logged)
+		}
 	}
 }
 
@@ -108,23 +180,26 @@ func TestRunSessionSourceFilter(t *testing.T) {
 	dir, _ := setup(t, `{"hooks": [
 	  {"name": "startup", "call": "t.ok", "events": ["session_start"], "sources": ["startup"]}]}`)
 	for source, want := range map[string]int{"startup": 1, "resume": 0, "": 1} {
-		d := Run(context.Background(), model.Event{Kind: "session_start", Harness: "codex", Source: source}, Read(dir), "", model.Budget{})
-		if len(d.Context) != want {
-			t.Errorf("source %q: %+v", source, d)
-		}
+		t.Run(source, func(t *testing.T) {
+			d := Run(context.Background(), model.Event{Kind: "session_start", Harness: "codex", Source: source}, Read(dir), "", model.Budget{})
+			if len(d.Context) != want {
+				t.Errorf("source %q: %+v", source, d)
+			}
+		})
 	}
 }
 
-// TestRunShellEntryUsesTheShellPackage: the plumbing is package shell, called directly (GO-29: a
-// variable cmd/buenzli had to set, and a test binary without it skipped every shell entry); here
+// TestRunShellEntryUsesTheShellPackage: the plumbing is package shell, called directly; here
 // without Git it logs its own skip and the entry gets no change set.
 func TestRunShellEntryUsesTheShellPackage(t *testing.T) {
 	dir, logPath := setup(t, `{"hooks": [
 	  {"name": "sh", "call": "t.ok", "events": ["pre_shell", "post_shell"], "shell": true, "suffixes": [".ex"]}]}`)
-	for _, kind := range []string{"pre_shell", "post_shell"} {
-		if d := Run(context.Background(), model.Event{Kind: kind, Harness: "claude"}, Read(dir), "", model.Budget{}); len(d.Context) != 0 && kind == "post_shell" {
-			t.Errorf("%s ran without a change set: %+v", kind, d)
-		}
+	for _, kind := range []model.EventKind{model.PreShell, model.PostShell} {
+		t.Run(string(kind), func(t *testing.T) {
+			if d := Run(context.Background(), model.Event{Kind: kind, Harness: "claude"}, Read(dir), "", model.Budget{}); len(d.Context) != 0 && kind == "post_shell" {
+				t.Errorf("%s ran without a change set: %+v", kind, d)
+			}
+		})
 	}
 	if !strings.Contains(logText(t, logPath), "shell check without Git worktree") {
 		t.Errorf("log %s", logText(t, logPath))
@@ -134,16 +209,18 @@ func TestRunShellEntryUsesTheShellPackage(t *testing.T) {
 func TestRunShellEntryGetsTheChangedFilesOfItsSuffixes(t *testing.T) {
 	dir, _ := setup(t, `{"hooks": [
 	  {"name": "sh", "call": "t.files", "events": ["pre_shell", "post_shell"], "shell": true, "suffixes": [".ex"]}]}`)
-	Register("t.files", func(_ context.Context, ev model.Event, _ model.HookEnv) model.Decision {
+	Register("t.files", func(_ context.Context, ev model.Event, _ model.HookEnv) (model.Decision, error) {
 		var names []string
 		for _, e := range ev.Edits {
 			names = append(names, e.Path)
 		}
-		return model.Decision{Context: names}
+		return model.Decision{Context: names}, nil
 	})
 	seams(t)
-	snapshot = func(model.Event, model.HookEnv, []string) {}
-	changed = func(model.Event, model.HookEnv, []string) []string { return []string{"/p/a.ex", "/p/b.txt"} }
+	snapshot = func(context.Context, model.Event, model.HookEnv, []string) {}
+	changed = func(context.Context, model.Event, model.HookEnv, []string) []string {
+		return []string{"/p/a.ex", "/p/b.txt"}
+	}
 	d := Run(context.Background(), model.Event{Kind: "post_shell", Harness: "claude"}, Read(dir), "", model.Budget{})
 	if !reflect.DeepEqual(d.Context, []string{"/p/a.ex"}) {
 		t.Errorf("decision %+v", d)
@@ -152,31 +229,34 @@ func TestRunShellEntryGetsTheChangedFilesOfItsSuffixes(t *testing.T) {
 
 func TestShellStateErrorLoggedOtherHooksStillRun(t *testing.T) {
 	for _, tc := range []struct {
-		kind string
+		kind model.EventKind
 		fail func() // makes the shell step of the kind fail
 		want []string
 	}{
 		{"pre_shell", func() {
-			snapshot = func(model.Event, model.HookEnv, []string) { panic(os.ErrPermission) }
+			snapshot = func(context.Context, model.Event, model.HookEnv, []string) { panic(os.ErrPermission) }
 		}, []string{"ok", "ok"}},
 		{"post_shell", func() {
-			changed = func(model.Event, model.HookEnv, []string) []string { panic("disk gone") }
+			changed = func(context.Context, model.Event, model.HookEnv, []string) []string { panic("disk gone") }
 		}, []string{"ok"}},
 	} {
-		dir, logPath := setup(t, `{"hooks": [
-		  {"name": "sh", "call": "t.ok", "events": ["pre_shell", "post_shell"], "shell": true, "suffixes": [".ex"]},
-		  {"name": "plain", "call": "t.ok", "events": ["pre_shell", "post_shell"]}]}`)
-		seams(t)
-		snapshot = func(model.Event, model.HookEnv, []string) {}
-		changed = func(model.Event, model.HookEnv, []string) []string { return nil }
-		tc.fail()
-		d := Run(context.Background(), model.Event{Kind: tc.kind, Harness: "claude"}, Read(dir), t.TempDir(), model.Budget{})
-		if !reflect.DeepEqual(d.Context, tc.want) {
-			t.Errorf("%s: decision %+v, want context %v", tc.kind, d, tc.want)
-		}
-		if text := logText(t, logPath); !strings.Contains(text, `"reason":"shell snapshot"`) || !strings.Contains(text, `"outcome":"error"`) {
-			t.Errorf("%s: log %s", tc.kind, text)
-		}
+		t.Run(string(tc.kind), func(t *testing.T) {
+			dir, logPath := setup(t, `{"hooks": [
+			  {"name": "sh", "call": "t.ok", "events": ["pre_shell", "post_shell"], "shell": true, "suffixes": [".ex"]},
+			  {"name": "plain", "call": "t.ok", "events": ["pre_shell", "post_shell"]}]}`)
+			seams(t)
+			snapshot = func(context.Context, model.Event, model.HookEnv, []string) {}
+			changed = func(context.Context, model.Event, model.HookEnv, []string) []string { return nil }
+			tc.fail()
+			d := Run(context.Background(), model.Event{Kind: tc.kind, Harness: "claude"}, Read(dir), t.TempDir(), model.Budget{})
+			if !reflect.DeepEqual(d.Context, tc.want) {
+				t.Errorf("%s: decision %+v, want context %v", tc.kind, d, tc.want)
+			}
+			if text := logText(t, logPath); !strings.Contains(text, `"reason":"shell snapshot"`) || !strings.Contains(text, `"outcome":"error"`) ||
+				!strings.Contains(text, `"error":"panic"`) {
+				t.Errorf("%s: log %s", tc.kind, text)
+			}
+		})
 	}
 }
 
@@ -185,9 +265,9 @@ func TestRunPassesTheBudgetAndWhatIsLeftOfIt(t *testing.T) {
 	  {"name": "a", "call": "t.ok", "events": ["post_edit"]},
 	  {"name": "peek", "call": "t.peek", "events": ["post_edit"]}]}`)
 	var seen []model.HookEnv
-	Register("t.peek", func(_ context.Context, _ model.Event, env model.HookEnv) model.Decision {
+	Register("t.peek", func(_ context.Context, _ model.Event, env model.HookEnv) (model.Decision, error) {
 		seen = append(seen, env)
-		return model.Decision{}
+		return model.Decision{}, nil
 	})
 	b := model.Budget{Unit: "utf16", Max: 10000}
 	Run(context.Background(), model.Event{Kind: "post_edit", Harness: "claude"}, Read(dir), "", b)
@@ -218,7 +298,7 @@ func TestContextLimits(t *testing.T) {
 }
 
 // TestReadOnceForLimitsAndEntries: the limits and the entries of an event come from one read of
-// dispatch.json (GO-16: it was read and decoded twice on every event); a file removed after Read
+// dispatch.json; a file removed after Read
 // changes neither.
 func TestReadOnceForLimitsAndEntries(t *testing.T) {
 	dir, _ := setup(t, `{"hooks": [{"name": "a", "call": "t.ok", "events": ["post_edit"]}], "context_limits": {"post_edit": 7}}`)
@@ -229,7 +309,7 @@ func TestReadOnceForLimitsAndEntries(t *testing.T) {
 	if got := loaded.ContextLimits(); got["post_edit"] != 7 {
 		t.Errorf("limits %v", got)
 	}
-	if got := loaded.Doc().Entries; len(got) != 1 || got[0].Name != "a" {
+	if got := loaded.Doc(context.Background()).Entries; len(got) != 1 || got[0].Name != "a" {
 		t.Errorf("entries %v", got)
 	}
 }
@@ -259,7 +339,7 @@ func TestGuidanceMustBeABoolean(t *testing.T) {
 	dir, _ := setup(t, `{"hooks": [
 	  {"name": "a", "call": "t.ok", "events": ["session_start"], "guidance": "yes"},
 	  {"name": "b", "call": "t.ok", "events": ["session_start"], "guidance": true}]}`)
-	entries := Read(dir).Doc().Entries
+	entries := Read(dir).Doc(context.Background()).Entries
 	if len(entries) != 1 || entries[0].Name != "b" || !entries[0].Guidance {
 		t.Errorf("entries %+v", entries)
 	}
@@ -270,4 +350,27 @@ func seams(t *testing.T) {
 	t.Helper()
 	oldSnapshot, oldChanged := snapshot, changed
 	t.Cleanup(func() { snapshot, changed = oldSnapshot, oldChanged })
+}
+
+// TestLoadRefusesUnknownEventAndHarnessNames: an entry naming an event or harness that is no
+// constant is refused with the same reason as before the names were typed (IDIOM-6), and an
+// event of an unknown kind runs no entry.
+func TestLoadRefusesUnknownEventAndHarnessNames(t *testing.T) {
+	dir, logPath := setup(t, `{"hooks": [
+	  {"name": "ok", "call": "t.ok", "events": ["post_edit"], "harnesses": ["codex", "claude"]},
+	  {"name": "badevent", "call": "t.ok", "events": ["post_edit", "nope"]},
+	  {"name": "badharness", "call": "t.ok", "events": ["post_edit"], "harnesses": ["claude", "vim"]}]}`)
+	entries := Read(dir).Doc(context.Background()).Entries
+	if len(entries) != 1 || entries[0].Name != "ok" || !reflect.DeepEqual(entries[0].Harnesses, []model.Harness{model.Claude, model.Codex}) {
+		t.Fatalf("entries %+v", entries)
+	}
+	logged := logText(t, logPath)
+	for _, want := range []string{`"name":"badevent"`, `unknown name in post_edit, nope`, `"name":"badharness"`, `unknown name in claude, vim`} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("log lacks %s:\n%s", want, logged)
+		}
+	}
+	if d := Run(context.Background(), model.Event{Kind: "nope", Harness: model.Claude}, Read(dir), "", model.Budget{}); len(d.Context)+len(d.Block) != 0 {
+		t.Errorf("unknown kind ran %+v", d)
+	}
 }

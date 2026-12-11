@@ -30,12 +30,12 @@ defmodule Mix.Tasks.Buenzli.SpecCheck do
 
   @task "buenzli.spec_check"
 
-  alias Buenzli.RulesSync.Options
-
   @impl Mix.Task
   def run(argv) do
+    # A `runtime: false` dependency: Mix pruned the OTP applications of the download.
+    Buenzli.Binary.ensure_apps!()
     root = File.cwd!()
-    bin = resolve_binary!(root)
+    bin = Buenzli.Binary.resolve_for_task!(root, @task)
     args = ["spec-check" | root_args(root, argv)] ++ argv
 
     # stdout goes through the group leader; stderr is the child's own, inherited unchanged.
@@ -49,24 +49,5 @@ defmodule Mix.Tasks.Buenzli.SpecCheck do
     if Enum.any?(argv, &(&1 == "--root" or String.starts_with?(&1, "--root="))),
       do: [],
       else: ["--root", root]
-  end
-
-  # The one place the binary is resolved per run, and the one place the unverified warning is
-  # printed (the same warnings as `mix buenzli.rules_sync`).
-  defp resolve_binary!(root) do
-    playbook = Options.playbook(root, Options.mix_deps_paths())
-
-    case Buenzli.Binary.resolve(root, Path.expand(playbook, root), task: @task) do
-      {:ok, %{path: path, source: source}} ->
-        if source == :env_unverified, do: Buenzli.Binary.warn_unverified(@task)
-
-        if source in [:download, :cache],
-          do: Buenzli.Binary.warn_unpinned(root, Buenzli.Binary.version(), @task)
-
-        path
-
-      {:error, {:no_binary, message}} ->
-        Mix.raise(message, exit_status: 2)
-    end
   end
 end

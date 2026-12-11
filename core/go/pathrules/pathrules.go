@@ -1,5 +1,5 @@
 // Package pathrules is the path-matched rules hook for harnesses without native path rules
-// (Codex; Claude Code loads `.claude/rules/` itself). A port of 0.4.0 path_rules.py.
+// (Codex; Claude Code loads `.claude/rules/` itself).
 //
 // Matched reads `<root>/.claude/rules/glob-table.json` (core/process/rule-delivery.md section 5)
 // and returns the keys whose globs match an edited path, sorted bytewise by name: key order in
@@ -11,8 +11,8 @@
 // edit's folder taken as given and as resolved (a root reached through a symlink).
 //
 // Handle (post_edit) sends the matched rule files whole, in that order, up to
-// options["budget_chars"] (default 24,000 characters: Unicode code points, as Python's len(str);
-// INPUT-03); from the first rule that does not fit on, the rest are named ("Read
+// options["budget_chars"] (default 24,000 characters: Unicode code points; rule INPUT-03); from the first rule that does not fit on, the rest are named
+// ("Read
 // .claude/rules/<name> before the next edit."). A rule is read only inside `.claude/rules/` (a
 // symlink that leaves the folder is skipped and logged) and is sent once per (root, session) and
 // content hash; the state lives in <data_dir>/path-rules/<sha256>.json (folder 0700, file 0600,
@@ -29,7 +29,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"os"
@@ -40,6 +39,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/globs"
@@ -59,10 +59,12 @@ const (
 	MaxRuleBytes = 1024 * 1024
 )
 
-func logEvent(record map[string]any) { hooklog.Event(record, "path_rules") }
+func logEvent(ctx context.Context, record map[string]any) {
+	hooklog.Event(ctx, record, "path_rules")
+}
 
-// valueError is a failure whose message 0.4.0 logged as is (Python's ValueError); any other error
-// is logged by its type name.
+// valueError is a failure whose message is logged as is (kept byte-identical with 0.4.0 output; tests pin it); any other error
+// is logged by its kind.
 type valueError string
 
 func (e valueError) Error() string { return string(e) }
@@ -72,7 +74,7 @@ func errorName(err error) string {
 	if errors.As(err, &v) {
 		return v.Error()
 	}
-	return fmt.Sprintf("%T", err)
+	return string(errkind.Of(err))
 }
 
 // relative is path relative to base as a "/"-separated string, by segments (no filesystem access,
@@ -121,10 +123,10 @@ type entry struct {
 }
 
 // readTable is the glob table's entries in file order (a repeated key keeps its first place and
-// its last value, like a Python dict); false, logged, when there is no usable table.
-func readTable(root string) ([]entry, bool) {
+// its last value, as a map keeps it); false, logged, when there is no usable table.
+func readTable(ctx context.Context, root string) ([]entry, bool) {
 	fail := func(err string) ([]entry, bool) {
-		logEvent(map[string]any{"outcome": "no_table", "root": pycompat.Path(root), "error": err})
+		logEvent(ctx, map[string]any{"outcome": "no_table", "root": pycompat.Path(root), "error": err})
 		return nil, false
 	}
 	data, err := readRegular(filepath.Join(rulesDir(root), Table))
@@ -171,8 +173,8 @@ func readTable(root string) ([]entry, bool) {
 }
 
 // Matched is the keys of the glob table whose globs match any of relpaths, sorted bytewise.
-func Matched(root string, relpaths []string) []string {
-	entries, ok := readTable(root)
+func Matched(ctx context.Context, root string, relpaths []string) []string {
+	entries, ok := readTable(ctx, root)
 	if !ok {
 		return []string{}
 	}
@@ -188,7 +190,7 @@ func Matched(root string, relpaths []string) []string {
 		}
 	}
 	if len(skipped) > 0 {
-		logEvent(map[string]any{"outcome": "skipped_keys", "root": pycompat.Path(root), "keys": skipped})
+		logEvent(ctx, map[string]any{"outcome": "skipped_keys", "root": pycompat.Path(root), "keys": skipped})
 	}
 	slices.Sort(found) // bytewise: Go compares strings by bytes
 	return found
@@ -216,8 +218,8 @@ func firstMatch(patterns []any, relpaths []string) (glob, path string, ok bool) 
 }
 
 // explainMatches reports, per rule file that matched, the glob and the edited path (explain only).
-func explainMatches(rep *explain.Report, root string, relpaths []string, names []string) {
-	entries, ok := readTable(root)
+func explainMatches(ctx context.Context, rep *explain.Report, root string, relpaths []string, names []string) {
+	entries, ok := readTable(ctx, root)
 	if !ok {
 		return
 	}
@@ -233,7 +235,7 @@ func explainMatches(rep *explain.Report, root string, relpaths []string, names [
 }
 
 // readRule is the text of rules/<name> when it resolves to a regular file inside the rules folder.
-func readRule(rules, name string) (string, bool) {
+func readRule(ctx context.Context, rules, name string) (string, bool) {
 	text, err := func() (string, error) {
 		folder, err := filepath.EvalSymlinks(rules)
 		if err != nil {
@@ -253,14 +255,16 @@ func readRule(rules, name string) (string, bool) {
 		return pycompat.DecodeReplace(data), nil
 	}()
 	if err != nil {
-		logEvent(map[string]any{"outcome": "unreadable_rule", "rule": name, "error": errorName(err)})
+		logEvent(ctx, map[string]any{"outcome": "unreadable_rule", "rule": name, "error": errorName(err)})
 		return "", false
 	}
 	return text, true
 }
 
-// StateName is the state file name of a (root, session): the SHA-256 of Python's default
-// json.dumps([root, session_id]) text, so the sent-rule state carries over the 0.4.0 upgrade.
+// StateName is the state file name of a (root, session): the SHA-256 of the JSON array
+// [root, session_id] as pycompat.JSONString writes each element (ASCII escapes, surrogates), joined with ", ".
+// The bytes are kept byte-identical with 0.4.0 so the sent-rule state carries over, and tests pin them: do not
+// replace this with json.Marshal.
 func StateName(root, sessionID string) string {
 	text := "[" + pycompat.JSONString(pycompat.Path(root)) + ", " + pycompat.JSONString(sessionID) + "]"
 	sum := sha256.Sum256([]byte(text))
@@ -291,7 +295,7 @@ func NewState(dataDir, folder, hook, root, sessionID string) *State {
 func (s *State) Sent() map[string]string { return s.sent() }
 
 // Add records what was sent now (never fails: a write error is logged).
-func (s *State) Add(added map[string]string) { s.add(added) }
+func (s *State) Add(ctx context.Context, added map[string]string) { s.add(ctx, added) }
 
 func (s *State) sent() map[string]string {
 	out := map[string]string{}
@@ -315,18 +319,18 @@ func (s *State) sent() map[string]string {
 	return out
 }
 
-func (s *State) add(added map[string]string) {
+func (s *State) add(ctx context.Context, added map[string]string) {
 	if s.path == "" || len(added) == 0 {
 		return
 	}
 	if err := s.write(added); err != nil {
-		hooklog.Event(map[string]any{"outcome": "state_not_written", "error": fmt.Sprintf("%T", err)}, s.hook)
+		hooklog.Event(ctx, map[string]any{"outcome": "state_not_written", "error": string(errkind.Of(err))}, s.hook)
 	}
 }
 
 func (s *State) write(added map[string]string) (err error) {
 	folder := filepath.Dir(s.path)
-	// Python's makedirs(folder, mode=0o700): only the folder itself is private
+	// create the parents with default modes: only the folder itself is private
 	if err := os.MkdirAll(filepath.Dir(folder), 0o777); err != nil {
 		return err
 	}
@@ -395,7 +399,8 @@ func firstRelative(paths, bases []string) (string, bool) {
 
 var integerText = regexp.MustCompile(`^-?[0-9]+$`)
 
-// optionInt is a budget option as 0.4.0 read it: a JSON integer, not a bool, a string or a float.
+// optionInt reads a budget option: only a JSON integer is accepted, not a bool, a string or a
+// float (kept byte-identical with 0.4.0 acceptance; tests pin it).
 func optionInt(v any) (int, bool) {
 	switch n := v.(type) {
 	case json.Number:
@@ -403,7 +408,7 @@ func optionInt(v any) (int, bool) {
 			return 0, false
 		}
 		i, err := strconv.ParseInt(n.String(), 10, 64)
-		if err != nil { // beyond int64: Python's int is unbounded
+		if err != nil { // beyond int64: the JSON integer is unbounded
 			if strings.HasPrefix(n.String(), "-") {
 				return math.MinInt64, true
 			}
@@ -427,7 +432,7 @@ func budget(options map[string]any) int {
 }
 
 // room is what is left of the budgets while rules are added; the one place they are counted: the
-// 0.4.0 budget_chars in Unicode code points and, when the harness has a cap, Room in the
+// budget_chars option in Unicode code points and, when the harness has a cap, Room in the
 // harness's unit (env.Budget.Unit). Both count the blocks plus the 2-character separator between them.
 type room struct {
 	budget, used int
@@ -464,9 +469,9 @@ func block(name, text string) string {
 
 // Handle is the post_edit hook: the rule files whose globs match an edited path (options
 // {"budget_chars": N}).
-func Handle(_ context.Context, ev model.Event, env model.HookEnv) model.Decision {
-	if ev.Kind != "post_edit" || len(ev.Edits) == 0 {
-		return model.Decision{}
+func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
+	if ev.Kind != model.PostEdit || len(ev.Edits) == 0 {
+		return model.Decision{}, nil
 	}
 	base := ev.Root
 	if base == "" {
@@ -479,32 +484,64 @@ func Handle(_ context.Context, ev model.Event, env model.HookEnv) model.Decision
 	}
 	if len(rels) == 0 {
 		rep.Line(2, "decision: nothing (no edited path is inside %s)", base)
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	names := Matched(base, rels)
+	names := Matched(ctx, base, rels)
 	if len(names) == 0 {
 		if rep.Enabled() {
-			if _, ok := readTable(base); !ok {
+			if _, ok := readTable(ctx, base); !ok {
 				rep.Line(2, "rule table: none usable at %s", filepath.Join(rulesDir(base), Table))
 			} else {
 				rep.Line(2, "rule table: %s", filepath.Join(rulesDir(base), Table))
 			}
 		}
 		rep.Line(2, "decision: nothing (no rule file matches)")
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
 	if rep.Enabled() {
-		explainMatches(rep, base, rels, names)
+		explainMatches(ctx, rep, base, rels, names)
 	}
 	st := newState(env.DataDir, base, ev.SessionID)
-	already := st.sent()
 	budgetLeft := &room{budget: budget(env.Options), harness: env.Budget, harnessRoom: env.Room}
-	blocks, rest := []string{}, []string{}
-	added := map[string]string{}
-	sentOrder := []string{}
-	sentBlocks := map[string]string{}
+	sel := selectRules(ctx, rep, base, names, st.sent(), budgetLeft)
+	sel.fitRestLines(env.Budget, budgetLeft)
+	if rep.Enabled() {
+		sel.explain(rep, env.Budget)
+		return model.Decision{}, nil
+	}
+	st.add(ctx, sel.added)
+	blocks := sel.blocks
+	if len(sel.rest) > 0 {
+		blocks = append(blocks, restLines(sel.rest))
+	}
+	if len(blocks) > 0 {
+		sentNames := make([]string, 0, len(sel.added))
+		for name := range sel.added {
+			sentNames = append(sentNames, name)
+		}
+		slices.Sort(sentNames)
+		logEvent(ctx, map[string]any{"outcome": "sent", "root": pycompat.Path(base), "sent": sentNames, "named": sel.rest})
+	}
+	return model.Decision{Context: blocks}, nil
+}
+
+// selection is the outcome of one edit's rule choice: the blocks that go out (in order), the
+// names that only get a line, and the state entries of the sent ones.
+type selection struct {
+	blocks     []string
+	rest       []string
+	added      map[string]string // name -> digest of the sent rules
+	sentOrder  []string
+	sentBlocks map[string]string
+}
+
+// selectRules takes the matched rules in order: one already sent this session (same digest) is
+// left out; the others go out as blocks while they fit budgetLeft, and from the first that does
+// not fit on, each is only named.
+func selectRules(ctx context.Context, rep *explain.Report, base string, names []string, already map[string]string, budgetLeft *room) selection {
+	sel := selection{blocks: []string{}, rest: []string{}, added: map[string]string{}, sentOrder: []string{}, sentBlocks: map[string]string{}}
 	for _, name := range names {
-		text, ok := readRule(rulesDir(base), name)
+		text, ok := readRule(ctx, rulesDir(base), name)
 		if !ok {
 			continue
 		}
@@ -515,58 +552,51 @@ func Handle(_ context.Context, ev model.Event, env model.HookEnv) model.Decision
 			continue
 		}
 		b := block(name, text)
-		if len(rest) > 0 || !budgetLeft.take(b) {
-			rest = append(rest, name)
+		if len(sel.rest) > 0 || !budgetLeft.take(b) {
+			sel.rest = append(sel.rest, name)
 			continue
 		}
-		blocks = append(blocks, b)
-		sentOrder = append(sentOrder, name)
-		sentBlocks[name] = b
-		added[name] = digest
+		sel.blocks = append(sel.blocks, b)
+		sel.sentOrder = append(sel.sentOrder, name)
+		sel.sentBlocks[name] = b
+		sel.added[name] = digest
 	}
-	// The lines naming the rest also count against the harness room: when they would not fit,
-	// the last sent block moves to the rest (and is not recorded as sent).
-	for len(rest) > 0 && len(sentOrder) > 0 && env.Budget.Max > 0 &&
-		budgetLeft.harnessUsed+env.Budget.Len(restLines(rest))+2 > budgetLeft.harnessRoom {
-		last := sentOrder[len(sentOrder)-1]
-		sentOrder = sentOrder[:len(sentOrder)-1]
-		blocks = blocks[:len(blocks)-1]
-		budgetLeft.harnessUsed -= env.Budget.Len(sentBlocks[last])
-		if len(sentOrder) > 0 {
+	return sel
+}
+
+// fitRestLines makes room for the lines naming the rest: they also count against the harness
+// room, so while they would not fit, the last sent block moves to the rest (and is not recorded
+// as sent).
+func (sel *selection) fitRestLines(b model.Budget, budgetLeft *room) {
+	for len(sel.rest) > 0 && len(sel.sentOrder) > 0 && b.Max > 0 &&
+		budgetLeft.harnessUsed+b.Len(restLines(sel.rest))+2 > budgetLeft.harnessRoom {
+		last := sel.sentOrder[len(sel.sentOrder)-1]
+		sel.sentOrder = sel.sentOrder[:len(sel.sentOrder)-1]
+		sel.blocks = sel.blocks[:len(sel.blocks)-1]
+		budgetLeft.harnessUsed -= b.Len(sel.sentBlocks[last])
+		if len(sel.sentOrder) > 0 {
 			budgetLeft.harnessUsed -= 2 // the separator before it
 		}
-		delete(added, last)
-		rest = append([]string{last}, rest...)
+		delete(sel.added, last)
+		sel.rest = append([]string{last}, sel.rest...)
 	}
-	if rep.Enabled() {
-		for _, name := range sentOrder {
-			rep.Line(2, "decision: send %s (%d %s)", name, env.Budget.Len(sentBlocks[name]), env.Budget.UnitName())
-			rep.Output(env.Budget.Len(sentBlocks[name]))
-		}
-		for _, name := range rest {
-			rep.Line(2, "decision: only name %s (\"Read .claude/rules/%s before the next edit.\"), it does not fit the budget", name, name)
-		}
-		if len(rest) > 0 {
-			rep.Output(env.Budget.Len(restLines(rest)))
-		}
-		if len(sentOrder) == 0 && len(rest) == 0 {
-			rep.Line(2, "decision: nothing (every matching rule was already sent)")
-		}
-		return model.Decision{}
+}
+
+// explain reports what the selection would send.
+func (sel *selection) explain(rep *explain.Report, b model.Budget) {
+	for _, name := range sel.sentOrder {
+		rep.Line(2, "decision: send %s (%d %s)", name, b.Len(sel.sentBlocks[name]), b.UnitName())
+		rep.Output(b.Len(sel.sentBlocks[name]))
 	}
-	st.add(added)
-	if len(rest) > 0 {
-		blocks = append(blocks, restLines(rest))
+	for _, name := range sel.rest {
+		rep.Line(2, "decision: only name %s (\"Read .claude/rules/%s before the next edit.\"), it does not fit the budget", name, name)
 	}
-	if len(blocks) > 0 {
-		sentNames := make([]string, 0, len(added))
-		for name := range added {
-			sentNames = append(sentNames, name)
-		}
-		slices.Sort(sentNames)
-		logEvent(map[string]any{"outcome": "sent", "root": pycompat.Path(base), "sent": sentNames, "named": rest})
+	if len(sel.rest) > 0 {
+		rep.Output(b.Len(restLines(sel.rest)))
 	}
-	return model.Decision{Context: blocks}
+	if len(sel.sentOrder) == 0 && len(sel.rest) == 0 {
+		rep.Line(2, "decision: nothing (every matching rule was already sent)")
+	}
 }
 
 // restLines names the rules that did not fit, one line each.

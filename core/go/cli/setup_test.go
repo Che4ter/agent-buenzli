@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,9 +94,11 @@ func TestCLIUsageErrors(t *testing.T) {
 	data := t.TempDir()
 	for _, args := range [][]string{{}, {"bogus"}, {"decline", "--data-dir", data}, {"decline", "Bad Id", "--data-dir", data},
 		{"decline", "a.b", "c.d", "--data-dir", data}, {"decline", "core.a", "--root"}, {"reset", "--root", "/abs", "--data-dir", data}, {"reset", "a.b", "c.d", "--data-dir", data}, {"reset", "core.a", "--root", "rel", "--data-dir", data}} {
-		if code, _, _ := runSetup(t, args...); code != 2 {
-			t.Errorf("%v: exit %d", args, code)
-		}
+		t.Run(fmt.Sprint(args), func(t *testing.T) {
+			if code, _, _ := runSetup(t, args...); code != 2 {
+				t.Errorf("%v: exit %d", args, code)
+			}
+		})
 	}
 }
 
@@ -130,11 +133,14 @@ func TestCLIResetItemAndRootKeepsOtherRoot(t *testing.T) {
 	if code, _, errb := runSetup(t, "reset", "core.a", "--root", r1, "--data-dir", data); code != 0 {
 		t.Fatalf("%d %q", code, errb)
 	}
-	// Read back through the store's own reader: it normalises roots (links, Windows case folding),
-	// and the file holds them JSON-escaped, so a raw path is not searched for.
-	d := setup.LoadDeclines(data)
-	if d.Has("core.a", r1) || !d.Has("core.a", r2) || d.Len() != 1 {
-		t.Errorf("store: %s", storeText(t, data))
+	// Probe through the store's own writer: it normalises roots (links, Windows case folding), and
+	// the file holds them JSON-escaped, so a raw path is not searched for. Declining a pair that is
+	// there adds nothing; one that is gone is added.
+	if added, err := setup.Decline(data, "core.a", r2); err != nil || added {
+		t.Errorf("r2 must still be declined: added=%v err=%v: %s", added, err, storeText(t, data))
+	}
+	if added, err := setup.Decline(data, "core.a", r1); err != nil || !added {
+		t.Errorf("r1 must be gone: added=%v err=%v: %s", added, err, storeText(t, data))
 	}
 }
 

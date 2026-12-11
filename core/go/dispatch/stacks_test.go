@@ -23,7 +23,7 @@ const stackDoc = `{"stacks": [
   {"name": "hb", "call": "t.b", "stack": "b", "events": ["post_edit", "session_start"]}]}`
 
 func detectFile(name string) stacks.Detector {
-	return func(start, _ string) (string, error) {
+	return func(_ context.Context, start, _ string) (string, error) {
 		if _, err := os.Stat(filepath.Join(start, name)); err == nil {
 			return start, nil
 		}
@@ -98,8 +98,8 @@ func TestRunShellEventsDetectFromTheStartOnly(t *testing.T) {
 	  "hooks": [{"name": "ha", "call": "t.a", "stack": "a", "events": ["post_shell"], "shell": true, "suffixes": [".ex"]}]}`)
 	var snapshots int
 	seams(t)
-	snapshot = func(model.Event, model.HookEnv, []string) { snapshots++ }
-	changed = func(model.Event, model.HookEnv, []string) []string { return []string{"/x/a.ex"} }
+	snapshot = func(context.Context, model.Event, model.HookEnv, []string) { snapshots++ }
+	changed = func(context.Context, model.Event, model.HookEnv, []string) []string { return []string{"/x/a.ex"} }
 	Run(context.Background(), model.Event{Kind: "pre_shell", Harness: "claude", Start: folder(t)}, Read(dir), "", model.Budget{})
 	if snapshots != 0 {
 		t.Errorf("a stack that is absent takes no snapshot")
@@ -116,7 +116,7 @@ func TestRunShellEventsDetectFromTheStartOnly(t *testing.T) {
 
 func TestEntryWithoutStackCountsAsCoreAndAFileWithoutStacksMeansCoreOnly(t *testing.T) {
 	dir, _ := setup(t, `{"hooks": [{"name": "ok", "call": "t.ok", "events": ["post_edit"]}]}`)
-	entries := Read(dir).Doc().Entries
+	entries := Read(dir).Doc(context.Background()).Entries
 	if len(entries) != 1 || entries[0].Stack != "core" {
 		t.Fatalf("entries %+v", entries)
 	}
@@ -130,7 +130,7 @@ func TestEntryOfAnUndeclaredStackIsRefusedAndLogged(t *testing.T) {
 	  {"name": "ok", "call": "t.ok", "stack": "core", "events": ["post_edit"]},
 	  {"name": "ghost", "call": "t.ok", "stack": "nowhere", "events": ["post_edit"]},
 	  {"name": "num", "call": "t.ok", "stack": 3, "events": ["post_edit"]}]}`)
-	entries := Read(dir).Doc().Entries
+	entries := Read(dir).Doc(context.Background()).Entries
 	if len(entries) != 1 || entries[0].Name != "ok" {
 		t.Fatalf("entries %+v", entries)
 	}
@@ -146,7 +146,7 @@ func TestMalformedStacksAreSkippedAndLogged(t *testing.T) {
 	  {"name": "nomarkers-type", "markers": "m"},
 	  {"name": "dup"}, {"name": "dup"}, {"name": "core"}, 7],
 	 "hooks": [{"name": "g", "call": "t.ok", "stack": "good", "events": ["post_edit"]}]}`)
-	doc := Read(dir).Doc()
+	doc := Read(dir).Doc(context.Background())
 	if len(doc.Stacks) != 2 || doc.Stacks[0].Name != "good" || doc.Stacks[1].Name != "dup" || !doc.Declared {
 		t.Errorf("stacks %+v", doc.Stacks)
 	}
@@ -157,7 +157,7 @@ func TestMalformedStacksAreSkippedAndLogged(t *testing.T) {
 
 func TestStacksOfAnotherTypeMeanNotDeclared(t *testing.T) {
 	dir, _ := setup(t, `{"stacks": {}, "hooks": [{"name": "ok", "call": "t.ok", "events": ["post_edit"]}]}`)
-	if doc := Read(dir).Doc(); doc.Declared || len(doc.Entries) != 1 {
+	if doc := Read(dir).Doc(context.Background()); doc.Declared || len(doc.Entries) != 1 {
 		t.Errorf("doc %+v", doc)
 	}
 }
@@ -166,9 +166,9 @@ func TestStacksOfAnotherTypeMeanNotDeclared(t *testing.T) {
 func TestHookEnvCarriesThePresentStacks(t *testing.T) {
 	dir := stackSetup(t, stackDoc)
 	var seen [][]string
-	Register("t.core", func(_ context.Context, _ model.Event, env model.HookEnv) model.Decision {
+	Register("t.core", func(_ context.Context, _ model.Event, env model.HookEnv) (model.Decision, error) {
 		seen = append(seen, env.Stacks)
-		return model.Decision{}
+		return model.Decision{}, nil
 	})
 	runStart(t, dir, model.Event{Kind: "session_start", Harness: "claude", Start: folder(t, "B")})
 	runStart(t, dir, model.Event{Kind: "session_start", Harness: "claude", Start: folder(t)})
@@ -201,7 +201,7 @@ func TestDetectionRunsOnlyWhenAnEntryNeedsIt(t *testing.T) {
 	  {"name": "c", "call": "t.core", "stack": "core", "events": ["session_start", "post_edit"]},
 	  {"name": "ha", "call": "t.a", "stack": "a", "events": ["post_edit"]}]}`)
 	var calls int
-	stacks.Register("dispatchtest.bad", func(string, string) (string, error) { calls++; return "", os.ErrPermission })
+	stacks.Register("dispatchtest.bad", func(context.Context, string, string) (string, error) { calls++; return "", os.ErrPermission })
 	runStart(t, dir, model.Event{Kind: "session_start", Harness: "claude", Start: folder(t)})
 	if calls != 0 {
 		t.Errorf("session_start has no stack entry: %d detector calls", calls)

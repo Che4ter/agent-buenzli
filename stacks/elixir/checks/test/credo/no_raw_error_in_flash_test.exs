@@ -223,4 +223,29 @@ defmodule Buenzli.Credo.NoRawErrorInFlashTest do
     |> check(safe_reason_calls: [Doc.Editor])
     |> refute_issues()
   end
+
+  describe "describe:" do
+    @code """
+    defmodule MyAppWeb.SampleLive do
+      def a(socket, x), do: put_flash(socket, :error, inspect(x))
+      def b(e), do: gettext("Failed: %{why}", why: Exception.message(e))
+    end
+    """
+
+    test "the default message is neutral, with no MyApp placeholder" do
+      [flash, gettext] = check(@code)
+      assert flash.message =~ "in a flash message: use the project's error-kind helper or show"
+
+      assert gettext.message =~
+               "in a gettext binding: use the project's error-kind helper or show"
+
+      refute flash.message =~ "MyApp"
+    end
+
+    test "the describe param is the message's helper; the hit set is unchanged" do
+      issues = check(@code, describe: "MyApp.ErrorText.describe_error/1")
+      assert Enum.map(issues, & &1.trigger) == ["inspect", "Exception.message"]
+      assert Enum.all?(issues, &(&1.message =~ "use MyApp.ErrorText.describe_error/1 or show"))
+    end
+  end
 end

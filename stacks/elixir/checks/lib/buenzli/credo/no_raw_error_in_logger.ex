@@ -8,8 +8,8 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
       constraint `detail`, changeset values, call arguments). A `Logger` call
       must not print `Exception.message/1` or `inspect/1` of a bare error
       variable (`reason`, `error`, `exception`, `e`, `changeset`); use
-      `MyApp.ErrorText.describe_error/1`, which prints names and
-      constraints only.
+      the project's error-kind helper (the `describe:` param names it in the
+      message), which prints names and constraints only.
 
       A reason proven to be an atom by its clause passes (`{:error, reason} when
       is_atom(reason)`, `reason in [:enoent, :eacces]`, `reason = :timeout`): an atom
@@ -19,12 +19,16 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
       such a module): their reasons carry no row data (`File`: posix atoms).
       """,
       params: [
+        describe:
+          "What the message tells the author to use instead (default: the project's error-kind helper); name your own describer, such as `MyApp.ErrorText.describe_error/1`.",
         safe_reason_calls:
           "Modules whose `{:error, reason}` carries no row data (full names, aliases expanded; " <>
-            "an entry covers the modules under it)."
+            "an entry covers the modules under it) or `{Module, :fun}` for one function. " <>
+            "A module entry covers every function of the module, so a context module that " <>
+            "can return a changeset or a database error is rarely a valid entry."
       ]
     ],
-    param_defaults: [safe_reason_calls: ["File"]]
+    param_defaults: [describe: "the project's error-kind helper", safe_reason_calls: ["File"]]
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
@@ -40,11 +44,12 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
     issue_meta = IssueMeta.for(source_file, params)
     ast = Credo.SourceFile.ast(source_file)
+    describe = Params.get(params, :describe, __MODULE__)
     modules = params |> Params.get(:safe_reason_calls, __MODULE__) |> ErrorReason.safe_modules!()
     safe = {modules, Aliases.aliases(ast)}
 
     ast
-    |> ErrorReason.reduce([], &walk(&1, &2, &3, {issue_meta, safe}))
+    |> ErrorReason.reduce([], &walk(&1, &2, &3, {issue_meta, safe, describe}))
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
@@ -52,7 +57,7 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
          {{:., _, [{:__aliases__, _, [:Logger]}, level]}, _, args},
          binders,
          issues,
-         {issue_meta, safe}
+         {issue_meta, safe, describe}
        )
        when level in @levels do
     {_args, found} = Macro.prewalk(args, [], &raw_error(&1, &2, {binders, safe}))
@@ -60,7 +65,7 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
     Enum.reduce(found, issues, fn {trigger, line}, acc ->
       [
         format_issue(issue_meta,
-          message: "#{trigger} in a Logger call: use ErrorText.describe_error/1.",
+          message: "#{trigger} in a Logger call: use #{describe}.",
           trigger: trigger,
           line_no: line
         )

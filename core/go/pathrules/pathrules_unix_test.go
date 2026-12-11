@@ -3,6 +3,7 @@
 package pathrules
 
 import (
+	"context"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -28,7 +29,7 @@ func TestFifoRuleSkipped(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(root, ".claude", "rules", "pipe.md"), 0o644); err != nil {
 		t.Skip("no fifo:", err)
 	}
-	got := bounded(t, func() []string { return handle(event(root, "", "lib/a.ex"), env("", nil)) })
+	got := bounded(t, func() []string { return handle(t, event(root, "", "lib/a.ex"), env("", nil)) })
 	if len(got) != 1 || got[0] == "" {
 		t.Fatalf("got %v", got)
 	}
@@ -45,7 +46,7 @@ func TestFifoGlobTableIsNoMatch(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(root, ".claude", "rules", Table), 0o644); err != nil {
 		t.Skip("no fifo:", err)
 	}
-	if got := bounded(t, func() []string { return Matched(root, []string{"lib/a.ex"}) }); len(got) != 0 {
+	if got := bounded(t, func() []string { return Matched(context.Background(), root, []string{"lib/a.ex"}) }); len(got) != 0 {
 		t.Errorf("got %v", got)
 	}
 	for _, r := range logged(t, logPath) {

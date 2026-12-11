@@ -1,6 +1,5 @@
 // Package golden runs the golden cases of harnesses/test/fixtures/golden against a hook
 // implementation: it builds the binary with -tags goldentest and runs `buenzli hook <harness> <event>`.
-// (Until 0.5.0 the cases also ran against the 0.4.0 Python entries; that mode went with them.)
 package golden
 
 import (
@@ -12,7 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -96,6 +95,7 @@ func goldenDir() string {
 
 // areas are the case folders of the golden directory (everything but the support folders).
 func areas(t *testing.T) []string {
+	t.Helper()
 	entries, err := os.ReadDir(goldenDir())
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func areas(t *testing.T) []string {
 			out = append(out, e.Name())
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -114,8 +114,8 @@ func areas(t *testing.T) []string {
 // far fewer is a broken listing, never a pass.
 const minCases = 300
 
-// caseFiles are the case files of one area, listed with os.ReadDir (GO-27: a glob over the checkout
-// path matched nothing under a folder such as `app[1]`, and every case "passed" without running);
+// caseFiles are the case files of one area, listed with os.ReadDir (a glob over the checkout
+// path matches nothing under a folder such as `app[1]`);
 // an area without a case fails the test.
 func caseFiles(t *testing.T, area string) []string {
 	t.Helper()

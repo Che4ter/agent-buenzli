@@ -79,17 +79,23 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
   test "writes the files, then --check passes, then drift fails", %{tmp_dir: dir, config: config} do
     File.cd!(dir, fn ->
       Task.run([], config)
-      assert_received {:mix_shell, :info, ["rules: wrote 2 files"]}
+      assert_received {:mix_shell, :info, ["rules (elixir): wrote 2 files"]}
 
       assert File.read!(".claude/rules/testing.md") =~
                "<!-- GENERATED v1 by mix buenzli.rules_sync;"
 
+      flush_shell()
       Task.run(["--check"], config)
-      assert_received {:mix_shell, :info, ["rules: generated files are up to date"]}
+
+      # One line per writer: the relayed fetch-rules line unchanged, then the task's own.
+      assert Enum.filter(shell_lines(), &String.starts_with?(&1, "rules")) == [
+               "rules (elixir): generated files are up to date",
+               "rules: generated files are up to date"
+             ]
 
       edit!(".claude/rules/testing.md")
       error = assert_raise Mix.Error, fn -> Task.run(["--check"], config) end
-      assert error.message =~ ".claude/rules/testing.md is changed"
+      assert error.message =~ "rules (elixir): .claude/rules/testing.md is changed"
       assert error.message =~ "mix buenzli.rules_sync"
     end)
   end
@@ -200,7 +206,10 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
 
       File.write!(".claude/rules/mine.md", "# mine\n")
       Task.run([], config)
-      assert_received {:mix_shell, :info, ["rules: deleted .claude/rules/retired.md" <> _]}
+
+      assert_received {:mix_shell, :info,
+                       ["rules (elixir): deleted .claude/rules/retired.md" <> _]}
+
       refute File.exists?(".claude/rules/retired.md")
       assert File.exists?(".claude/rules/mine.md")
     end)
@@ -278,12 +287,12 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
 
     File.cd!(dir, fn ->
       Task.run([])
-      assert_received {:mix_shell, :info, ["rules: wrote 2 files"]}
+      assert_received {:mix_shell, :info, ["rules (elixir): wrote 2 files"]}
       assert File.read!(".claude/rules/testing.md") =~ "T-01"
       assert File.read!(".claude/rules/glob-table.json") =~ "test/**"
 
       Task.run(["--check"])
-      assert_received {:mix_shell, :info, ["rules: generated files are up to date"]}
+      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
     end)
   end
 
@@ -299,7 +308,7 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
     as_only_project(VendoredProject, Path.join(dir, "mix.exs"), fn ->
       File.cd!(dir, fn ->
         Task.run([])
-        assert_received {:mix_shell, :info, ["rules: wrote 2 files"]}
+        assert_received {:mix_shell, :info, ["rules (elixir): wrote 2 files"]}
         assert File.read!(".claude/rules/testing.md") =~ "T-01"
       end)
     end)
@@ -370,7 +379,7 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
 
       flush_shell()
       Task.run(["--check"])
-      assert_received {:mix_shell, :info, ["rules: generated files are up to date"]}
+      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
     end)
   end
 
@@ -444,9 +453,11 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
       error = assert_raise Mix.Error, fn -> Task.run(["--check"]) end
       assert error.mix == 1
       assert error.message =~ "fetch-rules drifted (listed above)"
+      assert String.starts_with?(error.message, "rules (elixir): ")
       assert error.message =~ "mix buenzli.rules_sync"
       refute error.message =~ "glob-table.json"
       assert_received {:mix_shell, :info, ["rules: .claude/rules/core-demo.md is changed"]}
+      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
     end)
   end
 
@@ -487,7 +498,7 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
 
       flush_shell()
       Task.run(["--check"], config)
-      assert_received {:mix_shell, :info, ["rules: generated files are up to date"]}
+      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
     end)
   end
 
@@ -511,13 +522,16 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
       assert error.message =~ ".claude/rules/retired.md is extra"
 
       Task.run([], config)
-      assert_received {:mix_shell, :info, ["rules: deleted .claude/rules/retired.md" <> _]}
+
+      assert_received {:mix_shell, :info,
+                       ["rules (elixir): deleted .claude/rules/retired.md" <> _]}
+
       refute File.exists?(".claude/rules/retired.md")
       refute Map.has_key?(JSON.decode!(File.read!(".claude/rules/glob-table.json")), "retired.md")
 
       flush_shell()
       Task.run(["--check"], config)
-      assert_received {:mix_shell, :info, ["rules: generated files are up to date"]}
+      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
     end)
   end
 

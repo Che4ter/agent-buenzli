@@ -1,6 +1,9 @@
 package pycompat
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestJSONStringMatchesPythonEnsureAscii(t *testing.T) {
 	for in, want := range map[string]string{
@@ -12,9 +15,11 @@ func TestJSONStringMatchesPythonEnsureAscii(t *testing.T) {
 		"\xff":       "\"\\udcff\"",
 		"\x01":       "\"\\u0001\"",
 	} {
-		if got := JSONString(in); got != want {
-			t.Errorf("JSONString(%q) = %s, want %s", in, got, want)
-		}
+		t.Run(fmt.Sprintf("%q", in), func(t *testing.T) {
+			if got := JSONString(in); got != want {
+				t.Errorf("JSONString(%q) = %s, want %s", in, got, want)
+			}
+		})
 	}
 }
 
@@ -44,9 +49,11 @@ func TestReplaceLikePython(t *testing.T) {
 		{"valid then truncated", []byte("\xf0\x9f\x98\x80\xf0\x9f"), "\U0001F600�"},
 	}
 	for _, c := range cases {
-		if got := DecodeReplace(c.in); got != c.want {
-			t.Errorf("%s: %q decodes to %q, want %q", c.name, c.in, got, c.want)
-		}
+		t.Run(fmt.Sprintf("%q", c.in), func(t *testing.T) {
+			if got := DecodeReplace(c.in); got != c.want {
+				t.Errorf("%s: %q decodes to %q, want %q", c.name, c.in, got, c.want)
+			}
+		})
 	}
 }
 

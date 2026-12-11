@@ -14,8 +14,8 @@ export const meta = {
   ],
 }
 
-// Template (harnesses/claude/templates/workflow/plan-chain.js). Process: core/process/overnight-workflow.md, which follows
-// core/process/working-with-agents.md; where they seem to differ, working-with-agents wins.
+// Template (harnesses/claude/templates/workflow/plan-chain.js). Process: https://github.com/Che4ter/agent-buenzli/blob/main/core/process/overnight-workflow.md,
+// which follows https://github.com/Che4ter/agent-buenzli/blob/main/core/process/working-with-agents.md; where they seem to differ, working-with-agents wins.
 //
 // Requirements:
 // - Runs only in the Claude Code Workflow harness. The file is the body of an async function: `export const meta`
@@ -380,7 +380,7 @@ for (const [pi, plan] of PLANS.entries()) {
     results.push({ plan: plan.id, status: 'blocked', why }); rec({ step: 'blocked', why: String(why).slice(0, 400) }); log(`STOP at ${plan.id}: ${why}`)
   }
   // Every finding is fixed; none is parked (working-with-agents section 4). Only out-of-scope findings go to the bug ledger.
-  const DEFER = 'Fix every finding listed here now; if one cannot be fixed, return blocked naming it. Nothing is deferred to a later plan and nothing is dropped.'
+  const DEFER = 'Fix every finding listed here now; if one cannot be fixed, return blocked naming it. Nothing is deferred to a later plan and nothing is dropped. In a fix pass, regenerate line-referencing artifacts (generated maps, gettext references) with each batch. When more than about 20% of a check\'s sites in a fix pass are marked as exempt, run an adversarial marker review before the batch lands (https://github.com/Che4ter/agent-buenzli/blob/main/core/process/checks.md, "Marker review").'
 
   // ---- Setup: one agent per plan; it also reads the status ledger ----
   phase('Setup')
@@ -535,7 +535,7 @@ Check the decision records first; a finding a record covers is reported only if 
   phase('Plan')
   const LANES_TEXT = `For every task return kind ("feature", "fix" or "mechanical": one stated pattern, no judgement), files (every path or glob it creates or changes, tests and docs included; a shared file makes it run alone; [] only if unbounded) and after (the task numbers whose commits it really needs).`
   let planned = await call(`${CTX}
-${override(plan)}Write (or, if ${PLAN_FILE} is committed, re-read and return) the implementation plan for this plan only, following core/process/working-with-agents.md section 3: each task with its estimated changed lines (split above ~600), model, review focus, exact files, interfaces and test names; anchors are names, not line numbers. When the change crosses screens or roles, name its boundaries and reference module (section 3) and apply the stack skill's plan pre-flight where the stack has one.
+${override(plan)}Write (or, if ${PLAN_FILE} is committed, re-read and return) the implementation plan for this plan only, following https://github.com/Che4ter/agent-buenzli/blob/main/core/process/working-with-agents.md section 3: each task with its estimated changed lines (split above ~600), model, review focus, exact files, interfaces and test names; anchors are names, not line numbers. When the change crosses screens or roles, name its boundaries and reference module (section 3) and apply the stack skill's plan pre-flight where the stack has one.
 First tasks: every open ${BUGS} entry owned by ${plan.id} or an earlier plan. Last task: the docs this plan changes.
 Mark hard=true only for deep-reasoning tasks (migrations, concurrency, payload contracts, security surfaces). A task that adds a check also fixes the existing code that check flags, or comes before the code it guards.
 ${LANES_TEXT}
@@ -558,7 +558,7 @@ Commit the plan file ("${plan.id}: plan"). Return plan_file, plan_blob (git -C $
     for (let round = 1; round <= 3; round++) {
       rounds = round
       const reviewPrompt = `${CTX}
-${last ? `DELTA re-review: check only that each finding below is fixed and the revision broke nothing.\n${fmt(last)}\n` : ''}Independently review ${PLAN_FILE} (do not edit it) against the spec, the decisions and the current code: missing items, wrong names or signatures, wrong order, steps that decide nothing, tasks over ~600 changed lines, anything that fails the gate at merge, and the rubric. Verify the cross-screen or cross-role boundary decision when the pre-flight applies. When SPEC-01 applies (the spec adds or changes a route, a screen, a role's access or data shown on two screens), a spec without a recorded spec-review verdict (core/process/spec-review.md) is an important finding. A files list that misses a file, an after list that misses a dependency, and kind=mechanical on a task that needs judgement are important findings.
+${last ? `DELTA re-review: check only that each finding below is fixed and the revision broke nothing.\n${fmt(last)}\n` : ''}Independently review ${PLAN_FILE} (do not edit it) against the spec, the decisions and the current code: missing items, wrong names or signatures, wrong order, steps that decide nothing, tasks over ~600 changed lines, anything that fails the gate at merge, and the rubric. Verify the cross-screen or cross-role boundary decision when the pre-flight applies. When SPEC-01 applies (the spec adds or changes a route, a screen, a role's access or data shown on two screens), a spec without a recorded spec-review verdict (https://github.com/Che4ter/agent-buenzli/blob/main/core/process/spec-review.md) is an important finding. A files list that misses a file, an after list that misses a dependency, and kind=mechanical on a task that needs judgement are important findings.
 ${taskTable(planned)}
 ${QUALITY}
 verdict fail on any critical or important finding.`

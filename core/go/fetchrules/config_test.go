@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
@@ -69,14 +71,18 @@ func TestCoreStackRefused(t *testing.T) {
 func TestElixirNeedsOtpApp(t *testing.T) {
 	refused(t, "stacks = [\"elixir\"]\n", "otp_app")
 	for _, bad := range []string{"Demo", "1app", "demo-app", "", "demo app", "_demo"} {
-		refused(t, "stacks = [\"elixir\"]\notp_app = \""+bad+"\"\n", "otp_app")
+		t.Run(bad, func(t *testing.T) {
+			refused(t, "stacks = [\"elixir\"]\notp_app = \""+bad+"\"\n", "otp_app")
+		})
 	}
 	refused(t, "stacks = [\"elixir\"]\notp_app = 1\n", "otp_app")
 	for _, good := range []string{"demo_app", "a", "app2", "my_app_web"} {
-		cfg := accepted(t, "stacks = [\"elixir\"]\notp_app = \""+good+"\"\n")
-		if cfg.OtpApp == nil || *cfg.OtpApp != good {
-			t.Errorf("otp_app %q read as %v", good, cfg.OtpApp)
-		}
+		t.Run(good, func(t *testing.T) {
+			cfg := accepted(t, "stacks = [\"elixir\"]\notp_app = \""+good+"\"\n")
+			if cfg.OTPApp == nil || *cfg.OTPApp != good {
+				t.Errorf("otp_app %q read as %v", good, cfg.OTPApp)
+			}
+		})
 	}
 	if accepted(t, "stacks = [\"elixir\"]\ncore = false\n").Core { // no core rules: no globs to fill
 		t.Error("core = false read as true")
@@ -87,7 +93,9 @@ func TestElixirNeedsOtpApp(t *testing.T) {
 
 func TestElixirRefusesRepoAndRef(t *testing.T) {
 	for _, key := range []string{"repo", "ref"} {
-		refused(t, elixirCfg+key+" = \"x\"\n", "`"+key+"`", "mix.lock")
+		t.Run(key, func(t *testing.T) {
+			refused(t, elixirCfg+key+" = \"x\"\n", "`"+key+"`", "mix.lock")
+		})
 	}
 	refused(t, "stacks = [\"android\"]\n", "`repo`") // still required without elixir
 }
@@ -116,15 +124,19 @@ func TestFileNameRules(t *testing.T) {
 	}
 	refused(t, elixirCfg+files("liveview.md", "liveview.md"), "liveview.md", "duplicate")
 	for _, bad := range []string{"Bad.md", "x.txt", ".md", "-x.md", "a/b.md", "../x.md", "x y.md", "glob-table.json"} {
-		refused(t, elixirCfg+files(bad), "name")
+		t.Run(bad, func(t *testing.T) {
+			refused(t, elixirCfg+files(bad), "name")
+		})
 	}
 	refused(t, elixirCfg+"[[elixir.files]]\nsources = [\"x\"]\n", "name")
 	refused(t, elixirCfg+"[[elixir.files]]\nname = 1\nsources = [\"x\"]\n", "name")
 	for _, good := range []string{"liveview.md", "a.md", "0x.md", "ecto_queries.md", "oban-workers.md", "v1.2.md"} {
-		cfg := accepted(t, elixirCfg+files(good))
-		if len(cfg.Elixir.Files) != 1 || cfg.Elixir.Files[0].Name != good {
-			t.Errorf("good name %q read as %+v", good, cfg.Elixir.Files)
-		}
+		t.Run(good, func(t *testing.T) {
+			cfg := accepted(t, elixirCfg+files(good))
+			if len(cfg.Elixir.Files) != 1 || cfg.Elixir.Files[0].Name != good {
+				t.Errorf("good name %q read as %+v", good, cfg.Elixir.Files)
+			}
+		})
 	}
 }
 
@@ -146,13 +158,17 @@ func TestOverrideOfElixirFileRefused(t *testing.T) {
 
 func TestOverridesMustBeATable(t *testing.T) {
 	for _, v := range []string{`"x"`, "1"} {
-		refused(t, androidCfg+"overrides = "+v+"\n", "[overrides]", "maps an output name")
+		t.Run(v, func(t *testing.T) {
+			refused(t, androidCfg+"overrides = "+v+"\n", "[overrides]", "maps an output name")
+		})
 	}
 }
 
 func TestHouseDirOutsideRootRefused(t *testing.T) {
 	for _, bad := range []string{"../x", "/abs/house", "rules/../../x", "rules/my house", `rules\thouse`, ""} {
-		refused(t, elixirCfg+"[elixir]\nhouse_dir = \""+bad+"\"\n", "house_dir")
+		t.Run(bad, func(t *testing.T) {
+			refused(t, elixirCfg+"[elixir]\nhouse_dir = \""+bad+"\"\n", "house_dir")
+		})
 	}
 	cfg := accepted(t, elixirCfg+"[elixir]\nhouse_dir = \"priv/rules/../house\"\n") // stays inside
 	if cfg.Elixir.HouseDir != "priv/rules/../house" {
@@ -165,7 +181,9 @@ func TestUnknownKeyInElixirFileRefused(t *testing.T) {
 	refused(t, elixirCfg+"[elixir]\nout_dir = \".claude/rules\"\n", "out_dir")
 	refused(t, elixirCfg+"[elixir]\nplaybook = \"deps/x\"\n", "playbook")
 	for _, v := range []string{`"x"`, "1"} {
-		refused(t, elixirCfg+"elixir = "+v+"\n", "must be the [elixir] table")
+		t.Run(v, func(t *testing.T) {
+			refused(t, elixirCfg+"elixir = "+v+"\n", "must be the [elixir] table")
+		})
 	}
 	refused(t, elixirCfg+"[elixir]\nfiles = \"x\"\n", "files")
 	refused(t, elixirCfg+"[elixir]\nfiles = [\"x\"]\n", "files")
@@ -174,10 +192,14 @@ func TestUnknownKeyInElixirFileRefused(t *testing.T) {
 func TestElixirFieldTypes(t *testing.T) {
 	base := "[[elixir.files]]\nname = \"a.md\"\nsources = [\"x\"]\n"
 	for _, c := range [][2]string{{`paths = "x"`, "paths"}, {"paths = [1]", "paths"}, {"house = 1", "house"}} {
-		refused(t, elixirCfg+base+c[0]+"\n", "`"+c[1]+"`")
+		t.Run(c[0], func(t *testing.T) {
+			refused(t, elixirCfg+base+c[0]+"\n", "`"+c[1]+"`")
+		})
 	}
 	for _, c := range [][2]string{{"house_dir = []", "house_dir"}, {"edits_file = 1", "edits_file"}} {
-		refused(t, elixirCfg+"[elixir]\n"+c[0]+"\n", "`"+c[1]+"`")
+		t.Run(c[0], func(t *testing.T) {
+			refused(t, elixirCfg+"[elixir]\n"+c[0]+"\n", "`"+c[1]+"`")
+		})
 	}
 }
 
@@ -221,7 +243,7 @@ func TestElixirConfigJsonDefaults(t *testing.T) {
 	}
 }
 
-// The expected line was written by the 0.4.0 Python script (json.dumps, ensure_ascii=False):
+// The expected line is the JSON form of 0.4.0 (no ASCII escaping):
 // non-ASCII kept, quote, backslash and tab escaped, ", " and ": " separators.
 func TestElixirConfigJsonByteEqualToZeroFour(t *testing.T) {
 	text := elixirCfg + "[elixir]\nhouse_dir = \"priv/häus\\\"x\"\nedits_file = \"priv/e.exs\"\n" +
@@ -242,7 +264,7 @@ func TestElixirConfigNeedsElixir(t *testing.T) {
 	}
 }
 
-// Python's repr quoting in the messages, sorted unknown keys (0.4.0 answers written by the reference).
+// The repr quoting in the messages and sorted unknown keys (the 0.4.0 answers).
 func TestUnknownKeysSortedWithPythonRepr(t *testing.T) {
 	got := refused(t, "stacks = [\"a\"]\nrepo = \"x\"\nref = \"v\"\nzz = 1\nAa = 2\n\"ü\" = 3\n\"a\\u00a0b\" = 1\n")
 	want := "buenzli.toml: unknown key(s) 'Aa', 'a\\xa0b', 'zz', 'ü'; allowed: core, docs, elixir, modules, otp_app, overrides, ref, repo, spec, stacks"
@@ -261,9 +283,11 @@ func TestMessagesByteEqualToZeroFour(t *testing.T) {
 		{elixirCfg + "[elixir]\nhouse_dir = \"a b\"\n", "buenzli.toml: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got 'a b'; the header names it)"},
 	}
 	for _, c := range cases {
-		if got := refused(t, c.text); got != c.want {
-			t.Errorf("%q\ngot  %s\nwant %s", c.text, got, c.want)
-		}
+		t.Run(c.text, func(t *testing.T) {
+			if got := refused(t, c.text); got != c.want {
+				t.Errorf("%q\ngot  %s\nwant %s", c.text, got, c.want)
+			}
+		})
 	}
 }
 
@@ -278,7 +302,7 @@ func TestOverridesKeepDocumentOrder(t *testing.T) {
 }
 
 func TestTomlSyntaxErrorKeepsThePrefix(t *testing.T) {
-	// The parser detail differs between tomllib and BurntSushi: only the 0.4.0 prefix is pinned.
+	// The parser detail differs between parsers: only the 0.4.0 prefix is pinned.
 	got := refused(t, "stacks = [\n")
 	if !strings.HasPrefix(got, "buenzli.toml: ") || len(got) <= len("buenzli.toml: ") {
 		t.Errorf("got %q", got)
@@ -324,43 +348,46 @@ func TestUnexpectedReadFailuresAnswerLikeZeroFour(t *testing.T) {
 		"ab\xe2\x82": "unexpected UnicodeDecodeError: 'utf-8' codec can't decode bytes in position 2-3: unexpected end of data",
 		"a\xe2(":     "unexpected UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe2 in position 1: invalid continuation byte",
 	} {
-		writeCfg(t, root, data)
-		out.Reset()
-		Main([]string{"--root", root, "--elixir-config"}, &out, &errb)
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("%q: got %s", data, out.String())
-		}
+		t.Run(data, func(t *testing.T) {
+			writeCfg(t, root, data)
+			out.Reset()
+			Main([]string{"--root", root, "--elixir-config"}, &out, &errb)
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%q: got %s", data, out.String())
+			}
+		})
 	}
 }
 
 func TestElixirConfigFloorIsJson(t *testing.T) {
-	// 0.4.0 answered {"kind": "python"} below Python 3.11.4; the binary has no floor: every
+	// There is no version floor: every
 	// machine-mode answer is a config answer.
 	root := t.TempDir()
 	for _, args := range [][]string{{"--elixir-config", "--bogus"}, {"--elixir-config", "--check"}, {"--elixir-config"}} {
-		var out, errb bytes.Buffer
-		if code := Main(append([]string{"--root", root}, args...), &out, &errb); code != 2 || errb.Len() != 0 {
-			t.Fatalf("%v: code %d stderr %q", args, code, errb.String())
-		}
-		var obj map[string]string
-		if err := json.Unmarshal(out.Bytes(), &obj); err != nil || obj["kind"] != "config" || !strings.HasPrefix(obj["error"], "fetch-rules: ") {
-			t.Errorf("%v: %s", args, out.String())
-		}
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var out, errb bytes.Buffer
+			if code := Main(append([]string{"--root", root}, args...), &out, &errb); code != 2 || errb.Len() != 0 {
+				t.Fatalf("%v: code %d stderr %q", args, code, errb.String())
+			}
+			var obj map[string]string
+			if err := json.Unmarshal(out.Bytes(), &obj); err != nil || obj["kind"] != "config" || !strings.HasPrefix(obj["error"], "fetch-rules: ") {
+				t.Errorf("%v: %s", args, out.String())
+			}
+		})
 	}
 }
 
 func TestElixirConfigUnexpectedExceptionIsJson(t *testing.T) {
 	root := t.TempDir()
 	writeCfg(t, root, elixirCfg)
-	defer func(old func(string) (*Config, error)) { loadConfig = old }(loadConfig)
-	loadConfig = func(string) (*Config, error) { panic("synthetic") }
+	panicky := func(string) (*Config, error) { panic("synthetic") }
 	var out, errb bytes.Buffer
-	if code := Main([]string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
+	if code := mainWith(panicky, []string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
 		t.Fatalf("code %d stderr %q", code, errb.String())
 	}
 	var obj map[string]string
 	if err := json.Unmarshal(out.Bytes(), &obj); err != nil || obj["kind"] != "config" ||
-		!strings.HasPrefix(obj["error"], "fetch-rules: ") || !strings.Contains(obj["error"], "synthetic") {
+		obj["error"] != "fetch-rules: unexpected panic: synthetic" {
 		t.Errorf("%s", out.String())
 	}
 }
@@ -383,9 +410,11 @@ func TestMainUsageAndModes(t *testing.T) {
 		t.Errorf("flags: %d %q", code, out)
 	}
 	for _, args := range [][]string{{}, {"--check"}} {
-		if code, _, errs := run(args...); code != 2 || !strings.HasPrefix(errs, "fetch-rules: ") || !strings.Contains(errs, "mix buenzli.rules_sync") {
-			t.Errorf("plain run %v: %d %q", args, code, errs)
-		}
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			if code, _, errs := run(args...); code != 2 || !strings.HasPrefix(errs, "fetch-rules: ") || !strings.Contains(errs, "mix buenzli.rules_sync") {
+				t.Errorf("plain run %v: %d %q", args, code, errs)
+			}
+		})
 	}
 	if code, _, errs := run("--checkout", "x"); code != 2 || !strings.Contains(errs, "go together") {
 		t.Errorf("checkout alone: %d %q", code, errs)
@@ -412,14 +441,16 @@ func TestPyRepr(t *testing.T) {
 		{1.5e20, "1.5e+20"}, {0.5, "0.5"}, {100.0, "100.0"}, {1e16, "1e+16"}, {1e-5, "1e-05"}, {123456789012345.0, "123456789012345.0"},
 		{[]any{"a", int64(1)}, "['a', 1]"},
 	} {
-		if got := pyRepr(c.in); got != c.want {
-			t.Errorf("pyRepr(%#v) = %s, want %s", c.in, got, c.want)
-		}
+		t.Run(fmt.Sprintf("%#v", c.in), func(t *testing.T) {
+			if got := pyRepr(c.in); got != c.want {
+				t.Errorf("pyRepr(%#v) = %s, want %s", c.in, got, c.want)
+			}
+		})
 	}
 }
 
 func TestLeadingBomIsRefusedLikeTomllib(t *testing.T) {
-	// BurntSushi strips a BOM silently; tomllib refuses it.
+	// a BOM is refused, not stripped.
 	got := refused(t, "\ufeff"+androidCfg)
 	if got != "buenzli.toml: Invalid statement (at line 1, column 1)" {
 		t.Errorf("got %q", got)
@@ -428,17 +459,21 @@ func TestLeadingBomIsRefusedLikeTomllib(t *testing.T) {
 
 func TestHelpIsAnsweredAsSoonAsSeen(t *testing.T) {
 	for _, args := range [][]string{{"-h", "--bogus"}, {"-h", "--root"}, {"--help", "--check=x"}, {"--bogus", "-h"}, {"--elixir-config", "-h", "--sha"}} {
-		var out, errb bytes.Buffer
-		if code := Main(args, &out, &errb); code != 0 || !strings.HasPrefix(out.String(), "usage: fetch-rules") || errb.Len() != 0 {
-			t.Errorf("%v: %d %q %q", args, code, out.String(), errb.String())
-		}
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var out, errb bytes.Buffer
+			if code := Main(args, &out, &errb); code != 0 || !strings.HasPrefix(out.String(), "usage: fetch-rules") || errb.Len() != 0 {
+				t.Errorf("%v: %d %q %q", args, code, out.String(), errb.String())
+			}
+		})
 	}
-	// an error before the help still wins, as in argparse
+	// an error before the help still wins, as with the 0.4.0 argument parser
 	for _, args := range [][]string{{"--root", "-h"}, {"--check=x", "-h"}} {
-		var out, errb bytes.Buffer
-		if code := Main(args, &out, &errb); code != 2 {
-			t.Errorf("%v: %d %q", args, code, out.String())
-		}
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var out, errb bytes.Buffer
+			if code := Main(args, &out, &errb); code != 2 {
+				t.Errorf("%v: %d %q", args, code, out.String())
+			}
+		})
 	}
 }
 
@@ -455,8 +490,10 @@ func TestReprOfDatesAndTablesFollowsPython(t *testing.T) {
 		"10:20":                       "datetime.time(10, 20)",
 		"{ b = 1, a = [2020-01-01] }": "{'b': 1, 'a': [datetime.date(2020, 1, 1)]}",
 	} {
-		got := refused(t, "repo = \"r\"\nref = \"v\"\nstacks = [\"android\"]\n[modules]\nandroid = ["+value+"]\n", "invalid module name "+want+" for stack 'android'")
-		_ = got
+		t.Run(value, func(t *testing.T) {
+			got := refused(t, "repo = \"r\"\nref = \"v\"\nstacks = [\"android\"]\n[modules]\nandroid = ["+value+"]\n", "invalid module name "+want+" for stack 'android'")
+			_ = got
+		})
 	}
 	refused(t, elixirCfg+"[[elixir.files]]\nname = 2020-01-01\nsources = [\"a\"]\n", "got datetime.date(2020, 1, 1)")
 }
@@ -506,9 +543,11 @@ func TestLoadSpecIndependentOfRuleConfig(t *testing.T) {
 	}
 	// still refused: unknown top key, invalid [spec], unparsable file
 	for _, text := range []string{"[spec]\nspecs = []\n", "[spec]\nzz = [\"a\"]\n", "bogus = 1\n[spec]\nspecs = [\"a\"]\n", "[spec\n"} {
-		if _, err := load(text); err == nil {
-			t.Fatalf("accepted %q", text)
-		}
+		t.Run(fmt.Sprintf("%q", text), func(t *testing.T) {
+			if _, err := load(text); err == nil {
+				t.Fatalf("accepted %q", text)
+			}
+		})
 	}
 }
 
@@ -559,13 +598,15 @@ func TestChoiceInvalid(t *testing.T) {
 		{"[spec]\nformat = 1.5\n", "[spec]", "`format`"},
 		{"[spec]\nformat = \"1\"\n", "[spec]", "`format`"},
 	} {
-		text := androidCfg + c.body
-		_, err := loadChoices(t, text)
-		var e *Error
-		if !errors.As(err, &e) || !strings.Contains(err.Error(), c.table) || !strings.Contains(err.Error(), c.key) {
-			t.Errorf("Choices %q: %v", c.body, err)
-		}
-		refused(t, text, c.table, c.key)
+		t.Run(c.body, func(t *testing.T) {
+			text := androidCfg + c.body
+			_, err := loadChoices(t, text)
+			var e *Error
+			if !errors.As(err, &e) || !strings.Contains(err.Error(), c.table) || !strings.Contains(err.Error(), c.key) {
+				t.Errorf("Choices %q: %v", c.body, err)
+			}
+			refused(t, text, c.table, c.key)
+		})
 	}
 	// LoadSpec refuses an invalid [spec] choice too
 	root := t.TempDir()
@@ -587,36 +628,40 @@ func TestEmptyStacksValid(t *testing.T) {
 // the missing `choice` key, through every reader (owner ruling O3, N10).
 func TestChoiceFormatWithoutChoiceIsError(t *testing.T) {
 	for _, table := range []string{"docs", "spec"} {
-		text := androidCfg + "[" + table + "]\nformat = 1\n"
-		want := "[" + table + "] choice"
-		refused(t, text, want)
-		_, err := loadChoices(t, text)
-		var e *Error
-		if !errors.As(err, &e) || !strings.Contains(err.Error(), want) {
-			t.Errorf("Choices %q: %v, want an *Error naming %q", text, err, want)
-		}
-		root := t.TempDir()
-		writeCfg(t, root, text)
-		_, err = LoadSpec(root)
-		if table == "spec" && (err == nil || !strings.Contains(err.Error(), want)) {
-			t.Errorf("LoadSpec %q: %v, want an error naming %q", text, err, want)
-		}
-		if table == "docs" && err != nil {
-			t.Errorf("LoadSpec reads [spec] only: %q: %v", text, err)
-		}
+		t.Run(table, func(t *testing.T) {
+			text := androidCfg + "[" + table + "]\nformat = 1\n"
+			want := "[" + table + "] choice"
+			refused(t, text, want)
+			_, err := loadChoices(t, text)
+			var e *Error
+			if !errors.As(err, &e) || !strings.Contains(err.Error(), want) {
+				t.Errorf("Choices %q: %v, want an *Error naming %q", text, err, want)
+			}
+			root := t.TempDir()
+			writeCfg(t, root, text)
+			_, err = LoadSpec(root)
+			if table == "spec" && (err == nil || !strings.Contains(err.Error(), want)) {
+				t.Errorf("LoadSpec %q: %v, want an error naming %q", text, err, want)
+			}
+			if table == "docs" && err != nil {
+				t.Errorf("LoadSpec reads [spec] only: %q: %v", text, err)
+			}
+		})
 	}
 }
 
 // TestChoiceWithoutFormatValid: `choice` alone is an answer without a format version.
 func TestChoiceWithoutFormatValid(t *testing.T) {
 	for _, table := range []string{"docs", "spec"} {
-		text := androidCfg + "[" + table + "]\nchoice = \"own\"\n"
-		accepted(t, text)
-		got, err := loadChoices(t, text)
-		want := Choice{Value: "own", Set: true}
-		if err != nil || (table == "docs" && got.Docs != want) || (table == "spec" && got.Spec != want) {
-			t.Errorf("%s: %+v %v", table, got, err)
-		}
+		t.Run(table, func(t *testing.T) {
+			text := androidCfg + "[" + table + "]\nchoice = \"own\"\n"
+			accepted(t, text)
+			got, err := loadChoices(t, text)
+			want := Choice{Value: "own", Set: true}
+			if err != nil || (table == "docs" && got.Docs != want) || (table == "spec" && got.Spec != want) {
+				t.Errorf("%s: %+v %v", table, got, err)
+			}
+		})
 	}
 }
 
@@ -624,17 +669,19 @@ func TestChoiceWithoutFormatValid(t *testing.T) {
 // unknown key (and the removed `core_stack`) with the same message.
 func TestUnknownTopKeyOnce(t *testing.T) {
 	for _, text := range []string{androidCfg + "bogus = 1\n[spec]\nspecs = [\"a\"]\n", androidCfg + "core_stack = \"elixir\"\n"} {
-		root := t.TempDir()
-		writeCfg(t, root, text)
-		_, errLoad := Load(root)
-		_, errSpec := LoadSpec(root)
-		_, errChoices := choicesOf(root)
-		if errLoad == nil || errSpec == nil || errChoices == nil {
-			t.Fatalf("%q: accepted: %v / %v / %v", text, errLoad, errSpec, errChoices)
-		}
-		if errLoad.Error() != errSpec.Error() || errLoad.Error() != errChoices.Error() {
-			t.Errorf("%q: messages differ:\n%s\n%s\n%s", text, errLoad, errSpec, errChoices)
-		}
+		t.Run(fmt.Sprintf("%q", text), func(t *testing.T) {
+			root := t.TempDir()
+			writeCfg(t, root, text)
+			_, errLoad := Load(root)
+			_, errSpec := LoadSpec(root)
+			_, errChoices := choicesOf(root)
+			if errLoad == nil || errSpec == nil || errChoices == nil {
+				t.Fatalf("%q: accepted: %v / %v / %v", text, errLoad, errSpec, errChoices)
+			}
+			if errLoad.Error() != errSpec.Error() || errLoad.Error() != errChoices.Error() {
+				t.Errorf("%q: messages differ:\n%s\n%s\n%s", text, errLoad, errSpec, errChoices)
+			}
+		})
 	}
 }
 
@@ -670,8 +717,8 @@ func TestParseConfigOnBytes(t *testing.T) {
 	}
 }
 
-// TestConfigOverTheCapIsRefused: buenzli.toml is read with a cap (INPUT-03) and only as a
-// regular file (GO-3); a folder still answers as 0.4.0 did (TestUnexpectedReadFailuresAnswerLikeZeroFour).
+// TestConfigOverTheCapIsRefused: buenzli.toml is read with a cap (rule INPUT-03) and only as a
+// regular file; a folder still answers "Is a directory" (TestUnexpectedReadFailuresAnswerLikeZeroFour).
 func TestConfigOverTheCapIsRefused(t *testing.T) {
 	root := t.TempDir()
 	writeCfg(t, root, "# "+strings.Repeat("x", MaxReadBytes)+"\n")
@@ -680,8 +727,8 @@ func TestConfigOverTheCapIsRefused(t *testing.T) {
 	}
 }
 
-// choicesOf is ReadConfig, then ParsedConfig.Choices: the reading the live callers make (the
-// exported LoadChoices had no caller outside this test; GO-7).
+// choicesOf is ReadConfig, then ParsedConfig.Choices: the reading the live callers make (the live callers
+// read it this way).
 func choicesOf(root string) (Choices, error) {
 	pc, err := ReadConfig(root)
 	if err != nil {
@@ -690,11 +737,69 @@ func choicesOf(root string) (Choices, error) {
 	return pc.Choices()
 }
 
-// The folder answer carries Python's EISDIR number 21 on every OS: on Windows Go's syscall.EISDIR
+// The folder answer carries the EISDIR number 21 on every OS: on Windows Go's syscall.EISDIR
 // is an invented number (it leaked as "[Errno 536870954]" when the read went through fileio).
 func TestFolderAnswerIsErrnoTwentyOneOnEveryOS(t *testing.T) {
-	name, text, ok := pyExceptionText(&pyOSError{path: "x", err: syscall.EISDIR})
+	name, text, ok := pyExceptionText(&osCallError{path: "x", err: syscall.EISDIR})
 	if !ok || name != "IsADirectoryError" || text != "[Errno 21] Is a directory: 'x'" {
 		t.Fatalf("%v %q %q", ok, name, text)
+	}
+}
+
+// TestConfigReadFailuresAreErrors: a folder named buenzli.toml and a text that is not UTF-8 come
+// back as errors from Load, ReadConfig and ParseConfig (never a panic), each carrying the exception name and text that Main prints after "unexpected ", and their kinds.
+func TestConfigReadFailuresAreErrors(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ConfigName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dirMsg := "IsADirectoryError: [Errno 21] Is a directory: " + pyReprStr(filepath.Join(root, ConfigName))
+	if _, err := Load(root); err == nil || err.Error() != dirMsg || !IsReadFailure(err) || errkind.Of(err) != errkind.NotRegular {
+		t.Errorf("Load: %v", err)
+	}
+	if _, err := ReadConfig(root); err == nil || err.Error() != dirMsg || !IsReadFailure(err) {
+		t.Errorf("ReadConfig: %v", err)
+	}
+	decMsg := "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+	if _, err := ParseConfig([]byte("\xff"), ConfigName); err == nil || err.Error() != decMsg || !IsReadFailure(err) || errkind.Of(err) != errkind.Decode {
+		t.Errorf("ParseConfig: %v", err)
+	}
+	root = t.TempDir()
+	writeCfg(t, root, "\xff")
+	if _, err := Load(root); err == nil || err.Error() != decMsg || !IsReadFailure(err) {
+		t.Errorf("Load of invalid UTF-8: %v", err)
+	}
+	writeCfg(t, root, "[spec\n")
+	if _, err := Load(root); err == nil || IsReadFailure(err) || errkind.Of(err) != errkind.Refused {
+		t.Errorf("a refusal is not unexpected: %v", err)
+	}
+	// another failed step is unexpected but no read failure of the config
+	if IsReadFailure(&uncaughtError{Name: "ValueError", Text: "embedded null byte"}) {
+		t.Error("an uncaughtError is no read failure")
+	}
+	if text, ok := unexpectedText(&uncaughtError{Name: "ValueError", Text: "embedded null byte"}); !ok || text != "unexpected ValueError: embedded null byte" {
+		t.Errorf("unexpectedText of an uncaughtError: %q %v", text, ok)
+	}
+}
+
+// TestOSCallFailedKeepsTheCauseKind: the uncaughtError of a failed operating-system call keeps the
+// kind of its cause, its text unchanged; one without a cause is errkind.Other.
+func TestOSCallFailedKeepsTheCauseKind(t *testing.T) {
+	for cause, want := range map[error]errkind.Kind{
+		syscall.ENOENT: errkind.NotFound, syscall.EACCES: errkind.Permission, syscall.EISDIR: errkind.NotRegular,
+	} {
+		t.Run(fmt.Sprint(cause), func(t *testing.T) {
+			err := osCallFailed("p", "", cause)
+			if got := errkind.Of(err); got != want {
+				t.Errorf("%v: kind %s, want %s", cause, got, want)
+			}
+			name, text, _ := pyExceptionText(&osCallError{path: "p", err: cause})
+			if err.Error() != name+": "+text {
+				t.Errorf("%v: text %q", cause, err.Error())
+			}
+		})
+	}
+	if got := errkind.Of(&uncaughtError{Name: "IndexError", Text: "list index out of range"}); got != errkind.Other {
+		t.Errorf("no cause: %s", got)
 	}
 }

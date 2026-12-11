@@ -1,0 +1,86 @@
+{
+  "name": "plan-spec-none-silent",
+  "dispatch": "spec-phase.json",
+  "steps": [
+    {
+      "write": ".claude/rules/core-spec.md",
+      "text": "generated"
+    },
+    {
+      "write": "docs/plans/p.md",
+      "text": "# Plan\n\n**Spec:** none: a one-file fix, no screen or flow\n\n### Task 1: Fix\n\nFix the counter.\n"
+    },
+    {
+      "write": "docs/plans/q.md",
+      "text": "# Plan\n\n**Spec:** none\n\n### Task 1: Fix\n\nFix the counter.\n"
+    },
+    {
+      "write": "docs/plans/r.md",
+      "text": "# Plan\n\n**Spec:** None: a one-file fix\n\n### Task 1: Fix\n\nFix the counter.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/plans/p.md"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": {
+          "empty": true
+        },
+        "project_unchanged": true
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "tool_input.command": "*** Begin Patch\n*** Update File: docs/plans/p.md\n@@\n-a\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": {
+          "empty": true
+        },
+        "project_unchanged": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/plans/q.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "docs/plans/q.md: note: SPEC-08 not checked: `**Spec:** none` gives no reason: write `**Spec:** none: <reason>`"
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/plans/r.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "docs/plans/r.md: note: SPEC-08 not checked: the **Spec:** line is not in the form for a plan without a spec: write `**Spec:** none: <reason>`"
+        }
+      }
+    }
+  ]
+}

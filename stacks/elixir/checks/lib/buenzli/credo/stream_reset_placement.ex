@@ -27,6 +27,12 @@ defmodule Buenzli.Credo.StreamResetPlacement do
       `reach_from: [:handle_info]` a marked reset is still reported when a `handle_info`
       clause reaches its function through local calls, up to `reach_depth:` hops: a
       broadcast or row ping that resets drops the pages the viewer has loaded (LV-12).
+      A reset that a `handle_info` clause reaches (an unmarked one outside an allowed
+      function, or a marked one whose reason is not exempt) gets a message that names
+      PUB-06: a reset on a broadcast path re-sends the window on every message, so coalesce
+      the burst first. With `reach_exempt_reasons: []` no marker keeps a reached reset
+      silent: set `reach_exempt_reasons:` and mark it with one of them, or narrow
+      `reach_from:`.
       A marker whose reason text starts with one of `reach_exempt_reasons:` (for example
       `"position unknown:"`, for a row whose position only the list sort can decide)
       keeps the reset exempt.
@@ -57,7 +63,11 @@ defmodule Buenzli.Credo.StreamResetPlacement do
     ast = Credo.SourceFile.ast(source_file)
 
     funs = Calls.functions(ast)
-    reached = reached(funs, Aliases.aliases(ast), reach)
+    aliases = Aliases.aliases(ast)
+    reached = reached(funs, aliases, reach)
+
+    from_info =
+      reached(funs, aliases, %{reach | from: Enum.filter(reach.from, &(&1 == :handle_info))})
 
     issues =
       for {{name, _arity} = key, clauses} <- funs,
@@ -65,7 +75,15 @@ defmodule Buenzli.Credo.StreamResetPlacement do
           {stream, rows, opts, line} <- Writes.stream_calls(clause.body),
           reset?(opts),
           rows != [],
-          message = message(name, stream, key in reached, lines, line, {allowed, parts, reach}),
+          message =
+            message(
+              name,
+              stream,
+              path(key, reached, from_info),
+              lines,
+              line,
+              {allowed, parts, reach}
+            ),
           message != nil do
         Common.issue(issue_meta, __MODULE__, message, line, "reset")
       end
@@ -73,23 +91,62 @@ defmodule Buenzli.Credo.StreamResetPlacement do
     Common.finish(issues, __MODULE__, source_file, issue_meta)
   end
 
-  defp message(name, stream, reached?, lines, line, {allowed, parts, reach}) do
-    marked? = Common.marked?(lines, line, ["stream-reset"])
-
+  # :broadcast = a `handle_info` clause reaches the function; :reached = only another
+  # `reach_from` function does; nil = none.
+  defp path(key, reached, from_info) do
     cond do
-      not marked? and not allowed?(name, allowed, parts) ->
+      key in from_info -> :broadcast
+      key in reached -> :reached
+      true -> nil
+    end
+  end
+
+  defp message(name, stream, path, lines, line, {allowed, parts, reach}) do
+    marked? = Common.marked?(lines, line, ["stream-reset"])
+    exempt? = fn -> exempt?(lines, line, reach.exempt) end
+
+    case verdict(marked?, path, allowed?(name, allowed, parts), exempt?) do
+      {:broadcast, kind} ->
+        "stream(:#{stream}, reset: true) in #{name} is reached from handle_info: a reset on a " <>
+          "broadcast path re-sends the window on every message; coalesce first (PUB-06), then " <>
+          "re-insert or delete the changed rows so the pages the viewer loaded stay (LV-12) " <>
+          "(or #{way_out(kind, reach.exempt)})."
+
+      :plain ->
         "stream(:#{stream}, reset: true) in #{name}: re-insert or delete the changed row; " <>
           "reset only when a filter, screen or selection changes (or `# stream-reset-ok: <reason>`)."
 
-      marked? and reached? and not exempt?(lines, line, reach.exempt) ->
+      :reached ->
         "stream(:#{stream}, reset: true) in #{name} is reached from #{reach_names(reach)}: a ping " <>
           "must not drop the pages the viewer loaded; re-insert or delete the changed row " <>
-          "(or give the marker a reason from reach_exempt_reasons)."
+          "(or #{way_out(:marked, reach.exempt)})."
 
-      true ->
+      nil ->
         nil
     end
   end
+
+  # verdict(marked?, path, allowed?, exempt?): which message a reset gets, nil for none.
+  # An unmarked reset in an allowed function stays silent even on a broadcast path; a marked
+  # one is judged by its reason only.
+  defp verdict(false, :broadcast, false, _exempt?), do: {:broadcast, :unmarked}
+  defp verdict(false, _path, false, _exempt?), do: :plain
+  defp verdict(false, _path, true, _exempt?), do: nil
+
+  defp verdict(true, :broadcast, _allowed?, exempt?),
+    do: if(exempt?.(), do: nil, else: {:broadcast, :marked})
+
+  defp verdict(true, :reached, _allowed?, exempt?), do: if(exempt?.(), do: nil, else: :reached)
+  defp verdict(true, nil, _allowed?, _exempt?), do: nil
+
+  # With no exempt reasons configured, no marker silences a reached reset: name the params.
+  defp way_out(_kind, []),
+    do: "set reach_exempt_reasons: and mark it with one of those reasons, or narrow reach_from:"
+
+  defp way_out(:unmarked, _exempt),
+    do: "`# stream-reset-ok: <reason>` with a reason from reach_exempt_reasons"
+
+  defp way_out(:marked, _exempt), do: "give the marker a reason from reach_exempt_reasons"
 
   defp reach_names(%{from: from}), do: Enum.map_join(from, ", ", &"#{&1}")
 

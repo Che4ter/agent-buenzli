@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
 
@@ -273,7 +274,7 @@ func TestStagedUnbornHead(t *testing.T) {
 func TestStagedUsesGivenDetectionStart(t *testing.T) {
 	setup(t)
 	root := repo(t)
-	stacks.Register("fake.mixfile", func(start, _ string) (string, error) {
+	stacks.Register("fake.mixfile", func(_ context.Context, start, _ string) (string, error) {
 		if _, err := os.Stat(filepath.Join(start, "mix.exs")); err == nil {
 			return start, nil
 		}
@@ -315,5 +316,36 @@ func TestStagedHistorySpecPasses(t *testing.T) {
 	f, n := staged(t, root)
 	if len(f) != 0 || len(n) != 1 || n[0].Text != "skipped: history spec" {
 		t.Fatalf("%s %v", texts(f), n)
+	}
+}
+
+// TestLoadGlobsUnreadableConfig: a folder named buenzli.toml and a text that is not UTF-8 are an
+// error with the defaults. The (%T) detail is replaced by a kind name in a later change.
+func TestLoadGlobsUnreadableConfig(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "buenzli.toml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g, err := LoadGlobs(root)
+	if err == nil || err.Error() != "buenzli.toml: cannot be read (not_regular)" || g.Specs[0] != "docs/**/specs/*.md" {
+		t.Errorf("folder: %+v %v", g, err)
+	}
+	root = t.TempDir()
+	put(t, root, "buenzli.toml", "\xff")
+	g, err = LoadGlobs(root)
+	if err == nil || err.Error() != "buenzli.toml: cannot be read (decode)" || g.Specs[0] != "docs/**/specs/*.md" {
+		t.Errorf("invalid UTF-8: %+v %v", g, err)
+	}
+}
+
+// TestLoadGlobsKeepsKind: an unreadable buenzli.toml carries its real kind (decode for invalid UTF-8).
+func TestLoadGlobsKeepsKind(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "buenzli.toml"), []byte("\xff"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadGlobs(root)
+	if got := errkind.Of(err); got != errkind.Decode {
+		t.Errorf("kind %q, want decode (%v)", got, err)
 	}
 }

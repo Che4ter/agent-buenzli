@@ -2,8 +2,10 @@ package shell
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,7 +43,7 @@ func writeFile(t *testing.T, path, text string) {
 	}
 }
 
-// project makes the project of the 0.4.0 tests: two committed source files, one of them dirty.
+// project makes a project: two committed source files, one of them dirty.
 func newProject(t *testing.T) (root, data, logPath string) {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -64,7 +66,7 @@ func newProject(t *testing.T) (root, data, logPath string) {
 	return root, filepath.Join(base, "plugin-data"), logPath
 }
 
-func event(root, kind, session, tool string) model.Event {
+func event(root string, kind model.EventKind, session, tool string) model.Event {
 	return model.Event{Kind: kind, Harness: "codex", Cwd: root, Start: root, Root: root, SessionID: session, ToolUseID: tool}
 }
 
@@ -130,8 +132,8 @@ func rel(root string, files []string) []string {
 	return out
 }
 
-func TestStateNameIsThePythonHash(t *testing.T) {
-	// sha256 of json.dumps([root, session_id, tool_use_id]) of 0.4.0
+func TestStateNameIsTheHashOfTheJSONArray(t *testing.T) {
+	// sha256 of the JSON array [root, session_id, tool_use_id]
 	if got := StateName("/tmp/demo_app", "s1", "t1"); got != "55ed0e01368d03804ca01cb591682643de173ac91173baaa85539bd569a329bc" {
 		t.Errorf("state name %s", got)
 	}
@@ -142,11 +144,11 @@ func TestStateNameIsThePythonHash(t *testing.T) {
 
 func TestNewAndModifiedFilesReported(t *testing.T) {
 	root, data, _ := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	writeFile(t, filepath.Join(root, "lib/dirty.ex"), "dirty, changed again by the call\n")
 	writeFile(t, filepath.Join(root, "lib/clean.ex"), "clean, now changed\n")
 	writeFile(t, filepath.Join(root, "lib/deep/new.exs"), "new\n")
-	got := Changed(event(root, "post_shell", "s1", "t1"), env(data), suffixes)
+	got := Changed(context.Background(), event(root, "post_shell", "s1", "t1"), env(data), suffixes)
 	if want := []string{"lib/clean.ex", "lib/deep/new.exs", "lib/dirty.ex"}; !slices.Equal(rel(root, got), want) {
 		t.Errorf("changed %v, want %v", rel(root, got), want)
 	}
@@ -154,19 +156,19 @@ func TestNewAndModifiedFilesReported(t *testing.T) {
 
 func TestSnapshotConsumedOnce(t *testing.T) {
 	root, data, logPath := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	if n := len(stateFiles(t, data)); n != 1 {
 		t.Fatalf("%d state files after the snapshot", n)
 	}
 	writeFile(t, filepath.Join(root, "lib/clean.ex"), "changed\n")
 	post := event(root, "post_shell", "s1", "t1")
-	if got := Changed(post, env(data), suffixes); !slices.Equal(rel(root, got), []string{"lib/clean.ex"}) {
+	if got := Changed(context.Background(), post, env(data), suffixes); !slices.Equal(rel(root, got), []string{"lib/clean.ex"}) {
 		t.Errorf("changed %v", got)
 	}
 	if n := len(stateFiles(t, data)); n != 0 {
 		t.Errorf("%d state files after the read", n)
 	}
-	if got := Changed(post, env(data), suffixes); got != nil {
+	if got := Changed(context.Background(), post, env(data), suffixes); got != nil {
 		t.Errorf("a second read gave %v", got)
 	}
 	if r := lastReason(t, logPath); r != "no shell snapshot for this tool call" {
@@ -180,10 +182,10 @@ func TestChangedFilesSortedByNameBytes(t *testing.T) {
 	}
 	// bytewise order: an undecodable byte 0xff sorts after U+E000 (0xee 0x80 0x80)
 	root, data, _ := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	writeFile(t, filepath.Join(root, "lib/\xff.ex"), "a\n")
 	writeFile(t, filepath.Join(root, "lib/.ex"), "b\n")
-	got := Changed(event(root, "post_shell", "s1", "t1"), env(data), suffixes)
+	got := Changed(context.Background(), event(root, "post_shell", "s1", "t1"), env(data), suffixes)
 	want := []string{"lib/.ex", "lib/\xff.ex"}
 	if !slices.Equal(rel(root, got), want) {
 		t.Errorf("changed %q, want %q", rel(root, got), want)
@@ -192,47 +194,49 @@ func TestChangedFilesSortedByNameBytes(t *testing.T) {
 
 func TestMissingPartsSkipped(t *testing.T) {
 	for _, missing := range []string{"tool_use_id", "session_id", "data_dir", "root"} {
-		root, data, logPath := newProject(t)
-		pre := event(root, "pre_shell", "s1", "t1")
-		hook := env(data)
-		switch missing {
-		case "tool_use_id":
-			pre.ToolUseID = ""
-		case "session_id":
-			pre.SessionID = ""
-		case "data_dir":
-			hook = env("")
-		case "root":
-			pre.Root = ""
-		}
-		Snapshot(pre, hook, suffixes)
-		if _, err := os.Stat(filepath.Join(data, "shell-snapshots")); err == nil {
-			t.Errorf("%s: a state folder was written", missing)
-		}
-		post := pre
-		post.Kind = "post_shell"
-		if got := Changed(post, hook, suffixes); got != nil {
-			t.Errorf("%s: changed %v", missing, got)
-		}
-		recs := logged(t, logPath)
-		if len(recs) != 2 {
-			t.Fatalf("%s: %d log lines", missing, len(recs))
-		}
-		for _, rec := range recs {
-			if r, _ := rec["reason"].(string); !strings.HasPrefix(r, "shell check without") {
-				t.Errorf("%s: reason %q", missing, r)
+		t.Run(missing, func(t *testing.T) {
+			root, data, logPath := newProject(t)
+			pre := event(root, "pre_shell", "s1", "t1")
+			hook := env(data)
+			switch missing {
+			case "tool_use_id":
+				pre.ToolUseID = ""
+			case "session_id":
+				pre.SessionID = ""
+			case "data_dir":
+				hook = env("")
+			case "root":
+				pre.Root = ""
 			}
-		}
+			Snapshot(context.Background(), pre, hook, suffixes)
+			if _, err := os.Stat(filepath.Join(data, "shell-snapshots")); err == nil {
+				t.Errorf("%s: a state folder was written", missing)
+			}
+			post := pre
+			post.Kind = "post_shell"
+			if got := Changed(context.Background(), post, hook, suffixes); got != nil {
+				t.Errorf("%s: changed %v", missing, got)
+			}
+			recs := logged(t, logPath)
+			if len(recs) != 2 {
+				t.Fatalf("%s: %d log lines", missing, len(recs))
+			}
+			for _, rec := range recs {
+				if r, _ := rec["reason"].(string); !strings.HasPrefix(r, "shell check without") {
+					t.Errorf("%s: reason %q", missing, r)
+				}
+			}
+		})
 	}
 }
 
 func TestMissingPartsAreNamedInOrder(t *testing.T) {
 	_, data, logPath := newProject(t)
-	Snapshot(model.Event{Kind: "pre_shell", Cwd: "/x"}, env(data), suffixes)
+	Snapshot(context.Background(), model.Event{Kind: "pre_shell", Cwd: "/x"}, env(data), suffixes)
 	if r := lastReason(t, logPath); r != "shell check without Git worktree, session_id, tool_use_id" {
 		t.Errorf("reason %q", r)
 	}
-	Snapshot(model.Event{Kind: "pre_shell", Root: "/x"}, env(""), suffixes)
+	Snapshot(context.Background(), model.Event{Kind: "pre_shell", Root: "/x"}, env(""), suffixes)
 	if r := lastReason(t, logPath); r != "shell check without data_dir, session_id, tool_use_id" {
 		t.Errorf("reason %q", r)
 	}
@@ -240,9 +244,9 @@ func TestMissingPartsAreNamedInOrder(t *testing.T) {
 
 func TestGitStatusFailureSkippedAndSnapshotConsumed(t *testing.T) {
 	root, data, logPath := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	fakegit.Install(t, fakegit.Rule{Sub: "status", Exit: 128})
-	if got := Changed(event(root, "post_shell", "s1", "t1"), env(data), suffixes); got != nil {
+	if got := Changed(context.Background(), event(root, "post_shell", "s1", "t1"), env(data), suffixes); got != nil {
 		t.Errorf("changed %v", got)
 	}
 	if n := len(stateFiles(t, data)); n != 0 {
@@ -252,7 +256,7 @@ func TestGitStatusFailureSkippedAndSnapshotConsumed(t *testing.T) {
 		t.Errorf("reason %q", r)
 	}
 	// without a working git, no snapshot is written either
-	Snapshot(event(root, "pre_shell", "s1", "t2"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t2"), env(data), suffixes)
 	if n := len(stateFiles(t, data)); n != 0 {
 		t.Errorf("%d state files after a failed snapshot", n)
 	}
@@ -261,11 +265,11 @@ func TestGitStatusFailureSkippedAndSnapshotConsumed(t *testing.T) {
 func TestGitMissingSkipped(t *testing.T) {
 	root, data, logPath := newProject(t)
 	t.Setenv("PATH", t.TempDir())
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	if n := len(stateFiles(t, data)); n != 0 {
 		t.Errorf("%d state files", n)
 	}
-	if got := Changed(event(root, "post_shell", "s1", "t1"), env(data), suffixes); got != nil {
+	if got := Changed(context.Background(), event(root, "post_shell", "s1", "t1"), env(data), suffixes); got != nil {
 		t.Errorf("changed %v", got)
 	}
 	var reasons []string
@@ -279,12 +283,25 @@ func TestGitMissingSkipped(t *testing.T) {
 
 func TestGitStatusTimeoutSkipped(t *testing.T) {
 	root, data, logPath := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	fakegit.Install(t, fakegit.Rule{Sub: "status", Sleep: 30 * time.Second})
-	old := gitTimeout
-	gitTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { gitTimeout = old })
-	if got := Changed(event(root, "post_shell", "s1", "t1"), env(data), suffixes); got != nil {
+	if got := changed(context.Background(), event(root, "post_shell", "s1", "t1"), env(data), suffixes, 500*time.Millisecond); got != nil {
+		t.Errorf("changed %v", got)
+	}
+	if r := lastReason(t, logPath); r != "git status timed out" {
+		t.Errorf("reason %q", r)
+	}
+}
+
+// A caller that cancels its context during git status takes the timeout branch (IDIOM-3).
+func TestGitStatusCancelSkippedAsTimeout(t *testing.T) {
+	root, data, logPath := newProject(t)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	fakegit.Install(t, fakegit.Rule{Sub: "status", Sleep: 30 * time.Second})
+	ctx, cancel := context.WithCancel(context.Background())
+	timer := time.AfterFunc(300*time.Millisecond, cancel)
+	defer timer.Stop()
+	if got := Changed(ctx, event(root, "post_shell", "s1", "t1"), env(data), suffixes); got != nil {
 		t.Errorf("changed %v", got)
 	}
 	if r := lastReason(t, logPath); r != "git status timed out" {
@@ -295,7 +312,7 @@ func TestGitStatusTimeoutSkipped(t *testing.T) {
 func TestUnwritableStateDirLogged(t *testing.T) {
 	root, data, logPath := newProject(t)
 	writeFile(t, filepath.Join(data, "shell-snapshots"), "a file where the state folder belongs\n")
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	rec := logged(t, logPath)[0]
 	if rec["outcome"] != "error" || rec["reason"] != "shell snapshot not written" || rec["error"] == nil {
 		t.Errorf("log %v", rec)
@@ -311,7 +328,7 @@ func TestStalePrunedFreshKept(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(folder, "stale"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	names := stateFiles(t, data)
 	if slices.Contains(names, "stale") || !slices.Contains(names, "fresh") || len(names) != 2 {
 		t.Errorf("state files %v", names)
@@ -320,12 +337,12 @@ func TestStalePrunedFreshKept(t *testing.T) {
 
 func TestTwoCallsSameSessionKeptApart(t *testing.T) {
 	root, data, _ := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	writeFile(t, filepath.Join(root, "lib/a.ex"), "a\n")
-	Snapshot(event(root, "pre_shell", "s1", "t2"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t2"), env(data), suffixes)
 	writeFile(t, filepath.Join(root, "lib/b.ex"), "b\n")
 	post := func(id string) []string {
-		return rel(root, Changed(event(root, "post_shell", "s1", id), env(data), suffixes))
+		return rel(root, Changed(context.Background(), event(root, "post_shell", "s1", id), env(data), suffixes))
 	}
 	if got := post("t2"); !slices.Equal(got, []string{"lib/b.ex"}) {
 		t.Errorf("t2: %v", got)
@@ -337,8 +354,8 @@ func TestTwoCallsSameSessionKeptApart(t *testing.T) {
 
 func TestOtherSessionDoesNotReadTheSnapshot(t *testing.T) {
 	root, data, _ := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
-	if got := Changed(event(root, "post_shell", "s2", "t1"), env(data), suffixes); got != nil {
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	if got := Changed(context.Background(), event(root, "post_shell", "s2", "t1"), env(data), suffixes); got != nil {
 		t.Errorf("changed %v", got)
 	}
 	if n := len(stateFiles(t, data)); n != 1 {
@@ -348,7 +365,7 @@ func TestOtherSessionDoesNotReadTheSnapshot(t *testing.T) {
 
 func TestStateDirMode0700(t *testing.T) {
 	root, data, _ := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	folder := filepath.Join(data, "shell-snapshots")
 	if info, err := os.Stat(folder); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) { // Windows has no POSIX modes
 		t.Errorf("folder %v %v", info, err)
@@ -378,28 +395,30 @@ func TestStateDirMode0700(t *testing.T) {
 
 func TestCorruptSnapshotSkipped(t *testing.T) {
 	for _, content := range []string{"not json", "[]", "1", "null", "\xff\xfe", "{}}", "{} {}", "{} ]", "{\"a\":1}x"} {
-		root, data, logPath := newProject(t)
-		Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
-		names := stateFiles(t, data)
-		if len(names) != 1 {
-			t.Fatalf("state files %v", names)
-		}
-		writeFile(t, filepath.Join(data, "shell-snapshots", names[0]), content)
-		if got := Changed(event(root, "post_shell", "s1", "t1"), env(data), suffixes); got != nil {
-			t.Errorf("%q: changed %v", content, got)
-		}
-		if n := len(stateFiles(t, data)); n != 0 {
-			t.Errorf("%q: %d state files left", content, n)
-		}
-		if r := lastReason(t, logPath); r != "unreadable shell snapshot" {
-			t.Errorf("%q: reason %q", content, r)
-		}
+		t.Run(fmt.Sprintf("%q", content), func(t *testing.T) {
+			root, data, logPath := newProject(t)
+			Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+			names := stateFiles(t, data)
+			if len(names) != 1 {
+				t.Fatalf("state files %v", names)
+			}
+			writeFile(t, filepath.Join(data, "shell-snapshots", names[0]), content)
+			if got := Changed(context.Background(), event(root, "post_shell", "s1", "t1"), env(data), suffixes); got != nil {
+				t.Errorf("%q: changed %v", content, got)
+			}
+			if n := len(stateFiles(t, data)); n != 0 {
+				t.Errorf("%q: %d state files left", content, n)
+			}
+			if r := lastReason(t, logPath); r != "unreadable shell snapshot" {
+				t.Errorf("%q: reason %q", content, r)
+			}
+		})
 	}
 }
 
 func TestWithoutSuffixesSkipped(t *testing.T) {
 	root, data, logPath := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), nil)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), nil)
 	if n := len(stateFiles(t, data)); n != 0 {
 		t.Errorf("%d state files", n)
 	}
@@ -410,10 +429,10 @@ func TestWithoutSuffixesSkipped(t *testing.T) {
 
 func TestSuffixesComeFromTheHookEntry(t *testing.T) {
 	root, data, _ := newProject(t)
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), []string{".md"})
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), []string{".md"})
 	writeFile(t, filepath.Join(root, "README.md"), "changed\n")
 	writeFile(t, filepath.Join(root, "lib/clean.ex"), "changed\n")
-	got := Changed(event(root, "post_shell", "s1", "t1"), env(data), []string{".md"})
+	got := Changed(context.Background(), event(root, "post_shell", "s1", "t1"), env(data), []string{".md"})
 	if !slices.Equal(rel(root, got), []string{"README.md"}) {
 		t.Errorf("changed %v", got)
 	}
@@ -423,7 +442,7 @@ func TestSymlinkAndOutsideRootIgnored(t *testing.T) {
 	root, data, _ := newProject(t)
 	outside := filepath.Join(filepath.Dir(root), "outside.ex")
 	writeFile(t, outside, "outside\n")
-	Snapshot(event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
 	if err := os.Symlink(outside, filepath.Join(root, "lib/link.ex")); err != nil {
 		t.Skip("no symlinks:", err)
 	}
@@ -431,7 +450,7 @@ func TestSymlinkAndOutsideRootIgnored(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, outside, "outside, changed\n")
-	if got := Changed(event(root, "post_shell", "s1", "t1"), env(data), suffixes); len(got) != 0 {
+	if got := Changed(context.Background(), event(root, "post_shell", "s1", "t1"), env(data), suffixes); len(got) != 0 {
 		t.Errorf("changed %v", got)
 	}
 }

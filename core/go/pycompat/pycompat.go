@@ -1,14 +1,23 @@
-// Package pycompat holds the few Python behaviours the hooks reproduce byte for byte because stored
-// names and hashes of 0.4.0 depend on them: str(Path(p)), json.dumps of a string with ensure_ascii,
-// and bytes.decode("utf-8", errors="replace").
+// Package pycompat holds the Python behaviours the binary reproduces byte for byte, because stored
+// names, hashes or pinned texts of 0.4.0 depend on them. Each function is Python-shaped on purpose:
+//
+//   - Path is str(Path(p)): the path-rule and shell-snapshot state keys of 0.4.0 hash it, and the
+//     digest and path-rule logs and state files write it.
+//   - JSONString is json.dumps of a string with ensure_ascii: those state keys hash it.
+//   - DecodeReplace and BadSequence are bytes.decode("utf-8", errors="replace") and the position and
+//     reason of its UnicodeDecodeError: decoded text and fetch-rules' pinned error messages.
+//   - UniversalNewlines is Python's text-mode newline translation, SplitLines str.splitlines and
+//     SplitLinesBytes bytes.splitlines: where 0.4.0 split a file into lines, the line numbers and
+//     the written bytes follow these rules, not strings.Split.
+//   - IsPySpace is str.isspace: the white space fetch-rules strips and the buenzli.toml checks
+//     refuse.
+//
+// Generic file and path helpers live in core/go/fileio.
 package pycompat
 
 import (
 	"fmt"
-	"os"
-	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -198,47 +207,4 @@ func splitSpans(s string, isBreak func(rune) bool) [][2]int {
 		spans = append(spans, [2]int{start, len(s)})
 	}
 	return spans
-}
-
-// IsFile is Path.is_file(): a regular file after following links; any error is false.
-func IsFile(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.Mode().IsRegular()
-}
-
-// IsDir is Path.is_dir(): a directory after following links; any error is false.
-func IsDir(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
-}
-
-// Within is path.is_relative_to(root), lexical: both are cleaned first, and path is inside root when
-// it equals root or lies below it. On Windows the whole path compares case-insensitively (NTFS) and "/" and
-// "\" are alike (Claude Code hands the project dir with "/" and a payload with "\"). The fold is
-// strings.ToLower: locale-specific folding and 8.3 short names are not handled. A UNC path is
-// cleaned like a rooted path (leading slashes collapse), which is enough for containment.
-func Within(root, p string) bool { return withinOS(runtime.GOOS, root, p) }
-
-// withinOS is Within for a named GOOS, so the Windows rules run in a test on any host.
-func withinOS(goos, root, p string) bool {
-	rv, rr := cleanFor(goos, root)
-	pv, pr := cleanFor(goos, p)
-	if rv != pv {
-		return false
-	}
-	if pr == rr {
-		return true
-	}
-	return strings.HasPrefix(pr, strings.TrimRight(rr, "/")+"/")
-}
-
-// cleanFor is the cleaned, slash-separated p; on Windows lower-cased, with the drive letter split off.
-func cleanFor(goos, p string) (volume, rest string) {
-	if goos == "windows" {
-		p = strings.ToLower(strings.ReplaceAll(p, `\`, "/"))
-		if len(p) >= 2 && p[1] == ':' {
-			volume, p = p[:2], p[2:]
-		}
-	}
-	return volume, path.Clean(p)
 }

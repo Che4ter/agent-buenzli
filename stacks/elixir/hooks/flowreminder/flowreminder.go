@@ -1,4 +1,4 @@
-// The post_edit hook `elixir.flow_reminder`: an advisory reminder, never a block.
+// Package flowreminder is the post_edit hook `elixir.flow_reminder`: an advisory reminder, never a block.
 //
 // When an edit touches a LiveView module (a `.ex` file under lib/*_web/live/ of the Mix root) and
 // two or more LiveView modules have changed in the branch with no spec among the changed files
@@ -9,18 +9,19 @@
 //
 // "Changed in the branch" is read with read-only Git calls: the diff against the merge base with
 // origin/HEAD, else main, else master, plus untracked files; none found: the working tree against
-// HEAD. No Git, a failing Git or an unusable buenzli.toml is silent, with one log line (INPUT-01).
+// HEAD. No Git, a failing Git or an unusable buenzli.toml is silent, with one log line (rule INPUT-01).
 package flowreminder
 
 import (
 	"bytes"
 	"context"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/globs"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/pathrules"
@@ -31,8 +32,8 @@ import (
 // gitTimeout bounds each read-only git call (unit: time.Duration).
 const gitTimeout = 10 * time.Second
 
-// gitBudget bounds the whole git phase of one Handle call (unit: time.Duration; a var so tests set it).
-var gitBudget = 8 * time.Second
+// gitBudget bounds the whole git phase of one Handle call (unit: time.Duration).
+const gitBudget = 8 * time.Second
 
 // liveGlobs name the LiveView modules, relative to the Mix root (an umbrella root holds the apps).
 var liveGlobs = []string{"lib/*_web/live/**/*.ex", "apps/*/lib/*_web/live/**/*.ex"}
@@ -43,16 +44,21 @@ const (
 )
 
 // Handle is the post_edit hook `elixir.flow_reminder`.
-func Handle(ctx context.Context, ev model.Event, env model.HookEnv) model.Decision {
-	if ev.Kind != "post_edit" || len(ev.Edits) == 0 {
-		return model.Decision{}
+func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
+	return handle(ctx, ev, env, gitBudget)
+}
+
+// handle is Handle with the git phase bounded by budget.
+func handle(ctx context.Context, ev model.Event, env model.HookEnv, budget time.Duration) (model.Decision, error) {
+	if ev.Kind != model.PostEdit || len(ev.Edits) == 0 {
+		return model.Decision{}, nil
 	}
 	root := env.StackRoots["elixir"]
 	if root == "" {
 		root = firstNonEmpty(ev.Root, ev.Start, ev.Cwd)
 	}
 	if root == "" {
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
 	rep := env.Explain
 	edited := false
@@ -63,15 +69,15 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) model.Decisi
 	}
 	if !edited {
 		rep.Line(2, "decision: nothing (no edited file is a LiveView module)")
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
 	// the once-per-session state first: a sent reminder costs no git call
 	st := pathrules.NewState(env.DataDir, "flow-reminder", "flow_reminder", root, ev.SessionID)
 	if st.Sent()[stateKey] != "" {
 		rep.Line(2, "decision: nothing (already sent this session)")
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, gitBudget)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	top, prefix, err := toplevel(ctx, root)
 	var changed []string
@@ -79,20 +85,20 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) model.Decisi
 		changed, err = changedFiles(ctx, top)
 	}
 	if err != nil {
-		speccheck.LogSkipped("(git)", err)
-		rep.Line(2, "decision: nothing (the branch changes cannot be read: %T)", err)
-		return model.Decision{}
+		speccheck.LogSkipped(ctx, "(git)", err)
+		rep.Line(2, "decision: nothing (the branch changes cannot be read: %s)", errkind.Of(err))
+		return model.Decision{}, nil
 	}
 	g, err := speccheck.LoadGlobs(root)
 	if err != nil {
-		speccheck.LogSkipped("buenzli.toml", err)
+		speccheck.LogSkipped(ctx, "buenzli.toml", err)
 		g = speccheck.DefaultGlobs()
 	}
 	var live []string
 	for _, p := range changed {
 		if g.IsSpecAt(p, prefix) {
 			rep.Line(2, "decision: nothing (a spec is in the branch: %s)", p)
-			return model.Decision{}
+			return model.Decision{}, nil
 		}
 		if rel, ok := under(p, prefix); ok && isLive(rel) {
 			live = append(live, p)
@@ -100,20 +106,20 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) model.Decisi
 	}
 	if len(live) < 2 {
 		rep.Line(2, "decision: nothing (%d LiveView module changed in the branch)", len(live))
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	sort.Strings(live)
+	slices.Sort(live)
 	msg := reminder(live)
 	if env.Budget.Max > 0 && env.Budget.Len(msg) > env.Room {
 		rep.Line(2, "decision: the reminder does not fit the budget now, tried again on the next edit")
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
 	if rep.Enabled() {
 		rep.Line(2, "decision: would send the flow reminder (%d LiveView modules)", len(live))
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	st.Add(map[string]string{stateKey: sentMark}) // the key is constant: a sent reminder is never compared again
-	return model.Decision{Context: []string{msg}}
+	st.Add(ctx, map[string]string{stateKey: sentMark}) // the key is constant: a sent reminder is never compared again
+	return model.Decision{Context: []string{msg}}, nil
 }
 
 func reminder(live []string) string {
@@ -212,7 +218,7 @@ func changedFiles(ctx context.Context, top string) ([]string, error) {
 	for p := range set {
 		out = append(out, p)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out, nil
 }
 

@@ -3,7 +3,9 @@ package fetchrules
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
@@ -67,28 +70,24 @@ func cacheEnv(t *testing.T) string {
 	return cache
 }
 
-// -- races (the 3 `Races` cases of fetch-rules-test.sh) ----------------------------------------
-
 func TestTheStampExistsBeforeTheFolderIsMovedIntoPlace(t *testing.T) {
 	gitEnvForTest(t)
 	cacheEnv(t)
 	repo, sha := tinyRepo(t)
-	real := rename
-	defer func() { rename = real }()
 	var seen []bool
-	rename = func(src, dst string) error {
+	f := fetcher{rename: func(src, dst string) error {
 		_, err := os.Stat(stampPath(filepath.Dir(dst), "core"))
 		seen = append(seen, err == nil)
-		return real(src, dst)
-	}
-	dest, err := fetch(repo, sha, []string{"core"}, nil)
+		return os.Rename(src, dst)
+	}}
+	dest, err := f.fetch(context.Background(), repo, sha, []string{"core"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) != 1 || !seen[0] {
 		t.Errorf("a folder must never be visible without its stamp: %v", seen)
 	}
-	if ok, err := cacheOK(dest, "core"); !ok || err != nil {
+	if ok, err := cacheOK(context.Background(), dest, "core"); !ok || err != nil {
 		t.Errorf("cacheOK = %v, %v", ok, err)
 	}
 }
@@ -97,9 +96,7 @@ func TestAWinnerWithWrongContentIsAnErrorNotACacheHit(t *testing.T) {
 	gitEnvForTest(t)
 	cacheEnv(t)
 	repo, sha := tinyRepo(t)
-	real := rename
-	defer func() { rename = real }()
-	rename = func(src, dst string) error { // the other process "wins" with other content
+	f := fetcher{rename: func(src, dst string) error { // the other process "wins" with other content
 		if err := os.MkdirAll(dst, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -107,8 +104,8 @@ func TestAWinnerWithWrongContentIsAnErrorNotACacheHit(t *testing.T) {
 			t.Fatal(err)
 		}
 		return &os.LinkError{Op: "rename", Old: src, New: dst, Err: errNotEmpty}
-	}
-	_, err := fetch(repo, sha, []string{"core"}, nil)
+	}}
+	_, err := f.fetch(context.Background(), repo, sha, []string{"core"}, nil)
 	var e *Error
 	if err == nil || !asError(err, &e) || !strings.Contains(err.Error(), "does not match the tree") {
 		t.Errorf("got %v", err)
@@ -119,9 +116,7 @@ func TestALostRenameRaceUsesTheWinnersDirectory(t *testing.T) {
 	gitEnvForTest(t)
 	cache := cacheEnv(t)
 	repo, sha := tinyRepo(t)
-	real := rename
-	defer func() { rename = real }()
-	rename = func(src, dst string) error { // the other process wins with the same content
+	f := fetcher{rename: func(src, dst string) error { // the other process wins with the same content
 		if err := os.MkdirAll(dst, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -133,12 +128,12 @@ func TestALostRenameRaceUsesTheWinnersDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 		return &os.LinkError{Op: "rename", Old: src, New: dst, Err: errNotEmpty}
-	}
-	dest, err := fetch(repo, sha, []string{"core"}, nil)
+	}}
+	dest, err := f.fetch(context.Background(), repo, sha, []string{"core"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pycompat.IsDir(filepath.Join(dest, "core")) || !strings.HasPrefix(dest, cache) {
+	if !fileio.IsDir(filepath.Join(dest, "core")) || !strings.HasPrefix(dest, cache) {
 		t.Errorf("dest %s", dest)
 	}
 }
@@ -153,7 +148,7 @@ func TestConcurrentFetchesOfOneShaBothEndWithAValidCache(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = fetch(repo, sha, []string{"core"}, nil)
+			_, errs[i] = fetch(context.Background(), repo, sha, []string{"core"}, nil)
 		}()
 	}
 	wg.Wait()
@@ -162,7 +157,7 @@ func TestConcurrentFetchesOfOneShaBothEndWithAValidCache(t *testing.T) {
 			t.Errorf("run %d: %v", i, err)
 		}
 	}
-	if ok, err := cacheOK(filepath.Join(cacheRoot(), sha), "core"); !ok || err != nil {
+	if ok, err := cacheOK(context.Background(), filepath.Join(cacheRoot(), sha), "core"); !ok || err != nil {
 		t.Errorf("cacheOK = %v, %v", ok, err)
 	}
 }
@@ -190,18 +185,16 @@ func TestConcurrentWritersLeaveOneCompleteFile(t *testing.T) {
 	}
 }
 
-// -- the stamp: re-hashed on every run ----------------------------------------------------------
-
 func TestACacheWithoutAValidStampIsNotComplete(t *testing.T) {
 	gitEnvForTest(t)
 	cacheEnv(t)
 	repo, sha := tinyRepo(t)
-	dest, err := fetch(repo, sha, []string{"core"}, nil)
+	dest, err := fetch(context.Background(), repo, sha, []string{"core"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ok := func() bool {
-		v, err := cacheOK(dest, "core")
+		v, err := cacheOK(context.Background(), dest, "core")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,19 +210,21 @@ func TestACacheWithoutAValidStampIsNotComplete(t *testing.T) {
 		t.Error("an edited file must fail the stamp")
 	}
 	// a fetch replaces the edited folder
-	if _, err := fetch(repo, sha, []string{"core"}, nil); err != nil {
+	if _, err := fetch(context.Background(), repo, sha, []string{"core"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dest, "core", "a.md")); string(data) != "x\n" || !ok() {
 		t.Errorf("edited cache not replaced: %q", data)
 	}
 	for _, stamp := range []string{"not-a-sha\n", "", strings.Repeat("g", 40) + "\n", strings.Repeat("0", 40) + "\n"} {
-		if err := os.WriteFile(stampPath(dest, "core"), []byte(stamp), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if ok() {
-			t.Errorf("stamp %q accepted", stamp)
-		}
+		t.Run(fmt.Sprintf("%q", stamp), func(t *testing.T) {
+			if err := os.WriteFile(stampPath(dest, "core"), []byte(stamp), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if ok() {
+				t.Errorf("stamp %q accepted", stamp)
+			}
+		})
 	}
 	if err := os.Remove(stampPath(dest, "core")); err != nil {
 		t.Fatal(err)
@@ -243,14 +238,14 @@ func TestAnUnreachableRepoWithAnEditedCacheIsAnError(t *testing.T) {
 	gitEnvForTest(t)
 	cacheEnv(t)
 	repo, sha := tinyRepo(t)
-	dest, err := fetch(repo, sha, []string{"core"}, nil)
+	dest, err := fetch(context.Background(), repo, sha, []string{"core"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dest, "core", "a.md"), []byte("planted\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fetch(filepath.Join(t.TempDir(), "gone"), sha, []string{"core"}, nil); err == nil {
+	if _, err := fetch(context.Background(), filepath.Join(t.TempDir(), "gone"), sha, []string{"core"}, nil); err == nil {
 		t.Error("an edited cache must not be served when the repo is unreachable")
 	}
 }
@@ -265,13 +260,13 @@ func TestResolveRepo(t *testing.T) {
 		"/abs/pb":                  "/abs/pb",
 		"https://example.invalid":  "https://example.invalid",
 	} {
-		if got := resolveRepo(root, repo); got != want {
-			t.Errorf("resolveRepo(%q) = %q, want %q", repo, got, want)
-		}
+		t.Run(repo, func(t *testing.T) {
+			if got := resolveRepo(root, repo); got != want {
+				t.Errorf("resolveRepo(%q) = %q, want %q", repo, got, want)
+			}
+		})
 	}
 }
-
-// -- tar extraction: the `data` filter ----------------------------------------------------------
 
 func archive(t *testing.T, headers ...tar.Header) io.Reader {
 	t.Helper()
@@ -314,15 +309,17 @@ func TestTarFilterRefusals(t *testing.T) {
 			{Name: "d/../../x", Typeflag: tar.TypeReg, Mode: 0o644},
 		}, "OutsideDestinationError"},
 	} {
-		dest := filepath.Join(t.TempDir(), "out")
-		err := extractTar(archive(t, c.h...), dest)
-		var py *pyError
-		if err == nil || !asPyError(err, &py) || py.Name != c.want {
-			t.Errorf("%s: got %v, want %s", c.name, err, c.want)
-		}
-		if _, err := os.Lstat(filepath.Join(filepath.Dir(dest), "evil.md")); err == nil {
-			t.Errorf("%s: wrote outside the destination", c.name)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "out")
+			err := extractTar(archive(t, c.h...), dest)
+			var py *uncaughtError
+			if err == nil || !asUncaught(err, &py) || py.Name != c.want {
+				t.Errorf("%s: got %v, want %s", c.name, err, c.want)
+			}
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(dest), "evil.md")); err == nil {
+				t.Errorf("%s: wrote outside the destination", c.name)
+			}
+		})
 	}
 }
 
@@ -360,14 +357,16 @@ func TestTarFilterModesAndLinks(t *testing.T) {
 		"dir/grpx":  0o600, // not user-executable: no executable bit at all
 		"rooted":    0o644, // a leading slash is stripped
 	} {
-		fi, err := os.Lstat(filepath.Join(dest, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Windows has no POSIX file modes (a file reports 0666 whatever the archive says): only the modes are not checked there
-		if runtime.GOOS != "windows" && (fi.Mode().Perm() != want || fi.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0) {
-			t.Errorf("%s: mode %v, want %v", name, fi.Mode(), want)
-		}
+		t.Run(name, func(t *testing.T) {
+			fi, err := os.Lstat(filepath.Join(dest, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Windows has no POSIX file modes (a file reports 0666 whatever the archive says): only the modes are not checked there
+			if runtime.GOOS != "windows" && (fi.Mode().Perm() != want || fi.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0) {
+				t.Errorf("%s: mode %v, want %v", name, fi.Mode(), want)
+			}
+		})
 	}
 	if target, err := os.Readlink(filepath.Join(dest, "dir/ok")); err != nil || target != "plain" {
 		t.Errorf("symlink: %q, %v", target, err)
@@ -396,7 +395,7 @@ func TestTarFilterDoesNotFollowAnExistingLink(t *testing.T) {
 }
 
 // TestTarFilterLinkLoop: a symlink loop in the archive resolves through project.Lenient, the one
-// resolver (GO-8: fetch-rules had its own realpath with another loop rule); a member below the loop
+// resolver; a member below the loop
 // stops the run and nothing is written outside the destination.
 func TestTarFilterLinkLoop(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -430,15 +429,17 @@ func TestInside(t *testing.T) {
 		t.Errorf("inside: %v", err)
 	}
 	for _, rel := range []string{"link/x.md", "../x", "a/../../x"} {
-		err := inside(base, rel)
-		if err == nil || !strings.Contains(err.Error(), "resolves outside "+project.Lenient(base)) || !strings.HasPrefix(err.Error(), "path "+pyReprStr(rel)) {
-			t.Errorf("inside(%q): %v", rel, err)
-		}
+		t.Run(rel, func(t *testing.T) {
+			err := inside(base, rel)
+			if err == nil || !strings.Contains(err.Error(), "resolves outside "+project.Lenient(base)) || !strings.HasPrefix(err.Error(), "path "+pyReprStr(rel)) {
+				t.Errorf("inside(%q): %v", rel, err)
+			}
+		})
 	}
 }
 
 // TestSplitLinesAsFetchRulesReadsIt: fetch-rules splits git output and README text with
-// pycompat.SplitLines, the one str.splitlines (GO-9: it had its own copy); "\r\n" is one break.
+// pycompat.SplitLines, the one line splitter; "\r\n" is one break.
 func TestSplitLinesAsFetchRulesReadsIt(t *testing.T) {
 	got := pycompat.SplitLines("a\r\nb\rc\x0bd e\n")
 	if strings.Join(got, "|") != "a|b|c|d|e" {
@@ -453,7 +454,7 @@ var errNotEmpty = syscall.ENOTEMPTY
 
 func asError(err error, target **Error) bool { return errors.As(err, target) }
 
-func asPyError(err error, target **pyError) bool { return errors.As(err, target) }
+func asUncaught(err error, target **uncaughtError) bool { return errors.As(err, target) }
 
 func TestCacheRootWithoutHOMEIsNotRelative(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", "")
@@ -467,14 +468,14 @@ func TestFetchLeavesOutAMissingOptionalPath(t *testing.T) {
 	gitEnvForTest(t)
 	cacheEnv(t)
 	repo, sha := tinyRepo(t)
-	dest, err := fetch(repo, sha, []string{"stacks/gone", "core"}, map[string]bool{"stacks/gone": true})
+	dest, err := fetch(context.Background(), repo, sha, []string{"stacks/gone", "core"}, map[string]bool{"stacks/gone": true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pycompat.IsDir(filepath.Join(dest, "core")) || pycompat.IsDir(filepath.Join(dest, "stacks", "gone")) {
+	if !fileio.IsDir(filepath.Join(dest, "core")) || fileio.IsDir(filepath.Join(dest, "stacks", "gone")) {
 		t.Fatalf("dest %s", dest)
 	}
-	if _, err := fetch(repo, sha, []string{"stacks/gone"}, nil); err == nil || !strings.Contains(err.Error(), "stacks/gone/ does not exist") {
+	if _, err := fetch(context.Background(), repo, sha, []string{"stacks/gone"}, nil); err == nil || !strings.Contains(err.Error(), "stacks/gone/ does not exist") {
 		t.Fatalf("a required path stays an error: %v", err)
 	}
 }

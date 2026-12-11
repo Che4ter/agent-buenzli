@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -57,6 +56,10 @@ type Inventory struct {
 	Skipped      []string     `json:"skipped"`
 	NotTouched   []string     `json:"not_touched"`
 	SpecFolders  []string     `json:"spec_folders"`
+
+	// unread counts the Markdown files left unread past readCap, the file cap of the scan: the
+	// CLI exits 2 when it is not zero (the counts cover only part of the docs).
+	unread, readCap int
 }
 
 // Scan detects the project's docs at root: it reads at most maxFiles files (the decision records
@@ -79,6 +82,8 @@ func Scan(ctx context.Context, root string, maxFiles, maxBytes int) (Inventory, 
 		Skipped:      append([]string{}, p.skipped...),
 		NotTouched:   []string{},
 		SpecFolders:  []string{},
+		unread:       p.overflow,
+		readCap:      maxFiles,
 	}
 	if cerr != nil {
 		inv.Skipped = append(inv.Skipped, cerr.Error()+" (the default [spec] globs are used)")
@@ -113,7 +118,7 @@ func Scan(ctx context.Context, root string, maxFiles, maxBytes int) (Inventory, 
 	if rel := productLogPath(p); rel != "" {
 		inv.NotTouched = append(inv.NotTouched, rel+": product log entries kept as they are")
 	}
-	sort.Strings(inv.NotTouched)
+	slices.Sort(inv.NotTouched)
 	return inv, nil
 }
 
@@ -242,7 +247,7 @@ func targetsKnown(mapped string, known map[string]bool) bool {
 
 func (inv *Inventory) docs(p *probe) {
 	all := append(append([]string{}, p.md...), p.records...)
-	sort.Strings(all)
+	slices.Sort(all)
 	all = slices.Compact(all)
 	for _, rel := range all {
 		e := DocEntry{Path: rel, Destination: rel, Kind: p.spec.kind(rel)}
@@ -496,7 +501,7 @@ func (inv *Inventory) specs(p *probe) Capability {
 	for dir := range split {
 		inv.OwnerList = append(inv.OwnerList, dir+": a spec split into a folder; not migrated (a spec is one file)")
 	}
-	sort.Strings(inv.OwnerList)
+	slices.Sort(inv.OwnerList)
 	c := Capability{Name: "specs", State: Absent, Detail: "no specs folder under docs/"}
 	var details []string
 	for dir, f := range folders {
@@ -511,9 +516,9 @@ func (inv *Inventory) specs(p *probe) Capability {
 			c.State = Equivalent
 		}
 	}
-	sort.Strings(inv.SpecFolders)
+	slices.Sort(inv.SpecFolders)
 	if len(details) > 0 {
-		sort.Strings(details)
+		slices.Sort(details)
 		c.Detail = strings.Join(details, "; ")
 	}
 	return c

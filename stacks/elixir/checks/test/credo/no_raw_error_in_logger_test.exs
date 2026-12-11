@@ -512,4 +512,71 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
       |> assert_issue()
     end
   end
+
+  describe "describe: and safe_reason_calls: {Module, :fun}" do
+    @code """
+    defmodule Sample do
+      require Logger
+      def run(reason), do: Logger.warning("failed: \#{inspect(reason)}")
+    end
+    """
+
+    test "the default message is neutral, with no MyApp placeholder" do
+      [issue] = run_check(to_source_file(@code), NoRawErrorInLogger)
+
+      assert issue.message ==
+               "inspect(reason) in a Logger call: use the project's error-kind helper."
+
+      refute issue.message =~ "MyApp"
+    end
+
+    test "the describe param is the message's helper" do
+      [issue] =
+        run_check(to_source_file(@code), NoRawErrorInLogger,
+          describe: "MyApp.ErrorText.describe_error/1"
+        )
+
+      assert issue.message =~ "use MyApp.ErrorText.describe_error/1."
+    end
+
+    @tuple_code """
+    defmodule Sample do
+      require Logger
+
+      def a(doc, op) do
+        case Doc.Editor.apply(doc, op) do
+          {:error, reason} -> Logger.error(inspect(reason))
+          other -> other
+        end
+      end
+
+      def b(doc, op) do
+        case Doc.Editor.save(doc, op) do
+          {:error, reason} -> Logger.error(inspect(reason))
+          other -> other
+        end
+      end
+    end
+    """
+
+    test "a {Module, :fun} entry covers that function only, in atom and string form" do
+      for entry <- [{Doc.Editor, :apply}, {"Doc.Editor", :apply}] do
+        [issue] =
+          run_check(to_source_file(@tuple_code), NoRawErrorInLogger, safe_reason_calls: [entry])
+
+        assert issue.line_no == 13
+      end
+
+      assert [] ==
+               run_check(to_source_file(@tuple_code), NoRawErrorInLogger,
+                 safe_reason_calls: [Doc.Editor]
+               )
+    end
+
+    test "a malformed tuple entry is a config error" do
+      assert_raise ArgumentError, ~r/safe_reason_calls/, fn ->
+        NoRawErrorInLogger.run(to_source_file(@code), safe_reason_calls: [{Doc.Editor, "apply"}])
+      end
+    end
+  end
 end

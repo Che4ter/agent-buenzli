@@ -22,7 +22,7 @@ paths:
   - code-quality family: `# <check>-ok: <reason>` (for example `nav-ok`, `init-io-ok`, `infinity-ok`, `ets-ok`, `pterm-ok`, `task-loss-ok`); each check names its kind and may accept aliases;
   - boundary family: `# rescue-ok: <boundary>: <reason>` (FP-05): two slots like `unsafe-ok`, the boundary (parser, NIF or job) and the reason.
 
-  A marker sits at the end of the flagged line or anywhere in the contiguous comment block directly above it; inside a multi-line element that `mix format` keeps no comment in (a multi-line keyword value, an `and` chain), above that element, where the formatter moves it. A marker without a reason does not exempt. A baseline entry is keyed by file and function with a count per key; a stale entry fails like a new site. *(parser: shared checks library)*
+  A marker sits at the end of the flagged line or anywhere in the contiguous comment block directly above it; inside a multi-line element that `mix format` keeps no comment in (a multi-line keyword value, an `and` chain), above that element, where the formatter moves it. For `unsafe-ok` (check `UnsafeApi`) a multi-line call of a configured table row also takes the marker above any of its own lines, from the call's line to its closing paren, and a binding whose pipeline starts on the next line (`x =` then `|>` stages) takes the marker above the binding line for a table or detector site on the pipeline's own stage lines (not one inside the body of an `fn` in a stage); the other families do not. A marker without a reason does not exempt. A baseline entry is keyed by file and function with a count per key; a stale entry fails like a new site. *(parser: shared checks library)*
 
 ## Categories (one name each)
 

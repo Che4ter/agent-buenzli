@@ -108,6 +108,50 @@ func TestPlanSpecMissing(t *testing.T) {
 	}
 }
 
+// A plan with no spec says so with `**Spec:** none: <reason>` (FR-5): silent with a reason, one
+// note asking for the reason without one; a plan with no Spec line keeps its note.
+func TestPlanSpecNone(t *testing.T) {
+	root := t.TempDir()
+	for _, line := range []string{
+		"**Spec:** none: a one-file fix, no screen or flow",
+		"**Spec:**   none:a typo fix  ",
+	} {
+		f, n := checkPlan(t, root, "# Plan\n\n"+line+"\n\n### Task 1: Fix\n\nFix it.\n")
+		if len(f) != 0 || len(n) != 0 {
+			t.Fatalf("%q: %s %v", line, texts(f), n)
+		}
+	}
+	for _, line := range []string{"**Spec:** none", "**Spec:** none:", "**Spec:** none:   "} {
+		f, n := checkPlan(t, root, "# Plan\n\n"+line+"\n\n### Task 1: Fix\n\nFix it.\n")
+		want := "SPEC-08 not checked: `**Spec:** none` gives no reason: write `**Spec:** none: <reason>`"
+		if len(f) != 0 || len(n) != 1 || n[0].Text != want || n[0].Transient {
+			t.Fatalf("%q: %s %v", line, texts(f), n)
+		}
+	}
+	// Near-misses of the accepted form get the form note, not "cannot be read" (FR-5).
+	for _, line := range []string{"**Spec:** None: a typo fix", "**Spec:** none - a typo fix", "**Spec:** NONE", "**Spec:** None"} {
+		f, n := checkPlan(t, root, "# Plan\n\n"+line+"\n\n### Task 1: Fix\n\nFix it.\n")
+		want := "SPEC-08 not checked: the **Spec:** line is not in the form for a plan without a spec: write `**Spec:** none: <reason>`"
+		if len(f) != 0 || len(n) != 1 || n[0].Text != want || n[0].Transient {
+			t.Fatalf("%q: %s %v", line, texts(f), n)
+		}
+	}
+	// A path that only starts with "none" stays a path.
+	f, n := checkPlan(t, root, "# Plan\n\n**Spec:** none-spec.md\n")
+	if len(f) != 0 || len(n) != 1 || !strings.Contains(n[0].Text, "none-spec.md") {
+		t.Fatalf("%s %v", texts(f), n)
+	}
+	f, n = checkPlan(t, root, "# Plan\n\n### Task 1: Fix\n\nFix it.\n") // no Spec line
+	if len(f) != 0 || len(n) != 1 || n[0].Text != "SPEC-08 not checked: the plan has no **Spec:** line" {
+		t.Fatalf("%s %v", texts(f), n)
+	}
+	// A spec file whose name starts with "none" is still a path.
+	f, n = checkPlan(t, root, "# Plan\n\n**Spec:** `docs/specs/none.md`\n")
+	if len(f) != 0 || len(n) != 1 || !strings.Contains(n[0].Text, "docs/specs/none.md") {
+		t.Fatalf("%s %v", texts(f), n)
+	}
+}
+
 func TestPlanSpecNotApplicable(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "docs/specs/a.md", "Screens, actors and data flow: not applicable: a refactor\n")
@@ -174,12 +218,14 @@ func TestPlanSpecPathEscapesRoot(t *testing.T) {
 	outside := t.TempDir()
 	put(t, outside, "a.md", planSpec)
 	for _, p := range []string{"../a.md", "../../../../" + strings.TrimPrefix(outside, "/") + "/a.md", outside + "/a.md"} {
-		setup(t)
-		put(t, root, "docs/plans/p.md", "# Plan\n\n**Spec:** `"+p+"`\n\n"+goodTasks)
-		f, n, err := CheckPlan(context.Background(), root, "docs/plans/p.md")
-		if err != nil || len(f) != 0 || len(n) != 1 || !strings.Contains(n[0].Text, "outside the root") {
-			t.Fatalf("%q: %s %v %v", p, texts(f), n, err)
-		}
+		t.Run(p, func(t *testing.T) {
+			setup(t)
+			put(t, root, "docs/plans/p.md", "# Plan\n\n**Spec:** `"+p+"`\n\n"+goodTasks)
+			f, n, err := CheckPlan(context.Background(), root, "docs/plans/p.md")
+			if err != nil || len(f) != 0 || len(n) != 1 || !strings.Contains(n[0].Text, "outside the root") {
+				t.Fatalf("%q: %s %v %v", p, texts(f), n, err)
+			}
+		})
 	}
 }
 
@@ -204,19 +250,23 @@ func TestPlanSpecMarkdownLinkFragment(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "docs/specs/x.md", planSpec)
 	for _, line := range []string{"[design](../specs/x.md#screens)", "[design](<../specs/x.md#screens>)", `[design](../specs/x.md "title")`} {
-		if f, n := checkPlan(t, root, planWithSpecLine(line, goodTasks)); len(f) != 0 || len(n) != 0 {
-			t.Fatalf("%s: %s %v", line, texts(f), n)
-		}
+		t.Run(line, func(t *testing.T) {
+			if f, n := checkPlan(t, root, planWithSpecLine(line, goodTasks)); len(f) != 0 || len(n) != 0 {
+				t.Fatalf("%s: %s %v", line, texts(f), n)
+			}
+		})
 	}
 }
 
 func TestPlanSpecMarkdownLinkEscapes(t *testing.T) {
 	root := t.TempDir()
 	for _, line := range []string{"[d](../../../a.md)", "[d](/etc/a.md)", "[d](../../../../../../../../etc/a.md#x)"} {
-		f, n := checkPlan(t, root, planWithSpecLine(line, goodTasks))
-		if len(f) != 0 || len(n) != 1 || !strings.Contains(n[0].Text, "outside the root") {
-			t.Fatalf("%s: %s %v", line, texts(f), n)
-		}
+		t.Run(line, func(t *testing.T) {
+			f, n := checkPlan(t, root, planWithSpecLine(line, goodTasks))
+			if len(f) != 0 || len(n) != 1 || !strings.Contains(n[0].Text, "outside the root") {
+				t.Fatalf("%s: %s %v", line, texts(f), n)
+			}
+		})
 	}
 }
 
@@ -257,9 +307,11 @@ func TestPlanSpecLinkWithBracketAndParen(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "docs/specs/a (draft).md", planSpec)
 	for _, line := range []string{`[spec \[v2\]](../specs/a (draft).md)`, `[spec](<../specs/a (draft).md>)`, `[spec](../specs/a (draft).md "title")`, `[spec \[v2\]](../specs/a (draft).md#x)`} {
-		if f, n := checkPlan(t, root, planWithSpecLine(line, goodTasks)); len(f) != 0 || len(n) != 0 {
-			t.Fatalf("%s: %s %v", line, texts(f), n)
-		}
+		t.Run(line, func(t *testing.T) {
+			if f, n := checkPlan(t, root, planWithSpecLine(line, goodTasks)); len(f) != 0 || len(n) != 0 {
+				t.Fatalf("%s: %s %v", line, texts(f), n)
+			}
+		})
 	}
 }
 
@@ -267,9 +319,11 @@ func TestPlanSpecLinkParenTitle(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "docs/specs/a.md", planSpec)
 	for _, line := range []string{`[x](../specs/a.md "title")`, `[x](../specs/a.md (title))`, `[x](../specs/a.md 'title')`} {
-		if f, n := checkPlan(t, root, planWithSpecLine(line, goodTasks)); len(f) != 0 || len(n) != 0 {
-			t.Fatalf("%s: %s %v", line, texts(f), n)
-		}
+		t.Run(line, func(t *testing.T) {
+			if f, n := checkPlan(t, root, planWithSpecLine(line, goodTasks)); len(f) != 0 || len(n) != 0 {
+				t.Fatalf("%s: %s %v", line, texts(f), n)
+			}
+		})
 	}
 }
 

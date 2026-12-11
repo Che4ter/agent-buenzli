@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
+	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
@@ -58,7 +60,7 @@ func env(opts map[string]any, dataDir string) model.HookEnv {
 func text(t *testing.T, d model.Decision) string {
 	t.Helper()
 	if len(d.Context) != 1 {
-		t.Fatalf("want one context, got %v", d.Context)
+		t.Fatalf("got %v, want one context", d.Context)
 	}
 	return d.Context[0]
 }
@@ -75,10 +77,10 @@ func TestRenderOneLinePerItem(t *testing.T) {
 		it("core.a", "t.missing", map[string]any{"message": "Line one.\nLine two with {root}.", "fix": "run {buenzli} now"}),
 		it("core.b", "t.missing", map[string]any{"scope": "machine", "optional": true}),
 	)
-	got := text(t, Handle(context.Background(), event(root), env(opts, "/data dir")))
+	got := text(t, handled(t)(Handle(context.Background(), event(root), env(opts, "/data dir"))))
 	lines := strings.Split(got, "\n")
 	if len(lines) != 5 {
-		t.Fatalf("want 5 lines, got %d:\n%s", len(lines), got)
+		t.Fatalf("got %d lines, want 5:\n%s", len(lines), got)
 	}
 	if !strings.HasPrefix(lines[0], "agent-buenzli setup check for "+root+": 1 missing, 1 optional. Ask the user before each item") {
 		t.Errorf("intro: %q", lines[0])
@@ -97,7 +99,7 @@ func TestRenderOneLinePerItem(t *testing.T) {
 
 func TestRenderNoDataDirNoDeclineCommand(t *testing.T) {
 	detectors(t, map[string]Detector{"t.missing": missing})
-	got := text(t, Handle(context.Background(), event(t.TempDir()), env(items(it("core.a", "t.missing", nil)), "")))
+	got := text(t, handled(t)(Handle(context.Background(), event(t.TempDir()), env(items(it("core.a", "t.missing", nil)), ""))))
 	if !strings.Contains(got, "Decline: not available without the plugin data folder") || strings.Contains(got, "setup decline") {
 		t.Errorf("got %s", got)
 	}
@@ -105,11 +107,11 @@ func TestRenderNoDataDirNoDeclineCommand(t *testing.T) {
 
 func TestNoMissingNoOutput(t *testing.T) {
 	detectors(t, map[string]Detector{"t.present": present})
-	d := Handle(context.Background(), event(t.TempDir()), env(items(it("core.a", "t.present", nil)), t.TempDir()))
+	d := handled(t)(Handle(context.Background(), event(t.TempDir()), env(items(it("core.a", "t.present", nil)), t.TempDir())))
 	if len(d.Context) != 0 {
 		t.Errorf("got %v", d.Context)
 	}
-	if d := Handle(context.Background(), event(t.TempDir()), env(map[string]any{}, "")); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), event(t.TempDir()), env(map[string]any{}, ""))); len(d.Context) != 0 {
 		t.Errorf("no items: %v", d.Context)
 	}
 }
@@ -121,7 +123,7 @@ func TestVarsAndUnknownPlaceholder(t *testing.T) {
 	}})
 	opts := items(it("core.a", "t.vars", map[string]any{"message": "v={v} h={hidden} u={nope}",
 		"options": map[string]any{"vars": []any{"v"}}}))
-	got := text(t, Handle(context.Background(), event(t.TempDir()), env(opts, "/d")))
+	got := text(t, handled(t)(Handle(context.Background(), event(t.TempDir()), env(opts, "/d"))))
 	if !strings.Contains(got, "v=1.2 3 h={hidden} u={nope}") {
 		t.Errorf("got %s", got)
 	}
@@ -137,7 +139,7 @@ func TestRequiresHidesDependent(t *testing.T) {
 			it("core.base", first, nil),
 			it("core.dep", "t.missing", map[string]any{"requires": requires}),
 		)
-		return Handle(context.Background(), event(t.TempDir()), env(opts, t.TempDir())).Context[0]
+		return handled(t)(Handle(context.Background(), event(t.TempDir()), env(opts, t.TempDir()))).Context[0]
 	}
 	if got := run("t.missing", "core.base"); strings.Contains(got, "core.dep") || !strings.Contains(got, "1 missing") {
 		t.Errorf("dependent shown while base missing:\n%s", got)
@@ -162,11 +164,11 @@ func TestRequiresDeclinedAndErrorBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := items(it("core.base", "t.missing", nil), it("core.dep", "t.missing", map[string]any{"requires": []any{"core.base"}}))
-	if d := Handle(context.Background(), event(root), env(opts, data)); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), event(root), env(opts, data))); len(d.Context) != 0 {
 		t.Errorf("declined base must hide the dependent: %v", d.Context)
 	}
 	opts = items(it("core.base", "t.error", nil), it("core.dep", "t.missing", map[string]any{"requires": []any{"core.base"}}))
-	if d := Handle(context.Background(), event(root), env(opts, data)); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), event(root), env(opts, data))); len(d.Context) != 0 {
 		t.Errorf("an errored base is unknown: %v", d.Context)
 	}
 }
@@ -177,7 +179,7 @@ func TestDetectorErrorSkipsItemLogged(t *testing.T) {
 		"t.error": func(context.Context, Probe) (Result, error) { return Result{}, errors.New("boom") },
 		"t.panic": func(context.Context, Probe) (Result, error) { panic("x") }})
 	opts := items(it("core.a", "t.error", nil), it("core.p", "t.panic", nil), it("core.b", "t.missing", nil), it("core.c", "t.unknown", nil))
-	got := text(t, Handle(context.Background(), event(t.TempDir()), env(opts, "/d")))
+	got := text(t, handled(t)(Handle(context.Background(), event(t.TempDir()), env(opts, "/d"))))
 	if !strings.Contains(got, "1 missing") || !strings.Contains(got, "setup decline core.b") || strings.Contains(got, "core.a") {
 		t.Errorf("got %s", got)
 	}
@@ -187,7 +189,7 @@ func TestDetectorErrorSkipsItemLogged(t *testing.T) {
 			t.Errorf("no log line for %s: %s", id, l)
 		}
 	}
-	if !strings.Contains(l, `"outcome":"skipped"`) || !strings.Contains(l, `"error":"*errors.errorString"`) {
+	if !strings.Contains(l, `"outcome":"skipped"`) || !strings.Contains(l, `"error":"other"`) || !strings.Contains(l, `"error":"panic"`) {
 		t.Errorf("log %s", l)
 	}
 }
@@ -196,16 +198,13 @@ func TestMalformedItemSkippedLogged(t *testing.T) {
 	log := logTo(t)
 	detectors(t, map[string]Detector{"t.missing": missing})
 	opts := items(it("core.a", "t.missing", nil), it("BAD", "t.missing", nil), map[string]any{"id": "core.z"})
-	got := text(t, Handle(context.Background(), event(t.TempDir()), env(opts, "/d")))
+	got := text(t, handled(t)(Handle(context.Background(), event(t.TempDir()), env(opts, "/d"))))
 	if !strings.Contains(got, "1 missing") || !strings.Contains(readLog(t, log), "malformed setup item") {
 		t.Errorf("got %s / %s", got, readLog(t, log))
 	}
 }
 
 func TestSharedDeadline(t *testing.T) {
-	old := Deadline
-	Deadline = 50 * time.Millisecond
-	defer func() { Deadline = old }()
 	log := logTo(t)
 	block := func(context.Context, Probe) (Result, error) {
 		time.Sleep(5 * time.Second)
@@ -214,7 +213,7 @@ func TestSharedDeadline(t *testing.T) {
 	detectors(t, map[string]Detector{"t.missing": missing, "t.block": block})
 	opts := items(it("core.s1", "t.block", nil), it("core.s2", "t.block", nil), it("core.ok", "t.missing", nil))
 	start := time.Now()
-	d := Handle(context.Background(), event(t.TempDir()), env(opts, "/d"))
+	d := handled(t)(Handler(Options{Deadline: 50 * time.Millisecond})(context.Background(), event(t.TempDir()), env(opts, "/d")))
 	if took := time.Since(start); took > 200*time.Millisecond {
 		t.Errorf("took %v", took)
 	}
@@ -222,7 +221,7 @@ func TestSharedDeadline(t *testing.T) {
 	if !strings.Contains(got, "1 missing") || !strings.Contains(got, "core.ok") || strings.Contains(got, "core.s1") {
 		t.Errorf("got %s", got)
 	}
-	if l := readLog(t, log); !strings.Contains(l, "core.s1") || !strings.Contains(l, "core.s2") || !strings.Contains(l, "deadlineError") {
+	if l := readLog(t, log); !strings.Contains(l, "core.s1") || !strings.Contains(l, "core.s2") || !strings.Contains(l, `"error":"timeout"`) {
 		t.Errorf("log %s", l)
 	}
 }
@@ -232,12 +231,12 @@ func TestStackAbsentNotRun(t *testing.T) {
 	opts := items(it("elixir.a", "t.missing", nil), it("core.b", "t.missing", nil))
 	e := env(opts, "/d")
 	e.Stacks = []string{}
-	got := text(t, Handle(context.Background(), event(t.TempDir()), e))
+	got := text(t, handled(t)(Handle(context.Background(), event(t.TempDir()), e)))
 	if strings.Contains(got, "elixir.a") {
 		t.Errorf("an absent stack's item shown: %s", got)
 	}
 	e.Stacks = []string{"elixir"}
-	if got := text(t, Handle(context.Background(), event(t.TempDir()), e)); !strings.Contains(got, "elixir.a") {
+	if got := text(t, handled(t)(Handle(context.Background(), event(t.TempDir()), e))); !strings.Contains(got, "elixir.a") {
 		t.Errorf("present stack's item not shown: %s", got)
 	}
 }
@@ -259,12 +258,12 @@ func TestStackRootOptOut(t *testing.T) {
 	e := env(opts, "/d")
 	e.Stacks = []string{"elixir"}
 	e.StackRoots = map[string]string{"elixir": sub}
-	if d := Handle(context.Background(), event(top), e); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), event(top), e)); len(d.Context) != 0 {
 		t.Errorf("opt-out at the stack root ignored: %v", d.Context)
 	}
 	// the file at the stack root only: a stack root elsewhere does not see it
 	e.StackRoots = map[string]string{"elixir": other}
-	if d := Handle(context.Background(), event(top), e); len(d.Context) != 1 {
+	if d := handled(t)(Handle(context.Background(), event(top), e)); len(d.Context) != 1 {
 		t.Errorf("opt-out must not leak to other roots")
 	}
 	// at the Git root
@@ -274,18 +273,18 @@ func TestStackRootOptOut(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(top, OptOutFile), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if d := Handle(context.Background(), event(top), e); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), event(top), e)); len(d.Context) != 0 {
 		t.Errorf("opt-out at the Git root ignored")
 	}
 	t.Setenv("BUENZLI_SETUP_CHECK", "off")
 	if err := os.Remove(filepath.Join(top, OptOutFile)); err != nil {
 		t.Fatal(err)
 	}
-	if d := Handle(context.Background(), event(top), e); len(d.Context) != 0 {
+	if d := handled(t)(Handle(context.Background(), event(top), e)); len(d.Context) != 0 {
 		t.Errorf("env opt-out ignored")
 	}
 	t.Setenv("BUENZLI_SETUP_CHECK", "OFF")
-	if d := Handle(context.Background(), event(top), e); len(d.Context) != 1 {
+	if d := handled(t)(Handle(context.Background(), event(top), e)); len(d.Context) != 1 {
 		t.Errorf("only exactly off silences")
 	}
 }
@@ -297,12 +296,12 @@ func TestDeclinedItemHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := items(it("core.a", "t.missing", nil), it("core.b", "t.missing", nil))
-	got := text(t, Handle(context.Background(), event(root), env(opts, data)))
+	got := text(t, handled(t)(Handle(context.Background(), event(root), env(opts, data))))
 	if strings.Contains(got, "core.a") || !strings.Contains(got, "core.b") {
 		t.Errorf("got %s", got)
 	}
 	// another root is not declined
-	if got := text(t, Handle(context.Background(), event(t.TempDir()), env(opts, data))); !strings.Contains(got, "core.a") {
+	if got := text(t, handled(t)(Handle(context.Background(), event(t.TempDir()), env(opts, data)))); !strings.Contains(got, "core.a") {
 		t.Errorf("decline leaked to another root: %s", got)
 	}
 }
@@ -318,12 +317,12 @@ func TestExplainReportsStatuses(t *testing.T) {
 	e := env(opts, data)
 	e.Stacks = []string{}
 	e.Explain = explain.New()
-	d := Handle(context.Background(), event(root), e)
+	d := handled(t)(Handle(context.Background(), event(root), e))
 	if len(d.Context) != 0 {
 		t.Errorf("explain must not act: %v", d)
 	}
 	rep := e.Explain.String()
-	for _, want := range []string{"core.m: missing", "core.p: present", "core.d: declined", "core.e: skipped (*errors.errorString)",
+	for _, want := range []string{"core.m: missing", "core.p: present", "core.d: declined", "core.e: skipped (other)",
 		"core.r: not run (requires core.m)", "elixir.x: not run (stack elixir absent)", "decision: send the setup check (1 missing"} {
 		if !strings.Contains(rep, want) {
 			t.Errorf("report lacks %q:\n%s", want, rep)
@@ -332,7 +331,7 @@ func TestExplainReportsStatuses(t *testing.T) {
 }
 
 func TestQuotePosix(t *testing.T) {
-	for _, harness := range []string{"claude", "codex"} {
+	for _, harness := range []model.Harness{model.Claude, model.Codex} {
 		s := newShell("linux", harness)
 		if got := s.quote("/a b/it's"); got != `'/a b/it'\''s'` {
 			t.Errorf("%s: %s", harness, got)
@@ -375,18 +374,18 @@ func TestProjectItemOutsideAProjectNotRun(t *testing.T) {
 	ev.Root = "" // no Git root
 	e := env(opts, "/d")
 	e.Stacks = []string{"elixir"}
-	got := text(t, Handle(context.Background(), ev, e))
+	got := text(t, handled(t)(Handle(context.Background(), ev, e)))
 	if strings.Contains(got, "core.proj") || !strings.Contains(got, "core.mach") || !strings.Contains(got, "1 missing") {
 		t.Errorf("got %s", got)
 	}
 	// a stack's own root makes its project item applicable
 	e.StackRoots = map[string]string{"elixir": "/some/folder/app"}
-	got = text(t, Handle(context.Background(), ev, e))
+	got = text(t, handled(t)(Handle(context.Background(), ev, e)))
 	if !strings.Contains(got, "setup decline elixir.x --root '/some/folder/app'") || strings.Contains(got, "core.proj") {
 		t.Errorf("got %s", got)
 	}
 	e.Explain = explain.New()
-	Handle(context.Background(), ev, e)
+	_ = handled(t)(Handle(context.Background(), ev, e))
 	if !strings.Contains(e.Explain.String(), "core.proj: not run (no project)") {
 		t.Errorf("explain: %s", e.Explain.String())
 	}
@@ -394,7 +393,7 @@ func TestProjectItemOutsideAProjectNotRun(t *testing.T) {
 
 func TestEmptyFixLeavesTheFixSegmentOut(t *testing.T) {
 	detectors(t, map[string]Detector{"t.missing": missing})
-	got := text(t, Handle(context.Background(), event(t.TempDir()), env(items(it("core.a", "t.missing", map[string]any{"fix": ""})), "/d")))
+	got := text(t, handled(t)(Handle(context.Background(), event(t.TempDir()), env(items(it("core.a", "t.missing", map[string]any{"fix": ""})), "/d"))))
 	if strings.Contains(got, "Fix:") || strings.Contains(got, "  ") || !strings.Contains(got, "Message of core.a. Decline: ") {
 		t.Errorf("got %s", got)
 	}
@@ -402,17 +401,12 @@ func TestEmptyFixLeavesTheFixSegmentOut(t *testing.T) {
 
 func TestNoBinaryPathNoDeclineCommand(t *testing.T) {
 	detectors(t, map[string]Detector{"t.missing": missing})
-	old := exePath
-	exePath = func() string { return "" }
-	defer func() { exePath = old }()
+	o := Options{exePath: func() string { return "" }, goos: "windows"}
 	ev := event(t.TempDir())
 	ev.Harness = "codex"
 	e := env(items(it("core.a", "t.missing", nil)), "/d")
 	e.PluginRoot = ""
-	oldGoos := runtimeGOOS
-	runtimeGOOS = "windows"
-	defer func() { runtimeGOOS = oldGoos }()
-	got := text(t, Handle(context.Background(), ev, e))
+	got := text(t, handled(t)(Handler(o)(context.Background(), ev, e)))
 	if strings.Contains(got, "& ''") || !strings.Contains(got, "Decline: not available") || strings.Contains(got, "  ") {
 		t.Errorf("got %s", got)
 	}
@@ -422,7 +416,7 @@ func TestPlaceholderAndMalformedLogShape(t *testing.T) {
 	log := logTo(t)
 	detectors(t, map[string]Detector{"t.missing": missing})
 	opts := items(it("core.a", "t.missing", map[string]any{"message": "x {nope}"}), it("BAD", "t.missing", nil))
-	Handle(context.Background(), event(t.TempDir()), env(opts, "/d"))
+	_ = handled(t)(Handle(context.Background(), event(t.TempDir()), env(opts, "/d")))
 	l := readLog(t, log)
 	if !strings.Contains(l, `"outcome":"unknown_placeholder"`) || !strings.Contains(l, `"error":"malformed setup item"`) {
 		t.Errorf("log %s", l)
@@ -431,12 +425,10 @@ func TestPlaceholderAndMalformedLogShape(t *testing.T) {
 
 func TestBuenzliPlaceholderWithoutBinaryIsTheWord(t *testing.T) {
 	detectors(t, map[string]Detector{"t.missing": missing})
-	old := exePath
-	exePath = func() string { return "" }
-	defer func() { exePath = old }()
+	o := Options{exePath: func() string { return "" }}
 	e := env(items(it("core.a", "t.missing", map[string]any{"fix": "Run {buenzli} fetch-rules --init."})), "/d")
 	e.PluginRoot = ""
-	got := text(t, Handle(context.Background(), event(t.TempDir()), e))
+	got := text(t, handled(t)(Handler(o)(context.Background(), event(t.TempDir()), e)))
 	if !strings.Contains(got, "Fix: Run buenzli fetch-rules --init.") {
 		t.Errorf("got %s", got)
 	}
@@ -444,20 +436,22 @@ func TestBuenzliPlaceholderWithoutBinaryIsTheWord(t *testing.T) {
 
 func TestRenderNoBinaryIsTheWordStructurally(t *testing.T) {
 	detectors(t, map[string]Detector{"t.missing": missing})
-	old, oldGoos := exePath, runtimeGOOS
-	defer func() { exePath, runtimeGOOS = old, oldGoos }()
-	exePath = func() string { return "" }
-	for _, c := range []struct{ goos, harness string }{{"linux", "claude"}, {"windows", "codex"}} {
-		runtimeGOOS = c.goos
-		ev := event(t.TempDir())
-		ev.Harness = c.harness
-		e := env(items(it("core.a", "t.missing", map[string]any{"fix": "Run {buenzli} fetch-rules --init."})), "/d")
-		e.PluginRoot = ""
-		got := text(t, Handle(context.Background(), ev, e))
-		if !strings.Contains(got, "Fix: Run buenzli fetch-rules --init.") || !strings.Contains(got, "Decline: not available") ||
-			strings.Contains(got, "''") || strings.Contains(got, "setup decline") {
-			t.Errorf("%s/%s: %s", c.goos, c.harness, got)
-		}
+	for _, c := range []struct {
+		goos    string
+		harness model.Harness
+	}{{"linux", model.Claude}, {"windows", model.Codex}} {
+		t.Run(c.goos+"/"+string(c.harness), func(t *testing.T) {
+			o := Options{exePath: func() string { return "" }, goos: c.goos}
+			ev := event(t.TempDir())
+			ev.Harness = c.harness
+			e := env(items(it("core.a", "t.missing", map[string]any{"fix": "Run {buenzli} fetch-rules --init."})), "/d")
+			e.PluginRoot = ""
+			got := text(t, handled(t)(Handler(o)(context.Background(), ev, e)))
+			if !strings.Contains(got, "Fix: Run buenzli fetch-rules --init.") || !strings.Contains(got, "Decline: not available") ||
+				strings.Contains(got, "''") || strings.Contains(got, "setup decline") {
+				t.Errorf("%s/%s: %s", c.goos, c.harness, got)
+			}
+		})
 	}
 }
 
@@ -467,7 +461,7 @@ func TestExpandBraceEscape(t *testing.T) {
 	e := env(items(it("core.a", "t.missing", map[string]any{
 		"fix": "Add {{:pkg, \"~> 1\"}} to {root}; keep {{buenzli}} and }}.",
 	})), "/d")
-	got := text(t, Handle(context.Background(), event(t.TempDir()), e))
+	got := text(t, handled(t)(Handle(context.Background(), event(t.TempDir()), e)))
 	if !strings.Contains(got, `Add {:pkg, "~> 1"} to `) || !strings.Contains(got, "keep {buenzli} and }") {
 		t.Errorf("got %s", got)
 	}
@@ -479,15 +473,15 @@ func TestExpandBraceEscape(t *testing.T) {
 func TestExpandBraceEscapeSameInTextAndVar(t *testing.T) {
 	const raw = "a {{x}} }} {{buenzli}} {root}"
 	e := evaluated{it: item{Options: map[string]any{"vars": []any{"v"}}}, res: Result{Vars: map[string]string{"v": raw}}}
-	asText := expand(raw, e, "/bin/b", "/r")
-	asVar := expand("{v}", e, "/bin/b", "/r")
+	asText := expand(hooklog.Logger{}, raw, e, "/bin/b", "/r")
+	asVar := expand(hooklog.Logger{}, "{v}", e, "/bin/b", "/r")
 	if asText != asVar || asText != "a {x} } {buenzli} /r" {
 		t.Errorf("text %q var %q", asText, asVar)
 	}
 }
 
 // TestRequiresCycleOffersNeither: two items that require each other are both "requires" and
-// neither is offered; the in-progress memo entry is what marks the cycle (GO-6).
+// neither is offered; the in-progress memo entry is what marks the cycle.
 func TestRequiresCycleOffersNeither(t *testing.T) {
 	detectors(t, map[string]Detector{"t.missing": missing})
 	opts := items(
@@ -497,21 +491,20 @@ func TestRequiresCycleOffersNeither(t *testing.T) {
 	)
 	e := env(opts, t.TempDir())
 	e.Explain = explain.New()
-	Handle(context.Background(), event(t.TempDir()), e)
+	_ = handled(t)(Handle(context.Background(), event(t.TempDir()), e))
 	rep := e.Explain.String()
 	for _, want := range []string{"core.a: not run (requires core.b)", "core.b: not run (requires core.a)", "core.c: missing"} {
 		if !strings.Contains(rep, want) {
 			t.Errorf("report lacks %q:\n%s", want, rep)
 		}
 	}
-	d := Handle(context.Background(), event(t.TempDir()), env(opts, t.TempDir()))
+	d := handled(t)(Handle(context.Background(), event(t.TempDir()), env(opts, t.TempDir())))
 	if got := text(t, d); strings.Contains(got, "core.a") || strings.Contains(got, "core.b") || !strings.Contains(got, "core.c") {
 		t.Errorf("a cycle is offered:\n%s", got)
 	}
 }
 
-// TestMemoIsOncePerRun: detectors of one run share Probe.Memo's answer, computed once (GO-22: the
-// Elixir detectors each walked the root and read every rule file again); the next run computes
+// TestMemoIsOncePerRun: detectors of one run share Probe.Memo's answer, computed once; the next run computes
 // it anew, and a detector called outside a run computes it every time.
 func TestMemoIsOncePerRun(t *testing.T) {
 	var mu sync.Mutex
@@ -527,11 +520,11 @@ func TestMemoIsOncePerRun(t *testing.T) {
 	}
 	detectors(t, map[string]Detector{"t.memo": d})
 	opts := items(it("core.a", "t.memo", nil), it("core.b", "t.memo", nil), it("core.c", "t.memo", nil))
-	Handle(context.Background(), event(t.TempDir()), env(opts, t.TempDir()))
+	_ = handled(t)(Handle(context.Background(), event(t.TempDir()), env(opts, t.TempDir())))
 	if calls != 1 {
 		t.Fatalf("calls in one run = %d, want 1", calls)
 	}
-	Handle(context.Background(), event(t.TempDir()), env(opts, t.TempDir()))
+	_ = handled(t)(Handle(context.Background(), event(t.TempDir()), env(opts, t.TempDir())))
 	if calls != 2 {
 		t.Fatalf("calls after a second run = %d, want 2", calls)
 	}
@@ -539,5 +532,57 @@ func TestMemoIsOncePerRun(t *testing.T) {
 	_, _ = d(context.Background(), Probe{})
 	if calls != 4 {
 		t.Fatalf("calls outside a run = %d, want 4", calls)
+	}
+}
+
+// handled is the decision of a handler call; a handler error fails the test.
+func handled(t *testing.T) func(model.Decision, error) model.Decision {
+	t.Helper()
+	return func(d model.Decision, err error) model.Decision {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("handler error: %v", err)
+		}
+		return d
+	}
+}
+
+// The core items' detectors are built in: found with an empty registry, and a registered detector of
+// a core name does not replace one (Register is the stacks' seam).
+func TestCoreDetectorsAreBuiltIn(t *testing.T) {
+	detectors(t, map[string]Detector{"core.rtk": missing})
+	for name := range coreDetectors {
+		d, ok := detector(name)
+		if !ok || d == nil {
+			t.Errorf("%s: no detector", name)
+		}
+	}
+	d, _ := detector("core.rtk")
+	if reflect.ValueOf(d).Pointer() != reflect.ValueOf(Detector(detectRtk)).Pointer() {
+		t.Error("a registered detector replaced the built-in core.rtk")
+	}
+	if _, ok := detector("elixir.package"); ok {
+		t.Error("a stack detector is found without being registered")
+	}
+}
+
+func TestValidID(t *testing.T) {
+	for _, c := range []struct {
+		id   string
+		want bool
+	}{
+		{"core.docs", true},
+		{"elixir.mix_dep", true},
+		{"core", false},
+		{"Core.docs", false},
+		{"core.Docs", false},
+		{"core.docs.x", false},
+		{"", false},
+	} {
+		t.Run(c.id, func(t *testing.T) {
+			if got := ValidID(c.id); got != c.want {
+				t.Errorf("got ValidID(%q) %v, want %v", c.id, got, c.want)
+			}
+		})
 	}
 }

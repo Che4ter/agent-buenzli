@@ -182,12 +182,12 @@ message = "No CI workflow runs buenzli fetch-rules --check, so the generated rul
 fix = "Add the setup action and a step running buenzli fetch-rules --check to the workflow; the README section CI and machines without the plugin (https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin) gives the action form uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>, and for other CI the install script line."
 options = { pattern = "fetch-rules --check", config_gate = true }
 
-# the gate is per repository (the item root is the Git root); the command is mix buenzli.spec_check --staged in an Elixir project (inside (cd <Mix root> && ...) when that root is below the Git root); the hook is the resolved pre-commit path
+# the gate is per repository (the item root is the Git root); the command in an Elixir project is mix buenzli.spec_check --staged guarded by grep -qs '"buenzli_elixir"' on the Mix root's mix.lock (an umbrella shares one lock), so a checkout without the dependency skips with one stderr line (.git/hooks is shared by every worktree; inside (cd <Mix root> && ...) when that root is below the Git root); the hook is the resolved pre-commit path
 [[setup]]
 id = "spec_gate"
 detect = "core.spec_gate"
 scope = "project"
 optional = true
 message = "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional."
-fix = "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. The || exit 1 is what stops the commit, so keep it. Outside Elixir the buenzli binary must be on PATH: README section CI and machines without the plugin. Without a binary the hook refuses every commit: tell the user `git commit --no-verify` skips it for one commit, and BUENZLI_BIN names the binary for the Mix form."
+fix = "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. `.git/hooks` is shared by the main checkout and every linked worktree; the guard skips the gate in a checkout whose `mix.lock` has no `buenzli_elixir` yet. A fresh linked worktree runs `mix deps.get` before its first commit: its lock has the dependency, so the gate runs and needs it fetched. The || exit 1 is what stops the commit, so keep it. Outside Elixir the buenzli binary must be on PATH: README section CI and machines without the plugin. Without a binary the hook refuses every commit: tell the user `git commit --no-verify` skips it for one commit, and BUENZLI_BIN names the binary for the Mix form."
 options = { vars = ["command", "hook"] }

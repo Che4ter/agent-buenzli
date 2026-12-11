@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"context"
 	"regexp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
@@ -27,21 +28,23 @@ func patchedFiles(patch string) []pathTexts {
 // codexEvent is the neutral Event of a Codex payload. Fields read, each a fact row of
 // harnesses/codex/README.md: cwd, session_id, source (C2, C3), tool_name and the apply_patch text
 // in tool_input.command (C4, no other key), shell calls as Bash or exec_command (C5), tool_use_id
-// (C6), tool_input.workdir when it names a directory (C7, fallback).
-func codexEvent(kind string, payload map[string]any) (model.Event, bool) {
-	if !toolMatches(kind, "codex", payload) {
+// (C6), tool_input.workdir when it names a directory (C7, fallback). The payload stays a map: each
+// field is read leniently (a wrong-typed field reads as absent, the golden adapter cases pin it),
+// where decoding into a struct would drop the whole event on one wrong type.
+func codexEvent(ctx context.Context, kind model.EventKind, payload map[string]any) (model.Event, bool) {
+	if !toolMatches(kind, model.Codex, payload) {
 		return model.Event{}, false
 	}
 	cwd := payloadCwd(payload)
 	switch kind {
-	case "post_edit":
+	case model.PostEdit:
 		// relative patch paths resolve against the tool's cwd; hooks bound them by the root
 		edits := edited(patchedFiles(text(toolInput(payload), "command")), cwd)
-		return newEvent(kind, "codex", payload, cwd, edits, "", "", nil), true
-	case "pre_shell", "post_shell":
+		return newEvent(ctx, kind, model.Codex, payload, cwd, edits, "", "", nil), true
+	case model.PreShell, model.PostShell:
 		// a shell call runs in its workdir when it names one
 		workdir := directoryOr(toolInput(payload)["workdir"], cwd)
-		return newEvent(kind, "codex", payload, workdir, nil, "", "", nil), true
+		return newEvent(ctx, kind, model.Codex, payload, workdir, nil, "", "", nil), true
 	}
-	return newEvent(kind, "codex", payload, cwd, nil, "", "", nil), true
+	return newEvent(ctx, kind, model.Codex, payload, cwd, nil, "", "", nil), true
 }

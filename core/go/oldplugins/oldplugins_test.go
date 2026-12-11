@@ -1,6 +1,7 @@
 package oldplugins
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
 // state writes a Claude installed-plugins file under a temp CLAUDE_CONFIG_DIR and returns the log path.
@@ -91,14 +94,16 @@ func TestMissingStateFileIsEmptyAndQuiet(t *testing.T) {
 
 func TestBrokenStateFileIsEmptyWithOneLogLine(t *testing.T) {
 	for _, doc := range []string{"{not json", `{"plugins":[1,2]}`, `{"plugins":{"buenzli-core@m":"x"}}`} {
-		logPath := claudeState(t, doc)
-		if got := installed("claude", "/tmp/demo_app"); len(got) != 0 {
-			t.Fatalf("%q: got %v", doc, got)
-		}
-		lines := logLines(t, logPath)
-		if len(lines) != 1 || !strings.Contains(lines[0], "old_plugins") || !strings.Contains(lines[0], "installed_plugins.json") {
-			t.Fatalf("%q: want one log line naming the file, got %v", doc, lines)
-		}
+		t.Run(doc, func(t *testing.T) {
+			logPath := claudeState(t, doc)
+			if got := installed("claude", "/tmp/demo_app"); len(got) != 0 {
+				t.Fatalf("%q: got %v", doc, got)
+			}
+			lines := logLines(t, logPath)
+			if len(lines) != 1 || !strings.Contains(lines[0], "old_plugins") || !strings.Contains(lines[0], "installed_plugins.json") {
+				t.Fatalf("%q: got %v, want one log line naming the file", doc, lines)
+			}
+		})
 	}
 }
 
@@ -234,11 +239,10 @@ func jsonString(t *testing.T, s string) string {
 	return string(b)
 }
 
-// installed is the ids of Find, each once, in order; notice is NoticeFor of Find. The exported
-// Installed and Notice had no caller outside this test (GO-7).
-func installed(harness, projectRoot string) []string {
+// installed is the ids of Find, each once, in order; notice is NoticeFor of Find.
+func installed(harness model.Harness, projectRoot string) []string {
 	var ids []string
-	for _, f := range Find(harness, projectRoot) {
+	for _, f := range Find(context.Background(), harness, projectRoot) {
 		if !slices.Contains(ids, f.ID) {
 			ids = append(ids, f.ID)
 		}
@@ -246,6 +250,6 @@ func installed(harness, projectRoot string) []string {
 	return ids
 }
 
-func notice(harness, projectRoot string) string {
-	return NoticeFor(harness, Find(harness, projectRoot))
+func notice(harness model.Harness, projectRoot string) string {
+	return NoticeFor(harness, Find(context.Background(), harness, projectRoot))
 }

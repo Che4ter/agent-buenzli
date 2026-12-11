@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,22 +30,9 @@ type stagedChange struct {
 // (the CLI passes the working folder); the spec's folder and root are always starts. Git is only
 // read. An error (not a repository, a git that fails, a cancelled context) is the CLI's exit 2.
 func CheckStaged(ctx context.Context, root string, g Globs, starts ...string) ([]Finding, []Note, error) {
-	topOut, errOut, code, err := project.RunGit(ctx, root, []string{"rev-parse", "--show-toplevel"}, gitTimeout, false)
+	top, rootPrefix, err := gitToplevel(ctx, root)
 	if err != nil {
-		return nil, nil, fmt.Errorf("cannot read the Git index: %w", err)
-	}
-	if code != 0 {
-		return nil, nil, fmt.Errorf("cannot read the Git index: %s", strings.TrimSpace(string(errOut)))
-	}
-	top := strings.TrimSpace(string(topOut))
-	if resolved, err := filepath.EvalSymlinks(top); err == nil {
-		top = resolved
-	}
-	rootPrefix := "."
-	if resolvedRoot, err := filepath.EvalSymlinks(root); err == nil {
-		if rel, err := filepath.Rel(top, resolvedRoot); err == nil && !strings.HasPrefix(filepath.ToSlash(rel), "../") {
-			rootPrefix = filepath.ToSlash(rel)
-		}
+		return nil, nil, err
 	}
 	out, errOut, code, err := project.RunGit(ctx, top, []string{"diff", "--cached", "--name-status", "-M", "-z"}, gitTimeout, true)
 	if err != nil {
@@ -54,30 +41,7 @@ func CheckStaged(ctx context.Context, root string, g Globs, starts ...string) ([
 	if code != 0 {
 		return nil, nil, fmt.Errorf("cannot read the Git index: %s", strings.TrimSpace(string(errOut)))
 	}
-	changes := parseNameStatus(out)
-
-	isSpec := func(p string) bool { return g.IsSpecAt(p, rootPrefix) }
-	isPlan := func(p string) bool { return g.IsPlanAt(p, rootPrefix) }
-
-	changed := map[string]bool{} // every path the commit touches (a deletion included)
-	var specs, plans []string    // present after the commit
-	for _, c := range changes {
-		changed[c.path] = true
-		if c.old != "" {
-			changed[c.old] = true
-		}
-		if c.status == 'D' {
-			continue
-		}
-		switch {
-		case isSpec(c.path):
-			specs = append(specs, c.path)
-		case isPlan(c.path):
-			plans = append(plans, c.path)
-		}
-	}
-	sort.Strings(specs)
-	sort.Strings(plans)
+	changed, specs, plans := sortStaged(parseNameStatus(out), g, rootPrefix)
 
 	// A commit that concludes a merge holds everything of the other branch in its diff against HEAD
 	// (hooks cannot see the merge base): SPEC-09 is skipped, the specs and plans are still checked.
@@ -87,40 +51,21 @@ func CheckStaged(ctx context.Context, root string, g Globs, starts ...string) ([
 	var findings []Finding
 	var notes []Note
 	if len(specs) > 0 && !merging {
-		var outside []string
-		for p := range changed {
-			if !g.IsGateAllowedAt(p, rootPrefix) && !isSpec(p) && !isPlan(p) {
-				outside = append(outside, p)
-			}
-		}
-		sort.Strings(outside)
-		for _, p := range outside {
-			findings = append(findings, Finding{specs[0], 1, "SPEC-09", fmt.Sprintf("the commit adds or changes the spec %s together with `%s`, which is outside the spec allow-list (%s); commit the spec alone, reviewed, before the code", specs[0], p, strings.Join(g.GateAllow, ", "))})
-		}
+		findings = outsideAllowList(specs[0], changed, g, rootPrefix)
 	}
-
-	show := func(rel string) ([]byte, bool, error) {
-		out, errOut, code, err := project.RunGit(ctx, top, []string{"show", ":" + rel}, gitTimeout, true)
-		if err != nil {
-			return nil, true, err
-		}
-		if code != 0 {
-			return nil, true, fmt.Errorf("git show :%s: %s", rel, strings.TrimSpace(string(errOut)))
-		}
-		return out, len(out) <= MaxFileBytes, nil
-	}
+	idx := stagedIndex{top: top}
 	for _, rel := range specs {
 		if err := ctx.Err(); err != nil {
 			return findings, notes, err
 		}
-		data, small, err := show(rel)
+		data, small, err := idx.show(ctx, rel)
 		if err != nil {
-			LogSkipped(rel, err)
+			LogSkipped(ctx, rel, err)
 			notes = append(notes, Note{Rel: rel, Text: "not checked: cannot read the staged file"})
 			continue
 		}
 		dirs := append([]string{filepath.Dir(filepath.Join(top, filepath.FromSlash(rel)))}, starts...)
-		f, n, err := checkSpecData(ctx, top, rel, data, small, detectStacks(append(dirs, root, top), top))
+		f, n, err := checkSpecData(ctx, top, rel, data, small, detectStacks(ctx, append(dirs, root, top), top))
 		findings, notes = append(findings, f...), append(notes, n...)
 		if err != nil {
 			return findings, notes, err
@@ -129,7 +74,7 @@ func CheckStaged(ctx context.Context, root string, g Globs, starts ...string) ([
 	// A plan reads its spec (a path relative to root) from the index; a spec that is not staged is
 	// read from the work tree.
 	readSpec := func(rel string) ([]byte, bool, error) {
-		if data, small, err := show(path.Join(rootPrefix, rel)); err == nil {
+		if data, small, err := idx.show(ctx, path.Join(rootPrefix, rel)); err == nil {
 			return data, small, nil
 		}
 		return ReadCapped(filepath.Join(root, filepath.FromSlash(rel)))
@@ -138,9 +83,9 @@ func CheckStaged(ctx context.Context, root string, g Globs, starts ...string) ([
 		if err := ctx.Err(); err != nil {
 			return findings, notes, err
 		}
-		data, small, err := show(rel)
+		data, small, err := idx.show(ctx, rel)
 		if err != nil {
-			LogSkipped(rel, err)
+			LogSkipped(ctx, rel, err)
 			notes = append(notes, Note{Rel: rel, Text: "not checked: cannot read the staged file"})
 			continue
 		}
@@ -151,6 +96,85 @@ func CheckStaged(ctx context.Context, root string, g Globs, starts ...string) ([
 		}
 	}
 	return findings, notes, nil
+}
+
+// gitToplevel is the Git toplevel of root (symlinks resolved) and root's slash path relative to it
+// ("." when root is the toplevel or outside it).
+func gitToplevel(ctx context.Context, root string) (top, rootPrefix string, err error) {
+	topOut, errOut, code, err := project.RunGit(ctx, root, []string{"rev-parse", "--show-toplevel"}, gitTimeout, false)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot read the Git index: %w", err)
+	}
+	if code != 0 {
+		return "", "", fmt.Errorf("cannot read the Git index: %s", strings.TrimSpace(string(errOut)))
+	}
+	top = strings.TrimSpace(string(topOut))
+	if resolved, err := filepath.EvalSymlinks(top); err == nil {
+		top = resolved
+	}
+	rootPrefix = "."
+	if resolvedRoot, err := filepath.EvalSymlinks(root); err == nil {
+		if rel, err := filepath.Rel(top, resolvedRoot); err == nil && !strings.HasPrefix(filepath.ToSlash(rel), "../") {
+			rootPrefix = filepath.ToSlash(rel)
+		}
+	}
+	return top, rootPrefix, nil
+}
+
+// sortStaged is every path the commit touches (a deletion included) and the sorted specs and plans
+// present after the commit.
+func sortStaged(changes []stagedChange, g Globs, rootPrefix string) (changed map[string]bool, specs, plans []string) {
+	changed = map[string]bool{}
+	for _, c := range changes {
+		changed[c.path] = true
+		if c.old != "" {
+			changed[c.old] = true
+		}
+		if c.status == 'D' {
+			continue
+		}
+		switch {
+		case g.IsSpecAt(c.path, rootPrefix):
+			specs = append(specs, c.path)
+		case g.IsPlanAt(c.path, rootPrefix):
+			plans = append(plans, c.path)
+		}
+	}
+	slices.Sort(specs)
+	slices.Sort(plans)
+	return changed, specs, plans
+}
+
+// outsideAllowList is the SPEC-09 findings on spec: one per changed path, sorted, that is neither
+// allowed by the gate allow-list nor a spec or a plan.
+func outsideAllowList(spec string, changed map[string]bool, g Globs, rootPrefix string) []Finding {
+	var outside []string
+	for p := range changed {
+		if !g.IsGateAllowedAt(p, rootPrefix) && !g.IsSpecAt(p, rootPrefix) && !g.IsPlanAt(p, rootPrefix) {
+			outside = append(outside, p)
+		}
+	}
+	slices.Sort(outside)
+	var findings []Finding
+	for _, p := range outside {
+		findings = append(findings, Finding{spec, 1, "SPEC-09", fmt.Sprintf("the commit adds or changes the spec %s together with `%s`, which is outside the spec allow-list (%s); commit the spec alone, reviewed, before the code", spec, p, strings.Join(g.GateAllow, ", "))})
+	}
+	return findings
+}
+
+// stagedIndex reads files from the Git index of the toplevel top.
+type stagedIndex struct{ top string }
+
+// show is the staged content of rel and whether it is within MaxFileBytes.
+func (idx stagedIndex) show(ctx context.Context, rel string) ([]byte, bool, error) {
+	out, errOut, code, err := project.RunGit(ctx, idx.top, []string{"show", ":" + rel}, gitTimeout, true)
+	if err != nil {
+		return nil, true, err
+	}
+	if code != 0 {
+		return nil, true, fmt.Errorf("git show :%s: %s", rel, strings.TrimSpace(string(errOut)))
+	}
+	return out, len(out) <= MaxFileBytes, nil
 }
 
 // parseNameStatus reads `git diff --name-status -z`: `<status>\0<path>\0`, and for a rename or

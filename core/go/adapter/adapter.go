@@ -17,7 +17,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,13 +25,14 @@ import (
 	"strconv"
 
 	"github.com/Che4ter/agent-buenzli/core/go/dispatch"
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
-func logEntry(harness string, record map[string]any) {
-	hooklog.Event(record, harness+"_entry")
+func logEntry(ctx context.Context, harness model.Harness, record map[string]any) {
+	hooklog.Event(ctx, record, string(harness)+"_entry")
 }
 
 // text is a non-empty string field, else "".
@@ -50,10 +50,11 @@ func toolInput(payload map[string]any) map[string]any {
 	return map[string]any{}
 }
 
-// toolMatches: the payload's tool_name matches the event's tool matcher (model.HarnessEvents), as
+// toolMatches: the payload's tool_name matches the event's tool matcher (model.HarnessEventOf), as
 // a full match; an event without a matcher takes every payload.
-func toolMatches(kind, harness string, payload map[string]any) bool {
-	matcher := model.HarnessEvents[kind][harness].Matcher
+func toolMatches(kind model.EventKind, harness model.Harness, payload map[string]any) bool {
+	he, _ := model.HarnessEventOf(kind, harness)
+	matcher := he.Matcher
 	if matcher == "" {
 		return true
 	}
@@ -115,13 +116,13 @@ func edited(items []pathTexts, base string) []model.EditedFile {
 
 // newEvent is the neutral Event: start and root from project.Resolve(cwd) (not for
 // instructions_loaded, which only logs), ids and the session_start source from the payload.
-func newEvent(kind, harness string, payload map[string]any, cwd string, edits []model.EditedFile, agentID, agentType string, record map[string]any) model.Event {
+func newEvent(ctx context.Context, kind model.EventKind, harness model.Harness, payload map[string]any, cwd string, edits []model.EditedFile, agentID, agentType string, record map[string]any) model.Event {
 	start, root := cwd, ""
-	if kind != "instructions_loaded" {
-		start, root = project.Resolve(cwd)
+	if kind != model.InstructionsLoaded {
+		start, root = project.Resolve(ctx, cwd)
 	}
 	source := ""
-	if kind == "session_start" {
+	if kind == model.SessionStart {
 		source = text(payload, "source")
 	}
 	if record == nil {
@@ -133,9 +134,9 @@ func newEvent(kind, harness string, payload map[string]any, cwd string, edits []
 }
 
 // DataDir is the data folder of the harness: the first of its env vars that is set and not empty.
-func DataDir(harness string) string {
+func DataDir(harness model.Harness) string {
 	names := []string{"CLAUDE_PLUGIN_DATA"}
-	if harness == "codex" {
+	if harness == model.Codex {
 		names = []string{"PLUGIN_DATA", "CLAUDE_PLUGIN_DATA"}
 	}
 	for _, n := range names {
@@ -148,11 +149,11 @@ func DataDir(harness string) string {
 
 // ToEvent maps a payload to the neutral Event of kind, or reports false when the payload is not
 // this event's.
-func ToEvent(harness, kind string, payload map[string]any) (model.Event, bool) {
-	if harness == "codex" {
-		return codexEvent(kind, payload)
+func ToEvent(ctx context.Context, harness model.Harness, kind model.EventKind, payload map[string]any) (model.Event, bool) {
+	if harness == model.Codex {
+		return codexEvent(ctx, kind, payload)
 	}
-	return claudeEvent(kind, payload)
+	return claudeEvent(ctx, kind, payload)
 }
 
 type contextOut struct {
@@ -162,109 +163,132 @@ type contextOut struct {
 
 // Respond is the harness response (stdout, stderr, exit code) for a Decision. The context (and a
 // post_edit block's stderr text) is cut to b with Shorten; b.Max 0 = no cap.
-func Respond(ev model.Event, d model.Decision, b model.Budget) (out, errOut string, code int) {
-	if len(d.Block) > 0 && ev.Kind == "post_edit" {
+func Respond(ctx context.Context, ev model.Event, d model.Decision, b model.Budget) (out, errOut string, code int) {
+	if len(d.Block) > 0 && ev.Kind == model.PostEdit {
 		return "", Shorten(append(slices.Clone(d.Block), d.Context...), pieceSeparator, b) + "\n", 2
 	}
-	context := append(slices.Clone(d.Block), d.Context...)
-	if len(context) == 0 {
+	pieces := append(slices.Clone(d.Block), d.Context...)
+	if len(pieces) == 0 {
 		return "", "", 0
 	}
-	if !slices.Contains(model.ContextEvents, ev.Kind) {
-		logEntry(ev.Harness, map[string]any{"outcome": "dropped", "event": ev.Kind,
+	if !slices.Contains(model.ContextEvents(), ev.Kind) {
+		logEntry(ctx, ev.Harness, map[string]any{"outcome": "dropped", "event": ev.Kind,
 			"reason": "harness event takes no additionalContext"})
 		return "", "", 0
 	}
-	harnessEvent := model.HarnessEvents[ev.Kind][ev.Harness].Name
+	harnessEvent, _ := model.HarnessEventOf(ev.Kind, ev.Harness)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(map[string]any{"hookSpecificOutput": contextOut{harnessEvent, Shorten(context, pieceSeparator, b)}})
+	_ = enc.Encode(map[string]any{"hookSpecificOutput": contextOut{harnessEvent.Name, Shorten(pieces, pieceSeparator, b)}})
 	return buf.String(), "", 0
 }
 
-// Run is one event from payload to response; every failure is logged and silent (exit 0). Nothing
+// Run is one event from payload to response; every failure is logged and silent (exit 0). A kind
+// that names no event of the harness is skipped and logged as "no such event". Nothing
 // reaches the binary's stdout while it runs (see the package doc): the response is written to
 // stdout afterwards, the block text to stderr.
-func Run(harness, kind string, stdin io.Reader, hooksDir, dataDir string, stdout, stderr io.Writer) int {
+func Run(harness model.Harness, kind string, stdin io.Reader, hooksDir, dataDir string, stdout, stderr io.Writer) int {
+	return options{}.run(harness, kind, stdin, hooksDir, dataDir, stdout, stderr)
+}
+
+// options are the limits of one Run or Explain; the zero options are the binary's (tests lower them).
+type options struct {
+	maxPayload int // the payload cap in bytes; 0 = maxPayloadBytes
+}
+
+func (o options) payloadCap() int {
+	if o.maxPayload > 0 {
+		return o.maxPayload
+	}
+	return maxPayloadBytes
+}
+
+func (o options) run(harness model.Harness, kind string, stdin io.Reader, hooksDir, dataDir string, stdout, stderr io.Writer) int {
 	savedStdout := os.Stdout
 	os.Stdout = os.Stderr
-	out, errOut, code := runSilent(harness, kind, stdin, hooksDir, dataDir)
+	out, errOut, code := o.runSilent(harness, kind, stdin, hooksDir, dataDir)
 	os.Stdout = savedStdout
 	_, _ = io.WriteString(stdout, out)
 	_, _ = io.WriteString(stderr, errOut)
 	return code
 }
 
-// MaxPayloadBytes caps the hook payload read from stdin (INPUT-03): a harness payload is a few KiB
+// maxPayloadBytes caps the hook payload read from stdin (rule INPUT-03): a harness payload is a few KiB
 // (an edit's text included); one over the cap is skipped with one log line, failing open like any
-// unusable payload. A variable for tests.
-var MaxPayloadBytes = 16 << 20
+// unusable payload.
+const maxPayloadBytes = 16 << 20
 
 var errPayloadTooLarge = errors.New("payload over the cap")
 
-// readPayload reads stdin up to MaxPayloadBytes; more is errPayloadTooLarge.
-func readPayload(stdin io.Reader) ([]byte, error) {
-	raw, err := io.ReadAll(io.LimitReader(stdin, int64(MaxPayloadBytes)+1))
+// readPayload reads stdin up to limit bytes; more is errPayloadTooLarge.
+func readPayload(stdin io.Reader, limit int) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(stdin, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > MaxPayloadBytes {
+	if len(raw) > limit {
 		return nil, errPayloadTooLarge
 	}
 	return raw, nil
 }
 
-func runSilent(harness, kind string, stdin io.Reader, hooksDir, dataDir string) (out, errOut string, code int) {
+func (o options) runSilent(harness model.Harness, kind string, stdin io.Reader, hooksDir, dataDir string) (out, errOut string, code int) {
+	ctx := context.Background()
 	defer func() {
-		if r := recover(); r != nil {
-			logEntry(harness, map[string]any{"outcome": "error", "event": kind,
-				"error": fmt.Sprintf("%T", r), "stage": "adapter"})
-			out, errOut, code = "", "", 0
+		if r := recover(); r != nil { // the entry's crash guard: a hook never fails the session
+			out, errOut, code = failed(ctx, harness, kind, errkind.Panic)
 		}
 	}()
-	return run(harness, kind, stdin, hooksDir, dataDir)
+	return o.runEvent(ctx, harness, kind, stdin, hooksDir, dataDir)
 }
 
-func run(harness, kind string, stdin io.Reader, hooksDir, dataDir string) (string, string, int) {
-	if _, ok := model.HarnessEvents[kind][harness]; !ok {
-		logEntry(harness, map[string]any{"outcome": "skipped", "reason": "no such event", "event": kind})
+// failed logs a failure of the run (stage "adapter", the error's kind) and answers nothing.
+func failed(ctx context.Context, harness model.Harness, kind string, errKind errkind.Kind) (string, string, int) {
+	logEntry(ctx, harness, map[string]any{"outcome": "error", "event": kind, "error": string(errKind), "stage": "adapter"})
+	return "", "", 0
+}
+
+func (o options) runEvent(ctx context.Context, harness model.Harness, name string, stdin io.Reader, hooksDir, dataDir string) (string, string, int) {
+	kind, _ := model.ParseEventKind(name)
+	if _, ok := model.HarnessEventOf(kind, harness); !ok {
+		logEntry(ctx, harness, map[string]any{"outcome": "skipped", "reason": "no such event", "event": name})
 		return "", "", 0
 	}
-	raw, err := readPayload(stdin)
+	raw, err := readPayload(stdin, o.payloadCap())
 	if errors.Is(err, errPayloadTooLarge) {
-		return skipped(harness, kind, "payload is larger than "+strconv.Itoa(MaxPayloadBytes)+" bytes", nil)
+		return skipped(ctx, harness, kind, "payload is larger than "+strconv.Itoa(o.payloadCap())+" bytes", nil)
 	}
 	if err != nil {
-		panic(err)
+		return failed(ctx, harness, name, errkind.Of(err))
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var doc any
 	if err := dec.Decode(&doc); err != nil {
-		return skipped(harness, kind, "payload is not JSON", nil)
+		return skipped(ctx, harness, kind, "payload is not JSON", nil)
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return skipped(harness, kind, "payload is not JSON", nil)
+		return skipped(ctx, harness, kind, "payload is not JSON", nil)
 	}
 	payload, ok := doc.(map[string]any)
 	if !ok {
-		return skipped(harness, kind, "payload is not a JSON object", nil)
+		return skipped(ctx, harness, kind, "payload is not a JSON object", nil)
 	}
-	ev, ok := ToEvent(harness, kind, payload)
+	ev, ok := ToEvent(ctx, harness, kind, payload)
 	if !ok {
-		return skipped(harness, kind, "payload is not this event", map[string]any{"tool_name": payload["tool_name"]})
+		return skipped(ctx, harness, kind, "payload is not this event", map[string]any{"tool_name": payload["tool_name"]})
 	}
-	loaded := dispatch.Read(hooksDir) // read once: the limits and the entries (GO-16)
+	loaded := dispatch.Read(hooksDir) // read once: the limits and the entries
 	b := BudgetFor(harness, kind, loaded.ContextLimits())
-	return Respond(ev, dispatch.Run(context.Background(), ev, loaded, dataDir, b), b)
+	return Respond(ctx, ev, dispatch.Run(ctx, ev, loaded, dataDir, b), b)
 }
 
-func skipped(harness, kind, reason string, extra map[string]any) (string, string, int) {
+func skipped(ctx context.Context, harness model.Harness, kind model.EventKind, reason string, extra map[string]any) (string, string, int) {
 	record := map[string]any{"outcome": "skipped", "reason": reason, "event": kind}
 	for k, v := range extra {
 		record[k] = v
 	}
-	logEntry(harness, record)
+	logEntry(ctx, harness, record)
 	return "", "", 0
 }

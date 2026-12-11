@@ -1,11 +1,14 @@
 package setup
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 )
 
 func logTo(t *testing.T) string {
@@ -38,7 +41,7 @@ func TestStoreDeclineDedupes(t *testing.T) {
 	if added, _ := Decline(dir, "core.rtk", ""); !added {
 		t.Errorf("a machine decline is another key")
 	}
-	if got := LoadDeclines(dir); got.Len() != 2 || !got.Has("core.rtk", root) || got.Has("core.other", root) {
+	if got := loadDeclines(hooklog.Logger{}, dir); got.Len() != 2 || !got.Has("core.rtk", root) || got.Has("core.other", root) {
 		t.Errorf("declines %+v", got)
 	}
 }
@@ -48,7 +51,7 @@ func TestStoreMachineDeclineCoversEveryRoot(t *testing.T) {
 	if _, err := Decline(dir, "core.rtk", ""); err != nil {
 		t.Fatal(err)
 	}
-	if !LoadDeclines(dir).Has("core.rtk", "/any/where") {
+	if !loadDeclines(hooklog.Logger{}, dir).Has("core.rtk", "/any/where") {
 		t.Errorf("a decline without a root covers every root")
 	}
 }
@@ -67,20 +70,19 @@ func TestStoreRootSymlinkMatches(t *testing.T) {
 	if _, err := Decline(dir, "core.a", link+string(filepath.Separator)+"."); err != nil {
 		t.Fatal(err)
 	}
-	d := LoadDeclines(dir)
+	d := loadDeclines(hooklog.Logger{}, dir)
 	for _, spelling := range []string{real, link, real + "/", filepath.Join(real, "..", "real")} {
-		if !d.Has("core.a", spelling) {
-			t.Errorf("spelling %q does not match", spelling)
-		}
+		t.Run(fmt.Sprintf("%q", spelling), func(t *testing.T) {
+			if !d.Has("core.a", spelling) {
+				t.Errorf("spelling %q does not match", spelling)
+			}
+		})
 	}
 }
 
 func TestStoreWindowsRootsFoldCase(t *testing.T) {
-	old := goos
-	goos = "windows"
-	defer func() { goos = old }()
-	if got, want := normRoot(`C:\Work\App`), strings.ToLower(filepath.Clean(`C:\Work\App`)); got != want {
-		t.Errorf("normRoot = %q, want %q", got, want)
+	if got, want := normRootFor("windows", `C:\Work\App`), strings.ToLower(filepath.Clean(`C:\Work\App`)); got != want {
+		t.Errorf("got normRootFor(windows) %q, want %q", got, want)
 	}
 }
 
@@ -90,7 +92,7 @@ func TestStoreCorruptIsEmptyAndLogged(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, StoreFile), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if LoadDeclines(dir).Len() != 0 {
+	if loadDeclines(hooklog.Logger{}, dir).Len() != 0 {
 		t.Errorf("a corrupt file must read as empty")
 	}
 	if l := readLog(t, log); !strings.Contains(l, `"event":"setup_check"`) || !strings.Contains(l, StoreFile) {
@@ -113,7 +115,7 @@ func TestStoreFutureVersionIsEmpty(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, StoreFile), []byte(`{"version":2,"declined":[{"item":"core.a"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if LoadDeclines(dir).Has("core.a", "") {
+	if loadDeclines(hooklog.Logger{}, dir).Has("core.a", "") {
 		t.Errorf("a newer file must not be read")
 	}
 	if !strings.Contains(readLog(t, log), "setup_check") {
@@ -128,7 +130,7 @@ func TestStoreOversizeIsEmpty(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, StoreFile), []byte(`{"version":1,"declined":[{"item":"core.a"}]}`+pad), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if LoadDeclines(dir).Has("core.a", "") {
+	if loadDeclines(hooklog.Logger{}, dir).Has("core.a", "") {
 		t.Errorf("a file over the cap must read as empty")
 	}
 	exact := `{"version":1,"declined":[{"item":"core.a"}]}`
@@ -136,13 +138,13 @@ func TestStoreOversizeIsEmpty(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, StoreFile), []byte(exact), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !LoadDeclines(dir).Has("core.a", "") {
+	if !loadDeclines(hooklog.Logger{}, dir).Has("core.a", "") {
 		t.Errorf("a file of exactly the cap must be read")
 	}
 }
 
 func TestStoreMissingDirIsEmpty(t *testing.T) {
-	if LoadDeclines(filepath.Join(t.TempDir(), "nope")).Len() != 0 || LoadDeclines("").Len() != 0 {
+	if loadDeclines(hooklog.Logger{}, filepath.Join(t.TempDir(), "nope")).Len() != 0 || loadDeclines(hooklog.Logger{}, "").Len() != 0 {
 		t.Errorf("missing data folder must read as empty")
 	}
 }
@@ -176,7 +178,7 @@ func TestStoreReset(t *testing.T) {
 	if n, err := Reset(dir); n != 2 || err != nil {
 		t.Errorf("reset: %d %v", n, err)
 	}
-	if LoadDeclines(dir).Len() != 0 {
+	if loadDeclines(hooklog.Logger{}, dir).Len() != 0 {
 		t.Errorf("still declined")
 	}
 }
@@ -190,10 +192,12 @@ func TestStoreWindowsRootSpellingsMatch(t *testing.T) {
 	if _, err := Decline(dir, "core.a", `C:\Work\App`); err != nil {
 		t.Fatal(err)
 	}
-	d := LoadDeclines(dir)
+	d := loadDeclines(hooklog.Logger{}, dir)
 	for _, spelling := range []string{`C:\Work\App`, `c:\work\app`, `C:/Work/App`} {
-		if !d.Has("core.a", spelling) {
-			t.Errorf("spelling %q does not match", spelling)
-		}
+		t.Run(fmt.Sprintf("%q", spelling), func(t *testing.T) {
+			if !d.Has("core.a", spelling) {
+				t.Errorf("spelling %q does not match", spelling)
+			}
+		})
 	}
 }

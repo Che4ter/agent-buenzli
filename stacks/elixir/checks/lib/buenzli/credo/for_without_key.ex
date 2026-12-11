@@ -2,17 +2,23 @@ defmodule Buenzli.Credo.ForWithoutKey do
   use Credo.Check,
     base_priority: :high,
     category: :warning,
+    param_defaults: [message_components: ["error", "errors"]],
     explanations: [
       check: """
       A HEEx comprehension over an assign (`:for={x <- @items}`) without `:key` makes
       LiveView diff by index: a prepend or removal re-sends every following row. Add
       `:key={x.id}` (or stream the list). Streams (`@streams.name`) never need a key.
 
-      A list without a stable id key gets one first (an id field on the rows); an index is
-      not a key. Known limit: only a `:for` whose source is an assign (`@name`) is checked.
+      The key must be unique within the list: a duplicate raises at render
+      (phoenix_live_view 1.1 and later). Use a row id, never a label or content; when no
+      unique id exists, mark the site (`for-key-ok`) instead of inventing a key. An index
+      is not a key.
+
+      Known limit: only a `:for` whose source is an assign (`@name`) is checked.
       A comprehension over a local variable or a function call, and a `<%= for %>` block,
       are not (a call such as `Enum.with_index(@rows)` is still index-diffed unless it
-      carries `:key`).
+      carries `:key`). So an inner `:for` over the outer loop's variable is not checked,
+      and a marked outer block hides it.
 
       Accepted without a marker: a stream (`@streams.name`, or `{dom_id, row} <- @rows`),
       a slot entry (`<:name :for>` or `:for={entry <- @name}` where the module declares
@@ -21,7 +27,21 @@ defmodule Buenzli.Credo.ForWithoutKey do
       `phx-update={...}`) container (a stream row; `phx-update="ignore"` does not count), and
       `<.error :for={msg <- @errors}>` where the function declares `attr :errors, :list` (the
       validation messages of `input/1`, recomputed from the form field on every render, plain
-      strings without identity or state).
+      strings without identity or state). The param `message_components:` (default
+      `["error", "errors"]`) names those message components: `<.name :for={msg <- @errors}>`
+      where the calling function declares `attr :errors, :list`, and a `:for={msg <- @errors}`
+      inside the body of a listed component that declares `attr :errors, :list`, are accepted.
+
+      Also accepted: a `:for={x <- @name}` (one generator, no filter) in a private component
+      (`defp`) that declares `attr :name, :list` when every use of it in the file passes slot
+      entries: `<.helper name={@slot}>` from a function that declares `slot :slot`, or
+      `helper(assigns)` from a function that declares `slot :name`. The list then holds the
+      caller's slot entries, which Phoenix.Component's own `table/1` examples iterate without a
+      `:key` (`<th :for={col <- @col}>`); slot entries carry no row id. A public helper, a
+      capture, another argument, a caller that rebinds `assigns`, a module with external
+      templates (`embed_templates`, a `:view` module, or a LiveView or LiveComponent without
+      `render/1`, which renders a colocated `.html.heex`), or one caller passing data keeps it reported (callers in other files are not
+      visible).
 
       A list that is replaced as a whole and never patched carries
       `<%!-- for-key-ok: <reason> --%>` on the tag's line or in the comment block above it
@@ -29,13 +49,21 @@ defmodule Buenzli.Credo.ForWithoutKey do
       trailing the previous line does not count, so it never exempts the next sibling). A
       list fixed at compile time may carry a `static-for: <reason>` comment (an alias of
       `for-key-ok`), the reason starting with one of a closed set: `declaration` (tabs,
-      columns), `slot entries`, `fixed options` or `stream`. A list that changes at runtime takes `:key`, whatever its source.
-      """
+      columns), `slot entries`, `fixed options` or `stream`. A list that changes at runtime,
+      whatever its source, takes `:key` with a unique row id, or the marker when no unique id
+      exists.
+      """,
+      params: [
+        message_components:
+          "Names of message components (`<.name :for={msg <- @errors}>`, or a `:for` over `@errors` in their body; `attr :errors, :list` declared) whose plain-string lists need no `:key`."
+      ]
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Heex
   alias Buenzli.Credo.Common.Slots
+  alias Credo.Check.Params
   alias Credo.IssueMeta
 
   @for_start ~r/:for=\{/
@@ -45,9 +73,13 @@ defmodule Buenzli.Credo.ForWithoutKey do
     issue_meta = IssueMeta.for(source_file, params)
     marker_lines = Credo.SourceFile.lines(source_file)
 
+    decls = Slots.declared_slots(source_file)
+
     ctx = %{
       marker_lines: marker_lines,
-      decls: Slots.declared_slots(source_file)
+      decls: decls,
+      messages: params |> Params.get(:message_components, __MODULE__) |> message_names(),
+      slot_fed: slot_fed(source_file, decls)
     }
 
     source_file
@@ -64,7 +96,7 @@ defmodule Buenzli.Credo.ForWithoutKey do
 
     found =
       text
-      |> flagged_offsets(decl)
+      |> flagged_offsets(decl, ctx)
       |> Enum.map(fn {for_at, tag_at} ->
         {first_line + line_count_before(text, for_at),
          first_line + line_count_before(text, tag_at)}
@@ -76,8 +108,9 @@ defmodule Buenzli.Credo.ForWithoutKey do
       |> Enum.map(fn {line_no, _tag_line} ->
         format_issue(issue_meta,
           message:
-            "`:for` over an assign without `:key`: add `:key={row.id}` (give the rows a stable id), " <>
-              "stream the list, or add `<%!-- for-key-ok: <reason> --%>` for a list replaced as a whole.",
+            "`:for` over an assign without `:key`: add `:key={row.id}` (a unique row id, never a " <>
+              "label or content: a duplicate raises at render), stream the list, or mark it when no " <>
+              "unique id exists: `<%!-- for-key-ok: <reason> --%>`.",
           trigger: ":for",
           line_no: line_no
         )
@@ -89,7 +122,7 @@ defmodule Buenzli.Credo.ForWithoutKey do
   defp walk(ast, issues, _issue_meta, _ctx), do: {ast, issues}
 
   # Byte offsets of each `:for={…}` over an assign whose tag has no `:key`.
-  defp flagged_offsets(text, decl) do
+  defp flagged_offsets(text, decl, ctx) do
     @for_start
     |> Regex.scan(text, return: :index)
     |> Enum.flat_map(fn [{start, _}] ->
@@ -100,7 +133,8 @@ defmodule Buenzli.Credo.ForWithoutKey do
       if over_assign?(expr) and not slot_tag?(tag) and not String.contains?(tag, ":key=") and
            not Slots.slot_source?(expr, decl.slots) and
            not (stream_row?(tag) and stream_container?(enclosing_tag(text, tag_at))) and
-           not error_list?(expr, tag, decl) do
+           not message_list?(expr, tag, decl, ctx.messages) and
+           not Slots.slot_source?(expr, slot_fed_attrs(decl, ctx.slot_fed)) do
         [{start, tag_at}]
       else
         []
@@ -123,10 +157,179 @@ defmodule Buenzli.Credo.ForWithoutKey do
   defp stream_container?(nil), do: false
   defp stream_container?(tag), do: Regex.match?(~r/\sphx-update=("stream"|\{)/, tag)
 
-  # `<.error :for={msg <- @errors}>`: the function declares `attr :errors, :list`.
-  defp error_list?(expr, tag, decl) do
-    Regex.match?(~r/\A<\.error[\s\/>]/, tag) and MapSet.member?(decl.attrs, {:errors, :list}) and
-      Regex.match?(~r/<-\s*@errors\s*$/, expr)
+  # `<.error :for={msg <- @errors}>` (a listed message component), or a `:for` over `@errors`
+  # in the body of a listed one: the function declares `attr :errors, :list`.
+  defp message_list?(expr, tag, decl, names) do
+    MapSet.member?(decl.attrs, {:errors, :list}) and Regex.match?(~r/<-\s*@errors\s*$/, expr) and
+      (message_tag?(tag, names) or Atom.to_string(Map.get(decl, :name, :"")) in names)
+  end
+
+  defp message_tag?(tag, names) do
+    case Regex.run(~r/\A<\.([a-z_][a-zA-Z0-9_]*[?!]?)[\s\/>]/, tag) do
+      [_, name] -> name in names
+      _ -> false
+    end
+  end
+
+  defp message_names(names), do: names |> List.wrap() |> Enum.map(&to_string/1)
+
+  # The attrs of the enclosing private function that every use in the file feeds with slot
+  # entries (`slot_fed/2`).
+  defp slot_fed_attrs(decl, slot_fed) do
+    case Map.get(decl, :name) do
+      nil -> MapSet.new()
+      name -> Map.get(slot_fed, name, MapSet.new())
+    end
+  end
+
+  # `%{fun => MapSet of attr names}`: for each `defp` that declares `attr :a, :list`, the
+  # attrs every use in the file passes slot entries to: a `<.fun a={@s}>` tag in a function
+  # that declares `slot :s`, or `fun(assigns)` (piped too) from a function that declares
+  # `slot :a`. Any other use (a capture, another argument, a tag without the attr or with
+  # another value, a mention inside HEEx code) counts against it; no use at all, or a module
+  # with external templates (which may call the helper), exempts nothing.
+  defp slot_fed(source_file, decls) do
+    # a name defined more than once in the file (two modules) is left out
+    names = decls |> Enum.map(&Map.get(&1, :name)) |> Enum.frequencies()
+
+    candidates =
+      for %{kind: :defp, name: name, attrs: attrs} <- decls,
+          names[name] == 1,
+          list = for({a, :list} <- attrs, do: a),
+          list != [],
+          into: %{},
+          do: {name, list}
+
+    ast = Credo.Code.ast(source_file)
+
+    if candidates == %{} or Common.external_templates?(ast) do
+      %{}
+    else
+      uses =
+        ast
+        |> uses(Map.keys(candidates) |> MapSet.new(), decls)
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+      Map.new(candidates, fn {name, attrs} ->
+        {name, fed_attrs(attrs, Map.get(uses, name, []))}
+      end)
+    end
+  end
+
+  defp fed_attrs(_attrs, []), do: MapSet.new()
+
+  defp fed_attrs(attrs, uses),
+    do: attrs |> Enum.filter(fn a -> Enum.all?(uses, &feeds_slot?(&1, a)) end) |> MapSet.new()
+
+  defp feeds_slot?({:tag, tag, slots}, attr) do
+    case Regex.run(~r/\s#{attr}=\{\s*@([a-z_][a-zA-Z0-9_]*)\s*\}/, tag) do
+      [_, slot] -> Enum.any?(slots, &(Atom.to_string(&1) == slot))
+      _ -> false
+    end
+  end
+
+  defp feeds_slot?({:plain, slots}, attr), do: MapSet.member?(slots, attr)
+  defp feeds_slot?(:other, _attr), do: false
+
+  # Every use of a candidate name as `{name, use}`; a def head is not a use.
+  defp uses(ast, names, decls) do
+    {_, acc} =
+      ast
+      |> Calls.unpipe()
+      |> Macro.prewalk([], fn
+        {kind, _, [_head, body]}, acc when kind in [:def, :defp] ->
+          # a body that rebinds `assigns` (`assigns = assign(assigns, :a, rows)`) may feed
+          # data under a slot's name: its uses never count as slot-fed
+          ctx = if rebinds_assigns?(body), do: :rebound, else: decls
+          {_, inner} = Macro.prewalk(body, acc, &use_node(&1, &2, names, ctx))
+          {nil, inner}
+
+        node, acc ->
+          use_node(node, acc, names, decls)
+      end)
+
+    acc
+  end
+
+  # A binding of `assigns` anywhere in the body: the left side of `=`, a `<-` head (`with`,
+  # `for`) or a clause head (`case`, `receive`, `fn`); a pinned `^assigns` binds nothing.
+  defp rebinds_assigns?(body) do
+    {_, found} =
+      Macro.prewalk(body, false, fn
+        _node, true -> {nil, true}
+        {op, _, [pattern, _]} = node, _ when op in [:=, :<-] -> {node, binds_assigns?(pattern)}
+        {:->, _, [heads, _]} = node, _ when is_list(heads) -> {node, binds_assigns?(heads)}
+        node, acc -> {node, acc}
+      end)
+
+    found
+  end
+
+  defp binds_assigns?(pattern) do
+    {_, found} =
+      Macro.prewalk(pattern, false, fn
+        {:^, _, _}, acc -> {nil, acc}
+        {:when, _, args}, acc when is_list(args) -> {Enum.drop(args, -1), acc}
+        {:assigns, _, ctx} = node, _ when is_atom(ctx) -> {node, true}
+        node, acc -> {node, acc}
+      end)
+
+    found
+  end
+
+  defp slots_at(:rebound, _line), do: MapSet.new()
+  defp slots_at(decls, line), do: Slots.declarations_at(decls, line || 1).slots
+
+  defp use_node({:sigil_H, meta, [{:<<>>, _, [text]}, _]} = node, acc, names, decls)
+       when is_binary(text) do
+    slots = slots_at(decls, meta[:line])
+    {node, heex_uses(Heex.blank_heex_comments(text), names, slots) ++ acc}
+  end
+
+  defp use_node({:&, _, [{:/, _, [{name, _, ctx}, _]}]}, acc, names, _decls)
+       when is_atom(name) and is_atom(ctx) do
+    {nil, add_use(acc, names, name, :other)}
+  end
+
+  defp use_node({{:., _, [{:__MODULE__, _, _}, name]}, _, _} = node, acc, names, _decls)
+       when is_atom(name) do
+    {node, add_use(acc, names, name, :other)}
+  end
+
+  defp use_node({name, meta, [{:assigns, _, ctx}]} = node, acc, names, decls)
+       when is_atom(name) and is_atom(ctx) do
+    {node, add_use(acc, names, name, {:plain, slots_at(decls, meta[:line])})}
+  end
+
+  defp use_node({name, _, args} = node, acc, names, _decls)
+       when is_atom(name) and is_list(args) do
+    {node, add_use(acc, names, name, :other)}
+  end
+
+  defp use_node(node, acc, _names, _decls), do: {node, acc}
+
+  defp add_use(acc, names, name, use),
+    do: if(MapSet.member?(names, name), do: [{name, use} | acc], else: acc)
+
+  # In a template: each `<.name ...>` tag is a use with its tag text, `{name(assigns)}` a
+  # plain use; any other mention of the name (another call, a capture) counts against it.
+  defp heex_uses(text, names, slots) do
+    Enum.flat_map(names, fn name ->
+      word = Regex.escape(Atom.to_string(name))
+
+      tags =
+        ~r/<\.#{word}(?=[\s\/>])/
+        |> Regex.scan(text, return: :index)
+        |> Enum.map(fn [{at, _}] -> {name, {:tag, tag_from(text, at), slots}} end)
+
+      # `<.name` and `</.name` are not mentions (the `.` before the name)
+      plain = length(Regex.scan(~r/(?<![\w.])#{word}\(\s*assigns\s*\)/, text))
+      mentions = length(Regex.scan(~r/(?<![\w.])#{word}(?![\w?!])/, text))
+
+      tags ++
+        List.duplicate({name, {:plain, slots}}, plain) ++
+        List.duplicate({name, :other}, mentions - plain)
+    end)
   end
 
   @void ~w(area base br col embed hr img input link meta source track wbr)

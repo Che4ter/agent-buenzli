@@ -5,7 +5,7 @@ description: Use when a project has the agent-buenzli plugin but not the Mix dep
 
 # Adopt :buenzli_elixir
 
-The steps are the "Adopt" section of `stacks/elixir/README.md` in the agent-buenzli repository (https://github.com/Che4ter/agent-buenzli); this is the checklist for an agent. Details live there, not here: [Adopt](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/README.md#adopt), [package README](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/README.md#install).
+The steps are the "Adopt" section of [stacks/elixir/README.md](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/README.md) in the agent-buenzli repository; this is the checklist for an agent. Details live there, not here: [Adopt](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/README.md#adopt), [package README](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/README.md#install).
 
 ## 0. Confirm first
 
@@ -31,7 +31,13 @@ mix deps.get
 
 ## 2. Credo config
 
-Copy `deps/buenzli_elixir/stacks/elixir/checks/config.credo.exs.example` (the git dependency is a full checkout, so the whole repo layout including `core/` sits under `deps/buenzli_elixir/`) to `config/.credo.exs`, replace `MyApp`/`my_app` with the project's names, and keep only the checks that fit (a check that is not enabled reports nothing, also in the hook); ask the user which fit. Every placeholder name in the file (for example `MyApp.TimeSource.utc_now`, `MyApp.Accounts.display_name`) must become a real module or function of the project, or the line is removed: never a mechanical `MyApp` rename. In an umbrella the globs refer to each app's paths (`apps/<app>/lib/...`).
+Copy `deps/buenzli_elixir/stacks/elixir/checks/config.credo.exs.example` (the git dependency is a full checkout, so the whole repo layout including `core/` sits under `deps/buenzli_elixir/`) to `config/.credo.exs`, replace `MyApp`/`my_app` with the project's names, and keep only the checks that fit (a check that is not enabled reports nothing, also in the hook); ask the user which fit. Every placeholder name in the file (for example `MyApp.TimeSource.utc_now`, `MyApp.Accounts.display_name`) must become a real module or function of the project, or the line is removed: never a mechanical `MyApp` rename. In an umbrella the globs refer to each app's paths (`apps/<app>/lib/...`). Tell the user that the `pure:` / `pure_names:` lists and the `render-ok` and `spread-ok` markers are precision workarounds for what the checks cannot see, never quality signals: a long list or many markers is a reason to fix the code or report a false positive, not a sign the code is sound.
+
+Three adoption items for the config:
+
+- Remove Credo's built-in `UnsafeToAtom` check (in its Warning category) when `UnsafeApi` is on: the built-in ignores `unsafe-ok` markers, and `UnsafeApi`'s `atom` category covers the same calls.
+- `NoReadInBroadcastHandler` lists only messages that carry data; never list `{event, ids}` pings (PING-01: their handlers must re-read). A pure-ping project switches the check off with `{Buenzli.Credo.NoReadInBroadcastHandler, false}` instead of an empty `messages:` list.
+- A fix-all-findings pass over one check follows the "Marker review" paragraph of [core/process/checks.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/process/checks.md): when more than about 20% of its sites are marked, an adversarial review of the markers runs before the batch lands, and every marker reason names the checkable fact it relies on.
 
 ## 3. Baseline
 

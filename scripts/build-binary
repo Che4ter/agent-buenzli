@@ -34,5 +34,5 @@ version=$(tr -d '[:space:]' <"$root/VERSION") || exit 2
 case $out in /*) ;; *) out=$PWD/$out ;; esac # relative paths are the caller's, not the repo root
 [ -z "$goos" ] || export GOOS=$goos GOARCH=$goarch
 cd "$root" && CGO_ENABLED=0 go build -trimpath -buildvcs=false \
-  -ldflags "-s -w -buildid= -X github.com/Che4ter/agent-buenzli/core/go/cli.Version=$version" \
+  -ldflags "-s -w -buildid= -X github.com/Che4ter/agent-buenzli/core/go/internal/version.binary=$version" \
   ${extra[@]+"${extra[@]}"} -o "$out" ./core/go/cmd/buenzli || exit 1

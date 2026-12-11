@@ -163,7 +163,7 @@ func TestFenceClosing(t *testing.T) {
 }
 
 // TestFenceRuleSharedWithDocs: spec-check follows fenced blocks with mdscan.Fence, the tracker of
-// `docs check` (GO-10): a backtick line whose info string holds a backtick is text and opens no
+// `docs check`: a backtick line whose info string holds a backtick is text and opens no
 // block, so the table after it is read; a real fence still hides what it holds.
 func TestFenceRuleSharedWithDocs(t *testing.T) {
 	spec, _ := ParseSpec("s.md", []byte("## Screens, actors and data flow\n\n``` `x`\n\n"+header+sep+row1))

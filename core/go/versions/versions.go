@@ -5,6 +5,7 @@ package versions
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -22,8 +23,11 @@ var (
 	Newest = V{Major: 0, Minor: 5}
 )
 
-// Headers lists the generated-rule-header versions this plugin reads.
-var Headers = []int{1}
+// headers lists the generated-rule-header versions this plugin reads.
+var headers = []int{1}
+
+// ReadsHeader reports whether this plugin reads generated-rule headers of version n.
+func ReadsHeader(n int) bool { return slices.Contains(headers, n) }
 
 // Verdict says where a version lies against the supported range.
 type Verdict int

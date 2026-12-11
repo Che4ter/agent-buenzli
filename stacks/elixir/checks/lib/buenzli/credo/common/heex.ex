@@ -134,10 +134,41 @@ defmodule Buenzli.Credo.Common.Heex do
   are skipped when looking for its end, and a `#` comment runs to its line end (or to `%>`
   in an EEx tag). Comments (`<%!-- --%>`, `<%# %>`, `<!-- -->`), text and unquoted
   attribute values are never code. Total: any input yields a list.
+
+  With `spreads: true` the bare `{...}` attribute parts are listed too, as `:spread`
+  (`<div {@rest}>`): code that reads assigns, though it is no attribute value.
   """
-  @spec heex_expressions(String.t()) :: [{non_neg_integer(), :body | :eex | :attr, String.t()}]
-  def heex_expressions(text) when is_binary(text),
-    do: text |> scan(0, :normal, byte_size(text), []) |> Enum.reverse()
+  @spec heex_expressions(String.t(), keyword()) :: [
+          {non_neg_integer(), :body | :eex | :attr | :spread, String.t()}
+        ]
+  def heex_expressions(text, opts \\ []) when is_binary(text) do
+    expressions = text |> scan(0, :normal, byte_size(text), []) |> Enum.reverse()
+
+    if Keyword.get(opts, :spreads, false),
+      do: expressions,
+      else: Enum.reject(expressions, &match?({_, :spread, _}, &1))
+  end
+
+  @doc """
+  The AST of one `heex_expressions/2` entry, `nil` when its code does not parse. An EEx tag
+  that opens a block (`<%= if ok? do %>`) parses once closed with `end`.
+  """
+  @spec expression_ast(:body | :eex | :attr | :spread, String.t()) :: Macro.t() | nil
+  def expression_ast(kind, code) do
+    case parse(code) do
+      nil when kind == :eex -> parse(code <> "\nend")
+      ast -> ast
+    end
+  end
+
+  # Parser warnings (an empty `fn f ->` clause once closed) would reach the consumer's Credo
+  # output, once per check that parses the expression.
+  defp parse(code) do
+    case Code.string_to_quoted(code, emit_warnings: false) do
+      {:ok, ast} -> ast
+      {:error, _} -> nil
+    end
+  end
 
   # Modes: :normal (tags, `{...}` and EEx), :no_curly (tags and EEx), :raw (EEx only).
   defp scan(_text, pos, _mode, stop, acc) when pos >= stop, do: acc
@@ -230,8 +261,8 @@ defmodule Buenzli.Credo.Common.Heex do
         attr_value(text, skip_space(text, pos + 1, stop), stop, acc, flags)
 
       ?{ ->
-        {_code_end, next} = code_end(text, pos + 1, :brace, stop)
-        attrs(text, next, stop, acc, flags)
+        {code_end, next} = code_end(text, pos + 1, :brace, stop)
+        attrs(text, next, stop, [{pos, :spread, slice(text, pos + 1, code_end)} | acc], flags)
 
       _ ->
         attr_name(text, pos, stop, acc, flags)

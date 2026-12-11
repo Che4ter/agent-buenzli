@@ -73,14 +73,14 @@ func check(t *testing.T, root string) []Finding {
 func only(t *testing.T, got []Finding, rule, path string, line int) {
 	t.Helper()
 	if len(got) != 1 || got[0].Rule != rule || got[0].Path != path || (line > 0 && got[0].Line != line) {
-		t.Fatalf("want one %s finding on %s:%d, got %+v", rule, path, line, got)
+		t.Fatalf("got %+v, want one %s finding on %s:%d", got, rule, path, line)
 	}
 }
 
 func none(t *testing.T, got []Finding) {
 	t.Helper()
 	if len(got) != 0 {
-		t.Fatalf("want no finding, got %+v", got)
+		t.Fatalf("got %+v, want no finding", got)
 	}
 }
 
@@ -145,7 +145,7 @@ func TestCheckSpecStatusLineFollowsTheSpecChoice(t *testing.T) {
 			}
 			if len(got) != 2 || got[0].Rule != "status_line" || got[0].Path != "docs/specs/filters.md" ||
 				got[1].Rule != "status_line" || got[1].Path != "docs/superpowers/plans/filters.md" {
-				t.Fatalf("want status_line on the spec and the plan, got %+v", got)
+				t.Fatalf("got %+v, want status_line on the spec and the plan", got)
 			}
 		})
 	}
@@ -163,7 +163,7 @@ func TestCheckInvalidSpecChoiceExit2(t *testing.T) {
 	root := formatOK(t)
 	put(t, root, "buenzli.toml", "[spec]\nchoice = \"mine\"\n")
 	var out, errOut bytes.Buffer
-	if code := Main([]string{"check", "--root", root}, &out, &errOut, 200, 1<<20); code != 2 {
+	if code := testOptions.Main([]string{"check", "--root", root}, &out, &errOut); code != 2 {
 		t.Fatalf("exit %d, want 2; err %q", code, errOut.String())
 	}
 	if !strings.Contains(errOut.String(), "[spec]") || !strings.Contains(errOut.String(), "choice") {
@@ -174,15 +174,17 @@ func TestCheckInvalidSpecChoiceExit2(t *testing.T) {
 // `format` without `choice` records no answer: exit 2 naming the missing key, in [spec] and [docs].
 func TestCheckFormatWithoutChoiceExit2(t *testing.T) {
 	for _, table := range []string{"spec", "docs"} {
-		root := formatOK(t)
-		put(t, root, "buenzli.toml", "["+table+"]\nformat = 1\n")
-		var out, errOut bytes.Buffer
-		if code := Main([]string{"check", "--root", root}, &out, &errOut, 200, 1<<20); code != 2 {
-			t.Fatalf("[%s]: exit %d, want 2; err %q", table, code, errOut.String())
-		}
-		if !strings.Contains(errOut.String(), "["+table+"] choice") {
-			t.Errorf("stderr %q does not name [%s] choice", errOut.String(), table)
-		}
+		t.Run(table, func(t *testing.T) {
+			root := formatOK(t)
+			put(t, root, "buenzli.toml", "["+table+"]\nformat = 1\n")
+			var out, errOut bytes.Buffer
+			if code := testOptions.Main([]string{"check", "--root", root}, &out, &errOut); code != 2 {
+				t.Fatalf("[%s]: exit %d, want 2; err %q", table, code, errOut.String())
+			}
+			if !strings.Contains(errOut.String(), "["+table+"] choice") {
+				t.Errorf("stderr %q does not name [%s] choice", errOut.String(), table)
+			}
+		})
 	}
 }
 
@@ -446,13 +448,13 @@ func readFixture(t *testing.T, rel string) string {
 
 func TestCheckCLI(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := Main([]string{"check", "--root", "testdata/format-ok"}, &out, &errOut, 200, 1<<20); code != 0 || out.Len() != 0 {
+	if code := testOptions.Main([]string{"check", "--root", "testdata/format-ok"}, &out, &errOut); code != 0 || out.Len() != 0 {
 		t.Fatalf("clean: exit %d, out %q, err %q", code, out.String(), errOut.String())
 	}
 	root := formatOK(t)
 	put(t, root, "docs/notes.md", "# Notes\n")
 	out.Reset()
-	if code := Main([]string{"check", "--root=" + root}, &out, &errOut, 200, 1<<20); code != 1 {
+	if code := testOptions.Main([]string{"check", "--root=" + root}, &out, &errOut); code != 1 {
 		t.Fatalf("findings: exit %d", code)
 	}
 	want := "docs/notes.md:1: status_line: "
@@ -461,10 +463,12 @@ func TestCheckCLI(t *testing.T) {
 		t.Errorf("output %q, want lines starting %q", out.String(), want)
 	}
 	for _, args := range [][]string{{"check", "--root"}, {"check", "--bogus"}, {"check", "--root", "testdata/no-such-folder"}} {
-		errOut.Reset()
-		if code := Main(args, &out, &errOut, 200, 1<<20); code != 2 {
-			t.Errorf("%v: exit %d, want 2", args, code)
-		}
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			errOut.Reset()
+			if code := testOptions.Main(args, &out, &errOut); code != 2 {
+				t.Errorf("%v: exit %d, want 2", args, code)
+			}
+		})
 	}
 }
 
@@ -482,7 +486,7 @@ func TestTemplateList(t *testing.T) {
 	}
 	slices.Sort(want)
 	var out, errOut bytes.Buffer
-	if code := Main([]string{"template", "--list"}, &out, &errOut, 200, 1<<20); code != 0 {
+	if code := testOptions.Main([]string{"template", "--list"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if got := strings.Fields(out.String()); !slices.Equal(got, want) {
@@ -496,7 +500,7 @@ func TestTemplateBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	if code := Main([]string{"template", "adr-template.md"}, &out, &errOut, 200, 1<<20); code != 0 {
+	if code := testOptions.Main([]string{"template", "adr-template.md"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if !bytes.Equal(out.Bytes(), want) {
@@ -506,10 +510,12 @@ func TestTemplateBytes(t *testing.T) {
 
 func TestTemplateUnknown(t *testing.T) {
 	for _, args := range [][]string{{"template", "nope.md"}, {"template"}, {"template", "../VERSION"}, {"template", "a.md", "b.md"}} {
-		var out, errOut bytes.Buffer
-		if code := Main(args, &out, &errOut, 200, 1<<20); code != 2 || out.Len() != 0 {
-			t.Errorf("%v: exit %d, out %q", args, code, out.String())
-		}
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			if code := testOptions.Main(args, &out, &errOut); code != 2 || out.Len() != 0 {
+				t.Errorf("%v: exit %d, out %q", args, code, out.String())
+			}
+		})
 	}
 }
 
@@ -558,9 +564,11 @@ func TestYAMLScalar(t *testing.T) {
 		{`'accepted'x`, `'accepted'x`},
 	}
 	for _, c := range cases {
-		if got := yamlScalar(c.in); got != c.want {
-			t.Errorf("yamlScalar(%q) = %q, want %q", c.in, got, c.want)
-		}
+		t.Run(c.in, func(t *testing.T) {
+			if got := yamlScalar(c.in); got != c.want {
+				t.Errorf("yamlScalar(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
 	}
 }
 
@@ -584,22 +592,24 @@ func TestFrontMatterSameInScanAndCheck(t *testing.T) {
 		{"no opener", "# A\n---\nstatus: accepted\n---\n", false, nil},
 	}
 	for _, c := range cases {
-		inv, invOK := frontMatter([]byte(c.text))
-		chk, _, chkOK := frontMatterFields(c.text)
-		if invOK != c.ok || chkOK != c.ok {
-			t.Errorf("%s: inventory ok %v, check ok %v, want %v", c.name, invOK, chkOK, c.ok)
-			continue
-		}
-		if !c.ok {
-			continue
-		}
-		got := map[string]string{}
-		for k, e := range chk {
-			got[k] = e.value
-		}
-		if fmt.Sprint(inv) != fmt.Sprint(got) || fmt.Sprint(got) != fmt.Sprint(c.want) {
-			t.Errorf("%s: inventory %v, check %v, want %v", c.name, inv, got, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			inv, invOK := frontMatter([]byte(c.text))
+			chk, _, chkOK := frontMatterFields(c.text)
+			if invOK != c.ok || chkOK != c.ok {
+				t.Errorf("%s: inventory ok %v, check ok %v, want %v", c.name, invOK, chkOK, c.ok)
+				return
+			}
+			if !c.ok {
+				return
+			}
+			got := map[string]string{}
+			for k, e := range chk {
+				got[k] = e.value
+			}
+			if fmt.Sprint(inv) != fmt.Sprint(got) || fmt.Sprint(got) != fmt.Sprint(c.want) {
+				t.Errorf("%s: inventory %v, check %v, want %v", c.name, inv, got, c.want)
+			}
+		})
 	}
 }
 
@@ -639,19 +649,18 @@ func TestCheckCapOverflowExitCode(t *testing.T) {
 		}
 		return nil
 	})
-	orig := checkMaxFiles
-	checkMaxFiles = mds
-	t.Cleanup(func() { checkMaxFiles = orig })
+	o := testOptions
+	o.checkMaxFiles = mds
 	for i := 0; i < mds+2; i++ {
 		put(t, root, fmt.Sprintf("docs/assets/img-%03d.png", i), "png")
 	}
 	var out, errOut bytes.Buffer
-	if code := Main([]string{"check", "--root", root}, &out, &errOut, 200, 1<<20); code != 0 {
+	if code := o.Main([]string{"check", "--root", root}, &out, &errOut); code != 0 {
 		t.Fatalf("assets past the cap: exit %d, %s%s", code, out.String(), errOut.String())
 	}
-	checkMaxFiles = mds - 1
+	o.checkMaxFiles = mds - 1
 	out.Reset()
-	if code := Main([]string{"check", "--root", root}, &out, &errOut, 200, 1<<20); code != 1 || !strings.Contains(out.String(), "docs:0: status_line: 1 more file beyond the cap of") {
+	if code := o.Main([]string{"check", "--root", root}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "docs:0: status_line: 1 more file beyond the cap of") {
 		t.Errorf("a doc past the cap: exit %d, %s", code, out.String())
 	}
 }
@@ -680,12 +689,14 @@ func TestProductCiteOnlyInCitationContext(t *testing.T) {
 		"(" + d(12) + "a)",
 		"see " + d(1) + ".",
 	} {
-		root := formatOK(t)
-		withProductLog(t, root)
-		put(t, root, "docs/roadmap.md", head+body+"\n")
-		if got := check(t, root); len(got) != 0 {
-			t.Errorf("%q: want no finding, got %+v", body, got)
-		}
+		t.Run(body, func(t *testing.T) {
+			root := formatOK(t)
+			withProductLog(t, root)
+			put(t, root, "docs/roadmap.md", head+body+"\n")
+			if got := check(t, root); len(got) != 0 {
+				t.Errorf("%q: got %+v, want no finding", body, got)
+			}
+		})
 	}
 	for _, c := range []struct {
 		body string
@@ -698,19 +709,21 @@ func TestProductCiteOnlyInCitationContext(t *testing.T) {
 		{d(12), 1},
 		{"see\t" + d(12) + "\tand " + d(13), 2},
 	} {
-		root := formatOK(t)
-		withProductLog(t, root)
-		put(t, root, "docs/roadmap.md", head+c.body+"\n")
-		got := check(t, root)
-		if len(got) != c.n {
-			t.Errorf("%q: want %d findings, got %+v", c.body, c.n, got)
-			continue
-		}
-		for _, f := range got {
-			if f.Rule != "cited_id_missing" || f.Path != "docs/roadmap.md" || f.Line != 3 {
-				t.Errorf("%q: finding %+v", c.body, f)
+		t.Run(c.body, func(t *testing.T) {
+			root := formatOK(t)
+			withProductLog(t, root)
+			put(t, root, "docs/roadmap.md", head+c.body+"\n")
+			got := check(t, root)
+			if len(got) != c.n {
+				t.Errorf("%q: got %+v, want %d findings", c.body, got, c.n)
+				return
 			}
-		}
+			for _, f := range got {
+				if f.Rule != "cited_id_missing" || f.Path != "docs/roadmap.md" || f.Line != 3 {
+					t.Errorf("%q: finding %+v", c.body, f)
+				}
+			}
+		})
 	}
 }
 
@@ -744,11 +757,13 @@ func TestRecordRowFallbackOnlyInIndexItems(t *testing.T) {
 	put(t, root, "docs/decisions/README.md", idx+"\nSee [0004](0004-search-later.md), proposed for now.\n")
 	only(t, check(t, root), "index_missing", "docs/decisions/0004-search-later.md", 1)
 	for _, item := range []string{"- ", "* ", "1. ", "  12. "} {
-		root := formatOK(t)
-		put(t, root, "docs/decisions/README.md", idx+"\n"+item+"[0004](0004-search-later.md) Search later, proposed\n")
-		if got := check(t, root); len(got) != 0 {
-			t.Errorf("item %q: want no finding, got %+v", item, got)
-		}
+		t.Run(fmt.Sprintf("%q", item), func(t *testing.T) {
+			root := formatOK(t)
+			put(t, root, "docs/decisions/README.md", idx+"\n"+item+"[0004](0004-search-later.md) Search later, proposed\n")
+			if got := check(t, root); len(got) != 0 {
+				t.Errorf("item %q: got %+v, want no finding", item, got)
+			}
+		})
 	}
 }
 
@@ -760,11 +775,13 @@ func TestADRCiteSkipsCode(t *testing.T) {
 		"```\n" + adr(7) + "\n```",
 		"~~~md\nsee " + adr(7) + ".\n~~~",
 	} {
-		root := formatOK(t)
-		put(t, root, "docs/roadmap.md", head+body+"\n")
-		if got := check(t, root); len(got) != 0 {
-			t.Errorf("%q: want no finding, got %+v", body, got)
-		}
+		t.Run(body, func(t *testing.T) {
+			root := formatOK(t)
+			put(t, root, "docs/roadmap.md", head+body+"\n")
+			if got := check(t, root); len(got) != 0 {
+				t.Errorf("%q: got %+v, want no finding", body, got)
+			}
+		})
 	}
 	root := formatOK(t)
 	put(t, root, "docs/roadmap.md", head+"```\nx\n```\n\nSee `x` and "+adr(7)+".\n")
@@ -876,7 +893,7 @@ func TestInventoryDocKindFollowsTheGlobs(t *testing.T) {
 	}
 	// the field is in the JSON the skills read
 	var out, errOut bytes.Buffer
-	if code := Main([]string{"inventory", "--root", root, "--json"}, &out, &errOut, 200, 1<<20); code != 0 {
+	if code := testOptions.Main([]string{"inventory", "--root", root, "--json"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), `"path": "docs/design/a-spec.md"`) || !strings.Contains(out.String(), `"kind": "spec"`) {
@@ -935,9 +952,11 @@ func TestCountLinesSingular(t *testing.T) {
 		notMarkdown(1): "1 more file that is not Markdown", notMarkdown(3): "3 more files that are not Markdown",
 	}
 	for got, want := range cases {
-		if got != want {
-			t.Errorf("got %q, want %q", got, want)
-		}
+		t.Run(want, func(t *testing.T) {
+			if got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
 	}
 	c := &checker{p: &probe{overflow: 1, maxFiles: 7}}
 	c.skipped()

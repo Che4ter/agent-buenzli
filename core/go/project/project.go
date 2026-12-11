@@ -20,11 +20,10 @@ const gitWaitDelay = 500 * time.Millisecond
 // maxLinks bounds the symlinks Lenient follows (like the kernel's limit).
 const maxLinks = 40
 
-// Lenient resolves path like Python's non-strict Path.resolve(): symlinks of the existing prefix
-// are followed, the missing tail is appended (with ".." handled lexically). A relative path is
+// Lenient resolves path without requiring it to exist: symlinks of the existing prefix are followed, the missing tail is appended (with ".." handled lexically). A relative path is
 // taken against the working directory; a symlink loop falls back to the cleaned absolute path.
 //
-// On POSIX the behaviour is the 0.4.0 one, byte for byte. On Windows a path is walked from its
+// On POSIX the result is kept byte-identical with 0.4.0 output. On Windows a path is walked from its
 // volume ("C:" or a UNC share) and both slash forms separate segments. A rooted path without a
 // volume (`\dir`) is not absolute there (filepath.IsAbs) and is taken against the working
 // directory; the 8.3 short names, junction semantics and case folding of a full Windows resolver
@@ -86,7 +85,7 @@ func splitPath(p string) []string {
 	return strings.Split(p, string(filepath.Separator))
 }
 
-// HomeDir is the current user's home like Python's Path.home() and os.path.expanduser: $HOME, else
+// HomeDir is the current user's home: $HOME, else
 // os.UserHomeDir (USERPROFILE on Windows), else the account database. "" when none is known.
 func HomeDir() string {
 	if home := os.Getenv("HOME"); home != "" {
@@ -101,7 +100,7 @@ func HomeDir() string {
 	return ""
 }
 
-// ExpandUser replaces a leading "~" or "~/" with HomeDir (Python's expanduser for the current user).
+// ExpandUser replaces a leading "~" or "~/" with HomeDir (for the current user).
 func ExpandUser(p string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		if home := HomeDir(); home != "" {
@@ -111,9 +110,11 @@ func ExpandUser(p string) string {
 	return p
 }
 
-// RunGit runs `git <args>` in dir with output captured, at most timeout. Pathspecs are literal (a
-// file named "[ab].ex" never names "a.ex") unless literal is false. A timeout returns
-// context.DeadlineExceeded; a git that cannot start returns that error; a git that exits non-zero
+// RunGit runs `git <args>` in dir with output captured, at most timeout (0 or less: ctx alone, see
+// RunGitEnv). Pathspecs are literal (a file named "[ab].ex" never names "a.ex") unless literal is
+// false. A timeout returns
+// context.DeadlineExceeded and a ctx cancelled by the caller context.Canceled (ctx.Err(), the process
+// tree killed in both cases); a git that cannot start returns that error; a git that exits non-zero
 // returns its code with a nil error. Child stdout is captured, never inherited.
 func RunGit(ctx context.Context, dir string, args []string, timeout time.Duration, literal bool) (out, errOut []byte, code int, err error) {
 	argv := args
@@ -124,20 +125,24 @@ func RunGit(ctx context.Context, dir string, args []string, timeout time.Duratio
 }
 
 // RunGitEnv is RunGit with the environment given (nil: the process's own) and the arguments as
-// they are: at most timeout, the whole process tree killed on a timeout, output captured. Every
-// git call of the binary goes through it.
+// they are: at most timeout (0 or less: no bound of its own, ctx alone bounds it), the whole process
+// tree killed on a timeout or when ctx is cancelled (then ctx.Err(), context.DeadlineExceeded or
+// context.Canceled), output captured. Every git call of the binary goes through it.
 func RunGitEnv(ctx context.Context, dir string, env []string, args []string, timeout time.Duration) (out, errOut []byte, code int, err error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = gitWaitDelay
-	runErr := runTree(cmd)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return stdout.Bytes(), stderr.Bytes(), -1, context.DeadlineExceeded
+	runErr := runTree(ctx, cmd)
+	if err := ctx.Err(); err != nil {
+		return stdout.Bytes(), stderr.Bytes(), -1, err
 	}
 	var exit *exec.ExitError
 	if errors.As(runErr, &exit) {
@@ -149,9 +154,10 @@ func RunGitEnv(ctx context.Context, dir string, env []string, args []string, tim
 	return stdout.Bytes(), stderr.Bytes(), 0, nil
 }
 
-// runTree is cmd.Run with the whole process tree of cmd killed on a timeout (see startTree).
-func runTree(cmd *exec.Cmd) error {
-	t, err := startTree(cmd)
+// runTree is cmd.Run with the whole process tree of cmd killed on a timeout (see startTree); ctx
+// carries the run's logger.
+func runTree(ctx context.Context, cmd *exec.Cmd) error {
+	t, err := startTree(ctx, cmd)
 	if err != nil {
 		return err
 	}
@@ -160,9 +166,9 @@ func runTree(cmd *exec.Cmd) error {
 }
 
 // GitRoot is the Git worktree root of path, or "" (not in Git, no git, a missing folder, a
-// timeout). One `git rev-parse --show-toplevel` call.
-func GitRoot(path string, timeout time.Duration) string {
-	out, _, code, err := runGitPlain(path, []string{"rev-parse", "--show-toplevel"}, timeout)
+// timeout or a cancelled ctx). One `git rev-parse --show-toplevel` call.
+func GitRoot(ctx context.Context, path string, timeout time.Duration) string {
+	out, _, code, err := runGitPlain(ctx, path, []string{"rev-parse", "--show-toplevel"}, timeout)
 	if err != nil || code != 0 {
 		return ""
 	}
@@ -173,15 +179,18 @@ func GitRoot(path string, timeout time.Duration) string {
 	return Lenient(ExpandUser(top))
 }
 
-// CLIRootTimeout bounds the root lookup of the read-only commands (`buenzli docs`, `buenzli
-// spec-check`): a git that hangs (an fsmonitor hook, a lock) never blocks them (a variable for
-// tests).
-var CLIRootTimeout = 10 * time.Second
+// cliRootTimeout bounds the root lookup of the read-only commands (`buenzli docs`, `buenzli
+// spec-check`): a git that hangs (an fsmonitor hook, a lock) never blocks them.
+const cliRootTimeout = 10 * time.Second
 
-// GitRootOrSelf is GitRoot of dir (at most CLIRootTimeout, the process tree killed on a timeout),
-// or dir itself when that is "": the one root lookup of the read-only commands.
-func GitRootOrSelf(dir string) string {
-	if top := GitRoot(dir, CLIRootTimeout); top != "" {
+// GitRootOrSelf is GitRoot of dir (at most 10 s, the process tree killed on a timeout), or dir
+// itself when that is "": the one root lookup of the read-only commands.
+func GitRootOrSelf(ctx context.Context, dir string) string {
+	return gitRootOrSelf(ctx, dir, cliRootTimeout)
+}
+
+func gitRootOrSelf(ctx context.Context, dir string, timeout time.Duration) string {
+	if top := GitRoot(ctx, dir, timeout); top != "" {
 		return top
 	}
 	return dir
@@ -217,11 +226,11 @@ func GitEnv(env []string) []string {
 }
 
 // runGitPlain is RunGit without --literal-pathspecs (rev-parse takes no pathspec).
-func runGitPlain(dir string, args []string, timeout time.Duration) ([]byte, []byte, int, error) {
-	return RunGit(context.Background(), dir, args, timeout, false)
+func runGitPlain(ctx context.Context, dir string, args []string, timeout time.Duration) ([]byte, []byte, int, error) {
+	return RunGit(ctx, dir, args, timeout, false)
 }
 
-// gitRootTimeout bounds the root lookup (unit: time.Duration, 0.4.0: 3 s).
+// gitRootTimeout bounds the root lookup (unit: time.Duration).
 const gitRootTimeout = 3 * time.Second
 
 // Resolve returns (start, root): the Git worktree of cwd first; BUENZLI_PROJECT_ROOT (a folder;
@@ -231,15 +240,15 @@ const gitRootTimeout = 3 * time.Second
 // One git call when cwd is in Git or the variable is unset; outside Git with the variable set, a
 // second call finds the configured folder's own worktree. Digest discovery starts at start;
 // checks are bounded by root.
-func Resolve(cwd string) (start, root string) {
+func Resolve(ctx context.Context, cwd string) (start, root string) {
 	cwd = Lenient(ExpandUser(cwd))
-	if root := GitRoot(cwd, gitRootTimeout); root != "" {
+	if root := GitRoot(ctx, cwd, gitRootTimeout); root != "" {
 		return cwd, root
 	}
 	if configured := os.Getenv("BUENZLI_PROJECT_ROOT"); configured != "" {
 		path := Lenient(ExpandUser(configured))
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			return path, GitRoot(path, gitRootTimeout)
+			return path, GitRoot(ctx, path, gitRootTimeout)
 		}
 	}
 	return cwd, ""

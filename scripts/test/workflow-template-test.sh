@@ -107,7 +107,7 @@ ok(x.calls.every(c => TAGS.test(c.label)), 'every label starts with a phase tag'
 ok(!x.calls.some(c => c.label.startsWith('setup: P1 lane')), 'default is one lane (no lane setup)')
 ok(x.calls.some(c => c.label.startsWith('drift:')), 'drift audit runs')
 ok(x.calls.filter(c => c.label.startsWith('plan-review')).length > 0, 'plan review runs')
-ok(x.calls.filter(c => c.label.startsWith('plan-review')).every(c => /When SPEC-01 applies/.test(c.prompt) && /without a recorded spec-review verdict \(core\/process\/spec-review\.md\) is an important finding/.test(c.prompt)), 'plan review prompt carries the SPEC-01 spec-review sentence')
+ok(x.calls.filter(c => c.label.startsWith('plan-review')).every(c => /When SPEC-01 applies/.test(c.prompt) && /without a recorded spec-review verdict \(https:\/\/github\.com\/Che4ter\/agent-buenzli\/blob\/main\/core\/process\/spec-review\.md\) is an important finding/.test(c.prompt)), 'plan review prompt carries the SPEC-01 spec-review sentence')
 ok(x.calls.filter(c => c.label.startsWith('gate:')).length === 1, 'one full gate when nothing changed after it')
 // 4. lanes
 x = await run(filled({ max_lanes: 2 }))
@@ -477,4 +477,9 @@ grep -q "the stack skill's plan pre-flight" "$template" || { echo "FAIL the temp
 grep -q "the stack skill's plan pre-flight where the stack has one (Elixir:" "$root/core/process/working-with-agents.md" \
   || { echo "FAIL working-with-agents.md names the pre-flight stack-neutrally"; exit 1; }
 echo "ok   the plan pre-flight is stack-neutral"
+grep -q -F "regenerate line-referencing artifacts (generated maps, gettext references) with each batch" "$template" \
+  || { echo "FAIL the fix prompts lack the line-referencing artifacts hint"; exit 1; }
+grep -q -F "adversarial marker review before the batch lands (https://github.com/Che4ter/agent-buenzli/blob/main/core/process/checks.md" "$template" \
+  || { echo "FAIL the fix prompts lack the marker review pointer"; exit 1; }
+echo "ok   the fix prompts carry the regenerate and marker review hints"
 echo "all ok"

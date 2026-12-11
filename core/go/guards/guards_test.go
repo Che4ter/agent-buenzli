@@ -172,7 +172,7 @@ func only(t *testing.T, class string, got []string, allowed map[string]string) {
 var shipped = []string{"core/go", "stacks"}
 
 // TestNoGlobOverAPath: a folder is listed with fileio.List or fs.Glob under os.DirFS, never
-// filepath.Glob over a path that may hold glob syntax (GO-1, GO-27); the golden runner included.
+// filepath.Glob over a path that may hold glob syntax; the golden runner included.
 func TestNoGlobOverAPath(t *testing.T) {
 	root := repoRoot(t)
 	files := append(goFiles(t, root, false, shipped...), goFiles(t, root, true, "harnesses/golden")...)
@@ -180,7 +180,7 @@ func TestNoGlobOverAPath(t *testing.T) {
 }
 
 // TestProjectFilesReadThroughFileio: a file is opened through core/go/fileio (non-blocking, regular
-// files only, capped; GO-3, GO-4, GO-20, GO-21); the listed sites open something else.
+// files only, capped); the listed sites open something else.
 func TestProjectFilesReadThroughFileio(t *testing.T) {
 	root := repoRoot(t)
 	got := hits(t, root, goFiles(t, root, false, shipped...), regexp.MustCompile(`os\.(ReadFile|Open|OpenFile)\(|fs\.ReadFile\(|ioutil\.`))
@@ -283,23 +283,30 @@ func createModeHits(t *testing.T, root string, files []string) []modeHit {
 			}
 		}
 		for _, decl := range f.Decls {
-			fn := ""
-			if d, ok := decl.(*ast.FuncDecl); ok {
-				fn = d.Name.Name
-				if d.Recv != nil && len(d.Recv.List) == 1 {
-					typ := d.Recv.List[0].Type
-					if star, ok := typ.(*ast.StarExpr); ok {
-						typ = star.X
-					}
-					if id, ok := typ.(*ast.Ident); ok {
-						fn = id.Name + "." + fn
-					}
-				}
-			}
-			ast.Inspect(decl, visit(fn))
+			ast.Inspect(decl, visit(declName(decl)))
 		}
 	}
 	return out
+}
+
+// declName is the name a site entry gives a top-level declaration: "f" for a function, "T.f" for a
+// method of T or *T, "" for anything else (a var block).
+func declName(decl ast.Decl) string {
+	d, ok := decl.(*ast.FuncDecl)
+	if !ok {
+		return ""
+	}
+	fn := d.Name.Name
+	if d.Recv != nil && len(d.Recv.List) == 1 {
+		typ := d.Recv.List[0].Type
+		if star, ok := typ.(*ast.StarExpr); ok {
+			typ = star.X
+		}
+		if id, ok := typ.(*ast.Ident); ok {
+			fn = id.Name + "." + fn
+		}
+	}
+	return fn
 }
 
 // outsideSites splits hits by the site entries ("file#function#call", each with its reason): rest
@@ -322,23 +329,22 @@ func outsideSites(hits []modeHit, sites map[string]string) (rest, unused []strin
 	return rest, unused
 }
 
-// TestCreatedFilesArePrivate: a log or state file this binary creates is 0600 (GO-15: the hook
-// log was 0644); a create with a group- or world-readable mode is only for the listed files.
+// TestCreatedFilesArePrivate: a log or state file this binary creates is 0600; a create with a group- or world-readable mode is only for the listed files.
 func TestCreatedFilesArePrivate(t *testing.T) {
 	root := repoRoot(t)
 	class := "a file created with group or other bits, or a folder made or a mode changed with a group or other write bit"
 	// Site entries allow one call (file#function#call), so another call in these files that write
 	// private state is still checked.
 	rest, unused := outsideSites(createModeHits(t, root, goFiles(t, root, false, shipped...)), map[string]string{
-		"core/go/pathrules/pathrules.go#State.write#os.MkdirAll(filepath.Dir(folder), 0o777)":                            "the parent of the private state folder: the umask decides, as Python's makedirs did in 0.4.0",
-		"core/go/shell/shell.go#write#os.MkdirAll(filepath.Dir(folder), 0o777)":                                          "the parent of the private state folder: the umask decides, as in 0.4.0",
-		"stacks/elixir/hooks/credochanged/credochanged.go#checkFile#os.MkdirAll(filepath.Join(root, \"_build\"), 0o777)": "the project's _build: the umask decides, as os.makedirs did in 0.4.0",
+		"core/go/pathrules/pathrules.go#State.write#os.MkdirAll(filepath.Dir(folder), 0o777)":                                 "the parent of the private state folder: the umask decides",
+		"core/go/shell/shell.go#write#os.MkdirAll(filepath.Dir(folder), 0o777)":                                               "the parent of the private state folder: the umask decides",
+		"stacks/elixir/hooks/credochanged/credochanged.go#hook.checkFile#os.MkdirAll(filepath.Join(root, \"_build\"), 0o777)": "the project's _build: the umask decides",
 	})
 	for _, site := range unused {
 		t.Errorf("%s: allowed site %s has no call any more; drop it from the list", class, site)
 	}
 	only(t, class, rest, map[string]string{
-		"core/go/fetchrules/fetch.go":                      "the cache stamp (a tree hash, no secret) in the 0o777 cache folder: the umask decides, as in 0.4.0",
+		"core/go/fetchrules/fetch.go":                      "the cache stamp (a tree hash, no secret) in the 0o777 cache folder: the umask decides",
 		"core/go/fetchrules/write.go":                      "rule files are project files: the umask decides, as for any file the project commits",
 		"core/go/fetchrules/init.go":                       "buenzli.toml is a project file the team commits",
 		"core/go/internal/fakegit/fakegit.go":              "test helper (the fake git's log)",
@@ -427,8 +433,7 @@ func TestCreateModesReadsDirectoryCalls(t *testing.T) {
 	}
 }
 
-// TestOneFrontMatterReader: a front matter delimiter is read only by core/go/mdscan (GO-10, M7: the
-// Elixir setup check compared lines to "---" itself and missed a closer with a trailing blank).
+// TestOneFrontMatterReader: a front matter delimiter is read only by core/go/mdscan.
 func TestOneFrontMatterReader(t *testing.T) {
 	root := repoRoot(t)
 	only(t, `a line compared to "---"`, hits(t, root, goFiles(t, root, false, shipped...), regexp.MustCompile(`"---"`)), map[string]string{
@@ -437,7 +442,7 @@ func TestOneFrontMatterReader(t *testing.T) {
 }
 
 // TestRenameThroughReplace: a state or rule file is replaced with internal/replace.File, which
-// retries a transient Windows lock (GO-14).
+// retries a transient Windows lock.
 func TestRenameThroughReplace(t *testing.T) {
 	root := repoRoot(t)
 	got := hits(t, root, goFiles(t, root, false, shipped...), regexp.MustCompile(`os\.Rename\(`))
@@ -450,7 +455,7 @@ func TestRenameThroughReplace(t *testing.T) {
 // TestEverySubprocessIsBounded: a subprocess runs under a context (a timeout and a tree kill:
 // project.RunGitEnv, credochanged's confine, the golden runner's runBounded); exec.Command without
 // one is only for the listed helpers, and exec.CommandContext only in the files that add the tree
-// kill (GO-11, GO-12, GO-24, GO-28).
+// kill.
 func TestEverySubprocessIsBounded(t *testing.T) {
 	root := repoRoot(t)
 	files := append(goFiles(t, root, false, shipped...), goFiles(t, root, true, "harnesses/golden")...)
@@ -466,4 +471,91 @@ func TestEverySubprocessIsBounded(t *testing.T) {
 		"harnesses/golden/golden_test.go":                  "the one binary build under a 10-minute context",
 		"harnesses/golden/proc_unix_test.go":               "the test of runBounded's group kill",
 	})
+}
+
+// rootContextSites are the calls of context.Background and context.TODO in files, each as
+// "file:line" (pos) and "file#function" (site; declName). It walks the syntax tree, so a comment is
+// no hit.
+func rootContextSites(t *testing.T, root string, files []string) []modeHit {
+	t.Helper()
+	var out []modeHit
+	fset := token.NewFileSet()
+	for _, rel := range files {
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			fn := declName(decl)
+			ast.Inspect(decl, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || (sel.Sel.Name != "Background" && sel.Sel.Name != "TODO") {
+					return true
+				}
+				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "context" {
+					out = append(out, modeHit{pos: rel + ":" + strconv.Itoa(fset.Position(call.Pos()).Line), site: rel + "#" + fn})
+				}
+				return true
+			})
+		}
+	}
+	return out
+}
+
+// TestRootContextOnlyAtEntries: a context starts (context.Background or context.TODO) only where
+// the process enters: the hook and explain entries of the adapter, the CLI, and each subcommand's
+// Main or its root lookup before that Main makes its own bounded context (cmd/buenzli's main hands
+// over to the CLI and starts none). Non-test code only; tests start their own. Every
+// other function takes ctx from its caller, so a cancel, a deadline and the logger reach it. A
+// site entry is one function (file#function); a new call elsewhere fails here.
+func TestRootContextOnlyAtEntries(t *testing.T) {
+	root := repoRoot(t)
+	class := "context.Background or context.TODO outside an entry"
+	rest, unused := outsideSites(rootContextSites(t, root, goFiles(t, root, false, shipped...)), map[string]string{
+		"core/go/adapter/adapter.go#options.runSilent": "the hook entry (Run): one context per harness event",
+		"core/go/adapter/explain.go#options.explain":   "the explain entry (Explain): one muted context per run",
+		"core/go/cli/cli.go#logFailure":                "the CLI's log of a hook entry that failed before any run's context existed",
+		"core/go/docs/cli.go#Options.Main":             "`buenzli docs` Main: the root lookup, then its own bounded context",
+		"core/go/fetchrules/fetchrules.go#mainWith":    "`buenzli fetch-rules` Main (mainWith is Main with the config loader as a parameter)",
+		"core/go/rulecompare/cli.go#Main":              "`buenzli rules compare` Main",
+		"core/go/speccheck/cli.go#Main":                "`buenzli spec check` Main: its own bounded context",
+		"core/go/speccheck/cli.go#resolveFolders":      "`buenzli spec check`: Main's root lookup, before its bounded context",
+	})
+	for _, site := range unused {
+		t.Errorf("%s: allowed site %s has no call any more; drop it from the list", class, site)
+	}
+	for _, pos := range rest {
+		t.Errorf("%s: %s (take ctx from the caller)", class, pos)
+	}
+}
+
+// The walk finds a call in a method and in a function literal, and skips comments and other
+// packages' Background.
+func TestRootContextSitesReadTheSyntaxTree(t *testing.T) {
+	dir := t.TempDir()
+	src := "package x\n\nimport \"context\"\n\n" +
+		"// context.Background() in a comment\n" +
+		"func f() { _ = context.Background() }\n" +
+		"type T struct{}\n\n" +
+		"func (*T) m() { go func() { _ = context.TODO() }() }\n" +
+		"func g() { _ = other.Background() }\n"
+	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, h := range rootContextSites(t, dir, []string{"x.go"}) {
+		got = append(got, h.pos+" "+h.site)
+	}
+	want := []string{"x.go:6 x.go#f", "x.go:9 x.go#T.m"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }

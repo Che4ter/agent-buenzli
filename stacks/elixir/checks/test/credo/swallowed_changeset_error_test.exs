@@ -1,8 +1,11 @@
 defmodule Buenzli.Credo.SwallowedChangesetErrorTest do
   use Credo.Test.Case
 
+  alias Buenzli.Credo.Common.ProjectIndex
   alias Buenzli.Credo.OneWritePerEvent
   alias Buenzli.Credo.SwallowedChangesetError
+  alias Credo.Execution
+  alias Credo.Execution.ExecutionIssues
 
   defp check(code),
     do: code |> to_source_file() |> run_check(SwallowedChangesetError, placeholders: :allow)
@@ -387,5 +390,411 @@ defmodule Buenzli.Credo.SwallowedChangesetErrorTest do
         assert issue.message =~ "Stale.to_not_found/1"
       end)
     end
+  end
+
+  describe "trust_specs: a same-file @spec of the callee" do
+    defp spec_source(spec, call \\ "Projects.delete_link(params)") do
+      """
+      defmodule MyApp.Projects do
+        @type reason :: :not_found | :forbidden
+        #{spec}
+        def delete_link(_params), do: :ok
+      end
+
+      defmodule Sample do
+        alias MyApp.Projects
+        def form(cs), do: to_form(cs)
+
+        def handle_event("save", params, socket) do
+          case #{call} do
+            {:ok, _} -> {:noreply, socket}
+            {:error, _} -> {:noreply, put_flash(socket, :error, "no")}
+          end
+        end
+      end
+      """
+    end
+
+    defp trusted(code),
+      do:
+        code
+        |> to_source_file()
+        |> run_check(SwallowedChangesetError, placeholders: :allow, trust_specs: true)
+
+    test "a spec without Ecto.Changeset, term() or any() is not flagged" do
+      "@spec delete_link(map()) :: {:ok, integer()} | {:error, :not_found | :forbidden}"
+      |> spec_source()
+      |> trusted()
+      |> refute_issues()
+    end
+
+    test "a local type of the same module is expanded" do
+      "@spec delete_link(map()) :: :ok | {:error, reason()}"
+      |> spec_source()
+      |> trusted()
+      |> refute_issues()
+    end
+
+    test "a spec naming {:error, Ecto.Changeset.t()} is flagged" do
+      "@spec delete_link(map()) :: {:ok, map()} | {:error, Ecto.Changeset.t()}"
+      |> spec_source()
+      |> trusted()
+      |> assert_issue(fn issue -> assert issue.line_no == 12 end)
+    end
+
+    test "no spec is flagged" do
+      "@doc false"
+      |> spec_source()
+      |> trusted()
+      |> assert_issue(fn issue -> assert issue.line_no == 12 end)
+    end
+
+    test "term(), any(), a free type variable and an unknown local type are flagged" do
+      for ret <- [
+            "{:error, term()}",
+            "{:error, any()}",
+            "{:error, reason} when reason: var",
+            "{:error, unknown_type()}"
+          ] do
+        "@spec delete_link(map()) :: :ok | #{ret}"
+        |> spec_source()
+        |> trusted()
+        |> assert_issue(fn issue -> assert issue.line_no == 12 end)
+      end
+    end
+
+    test "map(), struct(), an open map type and %_{} are flagged" do
+      for ret <- [
+            "{:error, map()}",
+            "{:error, struct()}",
+            "{:error, %{optional(any()) => any()}}",
+            "{:error, %_{}}"
+          ] do
+        "@spec delete_link(map()) :: :ok | #{ret}"
+        |> spec_source()
+        |> trusted()
+        |> assert_issue(fn issue -> assert issue.line_no == 12 end)
+      end
+    end
+
+    test "an unresolved remote type is flagged; a known safe one is not" do
+      "@spec delete_link(map()) :: MyApp.Result.t()"
+      |> spec_source()
+      |> trusted()
+      |> assert_issue()
+
+      "@spec delete_link(map()) :: {:ok, String.t()} | {:error, :not_found}"
+      |> spec_source()
+      |> trusted()
+      |> refute_issues()
+    end
+
+    test "a remote type through an alias is resolved (alias Ecto.Changeset, as: CS)" do
+      """
+      defmodule MyApp.Projects do
+        alias Ecto.Changeset, as: CS
+        @spec delete_link(map()) :: :ok | {:error, CS.t()}
+        def delete_link(_params), do: :ok
+      end
+
+      defmodule Sample do
+        alias MyApp.Projects
+        def form(cs), do: to_form(cs)
+
+        def handle_event("save", params, socket) do
+          case Projects.delete_link(params) do
+            {:ok, _} -> {:noreply, socket}
+            {:error, _} -> {:noreply, put_flash(socket, :error, "no")}
+          end
+        end
+      end
+      """
+      |> trusted()
+      |> assert_issue(fn issue -> assert issue.line_no == 12 end)
+    end
+
+    test "{:error, :x | Ecto.Changeset.t()} is flagged" do
+      "@spec delete_link(map()) :: :ok | {:error, :x | Ecto.Changeset.t()}"
+      |> spec_source()
+      |> trusted()
+      |> assert_issue()
+    end
+
+    test "a when clause with a safe constraint is not flagged" do
+      "@spec delete_link(map()) :: :ok | {:error, reason} when reason: :not_found | :forbidden"
+      |> spec_source()
+      |> trusted()
+      |> refute_issues()
+    end
+
+    test "a named return type counts by its type only" do
+      "@spec delete_link(map()) :: result :: :ok | {:error, :not_found}"
+      |> spec_source()
+      |> trusted()
+      |> refute_issues()
+    end
+
+    test "several @spec clauses: one that returns a changeset is enough" do
+      """
+      @spec delete_link(map()) :: :ok | {:error, :not_found}
+        @spec delete_link(list()) :: {:error, Ecto.Changeset.t()}
+      """
+      |> spec_source()
+      |> trusted()
+      |> assert_issue()
+    end
+
+    test "a recursive @type terminates and is read" do
+      for {type, result} <- [
+            {":leaf | {:node, tree()}", :safe},
+            {":leaf | {:node, tree()} | Ecto.Changeset.t()", :hit}
+          ] do
+        """
+        defmodule MyApp.Projects do
+          @type tree :: #{type}
+          @spec delete_link(map()) :: :ok | {:error, tree()}
+          def delete_link(_params), do: :ok
+        end
+
+        defmodule Sample do
+          alias MyApp.Projects
+          def form(cs), do: to_form(cs)
+
+          def handle_event("save", params, socket) do
+            case Projects.delete_link(params) do
+              {:ok, _} -> {:noreply, socket}
+              {:error, _} -> {:noreply, put_flash(socket, :error, "no")}
+            end
+          end
+        end
+        """
+        |> trusted()
+        |> then(fn issues ->
+          if result == :safe, do: refute_issues(issues), else: assert_issue(issues)
+        end)
+      end
+    end
+
+    test "defmodule __MODULE__.X nested in a module is resolved" do
+      """
+      defmodule MyApp do
+        defmodule __MODULE__.Projects do
+          @spec delete_link(map()) :: :ok | {:error, :not_found}
+          def delete_link(_params), do: :ok
+        end
+      end
+
+      defmodule Sample do
+        alias MyApp.Projects
+        def form(cs), do: to_form(cs)
+
+        def handle_event("save", params, socket) do
+          case Projects.delete_link(params) do
+            {:ok, _} -> {:noreply, socket}
+            {:error, _} -> {:noreply, put_flash(socket, :error, "no")}
+          end
+        end
+      end
+      """
+      |> trusted()
+      |> refute_issues()
+    end
+
+    test "a spec of another arity does not count" do
+      "@spec delete_link(map(), keyword()) :: :ok | {:error, :not_found}"
+      |> spec_source()
+      |> trusted()
+      |> assert_issue()
+    end
+
+    test "a remote call to a module of another file is flagged, unchanged" do
+      "@spec delete_link(map()) :: :ok | {:error, :not_found}"
+      |> spec_source("MyApp.Accounts.delete_link(params)")
+      |> trusted()
+      |> assert_issue(fn issue -> assert issue.line_no == 12 end)
+    end
+
+    test "with steps: a spec-safe step is skipped, a later unsafe write is checked" do
+      """
+      defmodule MyApp.Projects do
+        @spec delete_link(map()) :: :ok | {:error, :not_found}
+        def delete_link(_params), do: :ok
+      end
+
+      defmodule Sample do
+        alias MyApp.Projects
+        def form(cs), do: to_form(cs)
+
+        def handle_event("save", params, _socket) do
+          with :ok <- Projects.delete_link(params) do
+            :ok
+          else
+            {:error, reason} -> {:error, reason}
+          end
+        end
+
+        def handle_event("submit", params, _socket) do
+          with :ok <- Projects.delete_link(params),
+               {:ok, p} <- Projects.update_project(params) do
+            {:ok, p}
+          else
+            {:error, reason} -> {:error, reason}
+          end
+        end
+      end
+      """
+      |> trusted()
+      |> assert_issue(fn issue -> assert issue.line_no == 19 end)
+    end
+
+    test "is off by default" do
+      "@spec delete_link(map()) :: {:ok, integer()} | {:error, :not_found | :forbidden}"
+      |> spec_source()
+      |> check()
+      |> assert_issue()
+    end
+
+    test "trust_specs: false ignores the spec" do
+      "@spec delete_link(map()) :: {:ok, integer()} | {:error, :not_found | :forbidden}"
+      |> spec_source()
+      |> to_source_file()
+      |> run_check(SwallowedChangesetError, placeholders: :allow, trust_specs: false)
+      |> assert_issue()
+    end
+  end
+
+  describe "trust_specs across files (the run's spec index)" do
+    defp context_file(spec) do
+      """
+      defmodule MyApp.Projects do
+        alias MyApp.Errors
+        #{spec}
+        def delete_link(_params), do: :ok
+      end
+      """
+      |> to_source_file("lib/my_app/projects.ex")
+    end
+
+    @errors """
+    defmodule MyApp.Errors do
+      @type t :: :not_found | :forbidden
+      @type cs :: Ecto.Changeset.t()
+    end
+    """
+
+    defp live_file(call \\ "Projects.delete_link(params)", alias_line \\ "alias MyApp.Projects") do
+      """
+      defmodule MyAppWeb.Live do
+        #{alias_line}
+        def form(cs), do: to_form(cs)
+
+        def handle_event("save", params, socket) do
+          case #{call} do
+            {:ok, _} -> {:noreply, socket}
+            {:error, _} -> {:noreply, put_flash(socket, :error, "no")}
+          end
+        end
+      end
+      """
+      |> to_source_file("lib/my_app_web/live.ex")
+    end
+
+    defp run_all(files, live, extra \\ [trust_specs: true]) do
+      exec = Execution.build() |> Execution.put_source_files(files)
+      params = [placeholders: :allow] ++ extra
+      assert :ok = SwallowedChangesetError.run_on_all_source_files(exec, [live], params)
+      exec |> ExecutionIssues.get(live) |> Enum.map(& &1.line_no)
+    end
+
+    test "a callee in another file whose spec has atom codes only is not flagged" do
+      live = live_file()
+      ctx = context_file("@spec delete_link(map()) :: :ok | {:error, :not_found | :forbidden}")
+      assert run_all([live, ctx], live) == []
+    end
+
+    test "a callee in another file whose spec names Ecto.Changeset.t() is flagged" do
+      live = live_file()
+      ctx = context_file("@spec delete_link(map()) :: :ok | {:error, Ecto.Changeset.t()}")
+      assert run_all([live, ctx], live) == [6]
+    end
+
+    test "a callee in another file without a spec is flagged" do
+      live = live_file()
+      assert run_all([live, context_file("@doc false")], live) == [6]
+    end
+
+    test "a callee through an `as:` alias is resolved" do
+      live = live_file("P.delete_link(params)", "alias MyApp.Projects, as: P")
+      ctx = context_file("@spec delete_link(map()) :: :ok | {:error, :not_found}")
+      assert run_all([live, ctx], live) == []
+    end
+
+    test "a remote type is resolved through a third file of the run" do
+      live = live_file()
+      errors = to_source_file(@errors, "lib/my_app/errors.ex")
+      safe = context_file("@spec delete_link(map()) :: :ok | {:error, Errors.t()}")
+      unsafe = context_file("@spec delete_link(map()) :: :ok | {:error, Errors.cs()}")
+
+      assert run_all([live, safe, errors], live) == []
+      assert run_all([live, unsafe, errors], live) == [6]
+      assert run_all([live, safe], live) == [6]
+    end
+
+    test "a one-file run (the hook) does not see the other file's spec and flags the call" do
+      live = live_file()
+      assert run_all([live], live) == [6]
+
+      live
+      |> run_check(SwallowedChangesetError, placeholders: :allow, trust_specs: true)
+      |> assert_issue()
+    end
+
+    test "a callee whose spec has a map in {:ok, _} and atoms in {:error, _} is not flagged" do
+      live = live_file()
+      ctx = context_file("@spec delete_link(map()) :: {:ok, map()} | {:error, :forbidden}")
+      assert run_all([live, ctx], live) == []
+    end
+
+    test "no index is built while context_prefix is the placeholder" do
+      live = live_file()
+      exec = Execution.build() |> Execution.put_source_files([live])
+      params = [trust_specs: true]
+      assert SwallowedChangesetError.with_spec_index(exec, [live], params, & &1) == params
+    end
+
+    test "trust_specs off: unchanged, and no index is built" do
+      live = live_file()
+      ctx = context_file("@spec delete_link(map()) :: :ok | {:error, :not_found}")
+      assert run_all([live, ctx], live, []) == [6]
+      assert run_all([live, ctx], live, trust_specs: false) == [6]
+
+      exec = Execution.build() |> Execution.put_source_files([live, ctx])
+      params = [placeholders: :allow]
+      assert SwallowedChangesetError.with_spec_index(exec, [live], params, & &1) == params
+    end
+
+    test "with trust_specs the per-file params carry only a handle to the index" do
+      live = live_file()
+      ctx = context_file("@spec delete_link(map()) :: :ok | {:error, :not_found}")
+      exec = Execution.build() |> Execution.put_source_files([live, ctx])
+      params = [placeholders: :allow, trust_specs: true]
+
+      {:ets, table} =
+        SwallowedChangesetError.with_spec_index(exec, [live], params, fn run_params ->
+          assert {{:ets, _} = handle, ^params} = Keyword.pop!(run_params, :spec_index)
+
+          assert ProjectIndex.spec_changeset(handle, {"MyApp.Projects", :delete_link, 1}) ==
+                   {:ok, false}
+
+          handle
+        end)
+
+      assert :ets.info(table) == :undefined
+    end
+  end
+
+  test "the explain text places the changeset-ok marker above the case/with line" do
+    [check: text] = Keyword.take(SwallowedChangesetError.explanations(), [:check])
+    assert text =~ "directly above the `case`/`with` line that calls the function"
   end
 end

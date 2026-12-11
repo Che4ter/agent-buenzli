@@ -181,7 +181,7 @@ func copyFile(from, to string) error {
 
 // shimReport lists the shims that left a PID file in dir and whether each process still exists.
 func shimReport(dir string) string {
-	// os.ReadDir, not a glob over dir: a temp path may hold glob syntax (GO-1 class)
+	// os.ReadDir, not a glob over dir: a temp path may hold glob syntax
 	entries, _ := os.ReadDir(dir)
 	var files []string
 	for _, e := range entries {

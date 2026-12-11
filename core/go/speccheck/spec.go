@@ -1,6 +1,6 @@
 // Package speccheck checks a spec for the rules SPEC-01 (the screens, actors and data flow section
 // and its columns) and SPEC-02 (the names its rows cite exist in the code; a per-stack Resolver
-// judges them). It only reads; it never blocks (INPUT-01).
+// judges them). It only reads; it never blocks (rule INPUT-01).
 package speccheck
 
 import (
@@ -12,14 +12,14 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 )
 
-// MaxFileBytes caps what is read of a spec, a plan or a source file (INPUT-03).
+// MaxFileBytes caps what is read of a spec, a plan or a source file (rule INPUT-03).
 const MaxFileBytes = 1 << 20
 
 // SectionHeading is the exact heading of the flow section.
 const SectionHeading = "## Screens, actors and data flow"
 
-// Columns are the exact column names of the flow table, in order.
-var Columns = []string{
+// columns are the exact column names of the flow table, in order.
+var columns = []string{
 	"Flow",
 	"Screen (new/existing)",
 	"Route, access scope",
@@ -38,8 +38,9 @@ type Finding struct {
 	Text string
 }
 
-// Note.Transient marks a note about this run (a deadline, an incomplete file index, an unreadable
-// file): the hook sends it every time instead of once per session.
+// Note is a finding-free message about a file or a run. Transient marks a note about this run (a
+// deadline, an incomplete file index, an unreadable file): the hook sends it every time instead
+// of once per session.
 type Note struct {
 	Rel, Text string
 	Transient bool
@@ -70,30 +71,77 @@ func ParseSpec(rel string, data []byte) (Spec, []Finding) {
 		return spec, []Finding{{rel, 1, "SPEC-01", "too large to check"}}
 	}
 	fs := func(line int, text string) Finding { return Finding{rel, line, "SPEC-01", text} }
-	lines := strings.Split(string(data), "\n")
-	var out []Finding
+	sc := scanSpec(string(data))
+	spec.Section = sc.sectionLine > 0
+	spec.NotApplicable = sc.naLine > 0
 
-	var fence mdscan.Fence
-	sectionLine, naLine := 0, 0
-	type secLine struct {
-		n    int
-		text string
+	switch {
+	case spec.Section && spec.NotApplicable:
+		return spec, []Finding{fs(sc.naLine, "the spec has both the section \""+SectionHeading+"\" and the line \"Screens, actors and data flow: not applicable: <reason>\"; keep one of them")}
+	case !spec.Section && !spec.NotApplicable:
+		return spec, []Finding{fs(1, "no flow section: add the section \""+SectionHeading+"\" with the flow table, or, when the spec touches no screen, route or access, the line \"Screens, actors and data flow: not applicable: <reason>\" (a non-empty reason, on its own line)")}
+	case spec.NotApplicable:
+		return spec, nil
 	}
-	var sec []secLine // the section's lines outside a fence
+	header, headerLine, rows := flowTable(sc.section)
+	if header == nil {
+		return spec, []Finding{fs(sc.sectionLine, "the section has no table; add one row per (screen, actor) pair with the columns "+strings.Join(columns, " | "))}
+	}
+	spec.Rows = rows
+	var out []Finding
+	missing, extra := 0, 0
+	for _, c := range columns {
+		if !slices.Contains(header, c) {
+			out = append(out, fs(headerLine, "missing column \""+c+"\""))
+			missing++
+		}
+	}
+	for _, h := range header {
+		if !slices.Contains(columns, h) {
+			out = append(out, fs(headerLine, "extra column \""+h+"\"; the columns are exactly "+strings.Join(columns, " | ")))
+			extra++
+		}
+	}
+	if missing == 0 && extra == 0 && strings.Join(header, "|") != strings.Join(columns, "|") {
+		out = append(out, fs(headerLine, "the columns are not in order; they are "+strings.Join(columns, " | ")))
+	}
+	if len(rows) == 0 && len(out) == 0 {
+		out = append(out, fs(headerLine, "the table has no rows; add one per (screen, actor) pair"))
+	}
+	return spec, out
+}
+
+// secLine is one line of the flow section, outside a code fence.
+type secLine struct {
+	n    int
+	text string
+}
+
+// specScan is what ParseSpec reads from a spec's text: the line of the first flow section heading
+// and of the first not-applicable line (0: none) and the section's lines outside a fence.
+type specScan struct {
+	sectionLine, naLine int
+	section             []secLine
+}
+
+// scanSpec finds the flow section and the not-applicable line of a spec's text.
+func scanSpec(text string) specScan {
+	var out specScan
+	var fence mdscan.Fence
 	inSection := false
-	for i, raw := range lines {
+	for i, raw := range strings.Split(text, "\n") {
 		line := strings.TrimRight(raw, "\r")
 		n := i + 1
 		if fence.Step(line) {
 			continue
 		}
-		if notApplicable.MatchString(line) && naLine == 0 {
-			naLine = n
+		if notApplicable.MatchString(line) && out.naLine == 0 {
+			out.naLine = n
 		}
 		if strings.HasPrefix(line, "## ") || line == "##" {
 			inSection = false
-			if strings.TrimRight(line, " \t") == SectionHeading && sectionLine == 0 {
-				sectionLine, inSection = n, true
+			if strings.TrimRight(line, " \t") == SectionHeading && out.sectionLine == 0 {
+				out.sectionLine, inSection = n, true
 			}
 			continue
 		}
@@ -101,77 +149,45 @@ func ParseSpec(rel string, data []byte) (Spec, []Finding) {
 			inSection = false
 		}
 		if inSection {
-			sec = append(sec, secLine{n, line})
+			out.section = append(out.section, secLine{n, line})
 		}
 	}
-	spec.Section = sectionLine > 0
-	spec.NotApplicable = naLine > 0
+	return out
+}
 
-	switch {
-	case spec.Section && spec.NotApplicable:
-		return spec, []Finding{fs(naLine, "the spec has both the section \""+SectionHeading+"\" and the line \"Screens, actors and data flow: not applicable: <reason>\"; keep one of them")}
-	case !spec.Section && !spec.NotApplicable:
-		return spec, []Finding{fs(1, "no flow section: add the section \""+SectionHeading+"\" with the flow table, or, when the spec touches no screen, route or access, the line \"Screens, actors and data flow: not applicable: <reason>\" (a non-empty reason, on its own line)")}
-	case spec.NotApplicable:
-		return spec, nil
-	}
-
-	// The table (GFM): a header row with a pipe followed by a separator row; the leading and trailing
-	// pipes are optional. Blank lines inside the table are tolerated; a blank line followed by a new
-	// header and separator row starts another table, which ends this one.
-	var header []string
-	headerLine := 0
-	var rows []Row
+// flowTable is the first table of the section (GFM): a header row with a pipe followed by a
+// separator row; the leading and trailing pipes are optional. Blank lines inside the table are
+// tolerated; a blank line followed by a new header and separator row starts another table, which
+// ends this one. header is nil when the section has no table.
+func flowTable(sec []secLine) (header []string, headerLine int, rows []Row) {
 	for k := range sec {
-		if strings.Contains(sec[k].text, "|") && k+1 < len(sec) && isSepLine(sec[k+1].text) {
-			header, headerLine = trimAll(splitRow(sec[k].text)), sec[k].n
-			prevBlank := false
-			for j := k + 2; j < len(sec); j++ {
-				t := strings.TrimSpace(sec[j].text)
-				if t == "" {
-					prevBlank = true
-					continue
-				}
-				if !strings.Contains(t, "|") || (prevBlank && j+1 < len(sec) && isSepLine(sec[j+1].text)) {
-					break
-				}
-				prevBlank = false
-				cells := splitRow(t)
-				r := Row{Line: sec[j].n, Cells: map[string]string{}}
-				for i, name := range header {
-					if i < len(cells) {
-						r.Cells[name] = strings.TrimSpace(cells[i])
-					}
-				}
-				rows = append(rows, r)
+		if !strings.Contains(sec[k].text, "|") || k+1 >= len(sec) || !isSepLine(sec[k+1].text) {
+			continue
+		}
+		header, headerLine = trimAll(splitRow(sec[k].text)), sec[k].n
+		prevBlank := false
+		for j := k + 2; j < len(sec); j++ {
+			t := strings.TrimSpace(sec[j].text)
+			if t == "" {
+				prevBlank = true
+				continue
 			}
-			break
+			if !strings.Contains(t, "|") || (prevBlank && j+1 < len(sec) && isSepLine(sec[j+1].text)) {
+				break
+			}
+			prevBlank = false
+			cells := splitRow(t)
+			r := Row{Line: sec[j].n, Cells: map[string]string{}}
+			for i, name := range header {
+				if i < len(cells) {
+					r.Cells[name] = strings.TrimSpace(cells[i])
+				}
+			}
+			rows = append(rows, r)
 		}
+		return header, headerLine, rows
 	}
-	if header == nil {
-		return spec, []Finding{fs(sectionLine, "the section has no table; add one row per (screen, actor) pair with the columns "+strings.Join(Columns, " | "))}
-	}
-	spec.Rows = rows
-	missing, extra := 0, 0
-	for _, c := range Columns {
-		if !slices.Contains(header, c) {
-			out = append(out, fs(headerLine, "missing column \""+c+"\""))
-			missing++
-		}
-	}
-	for _, h := range header {
-		if !slices.Contains(Columns, h) {
-			out = append(out, fs(headerLine, "extra column \""+h+"\"; the columns are exactly "+strings.Join(Columns, " | ")))
-			extra++
-		}
-	}
-	if missing == 0 && extra == 0 && strings.Join(header, "|") != strings.Join(Columns, "|") {
-		out = append(out, fs(headerLine, "the columns are not in order; they are "+strings.Join(Columns, " | ")))
-	}
-	if len(rows) == 0 && len(out) == 0 {
-		out = append(out, fs(headerLine, "the table has no rows; add one per (screen, actor) pair"))
-	}
-	return spec, out
+	return nil, 0, nil
 }
 
 // isSepLine is a table separator row: pipes and cells of dashes with optional colons.

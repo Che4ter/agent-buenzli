@@ -1,6 +1,7 @@
 package fetchrules
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,8 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
+
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
 // DefaultRepo is the public playbook repository a non-Elixir config pins.
@@ -25,16 +27,17 @@ type InitPart struct {
 
 // InitFunc reports whether its stack is present at root and what it adds. An error refuses the
 // whole --init (nothing is written). The core names no language: stacks register themselves.
-type InitFunc func(root string) (part InitPart, present bool, err error)
+type InitFunc func(ctx context.Context, root string) (part InitPart, present bool, err error)
 
 var inits = map[string]InitFunc{}
 
-// RegisterInit adds a stack's contributor for `fetch-rules --init`.
+// RegisterInit adds a stack's contributor for `fetch-rules --init`. It is the layering seam: core
+// imports no stack, so the binary's wiring registers each contributor.
 func RegisterInit(stack string, f InitFunc) { inits[stack] = f }
 
 // runInit is `--init`: compose, validate with the config parser, create the file exclusively
 // (WRITE-01: never overwrite; a re-run reports the file and exits 2).
-func runInit(root string, extra []string, stdout io.Writer, fail func(string) int) int {
+func runInit(ctx context.Context, root string, extra []string, stdout io.Writer, fail func(string) int) int {
 	path := filepath.Join(root, ConfigName)
 	if _, err := os.Lstat(path); err == nil {
 		return fail(fmt.Sprintf("%s exists; --init never overwrites it", path))
@@ -45,10 +48,10 @@ func runInit(root string, extra []string, stdout io.Writer, fail func(string) in
 	for name := range inits {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	var parts []InitPart
 	for _, name := range names {
-		part, present, err := inits[name](root)
+		part, present, err := inits[name](ctx, root)
 		if err != nil {
 			return fail(fmt.Sprintf("%s: %v", name, err))
 		}
@@ -80,7 +83,7 @@ func runInit(root string, extra []string, stdout io.Writer, fail func(string) in
 	} else {
 		// fetched from the playbook repository (core-only included): repo and ref name where from
 		text.WriteString("repo   = " + jsonStr(DefaultRepo) + "\n")
-		text.WriteString("ref    = " + jsonStr("v"+Version) + "\n")
+		text.WriteString("ref    = " + jsonStr("v"+version.String()) + "\n")
 		text.WriteString("stacks = " + jsonList(stacks) + "\n")
 	}
 	for _, p := range parts {
@@ -112,12 +115,7 @@ func runInit(root string, extra []string, stdout io.Writer, fail func(string) in
 }
 
 // validateInit runs the text through the one config parser, in a scratch folder.
-func validateInit(text string) (msg string) {
-	defer func() {
-		if r := recover(); r != nil {
-			msg = fmt.Sprint(r)
-		}
-	}()
+func validateInit(text string) string {
 	dir, err := os.MkdirTemp("", "buenzli-init-")
 	if err != nil {
 		return err.Error()

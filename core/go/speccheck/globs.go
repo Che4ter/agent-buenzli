@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/globs"
 )
@@ -27,14 +28,11 @@ func DefaultGlobs() Globs {
 // validator; no rule config is needed, and a refusal that concerns the rule files does not reach
 // it). An absent file or table gives the defaults; an invalid [spec] or an unparsable file is an
 // error (the CLI exits 2, the hook logs a skip).
-func LoadGlobs(root string) (g Globs, err error) {
-	g = DefaultGlobs()
-	defer func() { // fetchrules panics with what 0.4.0 let escape (an unreadable file)
-		if r := recover(); r != nil {
-			g, err = DefaultGlobs(), fmt.Errorf("%s: cannot be read (%T)", fetchrules.ConfigName, r)
-		}
-	}()
+func LoadGlobs(root string) (Globs, error) {
 	st, err := fetchrules.LoadSpec(root)
+	if fetchrules.IsReadFailure(err) { // a folder, a read failure, a text that is not UTF-8
+		return DefaultGlobs(), errkind.New(errkind.Of(err), fmt.Sprintf("%s: cannot be read (%s)", fetchrules.ConfigName, errkind.Of(err)))
+	}
 	if err != nil {
 		return DefaultGlobs(), err
 	}
@@ -70,8 +68,10 @@ func (g Globs) matchAny(list []string, rel string) bool {
 	return false
 }
 
-// IsSpec and IsPlan say whether rel is a spec or a plan by the globs.
+// IsSpec says whether rel is a spec by the globs.
 func (g Globs) IsSpec(rel string) bool { return g.matchAny(g.Specs, rel) }
+
+// IsPlan says whether rel is a plan by the globs.
 func (g Globs) IsPlan(rel string) bool { return g.matchAny(g.Plans, rel) }
 
 // matchAt reports whether p (relative to the Git toplevel) matches one of the globs, by that path
@@ -88,10 +88,13 @@ func (g Globs) matchAt(list []string, p, rootPrefix string) bool {
 	return false
 }
 
-// IsSpecAt, IsPlanAt and IsGateAllowedAt are IsSpec, IsPlan and the gate allow-list for a path
-// relative to the Git toplevel (see matchAt).
+// IsSpecAt is IsSpec for a path relative to the Git toplevel (see matchAt).
 func (g Globs) IsSpecAt(p, rootPrefix string) bool { return g.matchAt(g.Specs, p, rootPrefix) }
+
+// IsPlanAt is IsPlan for a path relative to the Git toplevel (see matchAt).
 func (g Globs) IsPlanAt(p, rootPrefix string) bool { return g.matchAt(g.Plans, p, rootPrefix) }
+
+// IsGateAllowedAt says whether p, relative to the Git toplevel, is on the gate allow-list (see matchAt).
 func (g Globs) IsGateAllowedAt(p, rootPrefix string) bool {
 	return g.matchAt(g.GateAllow, p, rootPrefix)
 }

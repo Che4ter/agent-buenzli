@@ -3,6 +3,7 @@ package rulecompare
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
 // The playbook fixture: written for these tests.
@@ -70,7 +72,7 @@ func playbookOf(t *testing.T, files map[string]string) (string, string) {
 	mustGit(t, repo, "init", "-q", "-b", "main")
 	mustGit(t, repo, "add", "-A")
 	mustGit(t, repo, "commit", "-q", "-m", "fixture")
-	for _, tag := range []string{"v1", "v2", "v3", "v" + fetchrules.Version} {
+	for _, tag := range []string{"v1", "v2", "v3", "v" + version.String()} {
 		mustGit(t, repo, "tag", tag)
 	}
 	t.Setenv("BUENZLI_CHECKOUT", repo)
@@ -142,8 +144,8 @@ func TestCompareVerdicts(t *testing.T) {
 	rule(t, root, "core-time.md", "- **TIME-01** Use the wall clock.\n")
 	r := report(t, root)
 
-	if r.Sha != sha || !reflect.DeepEqual(r.Stacks, []string{"android"}) {
-		t.Fatalf("source: sha %q stacks %v", r.Sha, r.Stacks)
+	if r.SHA != sha || !reflect.DeepEqual(r.Stacks, []string{"android"}) {
+		t.Fatalf("source: sha %q stacks %v", r.SHA, r.Stacks)
 	}
 	if got := rowOf(t, r, "KTTEST-01"); got.Verdict != "covered" || got.File != "android-testing.md" || got.No != 3 || got.PlaybookFile != "stacks/android/rules/testing.md" {
 		t.Errorf("covered: %+v", got)
@@ -291,7 +293,7 @@ func TestCompareSourcePrecedence(t *testing.T) {
 	checkout := "BUENZLI_CHECKOUT=" + repo
 	root := t.TempDir()
 	rule(t, root, "core-time.md", "- **TIME-01** Use the clock. *(review: q)*\n")
-	if r := report(t, root); r.Ref != "v"+fetchrules.Version || r.Repo != fetchrules.DefaultRepo || r.Checkout != checkout {
+	if r := report(t, root); r.Ref != "v"+version.String() || r.Repo != fetchrules.DefaultRepo || r.Checkout != checkout {
 		t.Errorf("default: ref %q repo %q checkout %q", r.Ref, r.Repo, r.Checkout)
 	}
 	put(t, filepath.Join(root, "buenzli.toml"), "repo = \"https://example.invalid/pb.git\"\nref = \"v2\"\nstacks = [\"android\"]\n")
@@ -302,7 +304,7 @@ func TestCompareSourcePrecedence(t *testing.T) {
 		t.Errorf("flags: ref %q repo %q checkout %q", r.Ref, r.Repo, r.Checkout)
 	}
 	put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"elixir\"]\n[[elixir.files]]\nname = \"ecto.md\"\nsource = \"stacks/elixir/rules/ecto.md\"\n")
-	if r := report(t, root); r.Ref != "v"+fetchrules.Version || r.Repo != fetchrules.DefaultRepo {
+	if r := report(t, root); r.Ref != "v"+version.String() || r.Repo != fetchrules.DefaultRepo {
 		t.Errorf("Elixir form falls back to the default: ref %q repo %q", r.Ref, r.Repo)
 	}
 	if strings.HasPrefix(report(t, root).Repo, "BUENZLI_CHECKOUT") {
@@ -383,31 +385,33 @@ func TestCompareMissingStackFolderIsUnknown(t *testing.T) {
 		}
 	}
 	for _, cache := range []bool{false, true} {
-		repo, _ := playbookOf(t, files)
-		args := []string{}
-		if cache {
-			t.Setenv("BUENZLI_CHECKOUT", "")
-			args = []string{"--repo", repo, "--ref", "v1"}
-		}
-		root := t.TempDir()
-		rule(t, root, "ecto.md", "- **ECTO-01** e\n- **KTTEST-01** a\n")
-		code, out, errs := run(t, append([]string{"compare", "--root", root, "--json"}, args...)...)
-		if code != 0 {
-			t.Fatalf("cache %v: exit %d, stderr %q", cache, code, errs)
-		}
-		var r Report
-		if err := json.Unmarshal([]byte(out), &r); err != nil {
-			t.Fatal(err)
-		}
-		if got := rowOf(t, r, "ECTO-01"); got.Verdict != "unknown" {
-			t.Errorf("cache %v: %+v", cache, got)
-		}
-		if got := rowOf(t, r, "KTTEST-01"); got.Verdict != "covered" {
-			t.Errorf("cache %v: the other stack still compares: %+v", cache, got)
-		}
-		if !strings.Contains(errs, "stacks/elixir") {
-			t.Errorf("cache %v: stderr names the missing folder: %q", cache, errs)
-		}
+		t.Run(fmt.Sprintf("cache %v", cache), func(t *testing.T) {
+			repo, _ := playbookOf(t, files)
+			args := []string{}
+			if cache {
+				t.Setenv("BUENZLI_CHECKOUT", "")
+				args = []string{"--repo", repo, "--ref", "v1"}
+			}
+			root := t.TempDir()
+			rule(t, root, "ecto.md", "- **ECTO-01** e\n- **KTTEST-01** a\n")
+			code, out, errs := run(t, append([]string{"compare", "--root", root, "--json"}, args...)...)
+			if code != 0 {
+				t.Fatalf("cache %v: exit %d, stderr %q", cache, code, errs)
+			}
+			var r Report
+			if err := json.Unmarshal([]byte(out), &r); err != nil {
+				t.Fatal(err)
+			}
+			if got := rowOf(t, r, "ECTO-01"); got.Verdict != "unknown" {
+				t.Errorf("cache %v: %+v", cache, got)
+			}
+			if got := rowOf(t, r, "KTTEST-01"); got.Verdict != "covered" {
+				t.Errorf("cache %v: the other stack still compares: %+v", cache, got)
+			}
+			if !strings.Contains(errs, "stacks/elixir") {
+				t.Errorf("cache %v: stderr names the missing folder: %q", cache, errs)
+			}
+		})
 	}
 }
 
@@ -445,7 +449,7 @@ func TestCompareFetchesThroughTheCache(t *testing.T) {
 	root := t.TempDir()
 	rule(t, root, "ecto.md", "- **ECTO-01** e\n")
 	r := report(t, root, "--repo", repo, "--ref", "v1")
-	if r.Sha != sha || !reflect.DeepEqual(r.Stacks, []string{"elixir"}) {
+	if r.SHA != sha || !reflect.DeepEqual(r.Stacks, []string{"elixir"}) {
 		t.Fatalf("source %+v", r)
 	}
 	if got := rowOf(t, r, "ECTO-01"); got.Verdict != "covered" || got.PlaybookFile != "stacks/elixir/rules/ecto.md" {
@@ -501,9 +505,11 @@ func TestCompareGeneratedName(t *testing.T) {
 	rule(t, root, "team.md", "- **KTTEST-01** a\n")
 	r := report(t, root)
 	for name, want := range map[string]bool{"android-testing.md": true, "android-room.md": true, "core-time.md": true, "team.md": false} {
-		if got := fileOf(t, r, name).GeneratedName; got != want {
-			t.Errorf("%s: GeneratedName %v, want %v", name, got, want)
-		}
+		t.Run(name, func(t *testing.T) {
+			if got := fileOf(t, r, name).GeneratedName; got != want {
+				t.Errorf("%s: GeneratedName %v, want %v", name, got, want)
+			}
+		})
 	}
 }
 
@@ -552,10 +558,12 @@ func TestCompareNoRulesFolder(t *testing.T) {
 
 func TestCompareUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"bogus"}, {"compare"}, {"compare", "--root"}, {"compare", "--root", ".", "--nope"}} {
-		code, out, errs := run(t, args...)
-		if code != 2 || out != "" || !strings.Contains(errs, "usage: buenzli rules compare") {
-			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errs)
-		}
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			code, out, errs := run(t, args...)
+			if code != 2 || out != "" || !strings.Contains(errs, "usage: buenzli rules compare") {
+				t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errs)
+			}
+		})
 	}
 	if code, out, _ := run(t, "compare", "--help"); code != 0 || !strings.Contains(out, "usage: buenzli rules compare") {
 		t.Errorf("--help: %d %q", code, out)
@@ -655,5 +663,16 @@ func TestCompareTextNamesTheRest(t *testing.T) {
 	code, out, _ := run(t, "compare", "--root", root)
 	if code != 0 || !strings.Contains(out, "core-time.md: 1 covered, 0 edited, 0 retired, 0 unknown, 0 own, 1 other lines, rest none\n") {
 		t.Fatalf("exit %d, text:\n%s", code, out)
+	}
+}
+
+// A buenzli.toml that is not UTF-8 is exit 2 with one stderr line, nothing on stdout.
+func TestUnreadableConfigExitsTwo(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, fetchrules.ConfigName), "\xff")
+	code, out, errs := run(t, "compare", "--root", root)
+	want := "rules compare: UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\n"
+	if code != 2 || out != "" || errs != want {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errs)
 	}
 }

@@ -9,9 +9,9 @@ paths:
 
 `(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision.
 
-Applies when a spec adds or changes a route, a screen, a role's access to a screen, or data shown on more than one screen. A spec that does none of these says so in one line: `Screens, actors and data flow: not applicable: <reason>`. Rules on code never reach a spec, so these load on the spec and plan files themselves (`docs/**/specs/*.md`, `docs/**/plans/*.md`). The example domain is a library's lending desk: a librarian and an invited guest reader.
+Applies when a spec adds or changes a route, a screen, a role's access to a screen, or data shown on more than one screen. A spec that does none of these says so in one line (for example directly under the title; `spec-check` reads it anywhere outside a code fence): `Screens, actors and data flow: not applicable: <reason>`. A plan that has no spec says so in its spec line: `**Spec:** none: <reason>`, with a non-empty reason; the spec hook, `buenzli spec-check --plan` and `buenzli spec-check --staged` then stay silent (a bare `**Spec:** none`, or another form such as `None: <reason>` or `none - <reason>`, gets a note that asks for this form). Rules on code never reach a spec, so these load on the spec and plan files themselves (`docs/**/specs/*.md`, `docs/**/plans/*.md`). The example domain is a library's lending desk: a librarian and an invited guest reader.
 
-**Spec format 1.** A spec or plan starts with its status line, and the spec review verdict is the second line (`core/docs-approach/README.md` section 2):
+**Spec format 1.** A spec or plan starts with its status line, and the spec review verdict is the second line ([core/docs-approach/README.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/docs-approach/README.md) section 2):
 
 ```text
 > **Status (YYYY-MM-DD):** current — draft | in review | approved (<who>, <date>) | building in <plan path>
@@ -29,7 +29,7 @@ One row, with all eight columns:
 
 ## The flow table
 
-- **SPEC-01** The spec has a section `## Screens, actors and data flow` with one table row per (screen, actor) pair it touches, and the columns `Flow | Screen (new/existing) | Route, access scope | Actor, where checked | Reads from | Writes through, dedupe key | Updated by (topic, message) | Reference module, difference`; a spec that touches no screen, route or access carries the line `Screens, actors and data flow: not applicable: <reason>` instead, on its own line outside a code fence and with a non-empty reason, never both. *prevents* boundaries chosen mid-implementation. *(check: buenzli spec-check)*
+- **SPEC-01** The spec has a section `## Screens, actors and data flow` with one table row per (screen, actor) pair it touches, and the columns `Flow | Screen (new/existing) | Route, access scope | Actor, where checked | Reads from | Writes through, dedupe key | Updated by (topic, message) | Reference module, difference`; a spec that touches no screen, route or access carries the line `Screens, actors and data flow: not applicable: <reason>` instead, on its own line (a line that starts with it, outside a code fence; for example directly under the title, after the status and review lines, but `spec-check` reads it anywhere) with a non-empty reason, never both. *prevents* boundaries chosen mid-implementation. *(check: buenzli spec-check)*
 - **SPEC-02** Every existing module or function a row names resolves in the code, and a new one is marked `(new)`: the names checked are the backtick names in the columns `Screen`, `Reads from`, `Writes through, dedupe key` and `Reference module, difference`, and a name followed directly by ` (new)` is exempt. *prevents* a plan built on a name that does not exist or that has another arity. *(check: buenzli spec-check)*
 
 ## Boundaries
@@ -43,7 +43,7 @@ One row, with all eight columns:
 ## Plan and review
 
 - **SPEC-08** The plan maps every Flow of the spec to exactly one task that owns it end to end, with one line `Flow: <flow name> (trace: <test name>; query-count: <test name>)` inside that task's `### Task N:` section, where the query-count part is `query-count: none: <reason>` when no work grows per row. *prevents* a flow that no task owns or that two tasks half-build. *(check: buenzli spec-check --plan)*
-- **SPEC-09** `(policy)` The spec is committed without code and reviewed with the rubric of `core/process/spec-review.md` before the plan is written, and "Approved" is written by the owner, never by the authoring agent; the gate refuses a commit that adds or changes a spec together with files outside `docs/**`, `test/fixtures/**` and `**/testdata/**` (the default allow-list, configurable in `buenzli.toml` `[spec]`). *prevents* a spec approved by the agent that wrote it, or reviewed only after the code exists. *(check: buenzli spec-check --staged, opt-in gate)*
+- **SPEC-09** `(policy)` The spec is committed without code and reviewed with the rubric of [core/process/spec-review.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/process/spec-review.md) before the plan is written, and "Approved" is written by the owner, never by the authoring agent; the gate refuses a commit that adds or changes a spec together with files outside `docs/**`, `test/fixtures/**` and `**/testdata/**` (the default allow-list, configurable in `buenzli.toml` `[spec]`). *prevents* a spec approved by the agent that wrote it, or reviewed only after the code exists. *(check: buenzli spec-check --staged, opt-in gate)*
 
 ## Per stack
 

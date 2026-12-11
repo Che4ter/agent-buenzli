@@ -278,4 +278,207 @@ defmodule Buenzli.Credo.CommonProjectIndexTest do
     assert {"MyAppWeb.Helpers", :load, 1, 3} in got
     refute {"MyApp.Repo", :get, 2, 3} in got
   end
+
+  describe "build_schemas/1" do
+    test "indexes `use Ecto.Schema` modules, nested and through an aliased project macro" do
+      idx =
+        ProjectIndex.build_schemas([
+          file("user", """
+          defmodule MyApp.Accounts.User do
+            use Ecto.Schema
+
+            defmodule Settings do
+              use Ecto.Schema
+            end
+          end
+          """),
+          file("schema", """
+          defmodule MyApp.Schema do
+            defmacro __using__(_opts) do
+              quote do
+                use Ecto.Schema
+              end
+            end
+          end
+          """),
+          file("key", """
+          defmodule MyApp.Keys.Key do
+            alias MyApp.Schema, as: Base
+            use Base
+          end
+          """),
+          file("ctx", "defmodule MyApp.Accounts do\n  use MyApp.Context\nend\n")
+        ])
+
+      assert idx |> Map.keys() |> Enum.sort() ==
+               ["MyApp.Accounts.User", "MyApp.Accounts.User.Settings", "MyApp.Keys.Key"]
+
+      assert ProjectIndex.schema_module?(idx, "MyApp.Keys.Key")
+      refute ProjectIndex.schema_module?(idx, "MyApp.Schema")
+
+      ProjectIndex.with_table(idx, fn handle ->
+        assert ProjectIndex.schema_module?(handle, "MyApp.Accounts.User")
+        refute ProjectIndex.schema_module?(handle, "MyApp.Accounts")
+      end)
+    end
+
+    test "a run without schema modules gives an empty index" do
+      assert ProjectIndex.build_schemas([file("a", "defmodule A do\nend\n")]) == %{}
+    end
+
+    @root """
+    defmodule MyApp do
+      def schema do
+        quote do
+          use Ecto.Schema
+        end
+      end
+
+      def context do
+        quote do
+          alias MyApp.Repo
+        end
+      end
+
+      defmacro __using__(which) when is_atom(which) do
+        apply(__MODULE__, which, [])
+      end
+    end
+    """
+
+    defp schemas_of(files), do: files |> ProjectIndex.build_schemas() |> Map.keys() |> Enum.sort()
+
+    test "a root dispatcher: `use MyApp, :context` gives no schema, `use MyApp, :schema` does" do
+      assert schemas_of([
+               file("my_app", @root),
+               file("accounts", "defmodule MyApp.Accounts do\n  use MyApp, :context\nend\n"),
+               file("user", "defmodule MyApp.Accounts.User do\n  use MyApp, :schema\nend\n")
+             ]) == ["MyApp.Accounts.User"]
+    end
+
+    test "a `case` on the __using__ argument selects only the branch that brings in the schema" do
+      root = """
+      defmodule MyApp do
+        def schema, do: quote(do: use(Ecto.Schema))
+
+        defmacro __using__(which) do
+          case which do
+            :schema -> schema()
+            :context -> quote(do: alias(MyApp.Repo))
+            :embedded -> quote(do: use(Ecto.Schema))
+          end
+        end
+      end
+      """
+
+      assert schemas_of([
+               file("my_app", root),
+               file("accounts", "defmodule MyApp.Accounts do\n  use MyApp, :context\nend\n"),
+               file("user", "defmodule MyApp.User do\n  use MyApp, :schema\nend\n"),
+               file("emb", "defmodule MyApp.Emb do\n  use MyApp, :embedded\nend\n")
+             ]) == ["MyApp.Emb", "MyApp.User"]
+    end
+
+    test "a plain __using__ quote counts for every `use`, with or without arguments" do
+      macro = """
+      defmodule MyApp.Schema do
+        defmacro __using__(opts) do
+          quote do
+            use Ecto.Schema
+            @opts unquote(opts)
+          end
+        end
+      end
+      """
+
+      assert schemas_of([
+               file("schema", macro),
+               file("a", "defmodule MyApp.A do\n  use MyApp.Schema\nend\n"),
+               file("b", "defmodule MyApp.B do\n  use MyApp.Schema, prefix: \"x\"\nend\n")
+             ]) == ["MyApp.A", "MyApp.B"]
+    end
+
+    test "a quote outside __using__ gives no schema" do
+      helper = """
+      defmodule MyApp.Helpers do
+        def schema_quote, do: quote(do: use(Ecto.Schema))
+
+        defmacro __using__(_opts) do
+          quote do
+            import MyApp.Helpers
+          end
+        end
+      end
+      """
+
+      assert schemas_of([
+               file("helpers", helper),
+               file("ctx", "defmodule MyApp.Ctx do\n  use MyApp.Helpers\nend\n")
+             ]) == []
+    end
+
+    test "a quote chosen by the options under __using__(opts) gives no schema" do
+      for body <- [
+            "if opts[:schema], do: quote(do: use(Ecto.Schema))",
+            """
+            case opts[:kind] do
+              :schema -> quote(do: use(Ecto.Schema))
+              _ -> quote(do: import(Ecto.Query))
+            end
+            """,
+            "opts[:schema] && quote(do: use(Ecto.Schema))",
+            "opts[:plain] || quote(do: use(Ecto.Schema))",
+            "opts[:schema] and quote(do: use(Ecto.Schema))",
+            "opts[:plain] or quote(do: use(Ecto.Schema))",
+            """
+            pick = fn
+              :schema -> quote(do: use(Ecto.Schema))
+              _ -> quote(do: import(Ecto.Query))
+            end
+
+            pick.(opts[:kind])
+            """,
+            """
+            try do
+              Keyword.fetch!(opts, :schema)
+              quote(do: use(Ecto.Schema))
+            rescue
+              _ -> quote(do: import(Ecto.Query))
+            end
+            """
+          ] do
+        macro = """
+        defmodule MyApp.Base do
+          defmacro __using__(opts) do
+            #{body}
+          end
+        end
+        """
+
+        assert schemas_of([
+                 file("base", macro),
+                 file("ctx", "defmodule MyApp.Ctx do\n  use MyApp.Base\nend\n")
+               ]) == [],
+               body
+      end
+    end
+
+    test "an unconditional quote under __using__(_opts) gives a schema" do
+      macro = """
+      defmodule MyApp.Base do
+        defmacro __using__(_opts) do
+          quote do
+            use Ecto.Schema
+            import Ecto.Changeset
+          end
+        end
+      end
+      """
+
+      assert schemas_of([
+               file("base", macro),
+               file("user", "defmodule MyApp.User do\n  use MyApp.Base\nend\n")
+             ]) == ["MyApp.User"]
+    end
+  end
 end

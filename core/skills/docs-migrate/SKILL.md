@@ -45,7 +45,7 @@ buenzli docs inventory --root <git root>
 buenzli docs inventory --root <git root> --json
 ```
 
-An exit code other than 0 stops the skill (2 with "the inventory is incomplete" on stderr: the scan ran out of time): tell the user and plan nothing from that partial inventory.
+An exit code other than 0 stops the skill (2 with "the inventory is incomplete" on stderr: the scan ran out of time or past its file cap): tell the user and plan nothing from that partial inventory.
 
 The JSON is the same result for reading it reliably; the text is what the user sees. Show the user:
 
@@ -104,7 +104,7 @@ The body: re-head an existing section only where the mapping is mechanical (a "w
 
 ## 4. Indexes
 
-Generate `docs/decisions/README.md` from the records (template `decisions-README.md`): number, title, category, status, date, and every extra column the old index had (for example `Answers`, `Revisit if`); keep the old index as a redirect or move it under `docs/history/`. Write or update `docs/README.md` (template `docs-README.md`) with every current document and its type. Style `none`: both from the templates, rows only for documents that exist. One commit.
+Generate `docs/decisions/README.md` from the records (template `decisions-README.md`): number, title, category, status, date, and every extra column the old index had (for example `Answers`, `Revisit if`); keep the old index as a redirect or move it under `docs/history/`. Write or update `docs/README.md` (template `docs-README.md`) with every current document and its type. An index lists a document by a Markdown link; a backticked path does not count (`buenzli docs check` reports it as `index_missing`), and the decision index's legend names every record category. Style `none`: both from the templates, rows only for documents that exist. One commit.
 
 ## 5. Product log
 
@@ -112,7 +112,7 @@ Leave the entries exactly as they are when they match the accepted forms (`### D
 
 ## 6. The guard
 
-Wire `buenzli docs check --root <git root>` into the project's tests or CI the way `buenzli spec-check` is wired (approach section 8): a CI step next to the one that runs `buenzli fetch-rules --check` (the setup action installs the binary), or a test in the project's own test framework that runs the command and fails on a non-zero exit. Ask the user which when the project has both. Run it, and fix only what it reports, within the Never list; a finding that needs a decision (a cited record that does not exist, a status nobody decided) goes on the owner list instead. Tell the user which owner-list cases leave a `buenzli docs check` finding: each keeps the wired guard red until the owner decides it. One commit.
+Wire `buenzli docs check --root <git root>` into the project's tests or CI the way `buenzli spec-check` is wired (approach section 8): a CI step next to the one that runs `buenzli fetch-rules --check` (the setup action installs the binary), or a test in the project's own test framework that runs the command and fails on a non-zero exit. In an Elixir project with the Mix dependency `:buenzli_elixir`, the ExUnit or CI form is `mix buenzli.docs_check` (it resolves the pinned binary and runs `buenzli docs check --root <git root>`, exiting with its code), or `Buenzli.Binary.run/2` from an ExUnit test. Ask the user which when the project has both. Run it, and fix only what it reports, within the Never list; a finding that needs a decision (a cited record that does not exist, a status nobody decided) goes on the owner list instead. Tell the user which owner-list cases leave a `buenzli docs check` finding: each keeps the wired guard red until the owner decides it. One commit.
 
 ## 7. Record the migration
 

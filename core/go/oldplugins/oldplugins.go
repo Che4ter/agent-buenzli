@@ -18,26 +18,28 @@
 //	  <project>/.claude/settings.json, local <project>/.claude/settings.local.json. An old plugin
 //	  counts only when it is not set to false there; the first of local, project, user settings of
 //	  this project that names the id decides, none means enabled. An unreadable settings file makes
-//	  that plugin not count (empty rather than a wrong silence, INPUT-01). Scope "managed" is
+//	  that plugin not count (empty rather than a wrong silence, rule INPUT-01). Scope "managed" is
 //	  counted everywhere but was never observed (assumed, no managed install was made).
 //	Codex: $CODEX_HOME/config.toml (default ~/.codex), a table [plugins."<name>@<marketplace>"]
 //	  with enabled = true|false (an absent key counts as enabled; false: the plugin does not run).
 //
 // Any read problem gives an empty list and one log line naming the file that was skipped (fail
-// open, INPUT-01: a state file the binary cannot read never silences the hooks). A file that does
+// open, rule INPUT-01: a state file the binary cannot read never silences the hooks). A file that does
 // not exist is the normal case and is not logged.
 package oldplugins
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/plugins"
 )
 
-// Old are the names of the two retired 0.4 plugins.
-var Old = []string{"buenzli-core", "buenzli-elixir"}
+// oldNames are the names of the two retired 0.4 plugins.
+var oldNames = []string{"buenzli-core", "buenzli-elixir"}
 
 // Found is one installed old plugin.
 type Found = plugins.Found
@@ -46,14 +48,14 @@ type Found = plugins.Found
 // read by package plugins (the self-check Known is ignored here: an old plugin in any state
 // silences, and none of the golden states lists agent-buenzli); a Codex plugin counts by its
 // config.toml table, not by the cache folder.
-func Find(harness, projectRoot string) []Found {
-	return plugins.ReadWith(plugins.Options{Event: "old_plugins", Hook: "oldplugins", CodexByConfig: true},
-		harness, projectRoot, "", Old).Found
+func Find(ctx context.Context, harness model.Harness, projectRoot string) []Found {
+	return plugins.ReadWith(ctx, plugins.Options{Event: "old_plugins", Hook: "oldplugins", CodexByConfig: true},
+		harness, projectRoot, "", oldNames).Found
 }
 
 // NoticeFor is the one line the session-start hook prints for the old plugins found (Find), "" when
 // none is.
-func NoticeFor(harness string, found []Found) string {
+func NoticeFor(harness model.Harness, found []Found) string {
 	if len(found) == 0 {
 		return ""
 	}
@@ -68,8 +70,8 @@ func NoticeFor(harness string, found []Found) string {
 	return fmt.Sprintf("agent-buenzli is installed next to %s; remove %s with: %s", list, list, strings.Join(cmds, "; "))
 }
 
-func removeCommand(harness string, f Found) string {
-	if harness == "codex" {
+func removeCommand(harness model.Harness, f Found) string {
+	if harness == model.Codex {
 		return "codex plugin remove " + f.ID // verified in the P0 spike: removes the cache and the config entry
 	}
 	return fmt.Sprintf("claude plugin uninstall %s --scope %s", f.ID, f.Scope)

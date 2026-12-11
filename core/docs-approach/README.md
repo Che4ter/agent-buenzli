@@ -35,6 +35,8 @@ table, not to follow it silently.
 | `docs/history/README.md` | what moved where (old path → new path) | history |
 | `docs/history/roadmap-log.md` | finished status lines, dated checkpoints | history |
 
+An index lists a document by a Markdown link; a backticked path does not count (`buenzli docs check` reports it as `index_missing`). The decision index's legend names every record category.
+
 **Status line** on the first line of every document:
 
 ```text
@@ -62,7 +64,10 @@ table, not to follow it silently.
   `docs/superpowers/specs/` and `docs/superpowers/plans/` are equivalent
   (the last two are the superpowers default; moving them only breaks links).
   A spec is one file: a spec split into a folder (`specs/<topic>/*.md`) is not
-  seen by the spec rules and their checker.
+  seen by the spec rules and their checker. The files of such a folder do not
+  match the `[spec]` globs, so they are docs like any other and need a status
+  line (`buenzli docs check` reports a missing one as `status_line`); the folder
+  itself stays on the owner list for the spec format.
   `buenzli docs inventory` puts such a folder on the owner list when a spec the
   `[spec]` globs match sits in the folder above it, or a `spec.md` there would
   match; a folder whose only specs are split, under a glob `spec.md` does not

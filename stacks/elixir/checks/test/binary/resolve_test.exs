@@ -160,6 +160,24 @@ defmodule Buenzli.BinaryTest do
                "a TLS-intercepting proxy needs its CA in the OS store"
     end
 
+    test "a missing OTP application is named, not reported as a CA problem", %{tmp_dir: dir} do
+      {checkout, opts} = setup_resolve(dir, 1)
+
+      opts =
+        opts
+        |> Keyword.put(:release_base, "https://localhost:1")
+        |> Keyword.put(:download_opts,
+          allowed_hosts: ["localhost"],
+          env: %{},
+          cacerts_fun: fn -> :erlang.error(:undef) end
+        )
+
+      line = message(Binary.resolve(dir, checkout, opts))
+      assert line =~ "cannot download #{asset()} v#{@version}: "
+      assert line =~ "the OTP application public_key is not loaded"
+      refute line =~ "CA"
+    end
+
     test "a proxy URL with credentials is refused and the line names BUENZLI_BIN", %{tmp_dir: dir} do
       {checkout, opts} = setup_resolve(dir, 1)
       env = %{"HTTPS_PROXY" => "http://user:secret" <> "@" <> "proxy.invalid:3128"}
@@ -472,6 +490,134 @@ defmodule Buenzli.BinaryTest do
       [version, cache] = out |> String.split("\n", trim: true) |> Enum.take(-2)
       assert version == Mix.Project.config()[:version]
       assert cache == Path.join([project, "_build", "dev", "buenzli", version]) |> Path.expand()
+    end
+  end
+
+  describe "a consumer with the dependency runtime: false" do
+    @describetag timeout: 600_000
+
+    # Mix >= 1.15 prunes the code path of every OTP application no project application lists;
+    # a `runtime: false` dependency's extra_applications do not count. Whether a given run
+    # prunes :public_key depends on what else Mix loaded (Hex does), so the probe task removes
+    # its path itself, as the pruning does, and then runs `ensure_apps!/0` (`mix probe helper`)
+    # or one of the real Mix tasks (`mix probe <task> <args>`).
+    setup %{tmp_dir: dir} do
+      pkg = File.cwd!()
+      project = Path.join(dir, "consumer")
+      probe = Path.join(project, "probe")
+      File.mkdir_p!(Path.join(probe, "lib"))
+
+      File.write!(Path.join(project, "mix.exs"), """
+      defmodule Consumer.MixProject do
+        use Mix.Project
+        def project, do: [app: :consumer, version: "0.1.0", elixir: "~> 1.20", deps_path: #{inspect(Path.join(pkg, "deps"))}, deps: [{:buenzli_elixir, path: #{inspect(pkg)}, only: [:dev, :test], runtime: false}, {:probe, path: "probe", only: [:dev, :test], runtime: false}]]
+        def application, do: []
+      end
+      """)
+
+      File.write!(Path.join(probe, "mix.exs"), """
+      defmodule Probe.MixProject do
+        use Mix.Project
+        def project, do: [app: :probe, version: "0.1.0", elixir: "~> 1.20", deps: []]
+        def application, do: []
+      end
+      """)
+
+      File.write!(Path.join(probe, "lib/probe.ex"), """
+      defmodule Mix.Tasks.Probe do
+        use Mix.Task
+
+        def run(argv) do
+          :code.del_path(:public_key)
+          IO.puts("pruned=" <> inspect(:code.which(:public_key)))
+          probe(argv)
+          IO.puts("which=" <> inspect(:code.which(:public_key)))
+        end
+
+        defp probe(["helper"]) do
+          Buenzli.Binary.ensure_apps!()
+
+          certs =
+            try do
+              _ = :public_key.cacerts_get()
+              :ok
+            catch
+              :error, reason -> {:error, reason}
+            end
+
+          IO.puts("certs=" <> inspect(certs))
+
+          result =
+            Buenzli.Binary.Download.get("https://localhost:1/a",
+              allowed_hosts: ["localhost"],
+              env: %{},
+              timeout: 5_000
+            )
+
+          IO.puts("download=" <> inspect(result))
+        end
+
+        # The real task; what it does after loading the applications does not matter here.
+        defp probe([task | args]) do
+          try do
+            Mix.Task.run(task, args)
+            IO.puts("task=ok")
+          rescue
+            error -> IO.puts("task=raised " <> inspect(error.__struct__))
+          catch
+            kind, reason -> IO.puts("task=" <> inspect({kind, reason}))
+          end
+        end
+      end
+      """)
+
+      File.cp!(Path.join(pkg, "mix.lock"), Path.join(project, "mix.lock"))
+
+      fake = Path.join(dir, "fake-buenzli")
+      File.write!(fake, "#!/bin/sh\nexit 0\n")
+      File.chmod!(fake, 0o755)
+
+      env = [
+        {"MIX_ENV", "dev"},
+        {"MIX_BUILD_PATH", ""},
+        {"HEX_OFFLINE", "1"},
+        {"BUENZLI_BIN", fake},
+        {"BUENZLI_BIN_UNVERIFIED", "1"}
+      ]
+
+      probe = fn argv ->
+        # unsafe-ok: cmd: fixed `mix` with literal arguments in a temp project; no shell, no data in the argv
+        {out, status} =
+          System.cmd("mix", ["probe" | argv], cd: project, env: env, stderr_to_stdout: true)
+
+        assert status == 0, out
+        assert out =~ "pruned=:non_existing", out
+        assert out =~ ~r/^which=~c"[^"]+public_key\.beam"$/m, out
+        refute out =~ "which=:non_existing", out
+        out
+      end
+
+      {:ok, probe: probe}
+    end
+
+    test "ensure_apps!/0 puts the OTP applications back in a fresh mix process", %{probe: probe} do
+      out = probe.(["helper"])
+      refute out =~ ":undef"
+      refute out =~ "missing_app"
+      assert out =~ "download={:error, {:network, ", out
+    end
+
+    test "mix buenzli.spec_check loads them itself", %{probe: probe} do
+      assert probe.(["buenzli.spec_check", "x.md"]) =~ "task=ok"
+    end
+
+    test "mix buenzli.rules_sync loads them itself", %{probe: probe} do
+      # The task stops later (the consumer has no buenzli.toml); the applications come first.
+      probe.(["buenzli.rules_sync", "--check"])
+    end
+
+    test "mix buenzli.docs_check loads them itself", %{probe: probe} do
+      assert probe.(["buenzli.docs_check", "--root", "."]) =~ "task=ok"
     end
   end
 

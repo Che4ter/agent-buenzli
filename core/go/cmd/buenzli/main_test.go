@@ -14,6 +14,12 @@ import (
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
 
+// TestMain wires the binary as main does, so the tests run the wired packages.
+func TestMain(m *testing.M) {
+	wire()
+	os.Exit(m.Run())
+}
+
 func mustGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)

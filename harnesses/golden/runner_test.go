@@ -39,7 +39,7 @@ const (
 var errStepTimeout = errors.New("timed out")
 
 // runBounded runs cmd (made with exec.CommandContext on ctx) in its own process group, killed with
-// its children when ctx ends (errStepTimeout); every runner subprocess goes through it (GO-28).
+// its children when ctx ends (errStepTimeout); every runner subprocess goes through it.
 func runBounded(ctx context.Context, cmd *exec.Cmd) error {
 	confine(cmd)
 	err := start(cmd)
@@ -763,8 +763,6 @@ func readLines(t *testing.T, path string, off *int64) []map[string]any {
 	return out
 }
 
-// ---- expectations ----
-
 func jsonEqual(a, b any) bool {
 	switch x := a.(type) {
 	case json.Number:
@@ -836,8 +834,8 @@ func subset(exp, act any, emptyExact bool) bool {
 	return jsonEqual(exp, act)
 }
 
-// logMatches: the listed keys match; the `error` key only has to be present (it holds the
-// implementation's error type name).
+// logMatches: the listed keys match; the `error` key only has to be present (it holds an errkind
+// kind, which the cases written against 0.4.0 name by their Python exception names).
 func logMatches(exp, act map[string]any) bool {
 	for k, v := range exp {
 		w, ok := act[k]
@@ -901,7 +899,8 @@ func codexStdoutError(event, stdout string) string {
 			return fmt.Sprintf("codex hookSpecificOutput key %q is unexpected", k)
 		}
 	}
-	want := model.HarnessEvents[event]["codex"].Name
+	he, _ := model.HarnessEventOf(model.EventKind(event), model.Codex)
+	want := he.Name
 	if got, _ := m["hookEventName"].(string); want == "" || got != want {
 		return fmt.Sprintf("codex hookEventName %q, want %q", got, want)
 	}
@@ -1115,12 +1114,14 @@ func (tr *tree) checkContext(c *Call, response map[string]any) {
 		t.Errorf("%s %s: length_bytes is %d, expected at least %d", c.Harness, c.Event, len(text), *x.LengthMinBytes)
 	}
 	for _, l := range lens {
-		if l.want == nil {
-			continue
-		}
-		if (l.maxium && l.got > *l.want) || (!l.maxium && l.got != *l.want) {
-			t.Errorf("%s %s: %s is %d, expected %d", c.Harness, c.Event, l.name, l.got, *l.want)
-		}
+		t.Run(l.name, func(t *testing.T) {
+			if l.want == nil {
+				return
+			}
+			if (l.maxium && l.got > *l.want) || (!l.maxium && l.got != *l.want) {
+				t.Errorf("%s %s: %s is %d, expected %d", c.Harness, c.Event, l.name, l.got, *l.want)
+			}
+		})
 	}
 }
 
@@ -1290,13 +1291,17 @@ func TestCodexStdoutShape(t *testing.T) {
 		{"session_start", `[]` + "\n"},
 	}
 	for _, c := range ok {
-		if err := codexStdoutError(c.event, c.out); err != "" {
-			t.Errorf("%s %q: %s", c.event, c.out, err)
-		}
+		t.Run(fmt.Sprintf("ok %s %q", c.event, c.out), func(t *testing.T) {
+			if err := codexStdoutError(c.event, c.out); err != "" {
+				t.Errorf("%s %q: %s", c.event, c.out, err)
+			}
+		})
 	}
 	for _, c := range bad {
-		if codexStdoutError(c.event, c.out) == "" {
-			t.Errorf("%s %q: accepted", c.event, c.out)
-		}
+		t.Run(fmt.Sprintf("bad %s %q", c.event, c.out), func(t *testing.T) {
+			if codexStdoutError(c.event, c.out) == "" {
+				t.Errorf("%s %q: accepted", c.event, c.out)
+			}
+		})
 	}
 }

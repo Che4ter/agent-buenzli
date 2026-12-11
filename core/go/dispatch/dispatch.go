@@ -13,11 +13,11 @@
 // shell entry ("shell": true, "post_shell" in its events) gets a snapshot on pre_shell, and on
 // post_shell is called with the files of its suffixes the call changed (not called when there are
 // none or the check was skipped). A malformed file or entry, a refused call and a hook that
-// panics are logged to BUENZLI_CREDO_LOG and skipped: dispatch never fails. An entry's optional
-// "sources" limits it on session_start to those sources; an event without a source runs it. An entry
-// with "guidance": true (a boolean; anything else refuses the entry) runs before the others
-// declared for the event and its output comes first in the merged context; within each group the
-// file order holds.
+// fails (an error or a panic) are logged to BUENZLI_CREDO_LOG and skipped: dispatch never fails.
+// An entry's optional "sources" limits it on session_start to those sources; an event without a
+// source runs it. An entry with "guidance": true (a boolean; anything else refuses the entry) runs
+// before the others declared for the event and its output comes first in the merged context; within
+// each group the file order holds.
 //
 // Stacks (ADR 0006): an entry's "stack" is "core" (always runs; the default of an entry without
 // one) or the name of a stack declared in the top-level "stacks" list, whose hooks run only where
@@ -45,6 +45,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
@@ -65,13 +66,13 @@ var callPattern = regexp.MustCompile(`^[a-z][a-z0-9]*\.[a-z][a-z0-9_]*$`)
 // Core is the stack name of the hooks that always run.
 const Core = "core"
 
-// Entry is one hook of dispatch.json (0.4.0 HookEntry).
+// Entry is one hook of dispatch.json.
 type Entry struct {
 	Name      string
 	Call      string
 	Stack     string // "core" or a declared stack's name
-	Events    []string
-	Harnesses []string
+	Events    []model.EventKind
+	Harnesses []model.Harness
 	Shell     bool
 	Suffixes  []string
 	Options   map[string]any
@@ -87,10 +88,10 @@ func (e Entry) RunsOn(ev model.Event) bool {
 	if !slices.Contains(e.Events, ev.Kind) {
 		return false
 	}
-	return ev.Kind != "session_start" || e.Sources == nil || ev.Source == "" || slices.Contains(e.Sources, ev.Source)
+	return ev.Kind != model.SessionStart || e.Sources == nil || ev.Source == "" || slices.Contains(e.Sources, ev.Source)
 }
 
-// The shell-entry plumbing, called directly (GO-29: function variables cmd/buenzli had to set):
+// The shell-entry plumbing, called directly:
 // snapshot records the files of the suffixes before a shell call (pre_shell), changed returns the
 // files of the suffixes the call changed (post_shell). Variables only as test seams.
 var (
@@ -103,7 +104,9 @@ var (
 	registry   = map[string]model.Handler{}
 )
 
-// Register makes a handler callable by name from dispatch.json.
+// Register makes a handler callable by name from dispatch.json. It is the layering seam: core
+// imports no stack, so the binary's wiring (core/go/cmd/buenzli) registers every handler once at
+// start, the stacks' and the core's in the one table dispatch.json names them from.
 func Register(name string, h model.Handler) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
@@ -121,80 +124,59 @@ type refused string
 
 func (r refused) Error() string { return string(r) }
 
-func log(record map[string]any) { hooklog.Event(record, "dispatch") }
+func log(ctx context.Context, record map[string]any) { hooklog.Event(ctx, record, "dispatch") }
 
-func strings_(value any, allowed []string) ([]string, error) {
+func stringList[T ~string](value any, allowed []T) ([]T, error) {
 	list, ok := value.([]any)
 	if !ok || len(list) == 0 {
 		return nil, refused("not a list of names")
 	}
-	out := make([]string, len(list))
+	out := make([]T, len(list))
+	names := make([]string, len(list))
 	for i, item := range list {
 		s, ok := item.(string)
 		if !ok || s == "" {
 			return nil, refused("not a list of names")
 		}
-		out[i] = s
+		out[i], names[i] = T(s), s
 	}
 	if allowed != nil {
 		for _, s := range out {
 			if !slices.Contains(allowed, s) {
-				return nil, refused("unknown name in " + strings.Join(out, ", "))
+				return nil, refused("unknown name in " + strings.Join(names, ", "))
 			}
 		}
 	}
 	return out, nil
 }
 
-func parseEntry(rawValue any, harnesses []string, declared []stacks.Def) (Entry, error) {
+// parseEntry is one element of "hooks". Its checks run in a fixed order and the first refusal is
+// the logged reason. The entry stays a map read by hand, not a decoded struct: the reasons, their
+// order and the leniency (a null "suffixes", an absent "shell" or "options") are what the hook log
+// and the golden cases pin.
+func parseEntry(rawValue any, harnesses []model.Harness, declared []stacks.Def) (Entry, error) {
 	raw, ok := rawValue.(map[string]any)
 	if !ok {
 		return Entry{}, refused("entry is not an object")
 	}
-	name, nameOK := raw["name"].(string)
-	call, callOK := raw["call"].(string)
-	if !(nameOK && name != "" && callOK) {
-		return Entry{}, refused("entry without name or call")
-	}
-	if !callPattern.MatchString(call) {
-		return Entry{}, refused("call is not a handler name like core.digest")
-	}
-	stack := Core
-	if own, has := raw["stack"]; has {
-		var isString bool
-		if stack, isString = own.(string); !isString || (stack != Core && !hasStack(declared, stack)) {
-			return Entry{}, refused("stack is not core or a declared stack")
-		}
-	}
-	events, err := strings_(raw["events"], model.Events)
+	name, call, err := entryNameAndCall(raw)
 	if err != nil {
 		return Entry{}, err
 	}
-	if own, has := raw["harnesses"]; has {
-		allowed, err := strings_(own, model.Harnesses)
-		if err != nil {
-			return Entry{}, err
-		}
-		var kept []string
-		for _, h := range harnesses {
-			if slices.Contains(allowed, h) {
-				kept = append(kept, h)
-			}
-		}
-		harnesses = kept
+	stack, err := entryStack(raw, declared)
+	if err != nil {
+		return Entry{}, err
 	}
-	isShell, hasShell := raw["shell"]
-	if !hasShell {
-		isShell = false
+	events, err := stringList(raw["events"], model.Events())
+	if err != nil {
+		return Entry{}, err
 	}
-	suffixes := raw["suffixes"]
-	options, hasOptions := raw["options"]
-	if !hasOptions {
-		options = map[string]any{}
+	if harnesses, err = entryHarnesses(raw, harnesses); err != nil {
+		return Entry{}, err
 	}
 	var sources []string
 	if own, has := raw["sources"]; has {
-		if sources, err = strings_(own, model.SessionSources); err != nil {
+		if sources, err = stringList(own, model.SessionSources()); err != nil {
 			return Entry{}, err
 		}
 	}
@@ -205,27 +187,102 @@ func parseEntry(rawValue any, harnesses []string, declared []stacks.Def) (Entry,
 			return Entry{}, refused("guidance is not a boolean")
 		}
 	}
-	shellFlag, shellOK := isShell.(bool)
-	optionMap, optionsOK := options.(map[string]any)
-	if !shellOK || !optionsOK {
-		return Entry{}, refused("shell is not a boolean or options not an object")
+	shellFlag, options, err := entryShellAndOptions(raw)
+	if err != nil {
+		return Entry{}, err
 	}
-	var suffixList []string
-	if list, isList := suffixes.([]any); suffixes != nil && (!isList || len(list) > 0) {
-		if suffixList, err = strings_(suffixes, nil); err != nil {
-			return Entry{}, err
-		}
-		for _, s := range suffixList {
-			if !strings.HasPrefix(s, ".") || len(s) < 2 {
-				return Entry{}, refused("a suffix does not start with '.'")
-			}
-		}
+	suffixes, err := entrySuffixes(raw)
+	if err != nil {
+		return Entry{}, err
 	}
 	if _, ok := handler(call); !ok {
 		return Entry{}, refused("unknown handler")
 	}
 	return Entry{Name: name, Call: call, Stack: stack, Events: events, Harnesses: harnesses, Shell: shellFlag,
-		Suffixes: suffixList, Options: optionMap, Sources: sources, Guidance: guidance}, nil
+		Suffixes: suffixes, Options: options, Sources: sources, Guidance: guidance}, nil
+}
+
+// entryNameAndCall is the entry's non-empty name and its handler-shaped call.
+func entryNameAndCall(raw map[string]any) (name, call string, err error) {
+	name, nameOK := raw["name"].(string)
+	call, callOK := raw["call"].(string)
+	if !(nameOK && name != "" && callOK) {
+		return "", "", refused("entry without name or call")
+	}
+	if !callPattern.MatchString(call) {
+		return "", "", refused("call is not a handler name like core.digest")
+	}
+	return name, call, nil
+}
+
+// entryStack is the entry's stack: core when absent, else core or a declared stack.
+func entryStack(raw map[string]any, declared []stacks.Def) (string, error) {
+	own, has := raw["stack"]
+	if !has {
+		return Core, nil
+	}
+	stack, isString := own.(string)
+	if !isString || (stack != Core && !hasStack(declared, stack)) {
+		return "", refused("stack is not core or a declared stack")
+	}
+	return stack, nil
+}
+
+// entryHarnesses is harnesses limited to the entry's own "harnesses" list, when it has one.
+func entryHarnesses(raw map[string]any, harnesses []model.Harness) ([]model.Harness, error) {
+	own, has := raw["harnesses"]
+	if !has {
+		return harnesses, nil
+	}
+	allowed, err := stringList(own, model.Harnesses())
+	if err != nil {
+		return nil, err
+	}
+	var kept []model.Harness
+	for _, h := range harnesses {
+		if slices.Contains(allowed, h) {
+			kept = append(kept, h)
+		}
+	}
+	return kept, nil
+}
+
+// entryShellAndOptions is the entry's "shell" (false when absent) and "options" (empty when
+// absent); one reason covers both.
+func entryShellAndOptions(raw map[string]any) (bool, map[string]any, error) {
+	isShell, hasShell := raw["shell"]
+	if !hasShell {
+		isShell = false
+	}
+	options, hasOptions := raw["options"]
+	if !hasOptions {
+		options = map[string]any{}
+	}
+	shellFlag, shellOK := isShell.(bool)
+	optionMap, optionsOK := options.(map[string]any)
+	if !shellOK || !optionsOK {
+		return false, nil, refused("shell is not a boolean or options not an object")
+	}
+	return shellFlag, optionMap, nil
+}
+
+// entrySuffixes is the entry's "suffixes": nil when absent, null or an empty list, else names
+// that start with '.' and have one more character.
+func entrySuffixes(raw map[string]any) ([]string, error) {
+	suffixes := raw["suffixes"]
+	if list, isList := suffixes.([]any); suffixes == nil || (isList && len(list) == 0) {
+		return nil, nil
+	}
+	suffixList, err := stringList[string](suffixes, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range suffixList {
+		if !strings.HasPrefix(s, ".") || len(s) < 2 {
+			return nil, refused("a suffix does not start with '.'")
+		}
+	}
+	return suffixList, nil
 }
 
 func hasStack(defs []stacks.Def, name string) bool {
@@ -252,7 +309,7 @@ func parseStack(rawValue any, taken []stacks.Def) (stacks.Def, error) {
 		def.Detect = detect
 	}
 	if own, has := raw["markers"]; has {
-		markers, err := strings_(own, nil)
+		markers, err := stringList[string](own, nil)
 		if err != nil {
 			return stacks.Def{}, err
 		}
@@ -271,7 +328,7 @@ type Doc struct {
 
 // Loaded is <hooksDir>/dispatch.json read and decoded once for an event: the adapter takes the
 // context limits from it and Run the entries, so the file (up to 1 MiB) is not read and parsed
-// twice on every event (GO-16).
+// twice on every event.
 type Loaded struct {
 	dir string
 	doc map[string]any
@@ -285,27 +342,28 @@ func Read(hooksDir string) *Loaded {
 }
 
 // Doc returns the valid entries in file order (none when the file is missing or malformed, logged;
-// a malformed entry skipped, logged) and the declared stacks.
-func (l *Loaded) Doc() Doc {
+// a malformed entry skipped, logged through the hooklog.Logger of ctx) and the declared stacks.
+func (l *Loaded) Doc(ctx context.Context) Doc {
 	hooksDir, doc, err := l.dir, l.doc, l.err
 	if err != nil {
-		log(map[string]any{"outcome": "skipped", "reason": File + " not readable",
-			"error": errorName(err), "dir": hooksDir})
+		log(ctx, map[string]any{"outcome": "skipped", "reason": File + " not readable",
+			"error": string(errkind.Of(err)), "dir": hooksDir})
 		return Doc{}
 	}
 	hooks, ok := doc["hooks"].([]any)
 	if !ok {
-		log(map[string]any{"outcome": "skipped", "reason": File + " has no hooks list", "dir": hooksDir})
+		log(ctx, map[string]any{"outcome": "skipped", "reason": File + " has no hooks list", "dir": hooksDir})
 		return Doc{}
 	}
-	harnesses := slices.Clone(model.Harnesses)
+	harnesses := model.Harnesses()
 	if own := doc["harness"]; own != nil {
 		name, _ := own.(string)
-		if !slices.Contains(model.Harnesses, name) {
-			log(map[string]any{"outcome": "skipped", "reason": File + " has an unknown harness", "dir": hooksDir})
+		h, known := model.ParseHarness(name)
+		if !known {
+			log(ctx, map[string]any{"outcome": "skipped", "reason": File + " has an unknown harness", "dir": hooksDir})
 			return Doc{}
 		}
-		harnesses = []string{name}
+		harnesses = []model.Harness{h}
 	}
 	out := Doc{}
 	if own, has := doc["stacks"]; has {
@@ -314,13 +372,13 @@ func (l *Loaded) Doc() Doc {
 			for index, raw := range list {
 				def, err := parseStack(raw, out.Stacks)
 				if err != nil {
-					log(map[string]any{"outcome": "skipped", "reason": "bad stack", "error": err.Error(), "index": index})
+					log(ctx, map[string]any{"outcome": "skipped", "reason": "bad stack", "error": err.Error(), "index": index})
 					continue
 				}
 				out.Stacks = append(out.Stacks, def)
 			}
 		} else {
-			log(map[string]any{"outcome": "skipped", "reason": File + " stacks is not a list", "dir": hooksDir})
+			log(ctx, map[string]any{"outcome": "skipped", "reason": File + " stacks is not a list", "dir": hooksDir})
 		}
 	}
 	for index, raw := range hooks {
@@ -330,7 +388,7 @@ func (l *Loaded) Doc() Doc {
 			if obj, ok := raw.(map[string]any); ok {
 				name = obj["name"]
 			}
-			log(map[string]any{"outcome": "skipped", "reason": err.Error(), "name": name, "index": index})
+			log(ctx, map[string]any{"outcome": "skipped", "reason": err.Error(), "name": name, "index": index})
 			continue
 		}
 		out.Entries = append(out.Entries, entry)
@@ -343,22 +401,22 @@ func readDoc(path string) (map[string]any, error) {
 	data, err := fileio.Read(path, MaxBytes)
 	var big *fileio.TooLargeError
 	if errors.As(err, &big) {
-		return nil, errors.New("over 1 MiB")
+		return nil, errkind.New(errkind.TooLarge, "over 1 MiB")
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read %s: %w", File, err)
 	}
 	if !utf8.Valid(data) {
-		return nil, errors.New("not UTF-8")
+		return nil, errkind.New(errkind.Decode, "not UTF-8")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var doc any
 	if err := dec.Decode(&doc); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode %s: %w", File, err)
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("trailing data")
+		return nil, errkind.New(errkind.Decode, "trailing data")
 	}
 	obj, _ := doc.(map[string]any)
 	if obj == nil {
@@ -367,28 +425,33 @@ func readDoc(path string) (map[string]any, error) {
 	return obj, nil
 }
 
-func errorName(err error) string { return fmt.Sprintf("%T", err) }
-
-// call runs one handler; a panic is logged and answers nothing.
+// call runs one handler; its error or panic is logged and answers nothing.
 func call(ctx context.Context, entry Entry, ev model.Event, env model.HookEnv) (decision model.Decision, ok bool) {
 	h, found := handler(entry.Call)
 	if !found {
-		log(map[string]any{"outcome": "skipped", "reason": "unknown handler", "name": entry.Name})
+		log(ctx, map[string]any{"outcome": "skipped", "reason": "unknown handler", "name": entry.Name})
 		return model.Decision{}, false
 	}
+	failed := func(kind errkind.Kind) {
+		log(ctx, map[string]any{"outcome": "error", "name": entry.Name, "event": ev.Kind, "error": string(kind)})
+	}
 	defer func() {
-		if r := recover(); r != nil {
-			log(map[string]any{"outcome": "error", "name": entry.Name, "event": ev.Kind,
-				"error": fmt.Sprintf("%T", r)})
+		if r := recover(); r != nil { // fail-open isolation: one handler's crash never breaks the other hooks
+			failed(errkind.Panic)
 			decision, ok = model.Decision{}, false
 		}
 	}()
-	return h(ctx, ev, env), true
+	d, err := h(ctx, ev, env)
+	if err != nil {
+		failed(errkind.Of(err))
+		return model.Decision{}, false
+	}
+	return d, true
 }
 
 // shellFiles: pre_shell takes one snapshot for every shell entry (the union of their suffixes, so
 // two shell hooks of one tree share the one snapshot of the call); post_shell returns the changed files.
-func shellFiles(ev model.Event, env model.HookEnv, entries []Entry) (files []string) {
+func shellFiles(ctx context.Context, ev model.Event, env model.HookEnv, entries []Entry) (files []string) {
 	set := map[string]bool{}
 	for _, e := range entries {
 		for _, s := range e.Suffixes {
@@ -404,16 +467,16 @@ func shellFiles(ev model.Event, env model.HookEnv, entries []Entry) (files []str
 	}
 	slices.Sort(suffixes)
 	defer func() {
-		if r := recover(); r != nil {
-			log(map[string]any{"outcome": "error", "reason": "shell snapshot", "error": fmt.Sprintf("%T", r)})
+		if r := recover(); r != nil { // fail-open isolation: a failing shell snapshot never breaks the hooks
+			log(ctx, map[string]any{"outcome": "error", "reason": "shell snapshot", "error": string(errkind.Panic)})
 			files = nil
 		}
 	}()
-	if ev.Kind == "pre_shell" {
-		snapshot(ev, env, suffixes)
+	if ev.Kind == model.PreShell {
+		snapshot(ctx, ev, env, suffixes)
 		return nil
 	}
-	return changed(ev, env, suffixes)
+	return changed(ctx, ev, env, suffixes)
 }
 
 // Run runs every entry declared for (ev.Kind, ev.Harness), guidance entries first, then in file
@@ -438,122 +501,28 @@ func run(ctx context.Context, ev model.Event, loaded *Loaded, dataDir string, b 
 	hooksDir := loaded.dir
 	// Migration (ADR 0007): no session runs both generations. While a 0.4 plugin is installed, nothing else
 	// runs (not even stack detection), and session start says how to remove it.
-	if d, silent := silence(ev, rep); silent {
+	if d, silent := silence(ctx, ev, rep); silent {
 		return d
 	}
-	doc := loaded.Doc()
-	// Detection runs only when an entry of this harness and event needs it (a stack's hook, or the
-	// core digest, which reads options.bundle_stacks), so an event nobody asks about stats nothing
-	// and logs nothing. nil = no stacks declared or none needed (a handler falls back on its own check).
-	var present []string
-	var stackRoots map[string]string
-	var findings []stacks.Finding
-	detected := doc.Declared && slices.ContainsFunc(doc.Entries, func(e Entry) bool {
-		_, wantsStacks := e.Options["bundle_stacks"]
-		_, wantsItems := e.Options["setup_items"] // the setup check also looks at stack roots
-		wantsStacks = wantsStacks || wantsItems
-		return slices.Contains(e.Harnesses, ev.Harness) && (slices.Contains(e.Events, ev.Kind) || (e.Shell && ev.Kind == "pre_shell")) &&
-			(e.Stack != Core || wantsStacks)
-	})
-	if detected {
-		findings = stacks.Detect(startFolders(ev), ev.Root, doc.Stacks)
-		present = []string{}
-		stackRoots = map[string]string{}
-		for _, f := range findings {
-			if f.Present {
-				present = append(present, f.Name)
-				if f.Root != "" {
-					stackRoots[f.Name] = f.Root
-				}
-			}
-		}
-	}
+	doc := loaded.Doc(ctx)
+	det := detect(ctx, ev, doc)
 	if rep.Enabled() {
-		explainStacks(rep, doc, detected, findings, startFolders(ev))
+		explainStacks(rep, doc, det.ran, det.findings, startFolders(ev))
 	}
-	var entries, shellEntries []Entry
-	var notRun []string
-	for _, e := range doc.Entries {
-		if !slices.Contains(e.Harnesses, ev.Harness) {
-			continue
-		}
-		if e.Stack != Core && !slices.Contains(present, e.Stack) {
-			if rep.Enabled() && e.RunsOn(ev) {
-				notRun = append(notRun, fmt.Sprintf("%s (%s): stack %s is not present", e.Name, e.Call, e.Stack))
-			}
-			continue
-		}
-		entries = append(entries, e)
-		if e.Shell && slices.Contains(e.Events, "post_shell") {
-			shellEntries = append(shellEntries, e)
-		}
-	}
-	// Guidance first, the file order inside each group (a stable sort, so the order is the same
-	// on every run).
-	slices.SortStableFunc(entries, func(a, b Entry) int {
-		switch {
-		case a.Guidance && !b.Guidance:
-			return -1
-		case !a.Guidance && b.Guidance:
-			return 1
-		}
-		return 0
-	})
+	entries, shellEntries, notRun := selectEntries(ev, doc, det.present, rep)
 	rep.Section("hooks (in the order they run)")
 	rep.Line(1, "declared in %s", filepath.Join(hooksDir, File))
 	var changed []string
-	if (ev.Kind == "pre_shell" || ev.Kind == "post_shell") && len(shellEntries) > 0 {
+	if (ev.Kind == model.PreShell || ev.Kind == model.PostShell) && len(shellEntries) > 0 {
 		if rep.Enabled() {
 			explainShell(rep, ev, shellEntries)
 		} else {
-			changed = shellFiles(ev, model.HookEnv{PluginRoot: hooksDir, DataDir: dataDir, Options: map[string]any{}}, shellEntries)
+			changed = shellFiles(ctx, ev, model.HookEnv{PluginRoot: hooksDir, DataDir: dataDir, Options: map[string]any{}}, shellEntries)
 		}
 	}
-	var decisions []model.Decision
-	var pieces []string // the output so far, in the order the adapter joins it
-	ran := 0
-	for _, e := range entries {
-		if !e.RunsOn(ev) {
-			if rep.Enabled() && slices.Contains(e.Events, ev.Kind) {
-				notRun = append(notRun, fmt.Sprintf("%s (%s): source %q is not one of %s", e.Name, e.Call, ev.Source, strings.Join(e.Sources, ", ")))
-			}
-			continue
-		}
-		target := ev
-		if e.Shell && ev.Kind == "post_shell" {
-			if rep.Enabled() {
-				ran++
-				rep.Hook(ran, e.Name, e.Call, e.Stack)
-				rep.Line(2, "files the call changed: not known without the pre_shell snapshot (explain takes none)")
-				rep.Line(2, "decision: check the %s files the call changed, if any", strings.Join(e.Suffixes, " "))
-				continue
-			}
-			var edits []model.EditedFile
-			for _, p := range changed {
-				for _, s := range e.Suffixes {
-					if strings.HasSuffix(filepath.Base(p), s) {
-						edits = append(edits, model.EditedFile{Path: p, ByDiff: true})
-						break
-					}
-				}
-			}
-			if len(edits) == 0 {
-				continue
-			}
-			target.Edits = edits
-		}
-		env := model.HookEnv{PluginRoot: hooksDir, DataDir: dataDir, Options: e.Options, Budget: b, Room: room(b, pieces), Stacks: present, StackRoots: stackRoots, Explain: rep}
-		if rep.Enabled() {
-			ran++
-			rep.Hook(ran, e.Name, e.Call, e.Stack)
-			env.Room = roomFor(b, explainedLen(rep), len(rep.Pieces()))
-		}
-		if d, ok := call(ctx, e, target, env); ok {
-			decisions = append(decisions, d)
-			pieces = append(pieces, d.Block...)
-			pieces = append(pieces, d.Context...)
-		}
-	}
+	env := model.HookEnv{PluginRoot: hooksDir, DataDir: dataDir, Budget: b, Stacks: det.present, StackRoots: det.roots, Explain: rep}
+	decisions, ran, skipped := runEntries(ctx, ev, entries, changed, env)
+	notRun = append(notRun, skipped...)
 	if rep.Enabled() {
 		if ran == 0 {
 			rep.Line(1, "no hook would run for this event")
@@ -566,15 +535,141 @@ func run(ctx context.Context, ev model.Event, loaded *Loaded, dataDir string, b 
 	return model.Merge(decisions)
 }
 
+// detection is the outcome of the stack detection of one event.
+type detection struct {
+	ran      bool              // the detection ran
+	present  []string          // the present stacks; nil when the detection did not run
+	roots    map[string]string // stack name -> its root, for the present stacks that have one
+	findings []stacks.Finding
+}
+
+// detect runs the stack detection only when an entry of this harness and event needs it (a stack's
+// hook, or the core digest, which reads options.bundle_stacks), so an event nobody asks about
+// stats nothing and logs nothing. Without it, present is nil: no stacks declared or none needed (a
+// handler falls back on its own check).
+func detect(ctx context.Context, ev model.Event, doc Doc) detection {
+	needed := doc.Declared && slices.ContainsFunc(doc.Entries, func(e Entry) bool {
+		_, wantsStacks := e.Options["bundle_stacks"]
+		_, wantsItems := e.Options["setup_items"] // the setup check also looks at stack roots
+		wantsStacks = wantsStacks || wantsItems
+		return slices.Contains(e.Harnesses, ev.Harness) && (slices.Contains(e.Events, ev.Kind) || (e.Shell && ev.Kind == model.PreShell)) &&
+			(e.Stack != Core || wantsStacks)
+	})
+	if !needed {
+		return detection{}
+	}
+	out := detection{ran: true, present: []string{}, roots: map[string]string{}}
+	out.findings = stacks.Detect(ctx, startFolders(ev), ev.Root, doc.Stacks)
+	for _, f := range out.findings {
+		if f.Present {
+			out.present = append(out.present, f.Name)
+			if f.Root != "" {
+				out.roots[f.Name] = f.Root
+			}
+		}
+	}
+	return out
+}
+
+// selectEntries is the entries of the event's harness whose stack is present, guidance entries
+// first and the file order inside each group (a stable sort, so the order is the same on every
+// run), and the shell entries among them. For explain, notRun lists the entries of the event left
+// out for their stack.
+func selectEntries(ev model.Event, doc Doc, present []string, rep *explain.Report) (entries, shellEntries []Entry, notRun []string) {
+	for _, e := range doc.Entries {
+		if !slices.Contains(e.Harnesses, ev.Harness) {
+			continue
+		}
+		if e.Stack != Core && !slices.Contains(present, e.Stack) {
+			if rep.Enabled() && e.RunsOn(ev) {
+				notRun = append(notRun, fmt.Sprintf("%s (%s): stack %s is not present", e.Name, e.Call, e.Stack))
+			}
+			continue
+		}
+		entries = append(entries, e)
+		if e.Shell && slices.Contains(e.Events, model.PostShell) {
+			shellEntries = append(shellEntries, e)
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b Entry) int {
+		switch {
+		case a.Guidance && !b.Guidance:
+			return -1
+		case !a.Guidance && b.Guidance:
+			return 1
+		}
+		return 0
+	})
+	return entries, shellEntries, notRun
+}
+
+// runEntries calls every entry that runs on ev, in order, each with base plus its options and the
+// room left of the budget; a shell entry on post_shell gets the changed files of its suffixes
+// (and is not called when there are none). It returns the decisions, the count of hooks explain
+// reported and, for explain, the entries of the event left out for their source.
+func runEntries(ctx context.Context, ev model.Event, entries []Entry, changed []string, base model.HookEnv) (decisions []model.Decision, ran int, notRun []string) {
+	rep := base.Explain
+	var pieces []string // the output so far, in the order the adapter joins it
+	for _, e := range entries {
+		if !e.RunsOn(ev) {
+			if rep.Enabled() && slices.Contains(e.Events, ev.Kind) {
+				notRun = append(notRun, fmt.Sprintf("%s (%s): source %q is not one of %s", e.Name, e.Call, ev.Source, strings.Join(e.Sources, ", ")))
+			}
+			continue
+		}
+		target := ev
+		if e.Shell && ev.Kind == model.PostShell {
+			if rep.Enabled() {
+				ran++
+				rep.Hook(ran, e.Name, e.Call, e.Stack)
+				rep.Line(2, "files the call changed: not known without the pre_shell snapshot (explain takes none)")
+				rep.Line(2, "decision: check the %s files the call changed, if any", strings.Join(e.Suffixes, " "))
+				continue
+			}
+			target.Edits = editsOfSuffixes(changed, e.Suffixes)
+			if len(target.Edits) == 0 {
+				continue
+			}
+		}
+		env := base
+		env.Options, env.Room = e.Options, room(base.Budget, pieces)
+		if rep.Enabled() {
+			ran++
+			rep.Hook(ran, e.Name, e.Call, e.Stack)
+			env.Room = roomFor(base.Budget, explainedLen(rep), len(rep.Pieces()))
+		}
+		if d, ok := call(ctx, e, target, env); ok {
+			decisions = append(decisions, d)
+			pieces = append(pieces, d.Block...)
+			pieces = append(pieces, d.Context...)
+		}
+	}
+	return decisions, ran, notRun
+}
+
+// editsOfSuffixes is the files of changed whose name ends in one of suffixes, as diff edits.
+func editsOfSuffixes(changed, suffixes []string) []model.EditedFile {
+	var edits []model.EditedFile
+	for _, p := range changed {
+		for _, s := range suffixes {
+			if strings.HasSuffix(filepath.Base(p), s) {
+				edits = append(edits, model.EditedFile{Path: p, ByDiff: true})
+				break
+			}
+		}
+	}
+	return edits
+}
+
 // silence is the migration check (ADR 0007): the 0.4 plugins installed for this project make
 // every hook silent except one line on session start. The explain report states the decision in
 // its "migration" section whether or not it silences.
-func silence(ev model.Event, rep *explain.Report) (model.Decision, bool) {
+func silence(ctx context.Context, ev model.Event, rep *explain.Report) (model.Decision, bool) {
 	root := ev.Root
 	if root == "" {
 		root = ev.Cwd
 	}
-	found := oldplugins.Find(ev.Harness, root)
+	found := oldplugins.Find(ctx, ev.Harness, root)
 	notice := oldplugins.NoticeFor(ev.Harness, found)
 	if rep.Enabled() {
 		rep.Section("migration")
@@ -587,7 +682,7 @@ func silence(ev model.Event, rep *explain.Report) (model.Decision, bool) {
 	if notice == "" {
 		return model.Decision{}, false
 	}
-	if ev.Kind == "session_start" && !rep.Enabled() {
+	if ev.Kind == model.SessionStart && !rep.Enabled() {
 		return model.Decision{Context: []string{notice}}, true
 	}
 	return model.Decision{}, true
@@ -626,7 +721,7 @@ func explainStacks(rep *explain.Report, doc Doc, detected bool, findings []stack
 			case f.Present:
 				rep.Line(1, "%s: present (%s at %s; detector %s from %s)", f.Name, strings.Join(f.Markers, ", "), f.Root, f.Detect, f.Start)
 			case f.Err != nil:
-				rep.Line(1, "%s: absent (detector %s could not tell: %T)", f.Name, f.Detect, f.Err)
+				rep.Line(1, "%s: absent (detector %s could not tell: %s)", f.Name, f.Detect, errkind.Of(f.Err))
 			default:
 				rep.Line(1, "%s: absent (detector %s found nothing from %s)", f.Name, f.Detect, strings.Join(from, ", "))
 			}
@@ -640,7 +735,7 @@ func explainShell(rep *explain.Report, ev model.Event, entries []Entry) {
 	for i, e := range entries {
 		names[i] = e.Name
 	}
-	if ev.Kind == "pre_shell" {
+	if ev.Kind == model.PreShell {
 		rep.Line(1, "shell snapshot: explain takes none; before the call the hooks (%s) record which of their files are dirty", strings.Join(names, ", "))
 	}
 }
@@ -653,7 +748,7 @@ func explainBudget(rep *explain.Report, ev model.Event, b model.Budget) {
 	switch {
 	case b.Max <= 0:
 		rep.Line(1, "limit: none")
-	case b.Unit == "utf16":
+	case b.Unit == model.UTF16:
 		rep.Line(1, "limit: %d characters (UTF-16 code units)", b.Max)
 	default:
 		rep.Line(1, "limit: %d bytes (UTF-8, %d tokens x 4)", b.Max, b.Max/4)
@@ -692,7 +787,7 @@ func explainBudget(rep *explain.Report, ev model.Event, b model.Budget) {
 // edits backend/lib/x.ex still reaches the stack that owns backend/.
 func startFolders(ev model.Event) []string {
 	dirs := []string{ev.Start, ev.Cwd}
-	if ev.Kind == "post_edit" {
+	if ev.Kind == model.PostEdit {
 		for _, e := range ev.Edits {
 			dirs = append(dirs, filepath.Dir(e.Path))
 		}
@@ -719,14 +814,18 @@ func roomFor(b model.Budget, used, count int) int {
 
 // ContextLimits is the optional top-level "context_limits" of dispatch.json: neutral event ->
 // additionalContextLimit in tokens (Codex packages only; the build writes it). A missing file, a
-// missing key or a malformed value gives nothing for that event.
-func (l *Loaded) ContextLimits() map[string]int {
+// missing key, a key that names no event kind or a malformed value gives nothing for that event.
+func (l *Loaded) ContextLimits() map[model.EventKind]int {
 	if l.err != nil {
 		return nil
 	}
 	raw, _ := l.doc["context_limits"].(map[string]any)
-	limits := map[string]int{}
-	for kind, v := range raw {
+	limits := map[model.EventKind]int{}
+	for name, v := range raw {
+		kind, known := model.ParseEventKind(name)
+		if !known {
+			continue
+		}
 		n, ok := v.(json.Number)
 		if !ok {
 			continue

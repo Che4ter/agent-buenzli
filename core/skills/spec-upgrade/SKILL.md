@@ -31,9 +31,9 @@ Run, without writing anything:
 buenzli docs inventory --root <git root> --json
 ```
 
-An exit code other than 0 stops the skill (2 with "the inventory is incomplete" on stderr: the scan ran out of time): tell the user and plan nothing from that partial inventory.
+An exit code other than 0 stops the skill (2 with "the inventory is incomplete" on stderr: the scan ran out of time or past its file cap): tell the user and plan nothing from that partial inventory.
 
-The specs are the entries of its `docs` list with `kind` `spec` (the files the `[spec]` globs of `buenzli.toml` match, the one predicate `buenzli docs check` uses; never decide a spec by its folder name), each with its status (`current`, `history`, `own: <word>` for a status line in another shape, `none` without one). Its `spec_folders` list names the folders that hold specs (for example `docs/specs` or `docs/superpowers/specs`). A spec split into a folder is no `spec` entry: it appears in `owner_list` as `<folder>: a spec split into a folder`, is not upgraded (a spec is one file) and stays on the owner list.
+The specs are the entries of its `docs` list with `kind` `spec` (the files the `[spec]` globs of `buenzli.toml` match, the one predicate `buenzli docs check` uses; never decide a spec by its folder name), each with its status (`current`, `history`, `own: <word>` for a status line in another shape, `none` without one). Its `spec_folders` list names the folders that hold specs (for example `docs/specs` or `docs/superpowers/specs`). A spec split into a folder is no `spec` entry: it appears in `owner_list` as `<folder>: a spec split into a folder`, is not upgraded (a spec is one file) and stays on the owner list. The files of that folder do not match the `[spec]` globs, so they are docs like any other and need a status line (`status_line` findings in `buenzli docs check`); the folder stays on the owner list for the spec format.
 
 Sort each spec into open (current: draft, in review, approved, building) or closed (shipped, history, superseded) from its status line. A spec without a status line (status `none`), or with one whose life you cannot read, is never guessed: list it in the question to the owner below with its title and ask its life (draft, in review, approved by whom and when, building in which plan, or shipped or superseded). The owner's answer places it (an approval only as the owner states it, with who and date; never inferred); a spec the owner does not answer for goes on the owner list and is not touched, and so does a closed one without a status line unless the owner gives its life (its line is then inserted in step 5). For each open spec, find its plan (a plan whose `**Spec:**` line names it). Also list the plans (the entries of its `docs` list with `kind` `plan`) and the closed specs that have no status line: step 5 turns the status line on for them in the guard, so ask the owner their life now (a plan: draft, approved, building, or finished and shipped in which commit; a closed spec: shipped in which commit or superseded by which path).
 
@@ -59,9 +59,11 @@ git worktree add <folder outside the checkout> -b spec-upgrade <base>
 
 Work only in that worktree. Refuse to continue when the current branch there is the main branch. Then run the decline command the setup check printed for `core.spec_format` (`buenzli setup decline core.spec_format --root <git root> ...`, exactly as printed; when the skill was started by a direct request and no setup line was printed, run `buenzli setup decline core.spec_format --root <git root>`), so this machine is not asked again before the merge.
 
-Each step is a commit on that branch (`spec-upgrade: <what>`), so each can be reverted alone. The commits carry only files under `docs/` and `buenzli.toml`, so a SPEC-09 pre-commit gate accepts them.
+Each step is a commit on that branch (`spec-upgrade: <what>`; step 1 has none of its own, its lines go into the step 2 commits), so each can be reverted alone. The commits carry only files under `docs/` and `buenzli.toml`, so a SPEC-09 pre-commit gate accepts them.
 
-## 1. Status lines (one commit for all open specs)
+## 1. Status lines (no commit of its own)
+
+This step has no commit of its own: `buenzli spec-check --staged` refuses a staged spec without a flow section (SPEC-01), so a status-only commit cannot pass the gate this skill recommends. Each spec's status line is committed together with its flow section in step 2.
 
 For each open spec: when its first line is a status line, convert that line to the spec status line, keeping its date and meaning; when it has none, insert the spec status line above line 1 (today's date, the life word the owner gave in step 0), never replacing the title or any other line:
 
@@ -69,16 +71,16 @@ For each open spec: when its first line is a status line, convert that line to t
 > **Status (YYYY-MM-DD):** current — draft | in review | approved (<who>, <date>) | building in <plan path>
 ```
 
-and add `Spec review: pending` as the second line when the spec has no review line. The conversion is mechanical: an approval the owner already recorded is carried over with its who and date; a spec without a recorded approval never becomes approved. Do not run `buenzli docs check` here: before step 5 writes `[spec] choice = "playbook"` it does not judge specs. Read each line against the format quoted above; step 5 verifies them with the guard after the write.
+and add `Spec review: pending` as the second line when the spec has no review line. The conversion is mechanical: an approval the owner already recorded is carried over with its who and date; a spec without a recorded approval never becomes approved. Do not run `buenzli docs check` here: before step 5 writes `[spec] choice = "playbook"` it does not judge specs. Read each line against the format quoted above; step 5 verifies them with the guard after the write. Stage the line with the spec's flow section of step 2.
 
-## 2. The flow section, per spec (one commit per spec)
+## 2. The flow section, per spec (one commit per spec: its status line and its flow section together)
 
 Decide from the spec and the code whether the change adds or changes a route, a screen, a role's access to a screen, or data shown on more than one screen (SPEC-01).
 
-- It does not: add, on its own line outside a code fence, `Screens, actors and data flow: not applicable: <reason>`, the reason one line in your words about what the spec changes.
+- It does not: add, on its own line outside a code fence (for example directly under the title, after the status and review lines; `spec-check` reads it anywhere outside a code fence), `Screens, actors and data flow: not applicable: <reason>`, the reason one line in your words about what the spec changes.
 - It does: add the section `## Screens, actors and data flow` (after the goals and constraints, before the approaches or design) with one row per (screen, actor) pair and the eight columns of SPEC-01, filled from the code, and put the line `drafted by the agent, unreviewed` directly under the heading. Every existing module or function a row names must exist; mark a new one `(new)`; leave a cell you cannot fill from the spec or the code as `open: <question>` for the review.
 
-Then run `buenzli spec-check --root <git root> <spec path>` and fix the rows it reports (a name that does not resolve: the right existing name, or `(new)` when the spec plans it). Never both the line and the table.
+Then run `buenzli spec-check --root <git root> <spec path>` and fix the rows it reports (a name that does not resolve: the right existing name, or `(new)` when the spec plans it). Never both the line and the table. Commit the spec (`spec-upgrade: <spec path>: status line and flow section`) with its status line from step 1 and its flow section or not-applicable line in the same commit.
 
 ## 3. Spec review
 

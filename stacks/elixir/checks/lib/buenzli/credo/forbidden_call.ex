@@ -20,7 +20,12 @@ defmodule Buenzli.Credo.ForbiddenCall do
 
         * `id` (rule id, cited in the message), `message` (optional text)
         * `calls` (optional, default `[]`; remote-call patterns, `Calls.call_matches?/3` grammar after alias
-          resolution: `"MyApp.Repo.transaction"`, `"Req.*!"`, `":timer.send_*"`), `pairs`
+          resolution: `"MyApp.Repo.transaction"`, `"Req.*!"`, `":timer.send_*"`; a call written
+          with a bare segment that equals the last segment of a pattern's module, such as
+          `Repo.transaction`, counts as that module when the file neither aliases nor defines
+          that segment, since a `use` (a case template, `use MyAppWeb, :live_view`) can inject the
+          alias; not for a pattern with `*` in its module part, and not when the segment is a
+          loadable top-level module such as `Supervisor` or `Logger`), `pairs`
           (keyword pairs such as `{:on_conflict, :replace_all}`), `fields` (a field read such
           as `entry.client_type`)
         * `paths` (path prefixes the rule applies to; absent or empty: every file), `except`
@@ -29,12 +34,16 @@ defmodule Buenzli.Credo.ForbiddenCall do
           the comment block directly above exempts; an empty reason does not
         * `locals` (names of imported, unqualified calls), `first_arg_var` (only calls whose
           first argument is that variable)
+        * `arity` (an integer; absent: every arity): only a call with that many arguments is a
+          hit, the piped argument of a pipeline step counted (`job |> Worker.perform()` is
+          `perform/1`), a capture by its written arity (`&Worker.perform/1`); TEST-13's row
+          uses `arity: 1`, so a `perform/2` test seam is not `Oban.Worker`'s `perform/1`
         * `only_with_option` (an atom such as `:public`): only a call whose last argument is
           an options list holding that atom (or `{atom, true}`) is a hit; a last argument that
           is not a literal list counts as a hit (`:ets.new(name, opts)`)
         * `skip_key_prefix` (first argument is an atom or string starting with this prefix:
           exempt)
-        * `skip_pipe_from` (module names, aliases resolved): a call that is a step of a pipeline
+        * `skip_pipe_from` (module names, aliases resolved, a bare `Multi` read as above): a call that is a step of a pipeline
           whose first expression is a call of one of these modules is exempt
           (`Ecto.Multi.new() |> ... |> Repo.transaction()` with `["Ecto.Multi"]`)
         * `skip_in` (a list of `{call_pattern, "name/arity"}`): that call is exempt inside a
@@ -56,7 +65,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
   alias Buenzli.Credo.Common.Calls
 
   @keys ~w(id message calls pairs fields paths except marker locals first_arg_var
-           only_with_option skip_key_prefix skip_pipe_from skip_in)a
+           only_with_option skip_key_prefix skip_pipe_from skip_in arity)a
 
   @doc false
   @impl true
@@ -66,7 +75,8 @@ defmodule Buenzli.Credo.ForbiddenCall do
   defp configured_run(%SourceFile{} = source_file, params) do
     rules = Params.get(params, :rules, __MODULE__)
     file = relative(source_file.filename)
-    unknown = unknown_key_issue(rules, IssueMeta.for(source_file, params))
+    issue_meta = IssueMeta.for(source_file, params)
+    unknown = unknown_key_issue(rules, issue_meta) ++ bad_arity_issue(rules, issue_meta)
 
     case Enum.filter(rules, &applies?(&1, file)) do
       [] -> unknown
@@ -93,12 +103,40 @@ defmodule Buenzli.Credo.ForbiddenCall do
     end
   end
 
+  # An `arity:` that is not a non-negative integer would match no call and turn the row off.
+  defp bad_arity_issue(rules, issue_meta) do
+    found =
+      for rule <- rules,
+          Map.has_key?(rule, :arity),
+          not (is_integer(rule.arity) and rule.arity >= 0) do
+        "rule #{inspect(Map.get(rule, :id, "?"))}: #{inspect(rule.arity)}"
+      end
+
+    case found do
+      [] ->
+        []
+
+      _ ->
+        message =
+          "#{inspect(__MODULE__)}: :arity must be a non-negative integer (#{Enum.join(found, "; ")})."
+
+        [Common.issue(issue_meta, __MODULE__, message, 1)]
+    end
+  end
+
   defp check(source_file, params, rules) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = SourceFile.lines(source_file)
     ast = SourceFile.ast(source_file)
     aliases = Aliases.aliases(ast)
-    piped = piped_steps(ast, aliases, rules)
+    taken = taken(ast, aliases)
+
+    ctx = %{
+      aliases: aliases,
+      piped: piped_steps(ast, {aliases, taken}, rules),
+      arity_nodes: arity_nodes(ast, rules),
+      taken: taken
+    }
 
     {_ast, {_stack, hits}} =
       Macro.traverse(
@@ -106,7 +144,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
         {[], []},
         fn node, {stack, acc} ->
           stack = push_function(node, stack)
-          {node, {stack, hits(node, rules, aliases, stack, piped) ++ acc}}
+          {node, {stack, hits(node, rules, ctx, stack) ++ acc}}
         end,
         fn node, {stack, acc} -> {node, {pop_function(node, stack), acc}} end
       )
@@ -160,7 +198,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
 
   ## Pipelines: the steps of a pipe chain whose first expression is a call of a `skip_pipe_from` module
 
-  defp piped_steps(ast, aliases, rules) do
+  defp piped_steps(ast, names, rules) do
     modules = rules |> Enum.flat_map(&Map.get(&1, :skip_pipe_from, [])) |> Enum.uniq()
 
     if modules == [] do
@@ -169,7 +207,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
       {_ast, acc} =
         Macro.prewalk(ast, MapSet.new(), fn
           {:|>, _, [lhs, step]} = node, acc ->
-            {node, add_step(acc, step, pipe_root_module(lhs, aliases) in modules)}
+            {node, add_step(acc, step, pipe_root_in?(lhs, names, modules))}
 
           node, acc ->
             {node, acc}
@@ -182,51 +220,191 @@ defmodule Buenzli.Credo.ForbiddenCall do
   defp add_step(acc, step, true), do: MapSet.put(acc, step)
   defp add_step(acc, _step, false), do: acc
 
-  defp pipe_root_module({:|>, _, [lhs, _step]}, aliases), do: pipe_root_module(lhs, aliases)
+  defp pipe_root_in?({:|>, _, [lhs, _step]}, names, modules),
+    do: pipe_root_in?(lhs, names, modules)
 
-  defp pipe_root_module(expr, aliases) do
+  # The root's module, resolved like a call (an alias a `use` injects included: `Multi.new()`
+  # with the `use` aliasing `Ecto.Multi`).
+  defp pipe_root_in?(expr, {aliases, taken}, modules) do
     case Calls.call_of(expr, aliases) do
-      {:remote, mod, _fun, _arity, _line} -> mod
-      _ -> nil
+      {:remote, mod, _fun, _arity, _line} when is_binary(mod) ->
+        mod in modules or injected_root?(written_segment(expr), mod, modules, taken)
+
+      _ ->
+        false
     end
+  end
+
+  defp injected_root?(segment, mod, modules, taken) do
+    injectable?(segment, mod, taken) and Enum.any?(modules, &String.ends_with?(&1, "." <> mod))
   end
 
   ## Hits
 
-  defp hits(node, rules, aliases, stack, piped) do
+  defp hits(node, rules, ctx, stack) do
     for rule <- rules,
-        {line, trigger} <- matches(node, rule, aliases, stack, piped),
+        {line, trigger} <- matches(node, rule, ctx, stack),
         do: {rule, line, trigger}
   end
 
-  defp matches(node, rule, aliases, stack, piped) do
-    call_hits(node, rule, aliases, stack, piped) ++
+  defp matches(node, rule, ctx, stack) do
+    call_hits(node, rule, ctx, stack) ++
       pair_hits(node, rule) ++ field_hits(node, rule)
   end
 
-  defp call_hits(node, rule, aliases, stack, piped) do
-    if skip_pipe?(node, rule, piped) do
+  defp call_hits(node, rule, ctx, stack) do
+    if skip_pipe?(node, rule, ctx.piped) do
       []
     else
-      call_hit(Calls.call_of(node, aliases), node, Map.get(rule, :calls, []), rule, stack)
+      call = Calls.call_of(node, ctx.aliases)
+
+      if arity_ok?(call, node, rule, ctx.arity_nodes),
+        do: call_hit(call, node, Map.get(rule, :calls, []), rule, {stack, ctx.taken}),
+        else: []
     end
   end
 
-  defp call_hit({:remote, mod, fun, _arity, line}, node, calls, rule, stack)
-       when is_binary(mod) do
-    if Calls.call_matches?(mod, fun, calls) and arg_ok?(node, rule) and
-         not skip_in?(rule, mod, fun, stack),
-       do: [{line, "#{mod}.#{fun}"}],
-       else: []
+  ## Arity: a row's `arity:` counts the arguments as written plus the piped one
+
+  defp arity_ok?(_call, _node, rule, _nodes) when not is_map_key(rule, :arity), do: true
+
+  defp arity_ok?(call, node, %{arity: want}, {steps, captured}) do
+    case call do
+      _ when is_map_key(captured, node) -> false
+      {:remote, _mod, _fun, arity, _line} -> arity + piped(node, steps) == want
+      {:local, _name, arity, _line} -> arity + piped(node, steps) == want
+      _ -> false
+    end
   end
 
-  defp call_hit({:local, name, _arity, line}, node, _calls, rule, _stack) do
+  defp piped(node, steps), do: if(MapSet.member?(steps, node), do: 1, else: 0)
+
+  # Read only when a row sets `arity:`. `steps`: every right-hand step of a `|>` (its call gets
+  # the left side as first argument). `captured`: the inner call node of a capture `&W.f/2`
+  # (written with no arguments, so `call_of/2` would read it as arity 0; the capture itself
+  # carries the arity).
+  defp arity_nodes(ast, rules) do
+    if Enum.any?(rules, &Map.has_key?(&1, :arity)) do
+      {_ast, acc} =
+        Macro.prewalk(ast, {MapSet.new(), %{}}, fn
+          {:|>, _, [_lhs, step]} = node, {steps, captured} ->
+            {node, {MapSet.put(steps, step), captured}}
+
+          {:&, _, [{:/, _, [inner, arity]}]} = node, {steps, captured} when is_integer(arity) ->
+            {node, {steps, Map.put(captured, inner, true)}}
+
+          node, acc ->
+            {node, acc}
+        end)
+
+      acc
+    else
+      {MapSet.new(), %{}}
+    end
+  end
+
+  defp call_hit({:remote, mod, fun, _arity, line}, node, calls, rule, {stack, taken})
+       when is_binary(mod) do
+    case matched_module(mod, fun, calls, node, taken) do
+      nil ->
+        []
+
+      full ->
+        if arg_ok?(node, rule) and not skip_in?(rule, full, fun, stack),
+          do: [{line, "#{full}.#{fun}"}],
+          else: []
+    end
+  end
+
+  defp call_hit({:local, name, _arity, line}, node, _calls, rule, _ctx) do
     if name in Map.get(rule, :locals, []) and arg_ok?(node, rule),
       do: [{line, "#{name}"}],
       else: []
   end
 
-  defp call_hit(_call, _node, _calls, _rule, _stack), do: []
+  defp call_hit(_call, _node, _calls, _rule, _ctx), do: []
+
+  ## An alias a `use` injects
+
+  # A `use` (a case template's `using` block, `use MyAppWeb, :live_view`) can inject
+  # `alias MyApp.Repo`, which the file's own alias table does not show. A call written with a
+  # bare single segment (`Repo.transaction`) that equals the last segment of a configured
+  # module (`MyApp.Repo.transaction`) is read as that module when the row's module part has no
+  # `*` (a glob row stays as written) and the file neither aliases nor defines that segment
+  # (`taken/2`) and the segment is no module of its own (`Supervisor`, `Logger`, `Enum`: a loaded
+  # top-level module is called as written, never through an injected alias). Cost if wrong: a
+  # call through a bare segment that a `use` aliases to a module other than the configured one
+  # is reported (or, at a pipeline root, exempted).
+  defp matched_module(mod, fun, calls, node, taken) do
+    if Calls.call_matches?(mod, fun, calls),
+      do: mod,
+      else: injected_module(written_segment(node), mod, fun, calls, taken)
+  end
+
+  defp injected_module(segment, mod, fun, calls, taken) do
+    if injectable?(segment, mod, taken),
+      do: Enum.find_value(calls, &injected_match(&1, mod, fun))
+  end
+
+  # The call is written with a bare segment that no alias of the file resolves, the file does not
+  # alias or define it elsewhere, and no top-level module of that name is loadable.
+  defp injectable?(segment, mod, taken) when is_atom(segment) and segment != nil do
+    mod == Atom.to_string(segment) and not MapSet.member?(taken, segment) and
+      not Code.ensure_loaded?(Module.concat([segment]))
+  end
+
+  defp injectable?(_segment, _mod, _taken), do: false
+
+  defp injected_match(pattern, mod, fun) do
+    with {:ok, module} <- plain_module(pattern),
+         true <- String.ends_with?(module, "." <> mod),
+         true <- Calls.call_matches?(module, fun, [pattern]) do
+      module
+    else
+      _ -> nil
+    end
+  end
+
+  # The module part of a call pattern (before its last dot), unless it holds a `*`.
+  defp plain_module(pattern) do
+    case String.split(pattern, ".") do
+      [_single] ->
+        :error
+
+      parts ->
+        module = parts |> Enum.drop(-1) |> Enum.join(".")
+        if String.contains?(module, "*"), do: :error, else: {:ok, module}
+    end
+  end
+
+  defp written_segment({{:., _, [{:__aliases__, _, [segment]}, _fun]}, _, _}), do: segment
+
+  defp written_segment(
+         {:&, _, [{:/, _, [{{:., _, [{:__aliases__, _, [segment]}, _]}, _, _}, _]}]}
+       ),
+       do: segment
+
+  defp written_segment(_node), do: nil
+
+  # Every segment the file aliases (in any module) or uses in a `defmodule` name.
+  defp taken(ast, aliases) do
+    aliased =
+      for {name, _full} <- aliases,
+          is_atom(name),
+          name not in [:__MODULE__, :__scopes__],
+          do: name
+
+    {_ast, defined} =
+      Macro.prewalk(ast, aliased, fn
+        {:defmodule, _, [{:__aliases__, _, parts} | _]} = node, acc ->
+          {node, Enum.filter(parts, &is_atom/1) ++ acc}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    MapSet.new(defined)
+  end
 
   defp skip_pipe?(node, rule, piped),
     do: Map.has_key?(rule, :skip_pipe_from) and MapSet.member?(piped, node)

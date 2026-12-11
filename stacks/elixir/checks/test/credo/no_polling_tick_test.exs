@@ -185,4 +185,178 @@ defmodule Buenzli.Credo.NoPollingTickTest do
     |> run_check(NoPollingTick)
     |> refute_issues()
   end
+
+  describe "alias-tagged messages (FR-15)" do
+    test "{Mod, {:refresh_at, _}} arming {Mod, :tick} is a different message" do
+      """
+      defmodule Sample.Live do
+        def handle_info({Board, {:refresh_at, _at}}, socket) do
+          Process.send_after(self(), {Board, :tick}, 1000)
+          {:noreply, socket}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> refute_issues()
+    end
+
+    test "{Mod, :tick} re-sent from its own clause is flagged" do
+      """
+      defmodule Sample.Live do
+        def handle_info({Board, :tick}, socket) do
+          Process.send_after(self(), {Board, :tick}, 1000)
+          {:noreply, socket}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> assert_issue()
+    end
+
+    test "{Mod, {:tick, n}} re-sent with another payload is flagged" do
+      """
+      defmodule Sample.Live do
+        def handle_info({Board, {:tick, n}}, socket) do
+          Process.send_after(self(), {Board, {:tick, n + 1}}, 1000)
+          {:noreply, socket}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> assert_issue()
+    end
+
+    test "{ModA, :tick} and {ModB, :tick} are different messages" do
+      """
+      defmodule Sample.Live do
+        def handle_info({Board.Clock, :tick}, socket) do
+          Process.send_after(self(), {Board.Timer, :tick}, 1000)
+          {:noreply, socket}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> refute_issues()
+    end
+
+    test "a helper that sends another alias-tagged message is not flagged" do
+      """
+      defmodule Sample.Live do
+        def handle_info({Board, {:refresh_at, _at}}, socket) do
+          arm_tick()
+          {:noreply, socket}
+        end
+
+        defp arm_tick, do: Process.send_after(self(), {Board, :tick}, 1000)
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> refute_issues()
+    end
+
+    test "an aliased tag re-sent under its full name is flagged (aliases resolved)" do
+      """
+      defmodule MyApp.Live do
+        alias MyApp.Board
+
+        def handle_info({Board, :tick}, socket) do
+          Process.send_after(self(), {MyApp.Board, :tick}, 1000)
+          {:noreply, socket}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> assert_issue()
+    end
+
+    test "{__MODULE__, :tick} and {Own.Module, :tick} are one message" do
+      """
+      defmodule MyApp.Live do
+        def handle_info({__MODULE__, :tick}, socket) do
+          Process.send_after(self(), {MyApp.Live, :tick}, 1000)
+          {:noreply, socket}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> assert_issue()
+    end
+
+    test "a variable second element in the clause head matches every message of its tag" do
+      """
+      defmodule Sample.Live do
+        def handle_info({Board, msg}, socket) do
+          Process.send_after(self(), {Board, :tick}, 1000)
+          {:noreply, assign(socket, :last, msg)}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> assert_issue()
+    end
+
+    test "a variable second element in the sent message matches the clause's tag" do
+      """
+      defmodule Sample.Live do
+        def handle_info({Board, :tick}, socket) do
+          Process.send_after(self(), {Board, socket.assigns.next}, 1000)
+          {:noreply, socket}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> assert_issue()
+    end
+
+    test "a variable second element under another tag is another message" do
+      """
+      defmodule Sample.Live do
+        def handle_info({Board, msg}, socket) do
+          Process.send_after(self(), {Clock, :tick}, 1000)
+          {:noreply, assign(socket, :last, msg)}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> refute_issues()
+    end
+
+    test "nested module tags are keyed on the nested head too" do
+      code = fn sent ->
+        """
+        defmodule Sample.Live do
+          def handle_info({Board, {Sub, :x}}, socket) do
+            Process.send_after(self(), #{sent}, 1000)
+            {:noreply, socket}
+          end
+        end
+        """
+      end
+
+      code.("{Board, {Other, :y}}")
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> refute_issues()
+
+      code.("{Board, {Sub, :y}}")
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> refute_issues()
+
+      code.("{Board, {Sub, :x}}")
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> assert_issue()
+    end
+  end
 end

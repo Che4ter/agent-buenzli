@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/Che4ter/agent-buenzli/core/go/dispatch"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
@@ -38,20 +39,22 @@ func TestRespond(t *testing.T) {
 	}
 	t.Setenv("BUENZLI_CREDO_LOG", "")
 	for _, c := range cases {
-		out, errOut, code := Respond(c.ev, c.d, model.Budget{})
-		if code != c.code || errOut != c.err || (c.contains == "") != (out == "") || !strings.Contains(out, c.contains) {
-			t.Errorf("%s: out %q err %q code %d", c.name, out, errOut, code)
-		}
-		if out != "" && !strings.HasSuffix(out, "}\n") {
-			t.Errorf("%s: response is not one line: %q", c.name, out)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			out, errOut, code := Respond(context.Background(), c.ev, c.d, model.Budget{})
+			if code != c.code || errOut != c.err || (c.contains == "") != (out == "") || !strings.Contains(out, c.contains) {
+				t.Errorf("out %q err %q code %d", out, errOut, code)
+			}
+			if out != "" && !strings.HasSuffix(out, "}\n") {
+				t.Errorf("response is not one line: %q", out)
+			}
+		})
 	}
 }
 
 func TestRespondLogsADroppedContext(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "hook.log")
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
-	Respond(model.Event{Kind: "instructions_loaded", Harness: "claude"}, model.Decision{Context: []string{"x"}}, model.Budget{})
+	Respond(context.Background(), model.Event{Kind: "instructions_loaded", Harness: "claude"}, model.Decision{Context: []string{"x"}}, model.Budget{})
 	raw, _ := os.ReadFile(logPath)
 	if !strings.Contains(string(raw), `"hook":"claude_entry"`) || !strings.Contains(string(raw), `"outcome":"dropped"`) {
 		t.Errorf("log %s", raw)
@@ -71,27 +74,49 @@ func TestRunRecoversFromAFailingStage(t *testing.T) {
 	if code != 0 || out.Len() != 0 || errOut.Len() != 0 {
 		t.Errorf("code %d stdout %q stderr %q", code, out.String(), errOut.String())
 	}
-	for _, want := range []string{`"hook":"claude_entry"`, `"outcome":"error"`, `"stage":"adapter"`, `"event":"session_start"`} {
+	for _, want := range []string{`"hook":"claude_entry"`, `"outcome":"error"`, `"stage":"adapter"`, `"event":"session_start"`, `"error":"other"`} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("log lacks %s: %s", want, raw)
 		}
 	}
 }
 
-func TestRunSkipsAnUnknownEventAndNonObjects(t *testing.T) {
+// TestExplainNamesTheReadFailureByKind: explain prints the kind of a stdin read failure, never a Go
+// type name.
+func TestExplainNamesTheReadFailureByKind(t *testing.T) {
+	var rep strings.Builder
+	Explain("claude", "session_start", brokenReader{}, t.TempDir(), "", &rep)
+	if !strings.Contains(rep.String(), "stdin cannot be read (other): the hooks would skip this event") {
+		t.Errorf("explain:\n%s", rep.String())
+	}
+	rep.Reset()
+	Explain("claude", "session_start", iotest.ErrReader(os.ErrDeadlineExceeded), t.TempDir(), "", &rep)
+	if !strings.Contains(rep.String(), "stdin cannot be read (timeout): the hooks would skip this event") {
+		t.Errorf("explain:\n%s", rep.String())
+	}
+}
+
+// TestRunSkipsNonObjectPayloads: a payload that is no JSON object, or a tool the event does not
+// match, is skipped. An unknown event string is TestRunUnknownEventLogsNoSuchEvent.
+func TestRunSkipsNonObjectPayloads(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "hook.log")
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
-	for _, c := range []struct{ harness, kind, stdin string }{
-		{"codex", "instructions_loaded", `{}`}, {"claude", "nope", `{}`}, {"claude", "session_start", ``},
+	for _, c := range []struct {
+		harness     model.Harness
+		kind, stdin string
+	}{
+		{"claude", "session_start", ``},
 		{"claude", "session_start", `[]`}, {"claude", "session_start", `{} {}`}, {"claude", "post_edit", `{"tool_name":"Bash"}`},
 	} {
-		var out, errOut strings.Builder
-		if code := Run(c.harness, c.kind, strings.NewReader(c.stdin), t.TempDir(), "", &out, &errOut); code != 0 || out.Len()+errOut.Len() != 0 {
-			t.Errorf("%v: code %d out %q err %q", c, code, out.String(), errOut.String())
-		}
+		t.Run(string(c.harness)+" "+c.kind+" "+c.stdin, func(t *testing.T) {
+			var out, errOut strings.Builder
+			if code := Run(c.harness, c.kind, strings.NewReader(c.stdin), t.TempDir(), "", &out, &errOut); code != 0 || out.Len()+errOut.Len() != 0 {
+				t.Errorf("%v: code %d out %q err %q", c, code, out.String(), errOut.String())
+			}
+		})
 	}
 	raw, _ := os.ReadFile(logPath)
-	if n := strings.Count(string(raw), `"outcome":"skipped"`); n != 6 {
+	if n := strings.Count(string(raw), `"outcome":"skipped"`); n != 4 {
 		t.Errorf("%d skipped lines:\n%s", n, raw)
 	}
 }
@@ -106,33 +131,29 @@ func (endless) Read(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// TestReadPayloadBoundary: exactly MaxPayloadBytes is read whole; one byte more is
-// errPayloadTooLarge (M4: an off-by-one at the cap).
+// TestReadPayloadBoundary: exactly the cap is read whole; one byte more is errPayloadTooLarge (M4:
+// an off-by-one at the cap).
 func TestReadPayloadBoundary(t *testing.T) {
-	old := MaxPayloadBytes
-	MaxPayloadBytes = 64
-	t.Cleanup(func() { MaxPayloadBytes = old })
 	at := strings.Repeat("x", 64)
-	got, err := readPayload(strings.NewReader(at))
+	got, err := readPayload(strings.NewReader(at), 64)
 	if err != nil || string(got) != at {
 		t.Errorf("at the cap: %q, %v", got, err)
 	}
-	got, err = readPayload(strings.NewReader(at + "y"))
+	got, err = readPayload(strings.NewReader(at+"y"), 64)
 	if !errors.Is(err, errPayloadTooLarge) || got != nil {
 		t.Errorf("one byte over: %q, %v", got, err)
 	}
 }
 
-// TestRunSkipsAPayloadOverTheCap: stdin is read up to MaxPayloadBytes; a larger payload (here one
-// that never ends) is skipped with one log line and no output, failing open; explain says the same.
+// TestRunSkipsAPayloadOverTheCap: stdin is read up to the payload cap (lowered to 64 through the
+// options); a larger payload (here one that never ends) is skipped with one log line and no output,
+// failing open; explain says the same.
 func TestRunSkipsAPayloadOverTheCap(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "hook.log")
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
-	old := MaxPayloadBytes
-	MaxPayloadBytes = 64
-	t.Cleanup(func() { MaxPayloadBytes = old })
+	small := options{maxPayload: 64}
 	var out, errOut strings.Builder
-	if code := Run("claude", "session_start", endless{}, t.TempDir(), "", &out, &errOut); code != 0 || out.Len()+errOut.Len() != 0 {
+	if code := small.run("claude", "session_start", endless{}, t.TempDir(), "", &out, &errOut); code != 0 || out.Len()+errOut.Len() != 0 {
 		t.Fatalf("code %d out %q err %q", code, out.String(), errOut.String())
 	}
 	raw, _ := os.ReadFile(logPath)
@@ -142,7 +163,7 @@ func TestRunSkipsAPayloadOverTheCap(t *testing.T) {
 	padded := `{"session_id":"s"}` + strings.Repeat(" ", 64-18)
 	out.Reset()
 	before, _ := os.ReadFile(logPath)
-	if code := Run("claude", "session_start", strings.NewReader(padded), t.TempDir(), "", &out, &errOut); code != 0 {
+	if code := small.run("claude", "session_start", strings.NewReader(padded), t.TempDir(), "", &out, &errOut); code != 0 {
 		t.Fatalf("a payload of exactly the cap: code %d", code)
 	}
 	// the event ran: the only line of this call is the dispatch step's (no dispatch.json in the
@@ -156,7 +177,7 @@ func TestRunSkipsAPayloadOverTheCap(t *testing.T) {
 		t.Errorf("a payload of exactly the cap did not reach dispatch:\n%s", after[len(before):])
 	}
 	var rep strings.Builder
-	Explain("claude", "session_start", endless{}, t.TempDir(), "", &rep)
+	small.explain("claude", "session_start", endless{}, t.TempDir(), "", &rep)
 	if !strings.Contains(rep.String(), "larger than 64 bytes: the hooks would skip this event") {
 		t.Errorf("explain:\n%s", rep.String())
 	}
@@ -169,11 +190,11 @@ var stdoutProbe struct {
 }
 
 func init() {
-	dispatch.Register("test.stdoutprobe", func(_ context.Context, _ model.Event, _ model.HookEnv) model.Decision {
+	dispatch.Register("test.stdoutprobe", func(_ context.Context, _ model.Event, _ model.HookEnv) (model.Decision, error) {
 		stdoutProbe.ran = true
 		stdoutProbe.onStderr = os.Stdout == os.Stderr
 		_, _ = os.Stdout.WriteString("")
-		return model.Decision{Context: []string{"probe"}}
+		return model.Decision{Context: []string{"probe"}}, nil
 	})
 }
 
@@ -203,8 +224,10 @@ func TestRunPointsOsStdoutAtStderrWhileAHandlerRuns(t *testing.T) {
 
 func TestToolMatcherIsAnchored(t *testing.T) {
 	for _, c := range []struct {
-		kind, harness, tool string
-		want                bool
+		kind    model.EventKind
+		harness model.Harness
+		tool    string
+		want    bool
 	}{
 		{"post_edit", "codex", "apply_patch", true},
 		{"post_edit", "codex", "apply_patch_x", false},
@@ -229,10 +252,12 @@ func TestToolMatcherIsAnchored(t *testing.T) {
 		{"post_edit", "claude", "xEdit", false},
 		{"post_edit", "claude", "", false},
 	} {
-		got := toolMatches(c.kind, c.harness, map[string]any{"tool_name": c.tool})
-		if got != c.want {
-			t.Errorf("%s/%s tool %q: matches %v, want %v", c.harness, c.kind, c.tool, got, c.want)
-		}
+		t.Run(string(c.harness)+"/"+string(c.kind)+"/"+c.tool, func(t *testing.T) {
+			got := toolMatches(c.kind, c.harness, map[string]any{"tool_name": c.tool})
+			if got != c.want {
+				t.Errorf("%s/%s tool %q: matches %v, want %v", c.harness, c.kind, c.tool, got, c.want)
+			}
+		})
 	}
 	if toolMatches("post_edit", "claude", map[string]any{}) || toolMatches("post_edit", "claude", map[string]any{"tool_name": 5}) {
 		t.Error("a payload without a string tool_name matches")
@@ -264,7 +289,7 @@ func TestToEventCodexPatchHeaders(t *testing.T) {
 	cwd := t.TempDir()
 	cwd, _ = filepath.EvalSymlinks(cwd)
 	patch := "*** Begin Patch\n*** Add File: a.ex\n+x\n*** Update File: old.ex\n*** Move to: new.ex\n*** Delete File: gone.ex\n*** Update File: a.ex\n*** End Patch\n"
-	ev, ok := ToEvent("codex", "post_edit", map[string]any{"cwd": cwd, "tool_name": "apply_patch", "tool_input": map[string]any{"command": patch}})
+	ev, ok := ToEvent(context.Background(), "codex", "post_edit", map[string]any{"cwd": cwd, "tool_name": "apply_patch", "tool_input": map[string]any{"command": patch}})
 	if !ok || len(ev.Edits) != 2 || ev.Edits[0].Path != filepath.Join(cwd, "a.ex") || ev.Edits[1].Path != filepath.Join(cwd, "new.ex") || !ev.Edits[0].ByDiff {
 		t.Errorf("ok %v edits %+v", ok, ev.Edits)
 	}
@@ -274,7 +299,7 @@ func TestToEventClaudeNewTexts(t *testing.T) {
 	cwd, _ := filepath.EvalSymlinks(t.TempDir())
 	of := func(tool string, input map[string]any) model.EditedFile {
 		input["file_path"] = "f.ex"
-		ev, ok := ToEvent("claude", "post_edit", map[string]any{"cwd": cwd, "tool_name": tool, "tool_input": input})
+		ev, ok := ToEvent(context.Background(), "claude", "post_edit", map[string]any{"cwd": cwd, "tool_name": tool, "tool_input": input})
 		if !ok || len(ev.Edits) != 1 {
 			t.Fatalf("%s: ok %v edits %v", tool, ok, ev.Edits)
 		}
@@ -294,5 +319,59 @@ func TestToEventClaudeNewTexts(t *testing.T) {
 	}
 	if e := of("Write", map[string]any{"content": "c"}); !e.ByDiff {
 		t.Errorf("Write %+v", e)
+	}
+}
+
+// TestRunUnknownEventLogsNoSuchEvent: an event string that is no event kind, or one the harness
+// lacks, is skipped with the same log line as before the kinds were typed (IDIOM-6).
+func TestRunUnknownEventLogsNoSuchEvent(t *testing.T) {
+	for _, c := range []struct{ harness, kind string }{
+		{"claude", "nope"}, {"claude", ""}, {"claude", "Post_edit"}, {"codex", "instructions_loaded"},
+	} {
+		t.Run(c.harness+" "+c.kind, func(t *testing.T) {
+			logPath := filepath.Join(t.TempDir(), "hook.log")
+			t.Setenv("BUENZLI_CREDO_LOG", logPath)
+			var out, errOut strings.Builder
+			if code := Run(model.Harness(c.harness), c.kind, strings.NewReader(`{}`), t.TempDir(), "", &out, &errOut); code != 0 || out.Len()+errOut.Len() != 0 {
+				t.Errorf("code %d out %q err %q", code, out.String(), errOut.String())
+			}
+			raw, _ := os.ReadFile(logPath)
+			for _, want := range []string{`"hook":"` + c.harness + `_entry"`, `"outcome":"skipped"`, `"reason":"no such event"`, `"event":"` + c.kind + `"`} {
+				if !strings.Contains(string(raw), want) {
+					t.Errorf("log lacks %s: %s", want, raw)
+				}
+			}
+		})
+	}
+}
+
+// TestExplainLogsNothingWhereRunLogs: the same payload and hooks folder (no dispatch.json, which a
+// run logs as not readable) log a line under Run and none under Explain, whose run carries a muted
+// logger; the instruction log stays empty too.
+func TestExplainLogsNothingWhereRunLogs(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "hook.log")
+	t.Setenv("BUENZLI_CREDO_LOG", logPath)
+	t.Setenv("BUENZLI_INSTRUCTIONS_LOG", filepath.Join(t.TempDir(), "inst.log"))
+	payload := `{"cwd":"` + filepath.ToSlash(t.TempDir()) + `","session_id":"s","source":"startup"}`
+	var out strings.Builder
+	Explain("claude", "session_start", strings.NewReader(payload), t.TempDir(), "", &out)
+	if _, err := os.Stat(logPath); err == nil {
+		raw, _ := os.ReadFile(logPath)
+		t.Fatalf("explain wrote the hook log:\n%s", raw)
+	}
+	var errOut strings.Builder
+	out.Reset()
+	if code := Run("claude", "session_start", strings.NewReader(payload), t.TempDir(), "", &out, &errOut); code != 0 {
+		t.Fatalf("run: code %d", code)
+	}
+	if raw, _ := os.ReadFile(logPath); !strings.Contains(string(raw), "not readable") {
+		t.Errorf("the run logged no dispatch line, so the explain half proves nothing: %q", raw)
+	}
+}
+
+// The binary's payload cap is 16 MiB (rule INPUT-03); the zero options carry it.
+func TestDefaultPayloadCap(t *testing.T) {
+	if got := (options{}).payloadCap(); got != 16<<20 {
+		t.Errorf("payload cap %d, want %d", got, 16<<20)
 	}
 }

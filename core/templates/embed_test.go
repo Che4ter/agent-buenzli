@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,7 +20,7 @@ func TestEmbeddedAreDocsTemplates(t *testing.T) {
 	for _, e := range entries {
 		got = append(got, e.Name())
 	}
-	sort.Strings(got)
+	slices.Sort(got)
 	want := []string{"adr-template.md", "arc42-README.md", "decisions-README.md", "docs-README.md",
 		"ideas.md", "mechanism-register.md", "product-decisions.md", "reference-spec.md"}
 	if !reflect.DeepEqual(got, want) {
@@ -56,8 +56,8 @@ func TestEveryDocsTemplateEmbedded(t *testing.T) {
 	for _, e := range embedded {
 		got = append(got, e.Name())
 	}
-	sort.Strings(folder)
-	sort.Strings(got)
+	slices.Sort(folder)
+	slices.Sort(got)
 	if !reflect.DeepEqual(got, folder) {
 		t.Errorf("embedded %v, but the folder's docs templates are %v: add the //go:embed line, or name the file in notEmbedded and embed.go", got, folder)
 	}

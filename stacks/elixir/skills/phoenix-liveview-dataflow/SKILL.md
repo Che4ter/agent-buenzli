@@ -8,18 +8,18 @@ description: >-
 
 # Phoenix LiveView data flow
 
-Each rule names the check that enforces it, where one exists in the `:buenzli_elixir` package (`stacks/elixir/checks/` of agent-buenzli); a check is only active when the project enabled it in its Credo config. The checks are the contract; this text is the why. Rule ids (`LV-`, `PUB-`, ...) point into the project's `.claude/rules/` copies of the stack rules.
+Each rule names the check that enforces it, where one exists in the `:buenzli_elixir` package ([stacks/elixir/checks/](https://github.com/Che4ter/agent-buenzli/tree/main/stacks/elixir/checks) of agent-buenzli); a check is only active when the project enabled it in its Credo config. The checks are the contract; this text is the why. Rule ids (`LV-`, `PUB-`, ...) point into the project's `.claude/rules/` copies of the stack rules.
 
 - Views get data by broadcast, never by polling; a timer only re-derives display (PUB-01; NoPollingTick, UnmarkedSelfTimer: `# tick-ok:`/`# debounce-ok:`/`# expiry-ok: <reason>` on the line).
 - A broadcast handler does bounded work per burst and coalesces bursts (PUB-06); whether it may read follows the project's pubsub module: with `pubsub-payload` it does no read and applies the payload (PAY-04; NoReadInBroadcastHandler), with `pubsub-ping-reread` it re-reads the changed rows through the context with its own scope (PING-01; a query-count test per ping).
 - `render/1` and function components only format assigns: no context calls, folds or clock reads (LV-06; NoWorkInRender, NoContextCallInComponent).
 - Growing lists are streams. Keep ids/counts/versions, never the rows (LV-11; StreamRowsInAssigns). Re-insert the one changed row; `reset: true` only when filter, screen or selection changes (LV-12; StreamResetPlacement, `Buenzli.LiveAssert` stream-diff test).
-- Changing tag and component comprehensions get `:key` (LV-18; ForWithoutKey, ratchet `for_without_key`). Slot comprehensions have no `:key` support. Components declare attrs and slots, with defaults on optional component attrs (LV-19; ComponentWithoutAttrs, ratchet); pass named attrs, never `{assigns}`, `@streams`, closures or template locals (LV-07; NoFunctionInAssigns, NoAssignsAsValue).
+- Changing tag and component comprehensions get `:key`; the key must be unique within the list (a duplicate raises at render): use a row id, never a label or content; when no unique id exists, mark the site (`for-key-ok`) instead of inventing a key (LV-18; ForWithoutKey, ratchet `for_without_key`). Slot comprehensions have no `:key` support. Components declare attrs and slots, with defaults on optional component attrs (LV-19; ComponentWithoutAttrs, ratchet); pass named attrs, never `{assigns}`, `@streams`, closures or template locals (LV-07; NoFunctionInAssigns, NoAssignsAsValue).
 - Forms: `to_form(changeset)` + `<.form id phx-change>` + `<.input field>`; the changeset is the only validator; on `{:error, %Ecto.Changeset{}}` assign `to_form(cs, action: :validate)` (LV-20, LV-21; SwallowedChangesetError, ratchet `raw_form_tags`). Details: `.claude/rules/liveview.md`, "Forms and writes".
 - One user action = one context write in one `Repo.transact/2` (LV-31, FP-10; OneWritePerEvent). `with`: happy path only, no catch-all else on a write (FP-03; CatchAllElse, NoCatchAllWithElse).
 - Normalise (trim, blank -> nil) in the changeset, never in a view (ECTO-02; ForbiddenLocalHelper, ratchet `blank_to_nil_defs`).
 - Time that is domain logic is a value the caller can supply in tests; how the project gets "now" is a house rule (ELX-03). Where the project enabled NoSystemClock, read "now" through its clock module and mark a real-time read with `# clock-ok: <reason>`.
-- GenServer: `init/1` does no slow IO (OTP-08; NoIoInInit); call wrappers on user paths turn every exit into a tagged error (OTP-22; ExitCatchAll). A LiveComponent's `update/2` does not read (NoContextReadInUpdate).
+- GenServer: `init/1` does no slow IO (OTP-08; NoIoInInit); call wrappers on user paths turn every exit into a tagged error (OTP-22; ExitCatchAll). A LiveComponent's `update/2` does not read (NoContextReadInUpdate). When you guard `update/2`, re-derive the clock values on every update, or give them their own tick: a guard on a key change also freezes the `now`/`today` the component derived in the same load.
 - Low-trust surfaces: every `on_mount` branch attaches the fail-closed event hook (LowTrustEventGate); helper writes re-check the actor (HelperWriteRecheck); controller params are guarded with `is_binary` (ControllerParamGuards); ids parse through one bounded helper (SEC-10; UnboundedIdParse, advisory); no `Exception.message`/`inspect` of DB errors or tokens in logs (FP-15; NoRawErrorInLogger, NoRawErrorNearLogger, NoTokenInLog).
 - Tests: no `Process.sleep` (TEST-01; NoProcessSleep), no private wait helpers (TEST-02; NoPrivateWaitHelper), no `:sys.get_state` field peeks (TEST-03; NoStatePeek).
 - Messages are copied: a view keeps derived values, never the event log (LV-32; `Buenzli.LiveAssert.socket_size/1` budget).
@@ -61,7 +61,7 @@ Streams
 Templates
 - [ ] `render/1` and function components only format assigns: no context calls, folds or clock reads (NoWorkInRender, NoContextCallInComponent).
 - [ ] Function components declare attrs and slots. Optional component attrs declare their defaults (LV-19; ComponentWithoutAttrs).
-- [ ] Changing tag and component comprehensions have `:key`. Slot comprehensions have no `:key` support (LV-18; ForWithoutKey).
+- [ ] Changing tag and component comprehensions have `:key`: unique row id, never a label or content; mark when none exists. Slot comprehensions have no `:key` support (LV-18; ForWithoutKey).
 - [ ] Named attrs only: no `{assigns}`, `streams={@streams}`, closures or template locals (template_assigns_test, NoFunctionInAssigns).
 - [ ] The project's shared components are reused, no copied markup.
 - [ ] Browser-owned open state stays with the browser across patches (LV-28). Modal cleanup restores focus for every close path (LV-35).

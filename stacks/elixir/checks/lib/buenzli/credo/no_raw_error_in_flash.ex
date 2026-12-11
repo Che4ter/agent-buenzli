@@ -26,18 +26,23 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
       with Credo's `files:` (the web layer). Advisory until measured, not in the example config.
       """,
       params: [
+        describe:
+          "What the message tells the author to use instead (default: the project's error-kind helper); name your own describer, such as `MyApp.ErrorText.describe_error/1`.",
         flash_calls:
           "Flash calls: `:name` or `{Module, :name}`; the last argument is the message.",
         gettext_calls: "Gettext calls: `:name` or `{Module, :name}`; every argument is checked.",
         safe_reason_calls:
           "Modules whose `{:error, reason}` carries no row data (full names, aliases expanded; " <>
-            "an entry covers the modules under it)."
+            "an entry covers the modules under it) or `{Module, :fun}` for one function. " <>
+            "A module entry covers every function of the module, so a context module that " <>
+            "can return a changeset or a database error is rarely a valid entry."
       ]
     ],
     param_defaults: [
       flash_calls: [{Phoenix.LiveView, :put_flash}, {Phoenix.Controller, :put_flash}, :put_flash],
       gettext_calls: [:gettext, :dgettext, :ngettext, :dngettext, :pgettext],
-      safe_reason_calls: ["File"]
+      safe_reason_calls: ["File"],
+      describe: "the project's error-kind helper"
     ]
 
   alias Buenzli.Credo.Common
@@ -52,6 +57,7 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
     flash = Params.get(params, :flash_calls, __MODULE__)
     gettext = Params.get(params, :gettext_calls, __MODULE__)
     ast = Credo.SourceFile.ast(source_file)
+    describe = Params.get(params, :describe, __MODULE__)
     modules = params |> Params.get(:safe_reason_calls, __MODULE__) |> ErrorReason.safe_modules!()
     safe = {modules, Aliases.aliases(ast)}
 
@@ -65,19 +71,19 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
         Common.marked?(lines, call_line, ["raw-error"])
     end)
     |> Enum.map(fn {trigger, line, _call_line, kind} ->
-      Common.issue(issue_meta, __MODULE__, message(trigger, kind), line, trigger)
+      Common.issue(issue_meta, __MODULE__, message(trigger, kind, describe), line, trigger)
     end)
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
-  defp message(trigger, :flash),
+  defp message(trigger, :flash, describe),
     do:
-      "#{trigger} in a flash message: show a short message per known reason, " <>
+      "#{trigger} in a flash message: use #{describe} or show a short message per known reason, " <>
         "or add `# raw-error-ok: <reason>`."
 
-  defp message(trigger, :gettext),
+  defp message(trigger, :gettext, describe),
     do:
-      "#{trigger} in a gettext binding: show a short message per known reason, " <>
+      "#{trigger} in a gettext binding: use #{describe} or show a short message per known reason, " <>
         "or add `# raw-error-ok: <reason>`."
 
   defp walk({_, meta, args} = node, binders, acc, flash, gettext, safe) when is_list(args) do

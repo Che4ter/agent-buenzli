@@ -31,6 +31,14 @@ defmodule Buenzli.Credo.CatchAllElse do
       local functions up to `depth:` levels. A read-only `with` is left alone. `scope: :any` reports
       every `with` (the 0.4 behaviour).
 
+      In the writing scope, not a write: a name ending in `_changeset` (a changeset builder),
+      and a call into a schema module of the `mix credo` run: a module with
+      `use Ecto.Schema`, or with `use` of a project module whose `defmacro __using__` brings
+      it in (quotes it outside any branch, or, for `use Mod, :which`, selects a function
+      `which` that quotes it). A quote outside `__using__` does not count. Hook limit: a one-file run (the Credo
+      hook after an edit) sees no schema module of another file, so it can report a `with`
+      that a full run leaves alone.
+
       Upgrade from 0.4: the default scope needs `context_prefix:` (and `write_prefixes:`) like
       OneWritePerEvent; until set, the check reports one issue on line 1 of every file in scope.
       `scope: :any` keeps the old reach and needs neither.
@@ -60,6 +68,17 @@ defmodule Buenzli.Credo.CatchAllElse do
       Common.when_configured(source_file, params, __MODULE__, [:context_prefix], &writing_run/2)
     end
   end
+
+  @impl true
+  def run_on_all_source_files(exec, source_files, params),
+    do:
+      Writes.with_schema_index(
+        exec,
+        source_files,
+        params,
+        Params.get(params, :scope, __MODULE__) != :any and Writes.configured?(params, __MODULE__),
+        &super(exec, source_files, &1)
+      )
 
   defp writing_run(source_file, params) do
     case bad_write_call(Params.get(params, :write_calls, __MODULE__)) do
@@ -107,6 +126,7 @@ defmodule Buenzli.Credo.CatchAllElse do
       prefix: Params.get(params, :context_prefix, __MODULE__),
       writes: Params.get(params, :write_prefixes, __MODULE__),
       write_calls: params |> Params.get(:write_calls, __MODULE__) |> Enum.map(&call_name/1),
+      schemas: Writes.schema_index(params),
       depth: Params.get(params, :depth, __MODULE__)
     }
   end

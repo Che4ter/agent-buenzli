@@ -748,8 +748,13 @@ def test_setup_items_without_setup_check_refused(tmp_path):
 
 def setup_registrations(text):
     """Names registered as setup detectors: `setup.Register("x"` or a bare `Register("x"` (inside the
-    setup package); `stacks.Register` and `dispatch.Register` do not count."""
-    return set(re.findall(r'(?<![\w.])(?:setup\.)?Register\("([a-z0-9_.]+)"', text))
+    setup package), and the keys of the built-in table `coreDetectors` of package setup;
+    `stacks.Register` and `dispatch.Register` do not count."""
+    names = set(re.findall(r'(?<![\w.])(?:setup\.)?Register\("([a-z0-9_.]+)"', text))
+    table = re.search(r"^var coreDetectors = map\[string\]Detector\{\n(.*?)^\}", text, re.M | re.S)
+    if table:
+        names |= set(re.findall(r'^\s*"([a-z0-9_.]+)":', table.group(1), re.M))
+    return names
 
 
 def test_setup_registration_pin_ignores_other_registries():
@@ -758,11 +763,13 @@ def test_setup_registration_pin_ignores_other_registries():
         'setup.Register("elixir.package", d)\n\tRegister("core.rtk", d)\n'
     )
     assert setup_registrations(text) == {"elixir.package", "core.rtk"}
+    table = 'var coreDetectors = map[string]Detector{\n\t"core.docs": detectDocs,\n}\n'
+    assert setup_registrations(table) == {"core.docs"}
 
 
 def test_every_repo_setup_detector_is_registered():
-    # main.go registers the stack detectors; the core ones through setup.RegisterCore (detectors.go),
-    # the Elixir ones through setupcheck.RegisterDetectors
+    # the core detectors are the built-in table coreDetectors (detectors.go), the Elixir ones are
+    # registered through setupcheck.RegisterDetectors (called by main.go)
     registered = set()
     for rel in (
         "core/go/cmd/buenzli/main.go",

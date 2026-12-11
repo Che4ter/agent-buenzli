@@ -1,5 +1,5 @@
 // Package instlog is the instruction log: which instruction files and digests reach which
-// (sub)agent. A port of 0.4.0 instlog.py (instructions-log.sh in shell before that).
+// (sub)agent.
 //
 // Append writes one JSON line per record to $BUENZLI_INSTRUCTIONS_LOG, default
 // ${XDG_STATE_HOME:-~/.local/state}/agent-buenzli/instructions.log. Folders the log creates are
@@ -20,16 +20,13 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
 // RotateBytes is the size above which the log is rotated (unit: bytes).
 const RotateBytes = 5 * 1024 * 1024
-
-// Version is the binary's version, set by package cli at start from its build-time cli.Version
-// (this package cannot import cli). Every record carries it as "version".
-var Version = "0.0.0-dev"
 
 // LogPath is where the log is written.
 func LogPath() string {
@@ -65,10 +62,11 @@ func privateDirs(folder string) error {
 	return nil
 }
 
-// Append writes record as one line. It never fails: a hook that cannot log still runs.
-func Append(record map[string]any) {
+// Append writes record as one line, nothing under a muted hooklog.Logger of ctx. It never fails: a
+// hook that cannot log still runs.
+func Append(ctx context.Context, record map[string]any) {
 	defer func() { _ = recover() }() // the log is best-effort and never breaks a hook
-	if hooklog.Muted {
+	if hooklog.FromContext(ctx).Muted {
 		return
 	}
 	path := LogPath()
@@ -88,11 +86,11 @@ func Append(record map[string]any) {
 	for k, v := range record {
 		line0[k] = v
 	}
-	line0["version"] = Version // the binary's, never the payload's own
+	line0["version"] = version.String() // the binary's, never the payload's own
 	record = line0
 	var line bytes.Buffer
 	enc := json.NewEncoder(&line)
-	enc.SetEscapeHTML(false) // ensure_ascii=False, no HTML escaping, as 0.4.0
+	enc.SetEscapeHTML(false) // no ASCII or HTML escaping (kept byte-identical with 0.4.0 output; tests pin it)
 	if enc.Encode(record) != nil {
 		return
 	}
@@ -105,11 +103,11 @@ func Append(record map[string]any) {
 }
 
 // Handle is the core hook "instlog" (instructions_loaded): it logs the payload record the entry kept.
-func Handle(_ context.Context, ev model.Event, env model.HookEnv) model.Decision {
+func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
 	if env.Explain.Enabled() {
 		env.Explain.Line(2, "decision: append one record to %s (not written by explain)", LogPath())
-		return model.Decision{}
+		return model.Decision{}, nil
 	}
-	Append(ev.Record)
-	return model.Decision{}
+	Append(ctx, ev.Record)
+	return model.Decision{}, nil
 }

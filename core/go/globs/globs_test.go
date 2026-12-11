@@ -1,11 +1,12 @@
 package globs
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,9 +19,11 @@ type triple struct {
 func check(t *testing.T, cases []triple) {
 	t.Helper()
 	for _, c := range cases {
-		if got := Matches(c.glob, c.path); got != c.want {
-			t.Errorf("Matches(%q, %q) = %v, want %v", c.glob, c.path, got, c.want)
-		}
+		t.Run(c.glob+" "+c.path, func(t *testing.T) {
+			if got := Matches(c.glob, c.path); got != c.want {
+				t.Errorf("Matches(%q, %q) = %v, want %v", c.glob, c.path, got, c.want)
+			}
+		})
 	}
 }
 
@@ -165,8 +168,10 @@ func TestBraceNestingDepthFallsBackToLiteral(t *testing.T) {
 func TestCompileNeverRaises(t *testing.T) {
 	for _, g := range []string{"", "[", "]", "{", "}", "{,}", `\`, `a\`, "**/**/**", "{a,{b,c}}", "[]]",
 		"[!]", "a[", "/", "//", strings.Repeat("*", 50), "\xff\xfe", "[\xff-\xfe]"} {
-		Compile(g) // must not panic
-		Matches(g, "a")
+		t.Run(fmt.Sprintf("%q", g), func(t *testing.T) {
+			Compile(g) // must not panic
+			Matches(g, "a")
+		})
 	}
 }
 
@@ -303,12 +308,12 @@ func treeGlobs(t *testing.T) []found {
 	root := repoRoot(t)
 	var out []found
 	for _, pattern := range []string{"stacks/*/rules/*.md", "stacks/*/modules/*.md", "core/rules/*.md"} {
-		// fs.Glob under os.DirFS: the checkout path is never part of the pattern (GO-1 class)
+		// fs.Glob under os.DirFS: the checkout path is never part of the pattern
 		rels, err := fs.Glob(os.DirFS(root), pattern)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sort.Strings(rels)
+		slices.Sort(rels)
 		for _, rel := range rels {
 			for _, g := range frontmatterGlobs(t, filepath.Join(root, filepath.FromSlash(rel))) {
 				out = append(out, found{rel, g})

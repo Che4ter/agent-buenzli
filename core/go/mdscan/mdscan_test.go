@@ -1,6 +1,7 @@
 package mdscan
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -14,10 +15,12 @@ func TestFrontMatterCRLFAndTrailingBlanks(t *testing.T) {
 		"----\na: 1\n---\n":          0, // no opener
 		"text\n---\na\n---\n":        0,
 	} {
-		_, body, ok := FrontMatter(text)
-		if (want > 0) != ok || body != want {
-			t.Errorf("%q: body %d ok %v, want %d", text, body, ok, want)
-		}
+		t.Run(text, func(t *testing.T) {
+			_, body, ok := FrontMatter(text)
+			if (want > 0) != ok || body != want {
+				t.Errorf("%q: body %d ok %v, want %d", text, body, ok, want)
+			}
+		})
 	}
 	lines, _, _ := FrontMatter("---\r\na: 1\r\nb: 2\r\n---\r\n")
 	if !slices.Equal(lines, []string{"a: 1\r", "b: 2\r"}) {
@@ -47,9 +50,11 @@ func TestFenceRules(t *testing.T) {
 		{[]string{"```", "``` x", "```"}, []bool{true, true, true}},
 	}
 	for _, c := range cases {
-		if got := in(c.lines...); !slices.Equal(got, c.want) {
-			t.Errorf("%q: %v, want %v", c.lines, got, c.want)
-		}
+		t.Run(fmt.Sprintf("%q", c.lines), func(t *testing.T) {
+			if got := in(c.lines...); !slices.Equal(got, c.want) {
+				t.Errorf("%q: %v, want %v", c.lines, got, c.want)
+			}
+		})
 	}
 }
 
@@ -64,8 +69,10 @@ func TestOlderGeneratorHeader(t *testing.T) {
 		"---\nno closer\n" + h:             false,
 		"# own\n" + h:                      false,
 	} {
-		if got := OlderGeneratorHeader(text); got != want {
-			t.Errorf("%q: %v, want %v", text, got, want)
-		}
+		t.Run(text, func(t *testing.T) {
+			if got := OlderGeneratorHeader(text); got != want {
+				t.Errorf("%q: %v, want %v", text, got, want)
+			}
+		})
 	}
 }

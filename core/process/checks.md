@@ -48,6 +48,14 @@ Common causes of noise and their fix:
   without a reason.
 - Grep for existing exemption comments before naming a marker; accept old
   spellings as aliases instead of mass-editing code.
+- **Marker review.** A marker's reason names the checkable fact it relies on
+  (a markup, a type or a call the reviewer can look up), so a reviewer can
+  confirm it. Agents overuse the escape hatch: in fix passes, 30-50% of the
+  sites were marked, and about half of those marks were avoidable or
+  gave a reason the code contradicts. When more than about 20% of a check's
+  sites in a fix pass are marked, an adversarial marker review runs before the
+  batch lands: a fresh reviewer tries to fix each marked site and reports the
+  ones that were avoidable or whose reason is false.
 
 ## 4. Pair every visual acceptance with a code-quality acceptance
 

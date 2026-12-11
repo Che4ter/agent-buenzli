@@ -290,6 +290,30 @@ defmodule Buenzli.Binary.DownloadTest do
     end
   end
 
+  describe "the CA store (:cacerts_fun)" do
+    defp https_get(fun) do
+      Download.get("https://localhost:1/a",
+        allowed_hosts: ["localhost"],
+        env: %{},
+        timeout: 5_000,
+        cacerts_fun: fun
+      )
+    end
+
+    test "an :undef (public_key not on the code path) is a missing OTP application" do
+      assert {:error, {:missing_app, :public_key}} = https_get(fn -> :erlang.error(:undef) end)
+    end
+
+    test "a failing OS CA store keeps the CA message" do
+      fun = fn -> :erlang.error({:failed_load_cacerts, :enoent}) end
+      assert {:error, {:tls, "no CA certificates in the OS store"}} = https_get(fun)
+    end
+
+    test "another error of the CA function is not reported as a CA problem" do
+      assert_raise ArgumentError, fn -> https_get(fn -> raise ArgumentError, "x" end) end
+    end
+  end
+
   describe "error_text/1" do
     test "one short phrase per reason" do
       for reason <- [
@@ -297,7 +321,8 @@ defmodule Buenzli.Binary.DownloadTest do
             {:redirect_refused, "evil.invalid"},
             {:too_large, 99},
             {:network, "connection refused"},
-            {:tls, "unknown_ca"}
+            {:tls, "unknown_ca"},
+            {:missing_app, :public_key}
           ] do
         text = Download.error_text(reason)
         assert text != ""
@@ -307,6 +332,10 @@ defmodule Buenzli.Binary.DownloadTest do
       assert Download.error_text({:http_status, 404}) =~ "404"
       assert Download.error_text({:redirect_refused, "evil.invalid"}) =~ "evil.invalid"
       assert Download.error_text({:network, "connection refused"}) =~ "connection refused"
+
+      missing = Download.error_text({:missing_app, :public_key})
+      assert missing =~ "OTP application public_key"
+      refute missing =~ "CA"
     end
   end
 end

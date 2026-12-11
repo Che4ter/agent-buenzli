@@ -92,4 +92,29 @@ defmodule Buenzli.Credo.NoRawErrorNearLoggerTest do
     )
     |> refute_issues()
   end
+
+  test "the default message is neutral; the describe param names the helper" do
+    code = ~S'''
+    defmodule Sample do
+      require Logger
+
+      def run do
+        work()
+      rescue
+        err -> Logger.warning("failed: #{inspect(err)}")
+      end
+    end
+    '''
+
+    [issue] = code |> to_source_file() |> run_check(NoRawErrorNearLogger)
+    assert issue.message =~ "log the project's error-kind helper instead."
+    refute issue.message =~ "MyApp"
+
+    [issue] =
+      code
+      |> to_source_file()
+      |> run_check(NoRawErrorNearLogger, describe: "MyApp.ErrorText.describe_error/1")
+
+    assert issue.message =~ "log MyApp.ErrorText.describe_error/1 instead."
+  end
 end

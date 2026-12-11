@@ -25,8 +25,8 @@ func TestPrefixesMatchIDPrefixesFile(t *testing.T) {
 		}
 		want[f[0]] = f[1]
 	}
-	if !reflect.DeepEqual(want, Prefixes) {
-		t.Errorf("Prefixes differ from core/id-prefixes.txt:\nfile: %v\ngo:   %v", want, Prefixes)
+	if !reflect.DeepEqual(want, prefixes) {
+		t.Errorf("prefixes differ from core/id-prefixes.txt:\nfile: %v\ngo:   %v", want, prefixes)
 	}
 }
 
@@ -169,19 +169,21 @@ func TestParseClosingFenceRules(t *testing.T) {
 		"longer closes":              {"- **LV-01** a\n  ```\n  - **LV-09** in code\n  `````\n- **LV-02** b\n", 4, 5},
 		"top-level info closer":      {"```\n```go\n- **LV-09** in code\n```\n- **LV-02** b\n", 0, 5},
 	} {
-		ls := Parse(tc.text)
-		var ids []string
-		for _, l := range ls {
-			ids = append(ids, l.ID)
-		}
-		if slices.Contains(ids, "LV-09") {
-			t.Errorf("%s: a line inside the fence is no rule line: %v", name, ids)
-		}
-		if tc.end > 0 && (len(ls) == 0 || ls[0].ID != "LV-01" || ls[0].End != tc.end) {
-			t.Errorf("%s: LV-01 End, want %d: %+v", name, tc.end, ls)
-		}
-		if last := ls[len(ls)-1]; last.ID != "LV-02" || last.No != tc.next {
-			t.Errorf("%s: LV-02 at %d: %+v", name, tc.next, ls)
-		}
+		t.Run(name, func(t *testing.T) {
+			ls := Parse(tc.text)
+			var ids []string
+			for _, l := range ls {
+				ids = append(ids, l.ID)
+			}
+			if slices.Contains(ids, "LV-09") {
+				t.Errorf("%s: a line inside the fence is no rule line: %v", name, ids)
+			}
+			if tc.end > 0 && (len(ls) == 0 || ls[0].ID != "LV-01" || ls[0].End != tc.end) {
+				t.Errorf("%s: LV-01 End, want %d: %+v", name, tc.end, ls)
+			}
+			if last := ls[len(ls)-1]; last.ID != "LV-02" || last.No != tc.next {
+				t.Errorf("%s: LV-02 at %d: %+v", name, tc.next, ls)
+			}
+		})
 	}
 }

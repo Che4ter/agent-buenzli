@@ -26,6 +26,13 @@ defmodule Buenzli.Credo.BangInEvent do
       (`depth:` levels), flags a call `Ctx.<bang_prefix>_*!(...)` on a module of
       `contexts:` or `wrapper_modules:` and a bare match `{:ok, _} = ...`, `:ok = ...`, `%{} = ...` or `%Struct{} = ...` whose right side is a
       context call with a `write_prefixes:` name. Match the error tuple and show a message.
+      Not a write: a name ending in `_changeset` (a changeset builder), and a call into a
+      schema module of the `mix credo` run: a module with `use Ecto.Schema`, or with `use`
+      of a project module whose `defmacro __using__` brings it in (quotes it outside any
+      branch, or, for `use Mod, :which`, selects a function `which` that quotes it). A
+      quote outside `__using__` does not count. Hook limit: a one-file run (the Credo hook after an edit)
+      sees no schema module of another file, so it can count a call into one that a full
+      run skips.
       Marker: `# bang-ok: <reason>` on the line or the comment block above it.
       """,
       params: [
@@ -57,6 +64,17 @@ defmodule Buenzli.Credo.BangInEvent do
         &configured_run/2
       )
 
+  @impl true
+  def run_on_all_source_files(exec, source_files, params),
+    do:
+      Writes.with_schema_index(
+        exec,
+        source_files,
+        params,
+        Writes.configured?(params, __MODULE__),
+        &super(exec, source_files, &1)
+      )
+
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
@@ -69,7 +87,8 @@ defmodule Buenzli.Credo.BangInEvent do
       funs: funs,
       contexts: contexts(params),
       bangs: Params.get(params, :bang_prefixes, __MODULE__),
-      writes: Params.get(params, :write_prefixes, __MODULE__)
+      writes: Params.get(params, :write_prefixes, __MODULE__),
+      schemas: Writes.schema_index(params)
     }
 
     depth = Params.get(params, :depth, __MODULE__)
@@ -177,8 +196,12 @@ defmodule Buenzli.Credo.BangInEvent do
 
   defp write_call?(rhs, ctx) do
     case Calls.call_of(rhs, ctx.aliases) do
-      {:remote, mod, fun, _arity, _line} -> context?(mod, ctx) and prefixed?(fun, ctx.writes)
-      _ -> false
+      {:remote, mod, fun, _arity, _line} ->
+        context?(mod, ctx) and Writes.write_name?(fun, ctx.writes) and
+          not Writes.schema_module?(ctx, mod)
+
+      _ ->
+        false
     end
   end
 

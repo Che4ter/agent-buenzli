@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,8 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
 func issue(check string, line int, msg string) map[string]any {
@@ -28,8 +30,6 @@ func many(check string, from, to int) []map[string]any {
 	}
 	return out
 }
-
-// --- pure parts ---
 
 func TestJsonAfterNoiseWithBraces(t *testing.T) {
 	out := "warning {oops} text\n{\"issues\":[{\"line_no\":3,\"check\":\"X\"}],\"n\":1}\ntrailing {"
@@ -76,59 +76,66 @@ func TestAdvisoryOnly(t *testing.T) {
 	}
 }
 
-func TestRenderPrintsMissingValuesLikePython(t *testing.T) {
+func TestRenderPrintsMissingValuesAsNone(t *testing.T) {
 	text, _ := render([]map[string]any{{"check": "A.B"}}, "x.ex")
 	if text != "x.ex:None: [B] None" {
 		t.Fatalf("%q", text)
 	}
 }
 
-func TestLineOfAcceptsWhatPythonInAcceptsAsAnInt(t *testing.T) {
+func TestLineOfAcceptsIntegralNumbersAndBooleans(t *testing.T) {
 	for _, tc := range []struct {
 		v    any
 		want int
 		ok   bool
 	}{{json.Number("3"), 3, true}, {json.Number("3.0"), 3, true}, {json.Number("3.5"), 0, false},
 		{true, 1, true}, {"3", 0, false}, {nil, 0, false}} {
-		if n, ok := lineOf(map[string]any{"line_no": tc.v}); n != tc.want || ok != tc.ok {
-			t.Errorf("%v: got %d %v", tc.v, n, ok)
-		}
+		t.Run(fmt.Sprintf("%#v", tc.v), func(t *testing.T) {
+			if n, ok := lineOf(map[string]any{"line_no": tc.v}); n != tc.want || ok != tc.ok {
+				t.Errorf("%v: got %d %v", tc.v, n, ok)
+			}
+		})
 	}
 }
 
 func TestPyIntAndEnvBudget(t *testing.T) {
 	for in, want := range map[string]int64{"60": 60, " 7 ": 7, "+5": 5, "-3": -3, "1_000": 1000} {
-		if n, ok := pyInt(in); !ok || n != want {
-			t.Errorf("%q: %d %v", in, n, ok)
-		}
+		t.Run(fmt.Sprintf("%q", in), func(t *testing.T) {
+			if n, ok := pyInt(in); !ok || n != want {
+				t.Errorf("%q: %d %v", in, n, ok)
+			}
+		})
 	}
 	for _, in := range []string{"", "abc", "1.5", "_1", "1_", "1__0", "+-5", "--5", "0x10"} {
-		if _, ok := pyInt(in); ok {
-			t.Errorf("%q parsed", in)
-		}
+		t.Run(fmt.Sprintf("%q", in), func(t *testing.T) {
+			if _, ok := pyInt(in); ok {
+				t.Errorf("%q parsed", in)
+			}
+		})
 	}
 	t.Setenv("BUENZLI_CREDO_BUDGET", "abc")
-	defer func() {
-		if recover() == nil {
-			t.Fatal("a bad budget did not panic like int()")
-		}
-	}()
-	envBudget()
+	if _, err := envBudget(); !errors.Is(err, errBudgetNotInteger) || err.Error() != "BUENZLI_CREDO_BUDGET is not an integer" {
+		t.Fatalf("a bad budget: %v", err)
+	}
+	t.Setenv("BUENZLI_CREDO_BUDGET", "7")
+	if d, err := envBudget(); err != nil || d != 7*time.Second {
+		t.Fatalf("%v %v", d, err)
+	}
 }
 
 func TestPySuffixAndWithin(t *testing.T) {
 	for in, want := range map[string]string{"a.ex": ".ex", "a.b.exs": ".exs", ".ex": "", "a.": "", "a": ""} {
-		if got := pySuffix(filepath.Join("lib", in)); got != want {
-			t.Errorf("%q: %q", in, got)
-		}
+		t.Run(fmt.Sprintf("%q", in), func(t *testing.T) {
+			if got := pySuffix(filepath.Join("lib", in)); got != want {
+				t.Errorf("%q: %q", in, got)
+			}
+		})
 	}
 	root := filepath.FromSlash("/p/lib")
-	if !pycompat.Within(root, filepath.FromSlash("/p/lib/a.ex")) || pycompat.Within(root, filepath.FromSlash("/p/library/a.ex")) {
+	if !fileio.Within(root, filepath.FromSlash("/p/lib/a.ex")) || fileio.Within(root, filepath.FromSlash("/p/library/a.ex")) {
 		t.Fatal("within is not a component test")
 	}
 }
-
-// --- the process helpers (sh scripts, so Unix only) ---
 
 func needSh(t *testing.T) {
 	t.Helper()
@@ -150,7 +157,9 @@ func script(t *testing.T, path, body string) {
 // sandbox is a Mix project with lib/a.ex, a bin folder for fake tools and a PATH of only sh, touch
 // and sleep (a host Mise must not be found).
 type sandbox struct {
+	t                      *testing.T
 	root, target, ran, bin string
+	hook                   hook // the run's clock, Credo runner and budget (zero: the binary's)
 }
 
 func newSandbox(t *testing.T) *sandbox {
@@ -160,7 +169,7 @@ func newSandbox(t *testing.T) *sandbox {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &sandbox{root: filepath.Join(base, "p"), bin: filepath.Join(base, "p", "bin")}
+	s := &sandbox{t: t, root: filepath.Join(base, "p"), bin: filepath.Join(base, "p", "bin")}
 	s.target = filepath.Join(s.root, "lib", "a.ex")
 	s.ran = filepath.Join(s.root, "mix-ran")
 	for _, d := range []string{filepath.Join(s.root, "lib"), s.bin} {
@@ -225,8 +234,14 @@ func whole(path string) model.EditedFile {
 	return model.EditedFile{Path: path, NewTexts: []string{"\x00"}}
 }
 
-func (s *sandbox) handle(kind string, edits ...model.EditedFile) model.Decision {
-	return Handle(context.Background(), model.Event{Kind: kind, Edits: edits}, model.HookEnv{})
+func (s *sandbox) handle(kind model.EventKind, edits ...model.EditedFile) model.Decision {
+	s.t.Helper()
+	return handled(s.t)(s.handleErr(kind, edits...))
+}
+
+// handleErr is Handle on the edits, with its error.
+func (s *sandbox) handleErr(kind model.EventKind, edits ...model.EditedFile) (model.Decision, error) {
+	return s.hook.handle(context.Background(), model.Event{Kind: kind, Edits: edits}, model.HookEnv{})
 }
 
 func report(issues ...map[string]any) string {
@@ -237,7 +252,7 @@ func report(issues ...map[string]any) string {
 func TestACrashLogsExitAndStderrSize(t *testing.T) {
 	s := newSandbox(t)
 	s.mix("echo \"** (Mix) boom\" >&2\nexit 1")
-	issues, ok, err := runCredo(s.root, "lib/a.ex", 20*time.Second, []string{"mix"}, "mix")
+	issues, ok, err := runCredo(context.Background(), s.root, "lib/a.ex", 20*time.Second, []string{"mix"}, "mix")
 	if issues != nil || ok || err != nil {
 		t.Fatalf("%v %v %v", issues, ok, err)
 	}
@@ -255,7 +270,7 @@ func TestErlFlagsKeepTheCallersAndAddNoBusyWait(t *testing.T) {
 	t.Setenv("ERL_FLAGS", "+K true")
 	out := filepath.Join(s.root, "flags")
 	s.mix("echo \"$ERL_FLAGS\" > '" + out + "'\necho '{\"issues\":[]}'")
-	if _, ok, err := runCredo(s.root, "lib/a.ex", 20*time.Second, []string{"mix"}, "mix"); !ok || err != nil {
+	if _, ok, err := runCredo(context.Background(), s.root, "lib/a.ex", 20*time.Second, []string{"mix"}, "mix"); !ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
 	raw, _ := os.ReadFile(out)
@@ -264,8 +279,6 @@ func TestErlFlagsKeepTheCallersAndAddNoBusyWait(t *testing.T) {
 	}
 }
 
-// --- the runner ---
-
 const managed = "[ \"$1\" = ls ] && echo '[{\"version\":\"1.19\"}]' && exit 0\n"
 
 func (s *sandbox) runnerWith(t *testing.T, mise string) (string, []string, error) {
@@ -273,7 +286,7 @@ func (s *sandbox) runnerWith(t *testing.T, mise string) (string, []string, error
 	if mise != "" {
 		script(t, filepath.Join(s.bin, "mise"), mise)
 	}
-	return mixRunner(s.root, 2*time.Second)
+	return mixRunner(context.Background(), s.root, 2*time.Second)
 }
 
 func TestWithoutMisePlainMixRuns(t *testing.T) {
@@ -301,10 +314,12 @@ func TestMiseThatResolvesMixRunsThroughMise(t *testing.T) {
 
 func TestMiseWithoutElixirOrErlangRunsPlainMix(t *testing.T) {
 	for _, listing := range []string{"[]", "{}", "{\"elixir\":[],\"erlang\":[]}", "null"} {
-		name, _, err := newSandbox(t).runnerWith(t, "[ \"$1\" = ls ] && echo '"+listing+"' && exit 0\nexit 1")
-		if err != nil || name != "mix" {
-			t.Errorf("%q: %v %v", listing, name, err)
-		}
+		t.Run(fmt.Sprintf("%q", listing), func(t *testing.T) {
+			name, _, err := newSandbox(t).runnerWith(t, "[ \"$1\" = ls ] && echo '"+listing+"' && exit 0\nexit 1")
+			if err != nil || name != "mix" {
+				t.Errorf("%q: %v %v", listing, name, err)
+			}
+		})
 	}
 }
 
@@ -327,11 +342,13 @@ func TestUntrustedOrBrokenMiseConfigSkips(t *testing.T) {
 		"[ \"$1\" = ls ] && echo \"not trusted\" >&2 && exit 1\nexit 0",
 		"[ \"$1\" = ls ] && echo \"not json\" && exit 0\nexit 0",
 		"[ \"$1\" = ls ] && echo '[] x' && exit 0\nexit 0"} {
-		_, _, err := newSandbox(t).runnerWith(t, body)
-		var nr *noRunner
-		if !errors.As(err, &nr) || !strings.HasPrefix(nr.msg, "mise ls: ") {
-			t.Errorf("%q: %v", body, err)
-		}
+		t.Run(fmt.Sprintf("%q", body), func(t *testing.T) {
+			_, _, err := newSandbox(t).runnerWith(t, body)
+			var nr *noRunner
+			if !errors.As(err, &nr) || !strings.HasPrefix(nr.msg, "mise ls: ") {
+				t.Errorf("%q: %v", body, err)
+			}
+		})
 	}
 }
 
@@ -339,17 +356,15 @@ func TestSlowMiseSkips(t *testing.T) {
 	s := newSandbox(t)
 	script(t, filepath.Join(s.bin, "mise"), "sleep 5")
 	t0 := time.Now()
-	_, _, err := mixRunner(s.root, 300*time.Millisecond)
+	_, _, err := mixRunner(context.Background(), s.root, 300*time.Millisecond)
 	var nr *noRunner
-	if !errors.As(err, &nr) || nr.msg != "mise ls: TimeoutExpired" {
+	if !errors.As(err, &nr) || nr.msg != "mise ls: timeout" {
 		t.Fatalf("%v", err)
 	}
 	if time.Since(t0) > 3*time.Second {
 		t.Fatalf("the probe ran %v", time.Since(t0))
 	}
 }
-
-// --- the hook ---
 
 func TestOtherEventsAndFilesDoNothing(t *testing.T) {
 	s := newSandbox(t)
@@ -360,7 +375,7 @@ func TestOtherEventsAndFilesDoNothing(t *testing.T) {
 	if err := os.WriteFile(js, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"session_start", "pre_shell", "subagent_start", "instructions_loaded"} {
+	for _, kind := range []model.EventKind{model.SessionStart, model.PreShell, model.SubagentStart, model.InstructionsLoaded} {
 		if d := s.handle(kind, whole(s.target)); len(d.Context)+len(d.Block) != 0 {
 			t.Errorf("%s: %v", kind, d)
 		}
@@ -409,6 +424,98 @@ func TestPostShellBlockStaysABlockForTheAdapterToFold(t *testing.T) {
 	}
 }
 
+// TestFailuresAreHandlerErrors: a bad budget, a _build that cannot be made, a lock file that cannot
+// be opened and an issue that is no JSON object are errors of Handle (the dispatch logs them and
+// the hook fails open), never a partial decision.
+func TestFailuresAreHandlerErrors(t *testing.T) {
+	s := newSandbox(t)
+	t.Setenv("BUENZLI_CREDO_BUDGET", "abc")
+	if d, err := s.handleErr("post_edit", whole(s.target)); !errors.Is(err, errBudgetNotInteger) || len(d.Context)+len(d.Block) != 0 {
+		t.Fatalf("budget: %v %v", d, err)
+	}
+	t.Setenv("BUENZLI_CREDO_BUDGET", "60")
+	build := filepath.Join(s.root, "_build")
+	if err := os.WriteFile(build, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var pathErr *os.PathError
+	if _, err := s.handleErr("post_edit", whole(s.target)); !errors.As(err, &pathErr) || s.ranMix() {
+		t.Fatalf("_build a file: %v (mix ran %v)", err, s.ranMix())
+	}
+	if err := os.Remove(build); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(build, ".credo-hook.lock")
+	if err := os.MkdirAll(lock, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.handleErr("post_edit", whole(s.target)); !errors.As(err, &pathErr) || s.ranMix() {
+		t.Fatalf("lock a folder: %v (mix ran %v)", err, s.ranMix())
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	s.mix(`echo '{"issues":[1]}'`)
+	if _, err := s.handleErr("post_edit", whole(s.target)); !errors.Is(err, errIssueNotObject) || errkind.Of(err) != errkind.Decode {
+		t.Fatalf("non-object issue: got %v (kind %s), want errIssueNotObject of kind decode", err, errkind.Of(err))
+	}
+}
+
+func TestANonStringCheckOfAReportedIssueIsADecodeError(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		check string
+		want  error
+	}{
+		{"number", `"check":7,`, errCheckNotString},
+		{"null", `"check":null,`, errCheckNotString},
+		{"list", `"check":["X"],`, errCheckNotString},
+		{"missing", ``, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.mix(`echo '{"issues":[{` + c.check + `"line_no":1,"message":"m"}]}'`)
+			_, err := s.handleErr("post_edit", whole(s.target))
+			if !errors.Is(err, c.want) || (c.want != nil && errkind.Of(err) != errkind.Decode) {
+				t.Fatalf("got %v (kind %s), want %v", err, errkind.Of(err), c.want)
+			}
+		})
+	}
+}
+
+func TestTheLogErrorValuesAreKinds(t *testing.T) {
+	t.Run("missing file", func(t *testing.T) {
+		s := newSandbox(t)
+		s.handle("post_edit", whole(filepath.Join(s.root, "lib", "absent.ex")))
+		e := s.logEntries(t)
+		if len(e) != 1 || e[0]["error"] != "not_found" {
+			t.Fatalf("got %v, want one record with error not_found", e)
+		}
+	})
+	t.Run("credo cannot start", func(t *testing.T) {
+		s := newSandbox(t)
+		stubRun(s, func(context.Context, string, string, time.Duration, []string, string) ([]any, bool, error) {
+			return nil, false, &exec.Error{Name: "mix", Err: exec.ErrNotFound}
+		})
+		s.handle("post_edit", whole(s.target))
+		e := s.logEntries(t)
+		if len(e) != 1 || e[0]["error"] != "not_found" {
+			t.Fatalf("got %v, want one record with error not_found", e)
+		}
+	})
+	t.Run("change lookup", func(t *testing.T) {
+		s := newSandbox(t)
+		if err := os.WriteFile(s.target, []byte{0xff, 0xfe, 0x00}, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s.handle("post_edit", whole(s.target))
+		e := s.logEntries(t)
+		if len(e) != 1 || e[0]["error"] != "decode" || e[0]["detail"] != "UnicodeDecodeError" {
+			t.Fatalf("got %v, want one record with error decode and detail UnicodeDecodeError", e)
+		}
+	})
+}
+
 func TestTheEnvBudgetCapsTheRun(t *testing.T) {
 	s := newSandbox(t)
 	t.Setenv("BUENZLI_CREDO_BUDGET", "1")
@@ -428,12 +535,10 @@ type fakeClock struct{ t time.Time }
 
 func (c *fakeClock) now() time.Time { return c.t }
 
-func useClock(t *testing.T) *fakeClock {
-	t.Helper()
+// useClock gives the sandbox's runs a fake clock.
+func useClock(s *sandbox) *fakeClock {
 	c := &fakeClock{t: time.Unix(1_000_000, 0)}
-	old := now
-	now = c.now
-	t.Cleanup(func() { now = old })
+	s.hook.clock = c.now
 	return c
 }
 
@@ -446,18 +551,14 @@ func twoFiles(t *testing.T, s *sandbox) (model.EditedFile, model.EditedFile) {
 	return whole(s.target), whole(second)
 }
 
-func stubRun(t *testing.T, fn func(root, rel string, budget time.Duration, prefix []string, runner string) ([]any, bool, error)) {
-	t.Helper()
-	old := runCredoFn
-	runCredoFn = fn
-	t.Cleanup(func() { runCredoFn = old })
-}
+// stubRun replaces the Credo run of the sandbox's runs.
+func stubRun(s *sandbox, fn credoRunner) { s.hook.runCredo = fn }
 
 func TestTotalBudgetSkipsTheFilesAfterItIsSpent(t *testing.T) {
 	s := newSandbox(t)
-	c := useClock(t)
+	c := useClock(s)
 	first, second := twoFiles(t, s)
-	stubRun(t, func(_, _ string, _ time.Duration, _ []string, _ string) ([]any, bool, error) {
+	stubRun(s, func(_ context.Context, _, _ string, _ time.Duration, _ []string, _ string) ([]any, bool, error) {
 		c.t = c.t.Add(80 * time.Second)
 		return []any{map[string]any{"check": "X.Other", "line_no": json.Number("1"), "message": "m"}}, true, nil
 	})
@@ -474,10 +575,10 @@ func TestTotalBudgetSkipsTheFilesAfterItIsSpent(t *testing.T) {
 
 func TestThePerFileBudgetIsTheSmallerOfWhatIsLeftAndTheEnvBudget(t *testing.T) {
 	s := newSandbox(t)
-	c := useClock(t)
+	c := useClock(s)
 	first, second := twoFiles(t, s)
 	var budgets []time.Duration
-	stubRun(t, func(_, _ string, budget time.Duration, _ []string, _ string) ([]any, bool, error) {
+	stubRun(s, func(_ context.Context, _, _ string, budget time.Duration, _ []string, _ string) ([]any, bool, error) {
 		budgets = append(budgets, budget)
 		c.t = c.t.Add(55 * time.Second)
 		return nil, true, nil
@@ -491,16 +592,12 @@ func TestThePerFileBudgetIsTheSmallerOfWhatIsLeftAndTheEnvBudget(t *testing.T) {
 	}
 }
 
-func shrink(t *testing.T, total, mar time.Duration) {
-	t.Helper()
-	oldT, oldM := totalBudget, margin
-	totalBudget, margin = total, mar
-	t.Cleanup(func() { totalBudget, margin = oldT, oldM })
-}
+// shrink sets the time budget of the sandbox's runs.
+func shrink(s *sandbox, total, free time.Duration) { s.hook.total, s.hook.margin = total, free }
 
 func TestSlowMixOnTwoFilesEndsBelowTheHookDeadline(t *testing.T) {
 	s := newSandbox(t)
-	shrink(t, 6*time.Second, 2*time.Second)
+	shrink(s, 6*time.Second, 2*time.Second)
 	t.Setenv("BUENZLI_CREDO_BUDGET", "60")
 	s.mix("sleep 100")
 	first, second := twoFiles(t, s)
@@ -522,7 +619,7 @@ func TestSlowMixOnTwoFilesEndsBelowTheHookDeadline(t *testing.T) {
 
 func TestABusyLockWaitStopsAtTheHookDeadline(t *testing.T) {
 	s := newSandbox(t)
-	shrink(t, 6*time.Second, 2*time.Second)
+	shrink(s, 6*time.Second, 2*time.Second)
 	lock := filepath.Join(s.root, "_build", ".credo-hook.lock")
 	if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
 		t.Fatal(err)
@@ -579,14 +676,11 @@ func TestTheChildsStdoutDoesNotReachOurs(t *testing.T) {
 }
 
 // TestCredoOutputOverTheCapFailsOpen: Credo's stdout is captured up to maxCredoBytes; a run over it
-// is one log line and no issues (GO-25: it was buffered without bound).
+// is one log line and no issues.
 func TestCredoOutputOverTheCapFailsOpen(t *testing.T) {
 	s := newSandbox(t)
-	old := maxCredoBytes
-	maxCredoBytes = 64
-	defer func() { maxCredoBytes = old }()
 	s.mix(`echo '{"issues":[]} padding padding padding padding padding padding padding padding'`)
-	issues, ok, err := runCredo(s.root, "lib/a.ex", 10*time.Second, []string{"mix"}, "mix")
+	issues, ok, err := runCredoCapped(context.Background(), s.root, "lib/a.ex", 10*time.Second, []string{"mix"}, "mix", 64)
 	if err != nil || ok || issues != nil {
 		t.Fatalf("runCredo = %v, %v, %v", issues, ok, err)
 	}
@@ -609,5 +703,17 @@ func TestTailBufferKeepsTheEnd(t *testing.T) {
 	_, _ = small.Write([]byte("ab"))
 	if got, cut := small.tail(); string(got) != "ab" || cut {
 		t.Fatalf("small tail = %q, %v", got, cut)
+	}
+}
+
+// handled is the decision of a handler call; a handler error fails the test.
+func handled(t *testing.T) func(model.Decision, error) model.Decision {
+	t.Helper()
+	return func(d model.Decision, err error) model.Decision {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("handler error: %v", err)
+		}
+		return d
 	}
 }

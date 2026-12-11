@@ -21,9 +21,9 @@ const (
 
 // BudgetFor is the output budget of a neutral event on a harness; limits maps a neutral event to
 // the Codex additionalContextLimit in tokens (dispatch.json "context_limits"), nil for none.
-func BudgetFor(harness, kind string, limits map[string]int) model.Budget {
-	if harness != "codex" {
-		return model.Budget{Unit: "utf16", Max: claudeMax}
+func BudgetFor(harness model.Harness, kind model.EventKind, limits map[model.EventKind]int) model.Budget {
+	if harness != model.Codex {
+		return model.Budget{Unit: model.UTF16, Max: claudeMax}
 	}
 	tokens, ok := limits[kind]
 	if !ok {
@@ -32,7 +32,7 @@ func BudgetFor(harness, kind string, limits map[string]int) model.Budget {
 	if tokens < 0 {
 		tokens = 0
 	}
-	return model.Budget{Unit: "bytes", Max: codexBytesPerTk * tokens}
+	return model.Budget{Unit: model.Bytes, Max: codexBytesPerTk * tokens}
 }
 
 // Shorten joins pieces with sep. When the result is longer than b.Max (in b.Unit) it keeps whole
@@ -97,10 +97,10 @@ func cutAtLine(s string, room int, b model.Budget) string {
 	used, end, lastBreak := 0, 0, -1
 	for i, r := range s {
 		// size tells a genuine U+FFFD (3 bytes) from an invalid byte (1 byte), which the range
-		// loop both yields as utf8.RuneError (GO-2)
+		// loop both yields as utf8.RuneError
 		_, size := utf8.DecodeRuneInString(s[i:])
 		w := size
-		if b.Unit == "utf16" {
+		if b.Unit == model.UTF16 {
 			w = 1
 			if r >= 0x10000 {
 				w = 2

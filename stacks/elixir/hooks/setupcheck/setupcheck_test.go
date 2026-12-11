@@ -2,6 +2,7 @@ package setupcheck
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -86,27 +87,31 @@ func TestEveryPlaybookFileCountsAsHandCopy(t *testing.T) {
 			write(t, filepath.Join(p, ".claude", "rules", name), string(data))
 			// the core.hand_copy selection: a file with a registered rule line (the digest has none)
 			want := slices.ContainsFunc(ruleids.Parse(string(data)), func(l ruleids.Line) bool { return ruleids.Registered(l.Prefix) })
-			if got := handCopy(setup.Probe{}, p); got != want {
+			if got := handCopy(context.Background(), setup.Probe{}, p); got != want {
 				t.Fatalf("%s: hand copy %v, want %v", name, got, want)
 			}
 		})
 	}
 }
 
-// Python's \s is Unicode-aware; the Go patterns spell the class out.
-func TestPatternsMatchLikePython(t *testing.T) {
+// The patterns are Unicode-aware: the Go patterns spell the class out.
+func TestPatternsMatchUnicodeSpace(t *testing.T) {
 	for _, s := range []string{"{:buenzli_elixir", "{ :buenzli_elixir, 1", "{\u3000:buenzli_elixir}", "{\u00a0\u2003:buenzli_elixir}", "{\x1c:buenzli_elixir}", "{\u0085:buenzli_elixir}", "{\v\f:buenzli_elixir}", "{:buenzli_elixir\u00e4}"} {
-		if !DEPENDENCY.MatchString(s) {
-			t.Errorf("DEPENDENCY should match %q", s)
-		}
+		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
+			if !dependencyRe.MatchString(s) {
+				t.Errorf("dependencyRe should match %q", s)
+			}
+		})
 	}
 	for _, s := range []string{"{:buenzli_elixir_x}", "{:buenzli_elixir9", "{:buenzli_elixir?x", "{:buenzli_elixir!", "[:buenzli_elixir]", "{\u200b:buenzli_elixir}"} {
-		if DEPENDENCY.MatchString(s) {
-			t.Errorf("DEPENDENCY should not match %q", s)
-		}
+		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
+			if dependencyRe.MatchString(s) {
+				t.Errorf("dependencyRe should not match %q", s)
+			}
+		})
 	}
-	if !GENERATED_ANY.MatchString("<!-- GENERATED v12 by mix") || GENERATED_ANY.MatchString(" <!-- GENERATED v1 by") || GENERATED_ANY.MatchString("<!-- GENERATED vx by ") {
-		t.Error("GENERATED_ANY")
+	if !generatedAnyRe.MatchString("<!-- GENERATED v12 by mix") || generatedAnyRe.MatchString(" <!-- GENERATED v1 by") || generatedAnyRe.MatchString("<!-- GENERATED vx by ") {
+		t.Error("generatedAnyRe")
 	}
 }
 
@@ -132,7 +137,7 @@ func TestPackageDetector(t *testing.T) {
 	write(t, filepath.Join(p, "mix.exs"), plain)
 	res := detect(t, detectPackage, probeAt(p, nil))
 	if !res.Missing || res.Root != p {
-		t.Fatalf("plain project: want missing at %s, got %+v", p, res)
+		t.Fatalf("plain project: got %+v, want missing at %s", res, p)
 	}
 	write(t, filepath.Join(p, "mix.exs"), dep)
 	if detect(t, detectPackage, probeAt(p, nil)).Missing {
@@ -165,7 +170,7 @@ func TestPackageDetectorReportsMixRoot(t *testing.T) {
 	}
 	res := detect(t, detectPackage, pr)
 	if !res.Missing || res.Root != app {
-		t.Fatalf("want missing at the Mix root %s, got %+v", app, res)
+		t.Fatalf("got %+v, want missing at the Mix root %s", res, app)
 	}
 }
 
@@ -174,7 +179,7 @@ func TestConfigDetector(t *testing.T) {
 	write(t, filepath.Join(p, "mix.exs"), dep)
 	res := detect(t, detectConfig, probeAt(p, nil))
 	if !res.Missing || res.Root != p {
-		t.Fatalf("no buenzli.toml: want missing, got %+v", res)
+		t.Fatalf("no buenzli.toml: got %+v, want missing", res)
 	}
 	write(t, filepath.Join(p, "buenzli.toml"), "ref = \"v0.5.0\"\n")
 	if detect(t, detectConfig, probeAt(p, nil)).Missing {
@@ -204,15 +209,17 @@ func TestRulesDetector(t *testing.T) {
 	}
 }
 
-// The 0.4.0 hand-copy test silences every Elixir item (core items are not its business).
+// A hand-copied project silences every Elixir item (core items are not its business).
 func TestHandCopySilencesAll(t *testing.T) {
 	_, p := home(t)
 	write(t, filepath.Join(p, "mix.exs"), plain)
 	write(t, filepath.Join(p, ".claude", "rules", "playbook", "security.md"), "- **SEC-01** Web code.\n")
 	for name, d := range map[string]setup.Detector{"package": detectPackage, "config": detectConfig, "rules": detectRules, "version": detectVersion} {
-		if detect(t, d, probeAt(p, versionOptions())).Missing {
-			t.Errorf("%s: a hand-copy project is silent", name)
-		}
+		t.Run(name, func(t *testing.T) {
+			if detect(t, d, probeAt(p, versionOptions())).Missing {
+				t.Errorf("%s: a hand-copy project is silent", name)
+			}
+		})
 	}
 	// generated Elixir files take the hand-copy exception away
 	write(t, filepath.Join(p, ".claude", "rules", "elixir.md"), "<!-- GENERATED v1 by mix buenzli.rules_sync; fixture\n-->\n")
@@ -228,7 +235,7 @@ func TestOwnRulesCitingIdsAreNotAHandCopy(t *testing.T) {
 	write(t, filepath.Join(p, "mix.exs"), plain)
 	write(t, filepath.Join(p, ".claude", "rules", "digest.md"), "1. Web code. (SEC-01)\n")
 	write(t, filepath.Join(p, ".claude", "rules", "liveview.md"), "- Forms keep their id (LV-44).\n")
-	if handCopy(setup.Probe{}, p) {
+	if handCopy(context.Background(), setup.Probe{}, p) {
 		t.Fatal("own rules citing ids are not a hand copy")
 	}
 	if !detect(t, detectPackage, probeAt(p, nil)).Missing {
@@ -242,7 +249,7 @@ func TestOlderGeneratorOutputIsNotAHandCopy(t *testing.T) {
 	_, p := home(t)
 	write(t, filepath.Join(p, "mix.exs"), plain)
 	write(t, filepath.Join(p, ".claude", "rules", "ecto.md"), "---\npaths:\n  - \"lib/**\"\n---\n<!-- GENERATED by `mix demo.rules`; fixture\n-->\n- **ECTO-01** x\n")
-	if handCopy(setup.Probe{}, p) {
+	if handCopy(context.Background(), setup.Probe{}, p) {
 		t.Fatal("an older generator's output is not a hand copy")
 	}
 	if !detect(t, detectPackage, probeAt(p, nil)).Missing {
@@ -265,7 +272,7 @@ func TestUnreadableRuleFilesAreNotAHandCopy(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 	}
-	if handCopy(setup.Probe{}, p) {
+	if handCopy(context.Background(), setup.Probe{}, p) {
 		t.Fatal("an unreadable or oversized own file is not a hand copy")
 	}
 	if !detect(t, detectPackage, probeAt(p, nil)).Missing {
@@ -299,14 +306,16 @@ func TestVersionFromLockTag(t *testing.T) {
 		{"nightly", false, ""},
 	}
 	for _, c := range cases {
-		write(t, filepath.Join(p, "mix.lock"), lockWithTag(c.tag))
-		res := detect(t, detectVersion, probeAt(p, versionOptions()))
-		if res.Missing != c.missing || res.Root != p && c.missing {
-			t.Fatalf("%s: got %+v", c.tag, res)
-		}
-		if c.contain != "" && !strings.Contains(res.Vars["problem"], c.contain) {
-			t.Errorf("%s: problem %q lacks %q", c.tag, res.Vars["problem"], c.contain)
-		}
+		t.Run(c.tag, func(t *testing.T) {
+			write(t, filepath.Join(p, "mix.lock"), lockWithTag(c.tag))
+			res := detect(t, detectVersion, probeAt(p, versionOptions()))
+			if res.Missing != c.missing || res.Root != p && c.missing {
+				t.Fatalf("%s: got %+v", c.tag, res)
+			}
+			if c.contain != "" && !strings.Contains(res.Vars["problem"], c.contain) {
+				t.Errorf("%s: problem %q lacks %q", c.tag, res.Vars["problem"], c.contain)
+			}
+		})
 	}
 	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.3.1"))
 	older := detect(t, detectVersion, probeAt(p, versionOptions()))
@@ -331,7 +340,7 @@ func TestVersionShaPinFromCheckout(t *testing.T) {
 	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.3.2\"\nend\n")
 	res := detect(t, detectVersion, probeAt(p, versionOptions()))
 	if !res.Missing || res.Root != p || !strings.Contains(res.Vars["problem"], "0.3.2") {
-		t.Fatalf("sha pin with checkout 0.3.2: want older, got %+v", res)
+		t.Fatalf("sha pin with checkout 0.3.2: got %+v, want older", res)
 	}
 	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.4.1\"\nend\n")
 	if detect(t, detectVersion, probeAt(p, versionOptions())).Missing {
@@ -403,10 +412,12 @@ func TestDependencyOnlyAsCode(t *testing.T) {
 		"defmodule M do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n":               true,
 		"defmodule M do\n  defp deps, do: [{:other, \"# x\"}, {:buenzli_elixir, 1}]\nend\n":     true,
 	} {
-		write(t, filepath.Join(p, "mix.exs"), text)
-		if got := hasDependency(p); got != want {
-			t.Errorf("%q: hasDependency = %v, want %v", text, got, want)
-		}
+		t.Run(fmt.Sprintf("%q", text), func(t *testing.T) {
+			write(t, filepath.Join(p, "mix.exs"), text)
+			if got := hasDependency(context.Background(), p); got != want {
+				t.Errorf("%q: hasDependency = %v, want %v", text, got, want)
+			}
+		})
 	}
 }
 
@@ -415,20 +426,22 @@ func TestDependencyOnlyAsCode(t *testing.T) {
 // file, made the file header-less here only); an opener without a closer still has no header.
 func TestRuleHeaderReadsFrontMatterAsMdscan(t *testing.T) {
 	cases := map[string]string{
-		"---\nname: x\n--- \n" + GENERATED + " x -->\n":        GENERATED,
-		"---\r\nname: x\r\n---\r\n" + GENERATED + " x -->\r\n": GENERATED,
-		"--- \nname: x\n---\n" + GENERATED + " x -->\n":        GENERATED,
-		"---\nname: x\n" + GENERATED + " x -->\n":              "",
-		"----\nname: x\n----\n" + GENERATED + " x -->\n":       "",
+		"---\nname: x\n--- \n" + generatedHeader + " x -->\n":        generatedHeader,
+		"---\r\nname: x\r\n---\r\n" + generatedHeader + " x -->\r\n": generatedHeader,
+		"--- \nname: x\n---\n" + generatedHeader + " x -->\n":        generatedHeader,
+		"---\nname: x\n" + generatedHeader + " x -->\n":              "",
+		"----\nname: x\n----\n" + generatedHeader + " x -->\n":       "",
 	}
 	for text, want := range cases {
-		path := filepath.Join(t.TempDir(), "r.md")
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		got := ruleHeader(path)
-		if (want == "" && got != "") || (want != "" && !strings.HasPrefix(got, want)) {
-			t.Errorf("%q: header %q, want prefix %q", text, got, want)
-		}
+		t.Run(fmt.Sprintf("%q", text), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "r.md")
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got := ruleHeader(context.Background(), path)
+			if (want == "" && got != "") || (want != "" && !strings.HasPrefix(got, want)) {
+				t.Errorf("%q: header %q, want prefix %q", text, got, want)
+			}
+		})
 	}
 }

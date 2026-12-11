@@ -2,12 +2,14 @@ package fetchrules
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,10 +31,12 @@ func TestOutputName(t *testing.T) {
 		"stacks/android/rules/sub/x.md":   "",
 		"core/process/core-x.md":          "",
 	} {
-		got, ok := OutputName(rel)
-		if got != want || ok != (want != "") {
-			t.Errorf("OutputName(%q) = %q, %v; want %q", rel, got, ok, want)
-		}
+		t.Run(rel, func(t *testing.T) {
+			got, ok := OutputName(rel)
+			if got != want || ok != (want != "") {
+				t.Errorf("OutputName(%q) = %q, %v; want %q", rel, got, ok, want)
+			}
+		})
 	}
 }
 
@@ -58,16 +62,18 @@ func TestParseHeader(t *testing.T) {
 		{"empty frontmatter", "---\n---\n" + h, generator, true, ""},
 		{"header needs no newline", "<!-- GENERATED v1 by a; b", "a", true, ""},
 	} {
-		gen, ok, err := parseHeader(c.text)
-		if c.err != "" {
-			if err == nil || err.Error() != c.err {
-				t.Errorf("%s: error %v, want %q", c.name, err, c.err)
+		t.Run(c.name, func(t *testing.T) {
+			gen, ok, err := parseHeader(c.text)
+			if c.err != "" {
+				if err == nil || err.Error() != c.err {
+					t.Errorf("%s: error %v, want %q", c.name, err, c.err)
+				}
+				return
 			}
-			continue
-		}
-		if err != nil || gen != c.gen || ok != c.ok {
-			t.Errorf("%s: got %q %v %v, want %q %v", c.name, gen, ok, err, c.gen, c.ok)
-		}
+			if err != nil || gen != c.gen || ok != c.ok {
+				t.Errorf("%s: got %q %v %v, want %q %v", c.name, gen, ok, err, c.gen, c.ok)
+			}
+		})
 	}
 }
 
@@ -109,7 +115,7 @@ func TestSplitFrontmatter(t *testing.T) {
 func TestGlobTableBytesAreThoseOfZeroFour(t *testing.T) {
 	foreign, _ := parseJSON([]byte(`{"other.md": ["lib/**", 1, 1.5, 1e22, {"b": null, "a": [true, "é "]}, []], "z.md": [], "skip": "x"}`))
 	obj := foreign.(*jsonObject)
-	// 0.4.0: json.dumps(table, indent=2, ensure_ascii=False) + "\n", own entries first, foreign ones after
+	// indent 2, no ASCII escaping, a trailing newline, own entries first, foreign ones after
 	got := tableJSON([]tableEntry{{"core-time.md", []string{"a/**", "b/é"}}}, &jsonObject{
 		keys: []string{"other.md", "z.md"}, vals: map[string]any{"other.md": obj.vals["other.md"], "z.md": obj.vals["z.md"]},
 	})
@@ -122,11 +128,13 @@ func TestGlobTableBytesAreThoseOfZeroFour(t *testing.T) {
 	}
 }
 
-func TestParseJSONRefusesWhatPythonRefuses(t *testing.T) {
+func TestParseJSONRefusesMalformedDocuments(t *testing.T) {
 	for _, bad := range []string{"", "{", `{"a": 1} x`, "\ufeff{}", `{"a": 1,}`, "\xff"} {
-		if _, ok := parseJSON([]byte(bad)); ok {
-			t.Errorf("accepted %q", bad)
-		}
+		t.Run(fmt.Sprintf("%q", bad), func(t *testing.T) {
+			if _, ok := parseJSON([]byte(bad)); ok {
+				t.Errorf("accepted %q", bad)
+			}
+		})
 	}
 	if _, ok := parseJSON([]byte(" {\"a\": 1}\n")); !ok {
 		t.Error("white space around a value is fine")
@@ -144,7 +152,7 @@ func TestSameComparesTheGlobTableWithoutKeyOrder(t *testing.T) {
 		t.Error("rule files compare as text")
 	}
 	if !same("glob-table.json", `{"a": [1]}`, `{"a": [1.0]}`) {
-		t.Error("1 == 1.0 in Python")
+		t.Error("1 and 1.0 are equal JSON numbers")
 	}
 }
 
@@ -203,9 +211,11 @@ func TestGeneratorOfIgnoresWhatIsNotGenerated(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]string{"mine.md": "", "crlf.md": generator, "bad.md": "", "missing.md": ""} {
-		if gen, err := generatorOf(filepath.Join(dir, name)); err != nil || gen != want {
-			t.Errorf("%s: %q %v", name, gen, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			if gen, err := generatorOf(filepath.Join(dir, name)); err != nil || gen != want {
+				t.Errorf("%s: %q %v", name, gen, err)
+			}
+		})
 	}
 	if _, err := generatorOf(filepath.Join(dir, "newer.md")); err == nil || !strings.Contains(err.Error(), "unknown generated-header version v2; this script knows v1") {
 		t.Errorf("newer: %v", err)
@@ -214,8 +224,6 @@ func TestGeneratorOfIgnoresWhatIsNotGenerated(t *testing.T) {
 		t.Errorf("dir: %v", err)
 	}
 }
-
-// -- the whole run, through Main, on local repos -------------------------------------------------
 
 var playbookFiles = map[string]string{
 	"core/rules/README.md":            "# core/rules\n\n## Globs per stack\n\n| Stack | `core-time.md` | `core-input.md` |\n|---|---|---|\n| Android | `**/domain/**` | `**/data/**`, `**/src/test/**` |\n| Elixir | `lib/my_app/**` | `lib/my_app/**`, `test/**` |\n\n## Other\n",
@@ -276,9 +284,11 @@ func TestRunWritesChecksAndPrunes(t *testing.T) {
 		"android-room.md": "---\npaths:\n  - \"**/db/**\"\n---\n" + hdr("stacks/android/modules/room.md") + "\n\n# Room\n",
 		"glob-table.json": "{\n  \"core-input.md\": [\n    \"**/data/**\",\n    \"**/src/test/**\"\n  ],\n  \"core-time.md\": [\n    \"**/domain/**\"\n  ],\n  \"android-b-c.md\": [\n    \"**/src/test/**\"\n  ],\n  \"android-room.md\": [\n    \"**/db/**\"\n  ]\n}\n",
 	} {
-		if got, err := os.ReadFile(filepath.Join(rules, name)); err != nil || string(got) != want {
-			t.Errorf("%s\n got %q\nwant %q (%v)", name, got, want, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			if got, err := os.ReadFile(filepath.Join(rules, name)); err != nil || string(got) != want {
+				t.Errorf("%s\n got %q\nwant %q (%v)", name, got, want, err)
+			}
+		})
 	}
 	if entries, _ := os.ReadDir(rules); len(entries) != 6 { // android-b.md sorts before android-b-c.md only by the name without .md
 		t.Errorf("%d files", len(entries))
@@ -336,27 +346,31 @@ func TestRunRefusesWhatItWouldOverwrite(t *testing.T) {
 // (core/go/cmd/buenzli tests the real one): a mix.exs holding "[apps_path:" is an umbrella.
 func stubUmbrella(t *testing.T) {
 	t.Helper()
-	old := IsUmbrella
-	IsUmbrella = func(mixExs string) (bool, error) {
+	useUmbrellaReader(t, func(mixExs string) (bool, error) {
 		data, err := os.ReadFile(mixExs)
 		return bytes.Contains(data, []byte("[apps_path:")), err
-	}
-	t.Cleanup(func() { IsUmbrella = old })
+	})
+}
+
+// useUmbrellaReader registers r for the test and restores the reader registered before it.
+func useUmbrellaReader(t *testing.T, r UmbrellaReader) {
+	t.Helper()
+	old := umbrellaReader
+	RegisterUmbrellaReader(r)
+	t.Cleanup(func() { RegisterUmbrellaReader(old) })
 }
 
 // A mix.exs the reader refuses (over its cap, unreadable) is one warning and no umbrella note; a
 // missing one is silent.
 func TestUmbrellaReaderErrorWarns(t *testing.T) {
-	old := IsUmbrella
 	var asked string
-	IsUmbrella = func(mixExs string) (bool, error) {
+	useUmbrellaReader(t, func(mixExs string) (bool, error) {
 		asked = mixExs
 		if _, err := os.Stat(mixExs); err != nil {
 			return false, err
 		}
 		return true, errors.New("mix.exs is larger than 1048576 bytes")
-	}
-	t.Cleanup(func() { IsUmbrella = old })
+	})
 	repo, sha := playbook(t)
 	root := t.TempDir()
 	writeCfg(t, root, "stacks = [\"elixir\"]\notp_app = \"demo_app\"\n")
@@ -410,23 +424,23 @@ func TestRefAndRepoReachGitAfterDoubleDash(t *testing.T) {
 	root := t.TempDir()
 	var stderr bytes.Buffer
 	// a ref that looks like an option is a ref name for ls-remote, never an option
-	if _, err := resolveRef(repo, "--upload-pack=touch /nonexistent/pwned", &stderr); err == nil || !strings.Contains(err.Error(), "not found in") {
+	if _, err := resolveRef(context.Background(), repo, "--upload-pack=touch /nonexistent/pwned", &stderr); err == nil || !strings.Contains(err.Error(), "not found in") {
 		t.Errorf("got %v", err)
 	}
 	// a relative repo that starts with a dash is made absolute before git sees it
 	if got := resolveRepo(root, "-x/y"); got != filepath.Join(root, "-x", "y") {
 		t.Errorf("got %q", got)
 	}
-	if _, err := resolveRef(filepath.Join(root, "-x", "y"), "v1", &stderr); err == nil || !strings.Contains(err.Error(), "git ls-remote -- failed:") {
+	if _, err := resolveRef(context.Background(), filepath.Join(root, "-x", "y"), "v1", &stderr); err == nil || !strings.Contains(err.Error(), "git ls-remote -- failed:") {
 		t.Errorf("got %v", err)
 	}
 }
 
 func TestAMissingGitIsFileNotFound(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	_, err := git("", "--version")
-	var py *pyError
-	if err == nil || !asPyError(err, &py) || py.Name != "FileNotFoundError" || py.Text != "[Errno 2] No such file or directory: 'git'" {
+	_, err := git(context.Background(), "", "--version")
+	var py *uncaughtError
+	if err == nil || !asUncaught(err, &py) || py.Name != "FileNotFoundError" || py.Text != "[Errno 2] No such file or directory: 'git'" {
 		t.Errorf("got %v", err)
 	}
 }
@@ -434,15 +448,15 @@ func TestAMissingGitIsFileNotFound(t *testing.T) {
 func TestBranchRefWarnsAndTagDoesNot(t *testing.T) {
 	repo, sha := playbook(t)
 	var stderr bytes.Buffer
-	got, err := resolveRef(repo, "main", &stderr)
+	got, err := resolveRef(context.Background(), repo, "main", &stderr)
 	if err != nil || got != sha || !strings.HasPrefix(stderr.String(), "fetch-rules: warning: ref 'main' is a branch; the result moves with it.") {
 		t.Errorf("branch: %q %v %q", got, err, stderr.String())
 	}
 	stderr.Reset()
-	if got, err := resolveRef(repo, "v1", &stderr); err != nil || got != sha || stderr.Len() != 0 {
+	if got, err := resolveRef(context.Background(), repo, "v1", &stderr); err != nil || got != sha || stderr.Len() != 0 {
 		t.Errorf("tag: %q %v %q", got, err, stderr.String())
 	}
-	if _, err := resolveRef(repo, sha[:9], &stderr); err == nil || err.Error() != "ref '"+sha[:9]+"' is an abbreviated sha: use the full 40-character sha or a tag" {
+	if _, err := resolveRef(context.Background(), repo, sha[:9], &stderr); err == nil || err.Error() != "ref '"+sha[:9]+"' is an abbreviated sha: use the full 40-character sha or a tag" {
 		t.Errorf("abbrev: %v", err)
 	}
 }
@@ -470,10 +484,12 @@ func TestCoreGlobsUnionAndErrors(t *testing.T) {
 		"## Globs per stack\n| Stack | `core-a.md` |\n|---|---|\n| Rust | `x` |\n":     "has no globs row for stack 'android'",
 		"## Globs per stack\nno table\n":                                               "list index out of range",
 	} {
-		write(text)
-		if _, err := coreGlobs(pb, []string{"android"}, nil); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%q: %v, want %q", text, err, want)
-		}
+		t.Run(text, func(t *testing.T) {
+			write(text)
+			if _, err := coreGlobs(pb, []string{"android"}, nil); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: %v, want %q", text, err, want)
+			}
+		})
 	}
 }
 
@@ -515,14 +531,16 @@ func TestWarnUmbrellaSkipsFilesWithoutAppGlobs(t *testing.T) {
 func TestRealCoreTableDeliversSpecRules(t *testing.T) {
 	want := []string{"docs/**/specs/*.md", "docs/**/plans/*.md"}
 	for _, stack := range []string{"elixir", "go", "rust", "android"} {
-		app := "demo"
-		got, err := coreGlobs(filepath.Join("..", "..", ".."), []string{stack}, &app)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(got["core-spec.md"], want) {
-			t.Errorf("%s: core-spec.md globs %v", stack, got["core-spec.md"])
-		}
+		t.Run(stack, func(t *testing.T) {
+			app := "demo"
+			got, err := coreGlobs(filepath.Join("..", "..", ".."), []string{stack}, &app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got["core-spec.md"], want) {
+				t.Errorf("%s: core-spec.md globs %v", stack, got["core-spec.md"])
+			}
+		})
 	}
 }
 
@@ -568,7 +586,7 @@ func TestCoreOnlyWritesCoreSpecOnly(t *testing.T) {
 	for _, f := range files {
 		names = append(names, filepath.Base(f.rel))
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	if !reflect.DeepEqual(names, []string{"core-a.md", "core-spec.md"}) {
 		t.Fatalf("files with a stack %v", names)
 	}
@@ -593,14 +611,12 @@ func TestCoreOnlyMissingCoreRowNamesCoreOnly(t *testing.T) {
 
 // Without the wired reader a run that needs it is exit 2 naming the missing wiring, never a silent skip.
 func TestUnwiredUmbrellaReaderIsAnInternalError(t *testing.T) {
-	old := IsUmbrella
-	IsUmbrella = nil
-	t.Cleanup(func() { IsUmbrella = old })
+	useUmbrellaReader(t, nil)
 	repo, sha := playbook(t)
 	root := t.TempDir()
 	writeCfg(t, root, "stacks = [\"elixir\"]\notp_app = \"demo_app\"\n")
 	code, out, errs := runMain(t, root, "--checkout", repo, "--sha", sha)
-	if code != 2 || errs != "fetch-rules: internal error: umbrella reader not wired (fetchrules.IsUmbrella is nil)\n" {
+	if code != 2 || errs != "fetch-rules: internal error: umbrella reader not wired (fetchrules.RegisterUmbrellaReader was not called)\n" {
 		t.Errorf("%d %q %q", code, out, errs)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".claude")); err == nil {
@@ -672,8 +688,10 @@ func TestGenerateRefusesHandWrittenAtGeneratedName(t *testing.T) {
 
 func TestGenerateRefusesEmptyAndBOMHandWritten(t *testing.T) {
 	for _, content := range [][]byte{{}, []byte("\xef\xbb\xbf# mine\n"), {0xff, 0xfe, 'x'}} {
-		root, rules := handWrittenRoot(t, content)
-		assertRefusedHandWritten(t, root, rules, content)
+		t.Run(fmt.Sprintf("%q", content), func(t *testing.T) {
+			root, rules := handWrittenRoot(t, content)
+			assertRefusedHandWritten(t, root, rules, content)
+		})
 	}
 }
 
@@ -699,16 +717,18 @@ func TestGenerateNonUTF8HeaderCases(t *testing.T) {
 		{"foreign", "<!-- GENERATED v1 by mix buenzli.rules_sync; x\n-->\n", "core-time.md was generated by mix buenzli.rules_sync; this script will not overwrite or check it"},
 		{"unknown version", "<!-- GENERATED v2 by core/scripts/fetch-rules; x\n-->\n", "unknown generated-header version v2"},
 	} {
-		content := []byte(tc.head + "\xff\n")
-		root, rules := handWrittenRoot(t, content)
-		for _, args := range [][]string{nil, {"--check"}} {
-			code, _, errs := runMain(t, root, args...)
-			if code != 2 || !strings.Contains(errs, tc.want) || strings.Contains(errs, "hand-written") {
-				t.Errorf("%s %v: %d %q", tc.name, args, code, errs)
+		t.Run(tc.name, func(t *testing.T) {
+			content := []byte(tc.head + "\xff\n")
+			root, rules := handWrittenRoot(t, content)
+			for _, args := range [][]string{nil, {"--check"}} {
+				code, _, errs := runMain(t, root, args...)
+				if code != 2 || !strings.Contains(errs, tc.want) || strings.Contains(errs, "hand-written") {
+					t.Errorf("%s %v: %d %q", tc.name, args, code, errs)
+				}
+				if got, _ := os.ReadFile(filepath.Join(rules, "core-time.md")); !bytes.Equal(got, content) {
+					t.Errorf("%s: file changed", tc.name)
+				}
 			}
-			if got, _ := os.ReadFile(filepath.Join(rules, "core-time.md")); !bytes.Equal(got, content) {
-				t.Errorf("%s: file changed", tc.name)
-			}
-		}
+		})
 	}
 }

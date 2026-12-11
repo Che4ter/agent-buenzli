@@ -55,9 +55,11 @@ func TestTakeLock(t *testing.T) {
 		{"stale, second create other error", fakeLock{creates: []error{fs.ErrExist, other}, age: 2 * budget}, false, true, 1},
 	}
 	for _, c := range cases {
-		release, got, err := takeLock(c.f.ops(), budget)
-		if got != c.wantGot || (err != nil) != c.wantErr || (got && release == nil) || c.f.removes != c.wantRemovals {
-			t.Errorf("%s: got=%v err=%v removes=%d, want got=%v err=%v removes=%d", c.name, got, err, c.f.removes, c.wantGot, c.wantErr, c.wantRemovals)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			release, got, err := takeLock(c.f.ops(), budget)
+			if got != c.wantGot || (err != nil) != c.wantErr || (got && release == nil) || c.f.removes != c.wantRemovals {
+				t.Errorf("%s: got=%v err=%v removes=%d, want got=%v err=%v removes=%d", c.name, got, err, c.f.removes, c.wantGot, c.wantErr, c.wantRemovals)
+			}
+		})
 	}
 }

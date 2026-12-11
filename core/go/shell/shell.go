@@ -22,7 +22,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -33,6 +32,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
@@ -44,24 +44,23 @@ import (
 const (
 	// State is the folder of the snapshots inside the plugin data folder.
 	State = "shell-snapshots"
-	// GitTimeout bounds the one `git status` call (0.4.0 GIT_TIMEOUT, 4 s; unit: time.Duration).
+	// GitTimeout bounds the one `git status` call (unit: time.Duration).
 	GitTimeout = 4 * time.Second
-	// StaleAfter is the age after which a snapshot without its post event is pruned (0.4.0
-	// STALE_SECONDS, 86400 s; unit: time.Duration).
+	// StaleAfter is the age after which a snapshot without its post event is pruned (unit: time.Duration).
 	StaleAfter = 86400 * time.Second
 )
-
-var gitTimeout = GitTimeout // a variable so a test can shorten it
 
 // skip is a shell check that cannot run; the message is the logged reason.
 type skip string
 
 func (s skip) Error() string { return string(s) }
 
-func logRecord(record map[string]any) { hooklog.Event(record, "shell") }
+func logRecord(ctx context.Context, record map[string]any) { hooklog.Event(ctx, record, "shell") }
 
-// StateName is the file name of the snapshot of one (root, session, call): the SHA-256 of Python's
-// default json.dumps([root, session_id, tool_use_id]) text, so it carries over the 0.4.0 upgrade.
+// StateName is the file name of the snapshot of one (root, session, call): the SHA-256 of the JSON array
+// [root, session_id, tool_use_id] as pycompat.JSONString writes each element (ASCII escapes, surrogates), joined with ", ".
+// The bytes are kept byte-identical with 0.4.0 so the snapshot carries over, and tests pin them: do not
+// replace this with json.Marshal.
 func StateName(root, sessionID, toolUseID string) string {
 	text := "[" + pycompat.JSONString(pycompat.Path(root)) + ", " + pycompat.JSONString(sessionID) + ", " + pycompat.JSONString(toolUseID) + "]"
 	sum := sha256.Sum256([]byte(text))
@@ -89,8 +88,9 @@ func under(path, root string) bool {
 }
 
 // dirty returns the fingerprints of the dirty and untracked files with one of suffixes, by
-// root-relative name. It returns a skip when git fails or times out.
-func dirty(root string, suffixes []string) (map[string][4]string, error) {
+// root-relative name, git status bounded by timeout. It returns a skip when git fails, times out or
+// ctx is cancelled.
+func dirty(ctx context.Context, root string, suffixes []string, timeout time.Duration) (map[string][4]string, error) {
 	if len(suffixes) == 0 {
 		return nil, skip("shell check without suffixes")
 	}
@@ -99,8 +99,8 @@ func dirty(root string, suffixes []string) (map[string][4]string, error) {
 		args = append(args, "*"+s)
 	}
 	// glob pathspecs on purpose: "*.ex" names every file with that suffix
-	out, _, code, err := project.RunGit(context.Background(), root, args, gitTimeout, false)
-	if errors.Is(err, context.DeadlineExceeded) {
+	out, _, code, err := project.RunGit(ctx, root, args, timeout, false)
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return nil, skip("git status timed out")
 	}
 	if err != nil || code != 0 {
@@ -192,22 +192,22 @@ func write(target string, files map[string][4]string) (err error) {
 }
 
 // Snapshot is the pre_shell step: record the dirty files with suffixes for this (root, session, call).
-func Snapshot(ev model.Event, env model.HookEnv, suffixes []string) {
+func Snapshot(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []string) {
 	target, err := snapshotPath(ev, env)
 	var files map[string][4]string
 	if err == nil {
-		files, err = dirty(ev.Root, suffixes)
+		files, err = dirty(ctx, ev.Root, suffixes, GitTimeout)
 	}
 	var s skip
 	if err == nil {
 		if err = write(target, files); err != nil {
-			logRecord(map[string]any{"outcome": "error", "reason": "shell snapshot not written", "error": fmt.Sprintf("%T", err), "cwd": ev.Root})
+			logRecord(ctx, map[string]any{"outcome": "error", "reason": "shell snapshot not written", "error": string(errkind.Of(err)), "cwd": ev.Root})
 			return
 		}
 		return
 	}
 	if errors.As(err, &s) {
-		logRecord(map[string]any{"outcome": "skipped", "reason": string(s), "cwd": firstNonEmpty(ev.Root, ev.Cwd)})
+		logRecord(ctx, map[string]any{"outcome": "skipped", "reason": string(s), "cwd": firstNonEmpty(ev.Root, ev.Cwd)})
 	}
 }
 
@@ -218,7 +218,7 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// maxSnapshotBytes caps a snapshot file take reads (INPUT-03); a larger one is unusable, like a
+// maxSnapshotBytes caps a snapshot file take reads (rule INPUT-03); a larger one is unusable, like a
 // broken one.
 const maxSnapshotBytes = 16 * 1024 * 1024
 
@@ -243,8 +243,8 @@ func take(target string) (map[string]any, error) {
 	if err := dec.Decode(&previous); err != nil || previous == nil {
 		return nil, skip("unreadable shell snapshot")
 	}
-	// json.load raises "Extra data" for anything after the object, so a second value (or a stray
-	// closing bracket, which dec.More would let through) is unreadable too.
+	// anything after the object makes the snapshot unreadable: a second value, or a stray
+	// closing bracket that dec.More would let through.
 	var extra json.RawMessage
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, skip("unreadable shell snapshot")
@@ -255,7 +255,12 @@ func take(target string) (map[string]any, error) {
 // Changed is the post_shell step: the files with suffixes that appeared or changed since this call's
 // snapshot, sorted by the bytes of their names. nil when the check was skipped (logged); an empty slice
 // when nothing changed.
-func Changed(ev model.Event, env model.HookEnv, suffixes []string) []string {
+func Changed(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []string) []string {
+	return changed(ctx, ev, env, suffixes, GitTimeout)
+}
+
+// changed is Changed with git status bounded by timeout (GitTimeout in the binary).
+func changed(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []string, timeout time.Duration) []string {
 	var previous map[string]any
 	var current map[string][4]string
 	target, err := snapshotPath(ev, env)
@@ -263,11 +268,11 @@ func Changed(ev model.Event, env model.HookEnv, suffixes []string) []string {
 		previous, err = take(target)
 	}
 	if err == nil {
-		current, err = dirty(ev.Root, suffixes)
+		current, err = dirty(ctx, ev.Root, suffixes, timeout)
 	}
 	var s skip
 	if errors.As(err, &s) {
-		logRecord(map[string]any{"outcome": "skipped", "reason": string(s), "cwd": firstNonEmpty(ev.Root, ev.Cwd)})
+		logRecord(ctx, map[string]any{"outcome": "skipped", "reason": string(s), "cwd": firstNonEmpty(ev.Root, ev.Cwd)})
 		return nil
 	}
 	names := make([]string, 0, len(current))

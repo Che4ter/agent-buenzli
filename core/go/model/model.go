@@ -4,22 +4,70 @@ package model
 
 import (
 	"context"
+	"slices"
 	"strconv"
 
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 )
 
-// Events are the neutral event kinds.
-var Events = []string{"session_start", "subagent_start", "instructions_loaded", "pre_shell", "post_edit", "post_shell"}
+// EventKind is a neutral event kind, the name hook-events.json and dispatch.json use for it.
+type EventKind string
 
-// Harnesses are the supported harnesses.
-var Harnesses = []string{"claude", "codex"}
+// The neutral event kinds, in the order of hook-events.json.
+const (
+	SessionStart       EventKind = "session_start"
+	SubagentStart      EventKind = "subagent_start"
+	InstructionsLoaded EventKind = "instructions_loaded"
+	PreShell           EventKind = "pre_shell"
+	PostEdit           EventKind = "post_edit"
+	PostShell          EventKind = "post_shell"
+)
 
-// SessionSources are the session_start sources of both harnesses, in the order a registration's matcher lists them.
-var SessionSources = []string{"startup", "resume", "clear", "compact", "fork"}
+// Harness is a supported harness, by the name the hook command and dispatch.json use for it.
+type Harness string
 
-// ContextEvents are the events whose harness events take additionalContext.
-var ContextEvents = []string{"session_start", "subagent_start", "pre_shell", "post_edit", "post_shell"}
+// The supported harnesses.
+const (
+	Claude Harness = "claude"
+	Codex  Harness = "codex"
+)
+
+var events = []EventKind{SessionStart, SubagentStart, InstructionsLoaded, PreShell, PostEdit, PostShell}
+
+var harnesses = []Harness{Claude, Codex}
+
+var sessionSources = []string{"startup", "resume", "clear", "compact", "fork"}
+
+var contextEvents = []EventKind{SessionStart, SubagentStart, PreShell, PostEdit, PostShell}
+
+// Events returns the neutral event kinds, in table order (a new slice).
+func Events() []EventKind { return slices.Clone(events) }
+
+// Harnesses returns the supported harnesses, in table order (a new slice).
+func Harnesses() []Harness { return slices.Clone(harnesses) }
+
+// SessionSources returns the session_start sources of both harnesses, in the order a
+// registration's matcher lists them (a new slice).
+func SessionSources() []string { return slices.Clone(sessionSources) }
+
+// ContextEvents returns the events whose harness events take additionalContext (a new slice).
+func ContextEvents() []EventKind { return slices.Clone(contextEvents) }
+
+// ParseEventKind is the event kind named s; false (and "") when s names none.
+func ParseEventKind(s string) (EventKind, bool) {
+	if k := EventKind(s); slices.Contains(events, k) {
+		return k, true
+	}
+	return "", false
+}
+
+// ParseHarness is the harness named s; false (and "") when s names none.
+func ParseHarness(s string) (Harness, bool) {
+	if h := Harness(s); slices.Contains(harnesses, h) {
+		return h, true
+	}
+	return "", false
+}
 
 // HarnessEvent is a harness's event name and tool matcher ("" = none).
 type HarnessEvent struct {
@@ -27,37 +75,49 @@ type HarnessEvent struct {
 	Matcher string
 }
 
-// HarnessEvents maps neutral event -> harness -> harness event. Codex has no instructions_loaded.
-var HarnessEvents = map[string]map[string]HarnessEvent{
-	"session_start":       {"claude": {"SessionStart", ""}, "codex": {"SessionStart", ""}},
-	"subagent_start":      {"claude": {"SubagentStart", ""}, "codex": {"SubagentStart", ""}},
-	"instructions_loaded": {"claude": {"InstructionsLoaded", ""}},
-	"pre_shell":           {"claude": {"PreToolUse", "Bash|PowerShell"}, "codex": {"PreToolUse", "^(Bash|exec_command)$"}},
-	"post_edit":           {"claude": {"PostToolUse", "Edit|Write|MultiEdit"}, "codex": {"PostToolUse", "^apply_patch$"}},
-	"post_shell":          {"claude": {"PostToolUse", "Bash|PowerShell"}, "codex": {"PostToolUse", "^(Bash|exec_command)$"}},
+// harnessEvents maps neutral event -> harness -> harness event. Codex has no instructions_loaded.
+var harnessEvents = map[EventKind]map[Harness]HarnessEvent{
+	SessionStart:       {Claude: {"SessionStart", ""}, Codex: {"SessionStart", ""}},
+	SubagentStart:      {Claude: {"SubagentStart", ""}, Codex: {"SubagentStart", ""}},
+	InstructionsLoaded: {Claude: {"InstructionsLoaded", ""}},
+	PreShell:           {Claude: {"PreToolUse", "Bash|PowerShell"}, Codex: {"PreToolUse", "^(Bash|exec_command)$"}},
+	PostEdit:           {Claude: {"PostToolUse", "Edit|Write|MultiEdit"}, Codex: {"PostToolUse", "^apply_patch$"}},
+	PostShell:          {Claude: {"PostToolUse", "Bash|PowerShell"}, Codex: {"PostToolUse", "^(Bash|exec_command)$"}},
+}
+
+// HarnessEventOf is the harness event of kind on harness; false when the harness has no such event.
+func HarnessEventOf(kind EventKind, harness Harness) (HarnessEvent, bool) {
+	e, ok := harnessEvents[kind][harness]
+	return e, ok
 }
 
 // EditedFile is one file an edit or a shell call changed.
 type EditedFile struct {
 	Path     string   // absolute, resolved
 	NewTexts []string // Claude Edit/MultiEdit new_string values
-	ByDiff   bool     // true = scope by the diff against HEAD (0.4.0 new_texts=None)
+	ByDiff   bool     // true = scope by the diff against HEAD
 }
 
-// Event is one neutral event, built by the adapter from a payload. An empty string stands for Python's None.
+// Event is one neutral event, built by the adapter from a payload. A string field that is "" is absent: the empty
+// string is the "not set" marker, and no field needs to tell an absent value from an empty one.
 type Event struct {
-	Kind, Harness, Cwd, Start, Root, SessionID, AgentID, AgentType, ToolUseID, Source string // Root "" = no Git root
-	Edits                                                                             []EditedFile
-	Record                                                                            map[string]any
+	Kind                                                               EventKind
+	Harness                                                            Harness
+	Cwd, Start, Root, SessionID, AgentID, AgentType, ToolUseID, Source string // Root "" = no Git root
+	Edits                                                              []EditedFile
+	Record                                                             map[string]any
 }
 
 // HookEnv is what a hook gets besides the event.
 type HookEnv struct {
 	PluginRoot string // the tree's hooks/ folder
 	DataDir    string
-	Options    map[string]any
-	Budget     Budget // the output budget of this harness event (Max 0 = no cap)
-	Room       int    // what is left of Budget.Max in Budget.Unit for this hook's output; ignored when Budget.Max is 0
+	// Options is the entry's `options` of dispatch.json, a map on purpose: each handler coerces
+	// each option itself (a wrong type gives the default; the golden `options` cases -1, true,
+	// "100" and 1.5 pin it), which decoding into a struct would turn into an error.
+	Options map[string]any
+	Budget  Budget // the output budget of this harness event (Max 0 = no cap)
+	Room    int    // what is left of Budget.Max in Budget.Unit for this hook's output; ignored when Budget.Max is 0
 	// Stacks are the names of the stacks present for this event, in dispatch.json order (core is not
 	// listed: it always runs). nil when the file declares no stacks; a handler then uses its own check.
 	Stacks []string
@@ -70,17 +130,25 @@ type HookEnv struct {
 	Explain *explain.Report
 }
 
-// Budget is the output budget of one harness event. Unit says what Max counts: "utf16" (UTF-16
-// code units, Claude Code's characters) or "bytes" (UTF-8 bytes, Codex's 4 per approximate token).
+// Unit is what a Budget's Max counts.
+type Unit string
+
+// The budget units.
+const (
+	UTF16 Unit = "utf16" // UTF-16 code units, Claude Code's characters
+	Bytes Unit = "bytes" // UTF-8 bytes, Codex's 4 per approximate token
+)
+
+// Budget is the output budget of one harness event. Unit says what Max counts (UTF16 or Bytes).
 // Max 0 means no cap.
 type Budget struct {
-	Unit string // "utf16" or "bytes"
-	Max  int    // in Unit; 0 = no cap
+	Unit Unit
+	Max  int // in Unit; 0 = no cap
 }
 
-// Len is the length of s in the budget's unit (bytes unless Unit is "utf16").
+// Len is the length of s in the budget's unit (bytes unless Unit is UTF16).
 func (b Budget) Len(s string) int {
-	if b.Unit != "utf16" {
+	if b.Unit != UTF16 {
 		return len(s)
 	}
 	n := 0
@@ -95,7 +163,7 @@ func (b Budget) Len(s string) int {
 
 // UnitName is the budget's unit in words: "characters" (UTF-16 code units) or "bytes".
 func (b Budget) UnitName() string {
-	if b.Unit == "utf16" {
+	if b.Unit == UTF16 {
 		return "characters"
 	}
 	return "bytes"
@@ -108,7 +176,7 @@ const MaxNoteDropped = 99999
 // Note is the closing line of a cut output: dropped counts the later hook outputs left out.
 func (b Budget) Note(dropped int) string {
 	who, unit := "Codex", "bytes"
-	if b.Unit == "utf16" {
+	if b.Unit == UTF16 {
 		who, unit = "Claude Code", "characters"
 	}
 	note := "[buenzli: output cut to the " + who + " limit of " + strconv.Itoa(b.Max) + " " + unit
@@ -140,5 +208,7 @@ func Merge(ds []Decision) Decision {
 	return out
 }
 
-// Handler is one hook.
-type Handler func(ctx context.Context, ev Event, env HookEnv) Decision
+// Handler is one hook. A returned error fails the hook open: the dispatch logs it and drops the
+// decision, as it does for a panic. ctx is the parent of every child process the hook starts (git,
+// Mise, Credo); a cancelled ctx is handled like the hook's own timeout.
+type Handler func(ctx context.Context, ev Event, env HookEnv) (Decision, error)

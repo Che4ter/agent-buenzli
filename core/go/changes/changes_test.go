@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
@@ -128,7 +130,7 @@ func TestRepeatedNewTextAllOccurrences(t *testing.T) {
 }
 
 func TestOverlappingOccurrencesAreAllCounted(t *testing.T) {
-	// find restarts one character after the previous hit, as str.find(new, start+1) does
+	// the search restarts one character after the previous hit
 	if got, all := LinesFromNewTexts("aaa\n", []string{"aa"}); all || !equalSet(got, set(1)) {
 		t.Errorf("got %v %v", got, all)
 	}
@@ -149,7 +151,7 @@ func TestDiffHunksSinceHeadStagedAndUnstaged(t *testing.T) {
 	lines[7] = "unstaged 8\n"
 	lines = slices.Insert(lines, 8, "inserted 9\n")
 	write(t, path, strings.Join(lines, ""))
-	got, all, err := LinesSinceHead(root, path, 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, path, 5*time.Second)
 	wantLines(t, got, all, err, set(3, 8, 9))
 }
 
@@ -159,24 +161,24 @@ func TestDeletedLinesAddNothing(t *testing.T) {
 	lines := strings.SplitAfter(numbered(6), "\n")
 	lines = slices.Delete(lines, 1, 3)
 	write(t, path, strings.Join(lines, ""))
-	got, all, err := LinesSinceHead(root, path, 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, path, 5*time.Second)
 	wantLines(t, got, all, err, set())
 	lines[3] = "changed\n"
 	write(t, path, strings.Join(lines, ""))
-	got, all, err = LinesSinceHead(root, path, 5*time.Second)
+	got, all, err = LinesSinceHead(context.Background(), root, path, 5*time.Second)
 	wantLines(t, got, all, err, set(4))
 }
 
 func TestUnchangedTrackedFileHasNoLines(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
-	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
 	wantLines(t, got, all, err, set())
 }
 
 func TestUntrackedFileIsWholeFile(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
 	write(t, filepath.Join(root, "lib/new.ex"), numbered(3))
-	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/new.ex"), 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/new.ex"), 5*time.Second)
 	wantAll(t, got, all, err)
 }
 
@@ -184,7 +186,7 @@ func TestNoHeadCommitIsWholeFile(t *testing.T) {
 	root := repo(t, nil)
 	write(t, filepath.Join(root, "a.ex"), numbered(3))
 	gitIn(t, root, "add", "a.ex") // tracked, but there is no HEAD to diff against
-	got, all, err := LinesSinceHead(root, filepath.Join(root, "a.ex"), 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "a.ex"), 5*time.Second)
 	wantAll(t, got, all, err)
 }
 
@@ -193,7 +195,7 @@ func TestPathspecCharactersAreLiteral(t *testing.T) {
 	write(t, filepath.Join(root, "lib/a.ex"), "changed\n"+numbered(3))
 	write(t, filepath.Join(root, "lib/[ab].ex"), numbered(3)+"added\n")
 	// as a glob, "[ab].ex" would name lib/a.ex and report its line 1 too
-	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/[ab].ex"), 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/[ab].ex"), 5*time.Second)
 	wantLines(t, got, all, err, set(4))
 }
 
@@ -201,14 +203,14 @@ func TestGitFailureIsWholeFile(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
 	write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
 	fakegit.Install(t, fakegit.Rule{Sub: "diff", Exit: 128})
-	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
 	wantAll(t, got, all, err)
 }
 
 func TestGitMissingIsWholeFile(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
 	t.Setenv("PATH", t.TempDir())
-	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
 	wantAll(t, got, all, err)
 }
 
@@ -218,7 +220,7 @@ func TestGitTimeoutRaisesLookupError(t *testing.T) {
 		write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
 		fakegit.Install(t, fakegit.Rule{Sub: step, Sleep: 30 * time.Second})
 		start := time.Now() // TIME-01: test measures how long the timeout took on the wall clock
-		_, _, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 500*time.Millisecond)
+		_, _, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 500*time.Millisecond)
 		if !errors.Is(err, ErrTimeout) {
 			t.Errorf("%s: err %v, want ErrTimeout", step, err)
 		}
@@ -228,12 +230,34 @@ func TestGitTimeoutRaisesLookupError(t *testing.T) {
 	}
 }
 
+// TestCallerCancelIsTimeout: a caller that cancels its context mid-call takes the timeout branch
+// (ErrTimeout, the git cut off), the same as the lookup's own deadline (IDIOM-3).
+func TestCallerCancelIsTimeout(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
+	write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
+	fakegit.Install(t, fakegit.Rule{Sub: "diff", Sleep: 30 * time.Second})
+	ctx, cancel := context.WithCancel(context.Background())
+	timer := time.AfterFunc(300*time.Millisecond, cancel)
+	defer timer.Stop()
+	start := time.Now() // TIME-01: test measures how long the cut-off took on the wall clock
+	_, _, err := LinesSinceHead(ctx, root, filepath.Join(root, "lib/a.ex"), 20*time.Second)
+	if !errors.Is(err, ErrTimeout) {
+		t.Errorf("err %v, want ErrTimeout", err)
+	}
+	if d := time.Since(start); d > 10*time.Second { // TIME-01: same
+		t.Errorf("the cancelled lookup took %v", d)
+	}
+	if _, _, err := LinesSinceHead(ctx, root, filepath.Join(root, "lib/a.ex"), 20*time.Second); !errors.Is(err, ErrTimeout) {
+		t.Errorf("an already cancelled ctx: err %v, want ErrTimeout", err)
+	}
+}
+
 func TestOneDeadlineForBothGitCalls(t *testing.T) {
 	// each call alone fits in 0.5 s, both together do not (OQ 61: one deadline, not one each)
 	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
 	write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
 	fakegit.Install(t, fakegit.Rule{Sub: "ls-files", Sleep: 300 * time.Millisecond}, fakegit.Rule{Sub: "diff", Sleep: 300 * time.Millisecond})
-	_, _, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 500*time.Millisecond)
+	_, _, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 500*time.Millisecond)
 	if !errors.Is(err, ErrTimeout) {
 		t.Errorf("err %v, want ErrTimeout", err)
 	}
@@ -243,7 +267,7 @@ func TestNoTimeLeftStartsNoGit(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
 	calls := filepath.Join(t.TempDir(), "calls")
 	fakegit.Install(t, fakegit.Rule{Sub: "*", Log: calls})
-	_, _, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 0)
+	_, _, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 0)
 	if !errors.Is(err, ErrTimeout) {
 		t.Errorf("err %v, want ErrTimeout", err)
 	}
@@ -266,16 +290,16 @@ func TestUserDiffConfigCannotChangeHunks(t *testing.T) {
 		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), kv[0])
 		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), kv[1])
 	}
-	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
 	wantLines(t, got, all, err, set(2))
 }
 
 func TestHunkHeaderAfterABareCarriageReturnCounts(t *testing.T) {
-	// bytes.splitlines in 0.4.0 also splits on a lone "\r": a content line holding a hunk-header
-	// shaped text after one is read as a header, and so it is here
+	// a lone "\r" ends a line when the diff is split, so a content line holding
+	// hunk-header shaped text after one is read as a header (kept byte-identical with 0.4.0 output)
 	root := repo(t, map[string]string{"lib/a.ex": "one\n"})
 	write(t, filepath.Join(root, "lib/a.ex"), "one\nx\r@@ -1 +9,2 @@\n")
-	got, all, err := LinesSinceHead(root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
 	wantLines(t, got, all, err, set(2, 9, 10))
 }
 
@@ -285,26 +309,26 @@ func TestChangedLinesUsesNewTextsThenHead(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(5)})
 	path := filepath.Join(root, "lib/a.ex")
 	write(t, path, strings.Replace(numbered(5), "line 4", "new 4", 1))
-	got, all, err := ChangedLines(root, model.EditedFile{Path: path, NewTexts: []string{"new 4"}}, 5*time.Second)
+	got, all, err := ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"new 4"}}, 5*time.Second)
 	wantLines(t, got, all, err, set(4))
-	got, all, err = ChangedLines(root, model.EditedFile{Path: path, ByDiff: true}, 5*time.Second)
+	got, all, err = ChangedLines(context.Background(), root, model.EditedFile{Path: path, ByDiff: true}, 5*time.Second)
 	wantLines(t, got, all, err, set(4))
-	got, all, err = ChangedLines(root, model.EditedFile{Path: path, NewTexts: []string{"gone"}}, 5*time.Second)
+	got, all, err = ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"gone"}}, 5*time.Second)
 	wantAll(t, got, all, err)
 }
 
-func TestChangedLinesReadsTextLikePython(t *testing.T) {
-	// read_text translates "\r\n" and "\r" to "\n" before the new texts are searched
+func TestChangedLinesTranslatesNewlines(t *testing.T) {
+	// "\r\n" and "\r" become "\n" before the new texts are searched
 	root := repo(t, nil)
 	path := filepath.Join(root, "crlf.ex")
 	write(t, path, "a\r\nb\rc\nd\n")
-	got, all, err := ChangedLines(root, model.EditedFile{Path: path, NewTexts: []string{"c\nd"}}, 5*time.Second)
+	got, all, err := ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"c\nd"}}, 5*time.Second)
 	wantLines(t, got, all, err, set(3, 4))
 }
 
 func TestChangedLinesUnreadableFileRaisesLookupError(t *testing.T) {
 	root := repo(t, nil)
-	_, _, err := ChangedLines(root, model.EditedFile{Path: filepath.Join(root, "missing.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	_, _, err := ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "missing.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	var lookup *LookupError
 	if !errors.As(err, &lookup) || lookup.Detail != "FileNotFoundError" {
 		t.Errorf("missing file: %v", err)
@@ -312,25 +336,64 @@ func TestChangedLinesUnreadableFileRaisesLookupError(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "dir.ex"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = ChangedLines(root, model.EditedFile{Path: filepath.Join(root, "dir.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	_, _, err = ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "dir.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	if !errors.As(err, &lookup) || lookup.Detail != "IsADirectoryError" {
 		t.Errorf("a folder: %v", err)
 	}
-	if got := pythonErrorName(&os.PathError{Op: "read", Path: "x", Err: syscall.EISDIR}); got != "IsADirectoryError" {
+	if got, _ := pythonErrorName(&os.PathError{Op: "read", Path: "x", Err: syscall.EISDIR}); got != "IsADirectoryError" {
 		t.Errorf("EISDIR: %s", got)
 	}
 	write(t, filepath.Join(root, "big.ex"), strings.Repeat("x", MaxTextBytes+1))
-	_, _, err = ChangedLines(root, model.EditedFile{Path: filepath.Join(root, "big.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	_, _, err = ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "big.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	if !errors.As(err, &lookup) || lookup.Detail != "FileTooLarge" {
-		t.Errorf("a file over the cap (GO-4): %v", err)
+		t.Errorf("a file over the cap: %v", err)
 	}
 	write(t, filepath.Join(root, "bad.ex"), "\xff\xfe\n")
-	_, _, err = ChangedLines(root, model.EditedFile{Path: filepath.Join(root, "bad.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	_, _, err = ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "bad.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	if !errors.As(err, &lookup) || lookup.Detail != "UnicodeDecodeError" {
 		t.Errorf("non-UTF-8 file: %v", err)
 	}
 	if errors.Is(err, ErrTimeout) {
 		t.Error("a read error is not a timeout")
+	}
+}
+
+func TestLookupErrorKinds(t *testing.T) {
+	// the kind is set where Detail is built; each read failure keeps its Detail bytes
+	root := repo(t, nil)
+	if err := os.Mkdir(filepath.Join(root, "dir.ex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "big.ex"), strings.Repeat("x", MaxTextBytes+1))
+	write(t, filepath.Join(root, "bad.ex"), "\xff\xfe\n")
+	for name, want := range map[string]errkind.Kind{
+		"missing.ex": errkind.NotFound, "dir.ex": errkind.NotRegular, "big.ex": errkind.TooLarge, "bad.ex": errkind.Decode,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, name), NewTexts: []string{"x"}}, 5*time.Second)
+			if got := errkind.Of(err); got != want {
+				t.Errorf("%s: %s, want %s", name, got, want)
+			}
+		})
+	}
+	for err, want := range map[error]struct {
+		name string
+		kind errkind.Kind
+	}{
+		fs.ErrNotExist: {"FileNotFoundError", errkind.NotFound}, fs.ErrPermission: {"PermissionError", errkind.Permission},
+		syscall.EISDIR: {"IsADirectoryError", errkind.NotRegular}, syscall.EIO: {"OSError", errkind.IO},
+	} {
+		t.Run(fmt.Sprint(err), func(t *testing.T) {
+			if name, kind := pythonErrorName(&os.PathError{Op: "read", Path: "x", Err: err}); name != want.name || kind != want.kind {
+				t.Errorf("%v: %s %s, want %s %s", err, name, kind, want.name, want.kind)
+			}
+		})
+	}
+	if got := errkind.Of(&LookupError{Detail: "OSError"}); got != errkind.IO {
+		t.Errorf("no kind set: %s", got)
+	}
+	if got := errkind.Of(ErrTimeout); got != errkind.Timeout {
+		t.Errorf("ErrTimeout: %s", got)
 	}
 }
 
@@ -373,8 +436,7 @@ func TestSecondFakegitInstallReachesTheRealGit(t *testing.T) {
 }
 
 // TestLinesFromNewTextsIsLinear: a new text that occurs on every line of a large file is counted in
-// linear time (GO-5: the newlines before each occurrence were counted from the file start, so
-// 4 MB took about 16 s); the result is every line.
+// linear time; the result is every line.
 func TestLinesFromNewTextsIsLinear(t *testing.T) {
 	const n = 400_000
 	text := strings.Repeat("\n", n)
@@ -389,5 +451,30 @@ func TestLinesFromNewTextsIsLinear(t *testing.T) {
 	got, _ := LinesFromNewTexts("a\nb\nab\nb", []string{"b\na", "b"})
 	if want := set(2, 3, 4); !maps.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// A ctx without a deadline has no wall-clock pre-check: git runs, bounded by ctx alone (Task 4
+// review: the zero deadline of such a ctx read as "no time left", so the call never started). A ctx
+// whose deadline has passed, or one cancelled, is still ErrTimeout without a call.
+func TestGitWithoutADeadlineRuns(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("needs git")
+	}
+	root := t.TempDir()
+	gitIn(t, root, "init", "-q")
+	out, code, err := git(context.Background(), root, []string{"rev-parse", "--is-inside-work-tree"})
+	if err != nil || code != 0 || strings.TrimSpace(string(out)) != "true" {
+		t.Fatalf("no deadline: out %q, code %d, err %v", out, code, err)
+	}
+	past, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if _, _, err := git(past, root, []string{"rev-parse"}); !errors.Is(err, ErrTimeout) {
+		t.Errorf("a passed deadline: err %v, want ErrTimeout", err)
+	}
+	cancelled, stop := context.WithCancel(context.Background())
+	stop()
+	if _, _, err := git(cancelled, root, []string{"rev-parse"}); !errors.Is(err, ErrTimeout) {
+		t.Errorf("a cancelled ctx: err %v, want ErrTimeout", err)
 	}
 }

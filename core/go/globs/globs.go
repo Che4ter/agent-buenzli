@@ -1,5 +1,4 @@
-// Package globs matches path-scoped rule globs for harnesses without native path rules (a port of
-// 0.4.0 globs.py).
+// Package globs matches path-scoped rule globs for harnesses without native path rules.
 //
 // Claude Code's own matcher is the reference (https://code.claude.com/docs/en/memory,
 // "Path-specific rules", read 2026-12-05). A glob is matched against a '/'-separated path
@@ -17,7 +16,7 @@
 //   - A ".." segment in a glob never matches; a path that is empty, absolute, or holds an empty,
 //     "." or ".." segment never matches.
 //
-// Go's regexp (RE2) has no lookahead: the 0.4.0 `(?!/)[...]` of a non-negated bracket becomes
+// Go's regexp (RE2) has no lookahead: the `(?!/)[...]` form of a non-negated bracket becomes
 // the class without "/" (a range spanning 0x2F is split in two), and an invalid glob is a Matcher
 // that never matches.
 package globs
@@ -32,7 +31,7 @@ import (
 // MaxExpansions is the most patterns a brace expansion may produce (a count of patterns).
 const MaxExpansions = 1000
 
-// maxExpandDepth stands in for Python's RecursionError: a glob nested deeper is used unexpanded.
+// maxExpandDepth bounds the expansion: a glob nested deeper is used unexpanded.
 const maxExpandDepth = 900
 
 // cacheSize bounds the compiled globs kept (a count; the cache is dropped whole when full).

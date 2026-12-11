@@ -1,6 +1,7 @@
 package setupcheck
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -27,8 +28,8 @@ paths   = ["lib/**", "test/**", "config/**"]
 // InitPart is the Elixir contributor of `buenzli fetch-rules --init`: present when root is a Mix
 // root; otp_app comes from the first live `app:` of its mix.exs. An umbrella or a mix.exs with no
 // `app:` is an error, the adopt skill sets otp_app by hand there.
-func InitPart(root string) (fetchrules.InitPart, bool, error) {
-	mixRoot, err := MixRoot(root, root)
+func InitPart(ctx context.Context, root string) (fetchrules.InitPart, bool, error) {
+	mixRoot, err := MixRoot(ctx, root, root)
 	if err != nil {
 		return fetchrules.InitPart{}, false, err
 	}

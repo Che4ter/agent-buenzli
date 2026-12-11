@@ -3,26 +3,77 @@ defmodule Buenzli.Credo.NoInlineStyleTest do
 
   alias Buenzli.Credo.NoInlineStyle
 
-  defp run(markup) do
+  defp run(markup, params \\ []) do
     """
     defmodule MyAppWeb.Thing do
       use Phoenix.Component
 
       def render(assigns) do
         ~H\"\"\"
-        #{markup}
+        #{String.replace(markup, "\n", "\n        ")}
         \"\"\"
       end
     end
     """
     |> to_source_file("lib/my_app_web/thing.ex")
-    |> run_check(NoInlineStyle)
+    |> run_check(NoInlineStyle, params)
   end
 
   test "style= in HEEx reports" do
     [issue] = run(~s|<div style="width: 3px">x</div>|)
     assert issue.message =~ "<div>"
     assert issue.message =~ "CSP"
+  end
+
+  test "the default message says the style will break when the CSP drops unsafe-inline" do
+    [issue] = run(~s|<div style="width: 3px">x</div>|)
+    assert issue.message =~ "will break when the CSP drops 'unsafe-inline'"
+    assert issue.message =~ "inline-style-ok"
+  end
+
+  test "a csp_allows_inline_style that is not a boolean is reported once on line 1" do
+    issues = run(~s|<div style="a: b">x</div>|, csp_allows_inline_style: "false")
+    [config] = Enum.filter(issues, &(&1.line_no == 1))
+
+    assert config.message ==
+             "Buenzli.Credo.NoInlineStyle: :csp_allows_inline_style must be true or false (got \"false\")."
+
+    assert [_site] = Enum.reject(issues, &(&1.line_no == 1))
+    assert [_site] = run(~s|<div style="a: b">x</div>|, csp_allows_inline_style: false)
+  end
+
+  test "csp_allows_inline_style: false says the CSP blocks it now" do
+    [issue] = run(~s|<div style="a: b">x</div>|, csp_allows_inline_style: false)
+
+    assert issue.message =~ "is blocked without style-src 'unsafe-inline'"
+    refute issue.message =~ "will break"
+  end
+
+  test "inline-style-ok with a reason exempts the site; without a reason it does not" do
+    assert [] ==
+             run(
+               ~s|<%!-- inline-style-ok: width computed per row --%>\n<div style="width: 3px">x</div>|
+             )
+
+    assert [] == run(~s|<div style="w: 3px"> <%!-- inline-style-ok: email layout --%></div>|)
+    assert [_] = run(~s|<%!-- inline-style-ok: --%>\n<div style="width: 3px">x</div>|)
+  end
+
+  test "a marker trailing the previous line does not exempt the next site" do
+    markup =
+      ~s|<div style="a: b"> <%!-- inline-style-ok: email --%></div>\n<div style="c: d">y</div>|
+
+    assert [issue] = run(markup)
+    assert issue.line_no == 7
+  end
+
+  test "a marker above a multi-line tag exempts its style= two lines lower" do
+    assert [] ==
+             run(
+               ~s|<%!-- inline-style-ok: computed width --%>\n<div\n  id="x"\n  style="w: 3px">x</div>|
+             )
+
+    assert [_] = run(~s|<div\n  id="x"\n  style="w: 3px">x</div>|)
   end
 
   test "a dynamic style and a style on a component report" do

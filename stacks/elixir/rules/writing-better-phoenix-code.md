@@ -33,7 +33,7 @@ This file explains why; it binds nothing. Each item cites the id'd rules that ho
    - Don't keep closures in assigns, and don't pass `assigns` wholesale to components (that breaks change tracking).
 
    *(LV-07, LV-32; NoFunctionInAssigns; socket-size budgets)*
-5. **`:key` on every `:for`,** including `<%= for %>` blocks. *(LV-18; ForWithoutKey, ForBlockWithoutKey, ratchet)*
+5. **`:key` on every `:for`,** including `<%= for %>` blocks; the key must be unique within the list (a duplicate raises at render): use a row id, never a label or content; when no unique id exists, mark the site (`for-key-ok`; a `<%= for %>` block: `for-ok`) instead of inventing a key. *(LV-18; ForWithoutKey, ForBlockWithoutKey, ratchet)*
 6. **Components declare `attr`/`slot`.** Function components don't call contexts. *(LV-19, LV-06)*
 
 ## Forms and writes
@@ -76,4 +76,4 @@ This file explains why; it binds nothing. Each item cites the id'd rules that ho
 
 ## How to make an agent follow these
 
-Stack-neutral; moved to `core/process/rule-delivery.md` (section 3, "Making agents follow the rules").
+Stack-neutral; moved to [core/process/rule-delivery.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/process/rule-delivery.md) (section 3, "Making agents follow the rules").

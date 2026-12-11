@@ -152,14 +152,19 @@ defmodule Buenzli.Credo.UnsafeApi do
       |> Params.get(:categories, __MODULE__)
       |> Enum.filter(&applies?(&1, file, ast))
 
+    marker_text? = marker_text?(lines)
+    bindings = if marker_text?, do: pipeline_bindings(ast), else: []
     ast = Calls.unpipe(ast)
     anchors = Heex.attr_anchor_lines(source_file)
     skips = sobelow_skips(source_file, lines)
     classes = Params.get(params, :sobelow, __MODULE__)
 
+    with_spans = hits(ast, categories, aliases)
+    spans = if marker_text?, do: call_spans(with_spans), else: %{}
+
     table =
-      ast
-      |> hits(categories, aliases)
+      with_spans
+      |> Enum.map(fn {cat, line, trigger, hard?, _last} -> {cat, line, trigger, hard?} end)
       |> Enum.uniq_by(fn {cat, line, trigger, hard?} -> {cat.name, line, trigger, hard?} end)
 
     detected =
@@ -172,8 +177,10 @@ defmodule Buenzli.Credo.UnsafeApi do
       |> Enum.map(fn {cat, line, trigger, hard?} ->
         {cat, line, trigger, hard?(cat, hard?, file)}
       end)
-      |> Enum.reject(fn {cat, line, _trigger, hard?} ->
-        not hard? and marked_at?(lines, line, Map.get(anchors, line), cat.name)
+      |> Enum.reject(fn {cat, line, trigger, hard?} ->
+        not hard? and
+          (marked_at?(lines, line, Map.get(anchors, line), cat.name) or
+             marked_in_span?(lines, {line, trigger}, cat.name, spans, bindings))
       end)
       |> Enum.split_with(fn {_cat, _line, _trigger, hard?} -> hard? end)
 
@@ -257,6 +264,101 @@ defmodule Buenzli.Credo.UnsafeApi do
   defp marked_at?(lines, line, anchor, category),
     do: marked?(lines, line, category) or marked?(lines, anchor, category)
 
+  # A marker is a comment: a file without one needs no span work.
+  defp marker_text?(lines), do: Enum.any?(lines, fn {_no, text} -> text =~ "-ok:" end)
+
+  # The flagged call's own span counts too: a marker above any line from the call's line to
+  # its closing paren (`fragment(` with the marker above its string line), and, for a call
+  # in a pipeline that starts on the line after its binding (`x =` then `|>` stages), the
+  # marker above the binding line. `previous_line: false`: a trailing marker of the line
+  # before belongs to that line.
+  defp marked_in_span?(lines, {line, trigger}, category, spans, bindings) do
+    last = Map.get(spans, {line, trigger}, line)
+    markers = ["unsafe:" <> category]
+
+    Enum.any?(line..last//1, &Common.marked?(lines, &1, markers, previous_line: false)) or
+      Enum.any?(bindings, fn {bind, stage_lines} ->
+        MapSet.member?(stage_lines, line) and
+          Common.marked?(lines, bind, markers, previous_line: false)
+      end)
+  end
+
+  # `{line, trigger} => last line` of each hit's call: its closing paren, else the last
+  # line of its arguments. Calls with the same trigger on one line are one issue: the
+  # narrowest span counts, so a marker inside one call's span does not cover the others.
+  defp call_spans(hits) do
+    Enum.reduce(hits, %{}, fn {_cat, line, trigger, _hard?, last}, acc ->
+      Map.update(acc, {line, trigger}, last, &min(&1, last))
+    end)
+  end
+
+  defp last_line(node) do
+    {_node, last} =
+      Macro.prewalk(node, 0, fn
+        {_, meta, _} = n, acc when is_list(meta) ->
+          {n, Enum.max([acc, meta[:line] || 0, get_in(meta, [:closing, :line]) || 0])}
+
+        n, acc ->
+          {n, acc}
+      end)
+
+    last
+  end
+
+  # `{binding line, stage lines}` of each `x =` whose pipeline starts on a later line. The
+  # stage lines are the lines of the pipeline's own calls and arguments; the body of an `fn`
+  # in a stage is not one (its sites are not the pipeline's: one marker must not cover them).
+  defp pipeline_bindings(ast) do
+    {_ast, acc} =
+      Macro.prewalk(ast, [], fn
+        {:=, meta, [_lhs, {:|>, _, _} = rhs]} = node, acc when is_list(meta) ->
+          first = first_line(rhs)
+
+          if is_integer(meta[:line]) and first > meta[:line],
+            do: {node, [{meta[:line], stage_lines(rhs)} | acc]},
+            else: {node, acc}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    acc
+  end
+
+  defp stage_lines(rhs) do
+    {_node, lines} =
+      Macro.prewalk(rhs, MapSet.new(), fn
+        {:fn, meta, _}, acc when is_list(meta) ->
+          {nil, put_line(acc, meta[:line])}
+
+        {_, meta, _} = n, acc when is_list(meta) ->
+          acc = acc |> put_line(meta[:line]) |> put_line(get_in(meta, [:closing, :line]))
+          {n, acc}
+
+        n, acc ->
+          {n, acc}
+      end)
+
+    lines
+  end
+
+  defp put_line(set, line) when is_integer(line), do: MapSet.put(set, line)
+  defp put_line(set, _line), do: set
+
+  defp first_line(node) do
+    {_node, first} =
+      Macro.prewalk(node, nil, fn
+        {_, meta, _} = n, acc when is_list(meta) ->
+          line = meta[:line]
+          {n, if(is_integer(line), do: min(acc || line, line), else: acc)}
+
+        n, acc ->
+          {n, acc}
+      end)
+
+    first || 0
+  end
+
   defp applies?(cat, file, ast) do
     in_paths?(file, Map.get(cat, :paths)) and
       not Enum.any?(Map.get(cat, :except, []), &String.starts_with?(file, &1)) and
@@ -302,7 +404,18 @@ defmodule Buenzli.Credo.UnsafeApi do
           {:compile_time, acc}
 
         node, acc ->
-          {node, Enum.flat_map(categories, &node_hits(node, &1, aliases)) ++ acc}
+          case Enum.flat_map(categories, &node_hits(node, &1, aliases)) do
+            [] ->
+              {node, acc}
+
+            found ->
+              last = last_line(node)
+
+              {node,
+               Enum.map(found, fn {cat, line, trigger, hard?} ->
+                 {cat, line, trigger, hard?, last}
+               end) ++ acc}
+          end
       end)
 
     acc
@@ -674,9 +787,24 @@ defmodule Buenzli.Credo.UnsafeApi do
   defp comment?(_text), do: false
 
   defp sobelow_message(text, categories) do
-    named = categories |> Enum.map(&(&1 || "<category>")) |> Enum.uniq() |> Enum.join(", ")
+    named = categories |> Enum.uniq() |> Enum.map(&marker_line/1)
 
-    "UNSAFE-19: `#{String.trim(text)}` needs `# unsafe-ok: #{named}: <reason>` in the same " <>
-      "comment block: the skip says that the site is exempt, the marker says why"
+    "UNSAFE-19: `#{String.trim(text)}` needs #{marker_lines(named)} in the same comment " <>
+      "block: the skip says that the site is exempt, the marker says why" <>
+      unmapped_hint(categories)
+  end
+
+  defp marker_line(nil), do: "`# unsafe-ok: <category>: <reason>`"
+  defp marker_line(category), do: "`# unsafe-ok: #{category}: <reason>`"
+
+  defp marker_lines([one]), do: one
+  defp marker_lines(many), do: "one marker line per category (#{Enum.join(many, ", ")})"
+
+  defp unmapped_hint(categories) do
+    if nil in categories,
+      do:
+        " (a class missing from the `sobelow:` param accepts a marker of any category; add " <>
+          "the class there to pin its category)",
+      else: ""
   end
 end
