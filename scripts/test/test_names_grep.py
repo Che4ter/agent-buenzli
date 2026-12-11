@@ -3,8 +3,8 @@ no retired plugin name (0.5.0: one plugin `agent-buenzli`, Names contract).
 
 The exclusions are frozen history (every MOVED.md and CHANGELOG.md), the migration script and
 its fixtures (which must name the old names), the export manifest (it lists the fixture
-paths), the private evidence folder, and for the retired plugin names also `core/go/oldplugins/`
-(Task 10), the golden fixtures that must put an old plugin into a state file, and the catalogue
+paths), the private evidence folder, and for the retired plugin names also `core/go/oldplugins/`,
+the golden fixtures that must put an old plugin into a state file, and the catalogue
 `renames` (its source `harnesses/install-source.json` and the written `.claude-plugin/marketplace.json`).
 This file builds the patterns from parts, so it needs
 no exclusion. Untracked, non-ignored files are searched too.

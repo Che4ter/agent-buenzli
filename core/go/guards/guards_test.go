@@ -452,10 +452,10 @@ func TestRenameThroughReplace(t *testing.T) {
 	})
 }
 
-// TestEverySubprocessIsBounded: a subprocess runs under a context (a timeout and a tree kill:
+// TestEverySubprocessIsBounded: a subprocess runs under a context (a timeout, a kill and WaitDelay:
 // project.RunGitEnv, credochanged's confine, the golden runner's runBounded); exec.Command without
-// one is only for the listed helpers, and exec.CommandContext only in the files that add the tree
-// kill.
+// one is only for the listed helpers, and exec.CommandContext only in the files that add the kill
+// and WaitDelay.
 func TestEverySubprocessIsBounded(t *testing.T) {
 	root := repoRoot(t)
 	files := append(goFiles(t, root, false, shipped...), goFiles(t, root, true, "harnesses/golden")...)
@@ -465,8 +465,8 @@ func TestEverySubprocessIsBounded(t *testing.T) {
 		"stacks/elixir/hooks/credochanged/proc_windows.go": "taskkill of a timed-out tree",
 	})
 	only(t, "exec.CommandContext", hits(t, root, files, regexp.MustCompile(`exec\.CommandContext\(`)), map[string]string{
-		"core/go/project/project.go":                       "RunGitEnv: the one Git runner (process group, WaitDelay)",
-		"stacks/elixir/hooks/credochanged/credochanged.go": "the Mise probe and Credo run, both confined (tree kill, WaitDelay)",
+		"core/go/project/project.go":                       "RunGitEnv: the one Git runner (Unix: the git process killed; Windows: the tree; WaitDelay)",
+		"stacks/elixir/hooks/credochanged/credochanged.go": "the Mise probe and Credo run, both confined (Unix: the process killed; Windows: the tree; WaitDelay)",
 		"harnesses/golden/runner_test.go":                  "the golden runner's steps, through runBounded (process group, WaitDelay)",
 		"harnesses/golden/golden_test.go":                  "the one binary build under a 10-minute context",
 		"harnesses/golden/proc_unix_test.go":               "the test of runBounded's group kill",
@@ -554,11 +554,12 @@ func TestRootContextSitesReadTheSyntaxTree(t *testing.T) {
 }
 
 // privateID matches the ids of the private plans and reviews: a phase (P, a digit, an optional
-// letter and an optional dash and number), a plan task ("Task" and a number), a field-report or
-// review finding (FR, IDIOM or AFTER, a dash and a number). A public comment says the reason in
-// words instead; the ids point nowhere outside the private repo (TestPrivateIDSitesReadComments
-// shows the forms).
-var privateID = regexp.MustCompile(`\bP[0-9][a-z]?(-[0-9]+)?\b|\bTask [0-9]+\b|\b(FR|IDIOM|AFTER)-[0-9]+\b`)
+// letter of either case and an optional dash and number), a plan task ("Task" and a number), a
+// field-report or review finding (FR, IDIOM or AFTER, a dash and a number) and an owner ruling (O,
+// a dash and a number). A public comment says the reason in words instead; the ids point nowhere
+// outside the private repo (TestPrivateIDSitesReadComments shows the forms). The Python twin is
+// PRIVATE_ID in scripts/test/test_private_citations.py; keep the two one grammar.
+var privateID = regexp.MustCompile(`\bP[0-9][a-zA-Z]?(-[0-9]+)?\b|\bTask [0-9]+\b|\b(FR|IDIOM|AFTER|O)-[0-9]+\b`)
 
 // privateIDSites are "file:line" of every comment line of files that names a private id. It reads
 // the comments of the syntax tree, so the same text in a string (a plan heading in a test fixture)
@@ -610,12 +611,13 @@ func TestPrivateIDSitesReadComments(t *testing.T) {
 		"/* first line\n   until P6d-13 */\n" +
 		"var b = 1 // FR-20 fixed it\n" +
 		"// P256 curve, TaskRunner 4, FR-x, AFTER-, P6dx\n" +
-		"// a Task 4 review\n"
+		"// a Task 4 review\n" +
+		"// phase P6D-1 and ruling O-7, not ISO-8601\n"
 	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got := privateIDSites(t, dir, []string{"x.go"})
-	want := []string{"x.go:3", "x.go:6", "x.go:7", "x.go:9"}
+	want := []string{"x.go:3", "x.go:6", "x.go:7", "x.go:9", "x.go:10"}
 	if !slices.Equal(got, want) {
 		t.Errorf("privateIDSites(x.go) = %q, want %q", got, want)
 	}

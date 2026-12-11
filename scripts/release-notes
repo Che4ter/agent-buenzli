@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Print the GitHub release notes of one version: its CHANGELOG section plus the verify lines.
+
+Usage: scripts/release-notes <version> [--changelog PATH] [--repo OWNER/NAME]
+  <version>     X.Y.Z or X.Y.Z-rc.N, without the leading v.
+  --changelog   defaults to the CHANGELOG.md at the root of this script's repo.
+  --repo        names the repo in the verify line (default Che4ter/agent-buenzli).
+
+The body of the heading `## v<version> (<YYYY-MM-DD>)` up to the next `## ` heading is printed with its
+subsections, trailing blank lines dropped, then a blank line and the verify line.
+Exit 0; exit 2 (one stderr line) when the heading is missing or says `(unreleased)`, or on a usage error.
+"""
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+SEMVER = r"\d+\.\d+\.\d+(?:-rc\.\d+)?"
+DEFAULT_REPO = "Che4ter/agent-buenzli"
+
+
+def section(text, version):
+    """The lines under `## v<version> (<date>)`, or None."""
+    heading = re.compile(r"## v" + re.escape(version) + r" \(\d{4}-\d{2}-\d{2}\)$")
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if heading.fullmatch(line):
+            body = []
+            for nxt in lines[i + 1 :]:
+                if nxt.startswith("## "):
+                    break
+                body.append(nxt)
+            while body and not body[0].strip():
+                body.pop(0)
+            while body and not body[-1].strip():
+                body.pop()
+            return body
+    return None
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="release-notes")
+    p.add_argument("version")
+    p.add_argument("--changelog", default=str(Path(__file__).resolve().parent.parent / "CHANGELOG.md"))
+    p.add_argument("--repo", default=DEFAULT_REPO)
+    try:
+        args = p.parse_args(argv)
+    except SystemExit as e:
+        return 2 if e.code else 0
+    if not re.fullmatch(SEMVER, args.version):
+        print(f"release-notes: not a version: {args.version}", file=sys.stderr)
+        return 2
+    try:
+        text = Path(args.changelog).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"release-notes: {args.changelog}: unreadable ({type(e).__name__})", file=sys.stderr)
+        return 2
+    body = section(text, args.version)
+    if body is None:
+        print(f"release-notes: no section ## v{args.version} in {args.changelog}", file=sys.stderr)
+        return 2
+    sys.stdout.write("\n".join(body) + "\n\n")
+    sys.stdout.write(
+        "Verify a download: `scripts/verify-binaries --sums SHA256SUMS <folder>` and "
+        f"`gh attestation verify <file> --repo {args.repo}`.\n"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

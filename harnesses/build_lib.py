@@ -1,9 +1,9 @@
 """The one builder of the harness packages: reads `core/stack.toml` and `stacks/<stack>/stack.toml`,
 merges them into the ONE plugin `agent-buenzli` (PLUGIN; core hooks first, then each stack in
 stack.toml order) and returns the file map of its Claude Code tree (`harnesses/claude/build OUT`) or
-of its Codex package (`harnesses/codex/build OUT`). The tree is built into a folder, never committed
-(O-7). The hand-kept manifest is `harnesses/<harness>/manifests/agent-buenzli/plugin.json` (a
-Codex-only skill folder: `manifests/agent-buenzli/skills/`). Stdlib only (`tomllib`, Python >= 3.11).
+of its Codex package (`harnesses/codex/build OUT`). The tree is built into a folder, never committed.
+The hand-kept manifest is `harnesses/<harness>/manifests/agent-buenzli/plugin.json` (a Codex-only
+skill folder: `manifests/agent-buenzli/skills/`). Stdlib only (`tomllib`, Python >= 3.11).
 
 stack.toml (paths relative to the file's folder; `core/stack.toml` is the stack "core"):
 
@@ -73,10 +73,10 @@ holds '..' or a symlink, or a source that is missing) raises BuildError; the CLI
 exit 2. A tree or package also holds `src/` (`source_files`: the Go source of the binary and the files its `//go:embed` lines name, a pure function of the checkout). It holds no Python: `bin/buenzli` (the POSIX sh launcher, copied from
 `harnesses/launcher/buenzli`, executable), `hooks/dispatch.json` and `hooks/hooks.json` (and for
 Claude Code `hooks/settings.snippet.json`), the bundled files and the skills. The binary
-`bin/buenzli-<goos>-<goarch>[.exe]` is never part of the generated tree (O-7, no binary in git);
+`bin/buenzli-<goos>-<goarch>[.exe]` is never part of the generated tree (no binary in git);
 `scripts/build-local` adds the host binary. Generated hook commands call the launcher behind a
 guard (no launcher file: exit 0, so a tree without its binary never fails a session); Codex adds a
-`commandWindows` that calls the Windows binary directly (P0a evidence: a `.cmd` stub fails). One
+`commandWindows` that calls the Windows binary directly (a `.cmd` stub fails under Codex on Windows, verified in CI). One
 registration per (neutral event, harness): the harness event and tool matcher come from `harnesses/hook-events.json`, the session_start matcher is the union of
 the entries' sources, the timeout the SUM of the timeouts the entries on that event declare (a shell hook's also
 on its pre_shell snapshot; the dispatch runs them one after the other in one process and caps none
@@ -159,7 +159,7 @@ VAR_RE = re.compile(r"[a-z_]+")
 GENERATED = {"hooks.json", "settings.snippet.json", "dispatch.json"}
 BUNDLED_CALL = "core.digest_bundled"
 DIGEST_CALL = "core.digest"
-# The hook command (P0a evidence: Git Bash runs the sh launcher): guard against a missing launcher,
+# The hook command (Git Bash runs the sh launcher, verified in CI): guard against a missing launcher,
 # then exec it with the harness and the neutral event.
 GUARD = 'f="{root}/bin/buenzli"; [ -x "$f" ] || exit 0; exec "$f" hook {harness} {kind}'
 # Codex on Windows runs `commandWindows` through PowerShell: the Windows binary is called directly

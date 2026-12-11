@@ -83,7 +83,7 @@
       "steps": [
         {
           "bin": "mix",
-          "script": "#!/bin/sh\nsleep 10\n"
+          "script": "#!/bin/sh\nexec sleep 10\n"
         }
       ],
       "expect": {

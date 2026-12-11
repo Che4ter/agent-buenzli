@@ -144,7 +144,7 @@ and [the output names](#output-names).
 
 A rule reaches an agent through three channels: the **always-on digest** (the short list of binding
 rules, every session and every subagent), the **path-matched rule** (the full rule file when the agent
-touches a matching path, selected through `glob-table.json`) and the **changed-line check feedback**
+touches a matching path, selected through `glob-table.json`, and on Codex also through the `paths:` frontmatter of the project's own rule files) and the **changed-line check feedback**
 (a stack check such as Credo on the lines an edit changed, as `additionalContext` or a blocking
 result). The two harnesses deliver them differently; the hooks are one Go binary (`buenzli`,
 `core/go/`) behind the launcher `bin/buenzli`, with a payload mapper per harness.
@@ -153,7 +153,7 @@ result). The two harnesses deliver them differently; the hooks are one Go binary
 |---|---|---|
 | Digest, session | Claude Code loads `.claude/rules/` itself at session start (CLAUDE.md memory); a hook adds nothing, except the bundled digest of a stack when the project has none | `SessionStart` hook (`startup`, `clear`, `compact`) sends `digest.md` and `*-digest.md` as `additionalContext`, limit 16,000 (approximate tokens) |
 | Digest, subagent | `SubagentStart` hook sends the same digest (the built-in Explore and Plan agents load no CLAUDE.md) | `SubagentStart` hook, same text |
-| Path rule | Claude Code loads a rule file with `paths:` frontmatter when an agent reads or edits a matching file, also in subagents | `PostToolUse` on `apply_patch`: `path_rules` matches the patched file against `glob-table.json` and sends the whole rule files, sorted by name, each once per session (state in `PLUGIN_DATA`), up to 24,000 characters (the rest is named), limit 8,000 (approximate tokens) per handler |
+| Path rule | Claude Code loads a rule file with `paths:` frontmatter when an agent reads or edits a matching file, also in subagents | `PostToolUse` on `apply_patch`: `path_rules` matches the patched file against the `paths:` frontmatter of the project's own rule files (no generated header; subfolders included) and against `glob-table.json` (the generated files), and sends the whole rule files, the project's own first, each part sorted by name, each once per session (state in `PLUGIN_DATA`), up to 24,000 characters (the rest is named), limit 8,000 (approximate tokens) per handler |
 | Check feedback | `PostToolUse` on `Edit`, `Write`, `MultiEdit` and on `Bash` (a `PreToolUse` hook snapshots the dirty files before the shell call) | `PostToolUse` on `apply_patch` and on `Bash`/`exec_command` (the same snapshot on `PreToolUse`) |
 
 Each harness-event registration below comes from the `stack.toml` of the plugin; a test
@@ -410,7 +410,7 @@ Every gate (`mix buenzli.rules_sync --check`, `buenzli fetch-rules --check`) run
 
 - **Mix package:** `Buenzli.Binary.resolve/3` takes `BUENZLI_BIN` (an absolute path, checked against `SHA256SUMS` unless `BUENZLI_BIN_UNVERIFIED` is exactly `1`; an unverified run prints one warning), else a re-checked cache in `_build/<env>/buenzli/<version>/`, else a download from `https://github.com/<owner>/<repo>/releases/download/v<version>/<asset>`. Owner and repo come from the `:buenzli_elixir` git URL in `mix.lock`. Hosts allowed: `github.com` and `release-assets.githubusercontent.com`. `HTTPS_PROXY` and `NO_PROXY` are honoured (not `ALL_PROXY`; no proxy credentials, no `https://` proxy URL; a proxy URL without a port means 80, where curl uses 1080; a `NO_PROXY` CIDR entry such as `192.0.2.0/24` is dropped with one log line, so that traffic goes through the proxy). Downloads inside one Mix run share a lock around the HTTP profile start; waiting for it is bounded (half the download timeout, 30 s by default) and ends in exit 2 with `another download in this Mix run holds the download lock`. Separate Mix processes do not share that lock; they are safe through the temp file and the rename. A `:buenzli_elixir` pin that is not the tag `v<version>` still gets the `v<version>` release binary, which may lag the checkout, and the task prints one warning line per run. A failure is one line naming the cause and `BUENZLI_BIN`, exit 2, nothing written. Limits: the file is opened again after the check, so a build folder shared by projects with different `SHA256SUMS` can race; a close-delimited error page without a length is not size-bounded (see the module docs of `Buenzli.Binary` and `Buenzli.Binary.Download`).
 - **Other stacks:** the composite action `setup/action.yml` (`uses: Che4ter/agent-buenzli/setup@<40-hex sha> # v<version>`; inputs `version`, `verify-attestation`, `repository`, `token`; output `path`), or `setup/install.sh` and `setup/install.ps1`. They read `SHA256SUMS` of the tag, check the sum, and check the attestation with `gh` when it is logged in (required in the action unless `verify-attestation` is `"false"`). Exit codes: 0, 1 verification failed, 2 usage or download. `install.ps1` calls no .NET method, so it runs under Constrained Language Mode; Windows PowerShell 5.1 downloads with `%SystemRoot%\System32\curl.exe` (CLM forbids enabling TLS 1.2 there; without that file it exits 2 naming TLS 1.2), PowerShell 7 with `Invoke-WebRequest`. The standalone scripts without `--sums`/`-Sums` fetch `SHA256SUMS` from the tag on `raw.githubusercontent.com`, the same origin as the asset, so without an attestation the sum gives integrity, not provenance; the action and `--sums` use the pinned checkout.
-- **CI setup item:** a project that adds the setup step to its workflow uses the action for non-Elixir stacks and nothing for Elixir. The setup check offers it (done in P4: the item `core.ci` for the other stacks and `elixir.ci` for Elixir, each listed only after the rules item is done).
+- **CI setup item:** a project that adds the setup step to its workflow uses the action for non-Elixir stacks and nothing for Elixir. The setup check offers it (done: the item `core.ci` for the other stacks and `elixir.ci` for Elixir, each listed only after the rules item is done).
 
 ### Generated header (version 1)
 
@@ -459,7 +459,14 @@ Grammar:
   apply this to every `.md` file in the output folder: one such header fails the
   run (`--check` too) before anything is written, exit 2 / `Mix.Error`, and the
   file is neither overwritten nor deleted. A reader that needs only the globs
-  reads `glob-table.json` and ignores the header.
+  of the generated files reads `glob-table.json` and ignores the header. The
+  Codex path-rules hook also reads the project's own rule files (every `.md`
+  file under `.claude/rules/`, subfolders included, without a `GENERATED`
+  header) by their `paths:` frontmatter, as Claude Code reads it (a YAML list,
+  block or flow, or a comma-separated string), and sends them before the
+  generated ones; at most 256 `.md` files are looked at, the skipped ones
+  included, and a link to a folder is not walked. A generated file is matched
+  only through the table, and the table's schema is unchanged.
 - A file whose first comment is not a `GENERATED` header is hand-written; a
   reader treats it as the project's own and does not touch it.
 

@@ -54,16 +54,16 @@ defmodule Buenzli.Credo.Common do
     end
   end
 
-  # Credo's config comment grammar (`Credo.Check.ConfigCommentFinder`), applied to the comments
-  # of `Code.string_to_quoted_with_comments/1`: a trailing comment counts, a string or heredoc
-  # line does not.
+  # Credo's config comment grammar (Credo 1.7.19 `Credo.Check.ConfigCommentFinder`), applied to the
+  # comments of `Code.string_to_quoted_with_comments/1`: a trailing comment counts, a string or
+  # heredoc line does not. Re-read that module on a Credo bump.
   defp config_comment_format, do: ~r/#\s*credo\:([\w\-\:]+)\s*(.*)/i
 
   @doc """
   The first of `source_files` whose Credo config comments keep an issue of `check` on line 1 (the
   line of a config notice), or `nil`. Read as Credo reads them: `credo:disable-for-this-file`
   without a check list, or with a list naming `check`, drops the issue; one naming only other
-  checks does not.
+  checks does not. Credo hands checks only files that parse, so no file here is unparsable.
   """
   def first_reportable(source_files, check),
     do: Enum.find(source_files, &(not drops_notice?(&1, check)))

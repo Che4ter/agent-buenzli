@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests scripts/build-local and the launcher bin/buenzli of the built plugin folders (the proof the
-# generated trees and packages run end to end: Task 10, replacing the 0.4.0 tests that ran the trees'
+# generated trees and packages run end to end, replacing the 0.4.0 tests that ran the trees'
 # Python entries). Needs go (GOTOOLCHAIN=local), python3 and git. Run from anywhere:
 #   bash scripts/test/build-local-test.sh
 #   FAIL lines name a case; exit 0 = all cases passed.

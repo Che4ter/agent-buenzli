@@ -1,7 +1,7 @@
 # Release workflow of the public repo (core/process/public-release.md section 5): a pushed tag v<VERSION>
 # builds the six binaries, checks them against the committed SHA256SUMS, builds the release zip, attests the
 # binaries and the zip, and creates a DRAFT release. The owner publishes it by hand (immutable releases on in the
-# repo settings), then runs scripts/publish-install-source. No job pushes a branch or a tag.
+# repo settings); the notes are the version's CHANGELOG section. No job pushes a branch or a tag.
 # Both jobs run only in the public repo (a private mirror or fork never attests or releases). Top-level
 # permissions are empty; only draft-release writes (contents for the release, id-token and attestations for the
 # attestation).
@@ -75,6 +75,9 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
@@ -84,6 +87,13 @@ jobs:
           subject-path: |
             assets/buenzli-*
             assets/agent-buenzli-*.zip
+      - name: Write the release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # the tag is v<VERSION>; the notes are that version's CHANGELOG section plus the verify lines
+          VERSION="${TAG#v}"
+          scripts/release-notes "${VERSION}" --repo "$GITHUB_REPOSITORY" > release-notes.md
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -94,5 +104,5 @@ jobs:
           # $pre is empty or one word: a tag with a "-" (a release candidate) is a pre-release
           # shellcheck disable=SC2086
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" $pre \
-            --notes "Draft: publish it, then run scripts/publish-install-source. Verify a download with scripts/verify-binaries --sums SHA256SUMS <folder> and gh attestation verify <file> --repo $GITHUB_REPOSITORY." \
+            --notes-file release-notes.md \
             assets/buenzli-* assets/SHA256SUMS assets/agent-buenzli-*.zip

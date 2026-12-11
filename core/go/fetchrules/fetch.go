@@ -83,8 +83,8 @@ func osCallFailed(path, path2 string, err error) error {
 const gitTimeout = 10 * time.Minute
 
 // runGit runs git with an argument list (never a shell), stdout and stderr captured: no child
-// inherits the binary's stdout. At most gitTimeout, the whole process tree killed on a timeout
-// (project.RunGitEnv); a timeout, or ctx cancelled by the caller, is an *Error naming the step. A
+// inherits the binary's stdout. At most gitTimeout, git killed on a timeout (Unix: the git process;
+// Windows: the tree; project.RunGitEnv); a timeout, or ctx cancelled by the caller, is an *Error naming the step. A
 // git that cannot start is FileNotFoundError (kept byte-identical with 0.4.0 output; tests pin it).
 func runGit(ctx context.Context, dir string, env []string, args ...string) (stdout, stderr string, code int, err error) {
 	return runGitWithin(ctx, gitTimeout, dir, env, args...)

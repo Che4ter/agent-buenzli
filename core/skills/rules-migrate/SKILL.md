@@ -112,6 +112,8 @@ Then run `buenzli rules compare --root <root> --json` once more: every id remove
 
 Check that every `own`, `unknown`, `retired` and `unreadable` line and every `edited` item the owner kept is still in a file under `.claude/rules` (read the files of commit 1; nothing of them changed). One commit with the generated files and `glob-table.json`: `rules-migrate: commit 3, generated rules`.
 
+When a file was kept in step 2 with `paths:` in its front matter and this session runs in Codex, check Codex delivery after commit 3 (in Claude Code skip this: Claude Code loads both files itself by their `paths:`, and its plugin's `buenzli` holds no Codex hooks): pick a path that the kept file and a generated file both match, write the payload `{"cwd": "<root>", "session_id": "rules-migrate-check", "tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: <path>\n@@\n*** End Patch"}}` (`<path>` relative to `<root>`) to a temp file and run `buenzli explain codex post_edit < <payload file>`. Its report must hold a `match: <name>` line for both files, the kept file's first; it only reads, so it changes nothing. If one is missing or the generated file comes first, show the owner the report and ask before the hand-over.
+
 ## 5. Hand-over
 
 Run the decline command the setup check printed for `core.hand_copy`, exactly as printed (when no setup line was printed: `buenzli setup decline core.hand_copy --root <root>`, with `<root>` the path in the current checkout, not the worktree), so this machine is not asked again before the merge: the files kept in step 2 still hold playbook ids.

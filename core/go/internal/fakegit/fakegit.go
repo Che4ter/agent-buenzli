@@ -30,6 +30,9 @@ type Rule struct {
 	Log   string        // when set: append the arguments, one line per call, to this file
 	// ChildPID, when set: start `sleep 47` as a child (POSIX tests only), write its PID to this file, then go on
 	ChildPID string
+	// ChildKeepsStdout: the ChildPID child inherits the fake git's stdout (it holds the pipe the caller
+	// reads) instead of writing to the null device
+	ChildKeepsStdout bool
 }
 
 type spec struct {
@@ -74,6 +77,9 @@ func run(raw string, args []string) int {
 		}
 		if r.ChildPID != "" {
 			child := exec.Command("sleep", "47")
+			if r.ChildKeepsStdout {
+				child.Stdout = os.Stdout
+			}
 			if err := child.Start(); err == nil {
 				_ = os.WriteFile(r.ChildPID, []byte(strconv.Itoa(child.Process.Pid)), 0o644) // a missing pid file fails the test that reads it
 			}

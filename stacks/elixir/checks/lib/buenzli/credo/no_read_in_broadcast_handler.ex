@@ -51,11 +51,13 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       Marker: `# broadcast-read-ok: <reason>` on the handler line or the call line.
 
       `messages:` defaults to `[]`, which watches no handler and reports one issue per run
-      (on the first file of the run without a `credo:disable-for-this-file` comment; nothing when
-      the check's `files:` passes no file) until it is set;
+      (on the first file whose Credo config comments do not drop it (for example a
+      `credo:disable-for-this-file` with no check list, or with a list
+      naming this check, also as a trailing comment); nothing when the check's `files:`
+      passes no file) until it is set;
       list only messages that carry data; never list `{event, ids}` pings
-      (PING-01: the re-read there is required, so the check stays off for ping topics). A project whose broadcasts are all pings
-      switches the check off with `{Buenzli.Credo.NoReadInBroadcastHandler, false}`.
+      (PING-01: the re-read there is required, so the check stays off for ping topics). A project
+      whose broadcasts are all pings switches the check off with `{Buenzli.Credo.NoReadInBroadcastHandler, false}`.
       """,
       params: [
         messages:

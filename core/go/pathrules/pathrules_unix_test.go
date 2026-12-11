@@ -56,3 +56,27 @@ func TestFifoGlobTableIsNoMatch(t *testing.T) {
 	}
 	t.Error("no no_table line")
 }
+
+func TestFifoProjectRuleSkipped(t *testing.T) {
+	root, logPath := newProject(t, map[string]any{}, map[string]string{"ok.md": own("paths: lib/**", "OK")})
+	if err := syscall.Mkfifo(filepath.Join(root, ".claude", "rules", "pipe.md"), 0o644); err != nil {
+		t.Skip("no fifo:", err)
+	}
+	got := bounded(t, func() []string { return Matched(context.Background(), root, []string{"lib/a.ex"}) })
+	if len(got) != 1 || got[0] != "ok.md" {
+		t.Errorf("got %v", got)
+	}
+	if reason := skippedProjectRules(t, logPath)["pipe.md"]; reason != "not a file" {
+		t.Errorf("pipe.md skipped as %q", reason)
+	}
+}
+
+func TestBackslashInAProjectRuleNameSkipped(t *testing.T) {
+	root, logPath := newProject(t, map[string]any{}, map[string]string{"a\\b.md": own("paths: lib/**", "X"), "ok.md": own("paths: lib/**", "OK")})
+	if got := Matched(context.Background(), root, []string{"lib/a.ex"}); len(got) != 1 || got[0] != "ok.md" {
+		t.Errorf("got %v", got)
+	}
+	if reason := skippedProjectRules(t, logPath)["a\\b.md"]; reason != "invalid name" {
+		t.Errorf("skipped as %q", reason)
+	}
+}

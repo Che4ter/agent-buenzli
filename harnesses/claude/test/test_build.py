@@ -169,7 +169,7 @@ def test_the_committed_catalogue_is_what_the_writer_writes(tmp_path):
     assert (REPO / ".claude-plugin" / "marketplace.json").read_text() == target.read_text()
 
 
-# The registration of the real plugin (lifted from the 0.4.0 test_setup_check.py, Task 14).
+# The registration of the real plugin (lifted from the 0.4.0 test_setup_check.py).
 def real_tree_files():
     import build_lib
 
@@ -239,7 +239,7 @@ def test_settings_snippet_names_the_plugin_folder():
 
 
 def test_no_generated_file_is_tracked():
-    """O-7: the plugin is built into a folder; harnesses/claude holds only inputs, the builder and tests."""
+    """The plugin is built into a folder; harnesses/claude holds only inputs, the builder and tests."""
     listed = subprocess.run(
         ["git", "-C", str(REPO), "ls-files", "-z", "--", "harnesses/claude"], capture_output=True, text=True, check=True
     ).stdout.split("\0")

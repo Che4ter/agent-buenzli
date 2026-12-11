@@ -7,6 +7,7 @@ text must name the public place that holds the content, or give the reason in pl
 This file is excluded from the scan (it holds the patterns).
 """
 
+import fnmatch
 import os
 import re
 import subprocess
@@ -190,3 +191,65 @@ def test_no_bare_repo_path_in_help_output():
         for n, path in bare_repo_paths("help.txt", run.stdout + run.stderr):
             hits.append(f"buenzli {' '.join(cmd)} --help:{n}: {path}")
     assert not hits, "bare repo path in --help output (link it on GitHub instead):\n" + "\n".join(hits)
+
+
+# Private plan, task and finding ids stay out of public non-Go text. The Go twin is `privateID` in
+# core/go/guards/guards_test.go (TestNoPrivateIDsInComments); keep the two one grammar. The ids
+# point at documents the public copy does not hold, so the text gives the reason in words.
+PRIVATE_ID = re.compile(r"\bP[0-9][a-zA-Z]?(-[0-9]+)?\b|\bTask [0-9]+\b|\b(FR|IDIOM|AFTER|O)-[0-9]+\b", re.ASCII)
+# History kept as written (path glob: reason).
+HISTORY_ALLOW = {
+    "stacks/*/CHANGELOG.md": "released stack history keeps its wording",
+    "docs/decisions/*": "decision records are history",
+    "docs/roadmap.md": "the roadmap names its phases",
+    "docs/product/decisions.md": "decision headings keep the owner-ruling ids as decided",
+}
+# Where an id is example data, not a citation (path glob: reason).
+EXAMPLE_ALLOW = {
+    "core/templates/reference-spec.md": "the `### Task N:` headings of the template",
+    "stacks/elixir/hooks/specresolve/testdata/**": "spec fixtures with `### Task N:` headings",
+    "harnesses/test/fixtures/golden/spec_phase/*.json": "plan text inside golden hook payloads",
+    "scripts/test/workflow-template-test.sh": "plan ids in the anchored-match example",
+    "harnesses/claude/templates/workflow/wf-status.mjs": "plan ids in the anchored-match example",
+    "core/process/overnight-workflow.md": "plan ids in the anchored-match example",
+}
+
+
+def private_id_lines(rel, text):
+    """The line numbers of text (file rel) that name a private id."""
+    return [n for n, line in enumerate(text.splitlines(), 1) if PRIVATE_ID.search(line)]
+
+
+def _manifest_text_files():
+    for line in (ROOT / "export/manifest.txt").read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#") and line != "SELF" and line != SELF and not line.endswith(".go"):
+            yield line
+
+
+def _glob_match(rel, pattern):
+    return fnmatch.fnmatchcase(rel, pattern)  # whole repo-relative path; `*` and `**` both cross folders
+
+
+def test_private_id_reader(tmp_path):
+    f = tmp_path / "x.txt"
+    f.write_text(
+        "checked in the P0 spike\na Task 4 review\nFR-20\nP6D-1\nO-7\nP256 curve\nTaskRunner 4\nFR-x\nISO-8601\n",
+        encoding="utf-8",
+    )
+    assert private_id_lines("x.txt", f.read_text(encoding="utf-8")) == [1, 2, 3, 4, 5]
+
+
+def test_no_private_phase_id_in_public_text():
+    hits, used = [], set()
+    allow = {**HISTORY_ALLOW, **EXAMPLE_ALLOW}
+    for rel in _manifest_text_files():
+        found = private_id_lines(rel, "\n".join(line for _, line in _lines(rel)))
+        if not found:
+            continue
+        pats = [p for p in allow if _glob_match(rel, p)]
+        used.update(pats)
+        if not pats:
+            hits.extend(f"{rel}:{n}" for n in found)
+    unused = sorted(set(allow) - used)
+    assert not unused, "allow-list entries that match no hit:\n" + "\n".join(unused)
+    assert not hits, "private plan/task/finding id in public text (say the reason in words):\n" + "\n".join(hits)

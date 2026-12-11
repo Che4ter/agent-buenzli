@@ -157,7 +157,7 @@ def test_commands_call_the_launcher_behind_a_guard(packages):
             assert command.startswith('f="${PLUGIN_ROOT}/bin/buenzli"; [ -x "$f" ] || exit 0; ')
             assert command.endswith('exec "$f" hook codex ' + command.rsplit(" ", 1)[1])
             assert handler["type"] == "command"
-            # Windows: PowerShell calls the .exe directly (a .cmd stub failed in the P0a run)
+            # Windows: PowerShell calls the .exe directly (a .cmd stub failed in a Windows CI run)
             windows = handler["commandWindows"]
             assert windows.startswith(
                 '$f = "$env:PLUGIN_ROOT\\bin\\buenzli-windows-$($env:PROCESSOR_ARCHITECTURE.ToLower()).exe"; '
@@ -242,7 +242,7 @@ def test_no_symlink_no_dotdot(packages):
 
 
 def test_no_python_and_no_binary_in_packages(packages):
-    # O-7: a package holds no binary; no Python since Task 10 (so no bytecode either)
+    # a package holds no binary and no Python (so no bytecode either)
     found = [p.relative_to(packages).as_posix() for p in packages.rglob("*") if p.is_file()]
     assert not [
         rel

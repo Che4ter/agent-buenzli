@@ -4,6 +4,24 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release lists
 subsection per area (core, elixir, android, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.5.0-rc.5 (2026-12-11)
+
+rc.5 is rc.4 plus the process-group fix (on Unix `buenzli` runs git, and the Credo hook runs Mise and `mix credo`, in the hook's process group (the caller's), so a harness's group kill ends them), the Codex path rules including the project's own rule files, corrected explain texts of `NoReadInBroadcastHandler` and `UnsafeApi`, and release notes drafted from the CHANGELOG. `VERSION`, the manifests and `mix.exs` are `0.5.0-rc.5` now; the Contract changes table of the rc.2 entry still applies.
+
+### core
+
+- Unix: `buenzli` runs git in the hook's process group (the caller's), no longer in a new one. A harness that kills the hook's process group (Codex on its timeout, with SIGKILL) now ends git too; this replaces the Unix part of the rc.4 known limit (Windows is unchanged). `buenzli`'s own timeout and a signal end the git process; a process git started in the background (a git hook's job) is no longer killed with it and ends by itself; `buenzli` waits at most 0.5 s for its output pipes. A terminal Ctrl-C reaches git directly; the exit and the stderr line stay the same. An interactive `buenzli fetch-rules` (or `mix buenzli.rules_sync`) can now show git's credential or SSH host-key prompt; before, git waited silently until the 10 min timeout.
+- Codex: the path-rules hook also delivers the project's own rule files in `.claude/rules/` (no generated header; subfolders included), matched by their `paths:` frontmatter as Claude Code reads them, and sends them before the generated rules, so a project rule kept beside a managed one reaches Codex too and comes first within the budget. Before, only the files of `glob-table.json` were matched.
+
+### elixir
+
+- Unix: the Credo hook runs Mise and `mix credo` in `buenzli`'s process group, no longer in a session of their own, so a harness's group kill ends them. The hook's own timeout ends the Mix process; Mise and the Elixir launcher exec into the BEAM, so that ends the BEAM. A process the BEAM started (a NIF compile) is no longer killed with it; the hook waits at most 5 s for its pipes (0.5 s for a Mise probe); such a process can still write `_build` while the next hook run starts.
+- The explain texts of `NoReadInBroadcastHandler` and `UnsafeApi` describe where the once-per-run config notice lands as Credo reads its config comments.
+
+### harnesses
+
+- The release workflow drafts a release with the version's `CHANGELOG.md` section plus the verify lines as its notes (`scripts/release-notes <version>`), no longer the owner reminder about the install-source step, which does not apply to a release candidate.
+
 ## v0.5.0-rc.4 (2026-12-11)
 
 rc.4 is rc.3 plus the fixes of the rc.3 field report on project A (the Sobelow map correction, `StreamResetPlacement` narrowed, one notice per run for placeholder configs) and a Go code-quality round (signals, Windows error kinds, typed Credo issues, a test-only `go-cmp` dependency). `VERSION`, the manifests and `mix.exs` are `0.5.0-rc.4` now; the Contract changes table of the rc.2 entry still applies.

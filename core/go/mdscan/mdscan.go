@@ -3,7 +3,10 @@
 // headers, fetch-rules' rule sources), so one file is read the same way by every command (one front matter reader and one fence tracker, not one per command).
 package mdscan
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // FrontMatter reads a leading block between an opener and a closer, each a line equal to --- after
 // trailing blanks and a CR are dropped (so CRLF works, and ---- or --- x neither opens nor closes).
@@ -79,4 +82,29 @@ func OlderGeneratorHeader(text string) bool {
 		return false
 	}
 	return i < len(lines) && strings.HasPrefix(lines[i], olderGeneratorOpener)
+}
+
+// generatedHeaderRe is the opener of the versioned generated header (core/process/rule-delivery.md
+// section 5); its group is the version.
+var generatedHeaderRe = regexp.MustCompile(`^<!-- GENERATED v([0-9]+) by `)
+
+// GeneratedHeader is the versioned generated header line of a rule file at byte 0 or right after
+// its front matter (CR dropped) and the version digits it names; both "" when the file has none.
+// An opener without a closer has no header. The one header test of every rule-folder reader.
+func GeneratedHeader(text string) (line, version string) {
+	lines := strings.Split(text, "\n")
+	i := 0
+	if _, body, ok := FrontMatter(text); ok {
+		i = body
+	} else if IsDelimiter(lines[0]) {
+		return "", ""
+	}
+	if i >= len(lines) {
+		return "", ""
+	}
+	l := strings.TrimRight(lines[i], "\r")
+	if m := generatedHeaderRe.FindStringSubmatch(l); m != nil {
+		return l, m[1]
+	}
+	return "", ""
 }

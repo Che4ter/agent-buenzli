@@ -36,7 +36,7 @@ def test_only_the_draft_job_writes():
 
 def test_every_action_is_pinned_by_sha_with_a_version_comment():
     uses = re.findall(r"^\s+- uses: (\S+)(.*)$", TEXT, re.M)
-    assert len(uses) == 5
+    assert len(uses) == 6
     for ref, rest in uses:
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", ref), ref
         assert re.search(r"# v\d+\.\d+\.\d+$", rest), ref
@@ -67,3 +67,15 @@ def test_a_tag_with_a_dash_is_drafted_as_a_prerelease():
     assert re.search(r"^\s+pre=$", d, re.M)
     create = re.search(r'gh release create "\$TAG".*? \$pre ', d).group(0)
     assert "--draft" in create and d.index("pre=--prerelease") < d.index("gh release create")
+
+
+def test_the_notes_come_from_the_changelog_not_from_a_reminder():
+    d = JOBS["draft-release"]
+    assert "actions/checkout@" in d
+    notes, create = d.split("- name: Create the draft release")
+    assert "run: |" in notes and "GH_TOKEN" not in notes and "${{" not in notes.split("run: |", 1)[1]
+    assert "${{" not in create.split("run: |", 1)[1] and "GH_TOKEN" in create
+    assert re.search(r'scripts/release-notes "\$\{VERSION\}" --repo "\$GITHUB_REPOSITORY" > ', notes)
+    assert re.search(r"--notes-file \S+", d)
+    assert "--notes " not in d
+    assert "publish-install-source" not in TEXT and "Draft:" not in TEXT

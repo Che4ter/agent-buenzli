@@ -153,8 +153,8 @@ func findRoot(path string) string {
 }
 
 // probe runs one short Mise command in root with its output captured, at most timeout. A timeout
-// returns context.DeadlineExceeded, a ctx cancelled by the caller context.Canceled (the process
-// group killed in both cases).
+// returns context.DeadlineExceeded, a ctx cancelled by the caller context.Canceled (Mise killed in
+// both cases: Unix the process, Windows the tree).
 func probe(ctx context.Context, root string, timeout time.Duration, name string, args ...string) (stdout []byte, code int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -163,7 +163,7 @@ func probe(ctx context.Context, root string, timeout time.Duration, name string,
 	out := &capBuffer{limit: maxProbeBytes}
 	cmd.Stdout = out // captured, never inherited
 	cmd.Stderr = nil
-	confine(cmd)                   // own session (Unix) or a taskkill of the tree on cancel (Windows): a timeout kills Mise and any backend it started
+	confine(cmd)                   // the caller's process group (Unix) or a taskkill of the tree on cancel (Windows): a timeout kills Mise
 	cmd.WaitDelay = probeWaitDelay // after confine, which sets the longer killWait
 	runErr := cmd.Run()
 	if err := ctx.Err(); err != nil {
@@ -314,8 +314,9 @@ func mixRunner(ctx context.Context, root string, timeout time.Duration) (mixComm
 }
 
 // runCredo runs `<mix.prefix> credo ...` for rel in root, at most budget. The issue list, or ok false
-// when the run failed (logged here); errTimeout when the budget ran out (the whole process group is
-// killed, as when ctx is cancelled by the caller), errIssueNotObject for a report of a clean run
+// when the run failed (logged here); errTimeout when the budget ran out (the run is killed: Unix the
+// process, which Mise and the Elixir launcher exec into the BEAM, Windows the tree; the same when ctx
+// is cancelled by the caller), errIssueNotObject for a report of a clean run
 // whose issues list holds something other than a JSON object, another error when the run could
 // not start.
 func runCredo(ctx context.Context, root, rel string, budget time.Duration, mix mixCommand) (issues []credoIssue, ok bool, err error) {
@@ -336,7 +337,7 @@ func runCredoCapped(ctx context.Context, root, rel string, budget time.Duration,
 	cmd.Env = append(os.Environ(), "ERL_FLAGS="+flags)
 	stdout, stderr := &capBuffer{limit: stdoutCap}, &tailBuffer{keep: stderrKeep}
 	cmd.Stdout, cmd.Stderr = stdout, stderr // captured (bounded), never inherited: stdout is the response only
-	confine(cmd)                            // own session (Unix) or a taskkill of the tree on cancel (Windows), so a timeout kills mise, the BEAM and anything they started
+	confine(cmd)                            // the caller's process group (Unix: a timeout kills the BEAM, which Mise execs into) or a taskkill of the tree on cancel (Windows)
 	runErr := cmd.Run()
 	if ctx.Err() != nil { // the budget ran out or the caller cancelled: the same timeout branch
 		return nil, false, errTimeout

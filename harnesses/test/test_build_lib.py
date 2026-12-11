@@ -523,7 +523,7 @@ def test_documented_guard_matches_the_generated_command():
         assert quoted and set(quoted) == {guard}, rel
 
 
-# --- stack markers and run-time detection (Task 5, ADR 0006) ---
+# --- stack markers and run-time detection (ADR 0006) ---
 
 
 @pytest.mark.parametrize(

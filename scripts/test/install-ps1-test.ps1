@@ -1,4 +1,4 @@
-# Tests for setup/install.ps1 (0.5.0-P3 Task 6). Plain asserts, no Pester. No network: BUENZLI_TEST_DOWNLOAD_DIR points the
+# Tests for setup/install.ps1. Plain asserts, no Pester. No network: BUENZLI_TEST_DOWNLOAD_DIR points the
 # script at a fixture folder, a fake gh (gh.cmd on Windows, a shell script elsewhere) comes first on PATH, and
 # every case runs the real script in a child PowerShell with its own environment.
 # Usage: pwsh -File scripts/test/install-ps1-test.ps1   Exit 0 when every case passes.
@@ -438,7 +438,7 @@ $script = $realScript
 if ($script:clm) { Check ($r.out -ceq 'ConstrainedLanguage') 'the child runs in ConstrainedLanguage' $r.out }
 else { Check ($r.out -ceq 'FullLanguage') 'the child runs in FullLanguage' $r.out }
 
-# --- new in 0.5.0-P4 ---------------------------------------------------------------------------------------------
+# --- cases added with the CI setup item ---------------------------------------------------------------------------------------------
 $label = "$modeName/p4"
 # a SHA256SUMS with a UTF-8 byte order mark is refused naming line 1 (the raw bytes are checked: reading as text drops the mark)
 $bomFile = Join-Path $tmp 'bom.txt'

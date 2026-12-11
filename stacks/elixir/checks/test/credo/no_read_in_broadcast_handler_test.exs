@@ -556,5 +556,11 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
       assert NoReadInBroadcastHandler.explanations()[:check] =~
                "list only messages that carry data; never list `{event, ids}` pings"
     end
+
+    test "explanation describes the config comments as Credo reads them" do
+      text = NoReadInBroadcastHandler.explanations()[:check]
+      assert text =~ "naming this check"
+      refute text =~ "without a `credo:disable-for-this-file` comment"
+    end
   end
 end

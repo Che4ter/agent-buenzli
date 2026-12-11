@@ -1,11 +1,20 @@
 // Package pathrules is the path-matched rules hook for harnesses without native path rules
 // (Codex; Claude Code loads `.claude/rules/` itself).
 //
-// Matched reads `<root>/.claude/rules/glob-table.json` (core/process/rule-delivery.md section 5)
-// and returns the keys whose globs match an edited path, sorted bytewise by name: key order in
-// the table is not part of the contract (OQ 37). The table is project data: a key that is not a
-// plain `*.md` file name (no "/", "\", "..", leading "." or NUL) is skipped and logged, a missing,
-// unreadable or malformed table is no match (logged once per call). The table and every rule are
+// Matched returns the rule files whose globs match an edited path, in two parts, each sorted
+// bytewise by name: first the project's own rule files (every regular `*.md` file under
+// `<root>/.claude/rules/`, subfolders included, named by its "/"-separated path there, without a
+// generated header at byte 0 or after its frontmatter), matched by their `paths:` frontmatter as
+// Claude Code reads it (project.go); then the keys of `<root>/.claude/rules/glob-table.json`
+// (core/process/rule-delivery.md section 5), the generated files: key order in the table is not
+// part of the contract (OQ 37). A table key that is a project file is listed once, as a project
+// file. The walk looks at most at MaxProjectFiles `.md` files, the skipped ones included, and
+// reads a file's head first, so a generated file is not read whole; a file it cannot use (a dot or
+// backslash name, a symlink out of the folder, a link that is not walked, not regular, too large,
+// an unusable `paths:` value) is skipped and logged by name; a cancelled context ends the walk.
+// The table is project data: a key that is not a plain `*.md` file name (no "/", "\", "..",
+// leading "." or NUL) is skipped and logged, a missing, unreadable or malformed table is no match
+// (logged once per call). The table and every rule are
 // read only as regular files of at most MaxRuleBytes bytes (a FIFO or device never blocks the
 // hook). An edited path is matched relative to the root as given and as resolved, with the
 // edit's folder taken as given and as resolved (a root reached through a symlink).
@@ -169,28 +178,62 @@ func readTable(ctx context.Context, root string) ([]entry, bool) {
 	return entries, true
 }
 
-// Matched is the keys of the glob table whose globs match any of relpaths, sorted bytewise.
+// Matched is the rule files whose globs match any of relpaths: the project's own files first
+// (matched by their `paths:` frontmatter), then the glob table's keys, each part sorted bytewise.
 func Matched(ctx context.Context, root string, relpaths []string) []string {
-	entries, ok := readTable(ctx, root)
-	if !ok {
-		return []string{}
-	}
-	found, skipped := []string{}, []string{}
+	return matchRules(ctx, root, relpaths).names
+}
+
+// matches is the outcome of one match: the names in order and the globs each matched by.
+type matches struct {
+	names    []string
+	patterns map[string][]any
+}
+
+func matchRules(ctx context.Context, root string, relpaths []string) matches {
+	m := matches{names: []string{}, patterns: map[string][]any{}}
+	entries, tableOK := readTable(ctx, root)
+	keys := map[string]bool{} // valid key -> its table globs match
 	for _, e := range entries {
-		list, isList := e.patterns.([]any)
-		if !validKey(e.key) || !isList {
-			skipped = append(skipped, e.key)
-			continue
+		if list, isList := e.patterns.([]any); validKey(e.key) && isList {
+			keys[e.key] = matchesAny(list, relpaths)
 		}
-		if matchesAny(list, relpaths) {
+	}
+	scan := scanProject(ctx, root, keys, relpaths)
+	own, found, skipped := []string{}, []string{}, []string{}
+	listed := map[string]bool{}
+	for _, r := range scan.matched {
+		own = append(own, r.name)
+		m.patterns[r.name], listed[r.name] = r.patterns, true
+	}
+	if tableOK {
+		for _, e := range entries {
+			list, isList := e.patterns.([]any)
+			if !validKey(e.key) || !isList {
+				skipped = append(skipped, e.key)
+				continue
+			}
+			if !matchesAny(list, relpaths) {
+				continue
+			}
+			if scan.handWritten[e.key] { // a project file the table names: listed once, as a project file
+				if !listed[e.key] {
+					own = append(own, e.key)
+					m.patterns[e.key], listed[e.key] = list, true
+				}
+				continue
+			}
 			found = append(found, e.key)
+			m.patterns[e.key] = list
 		}
 	}
 	if len(skipped) > 0 {
 		logEvent(ctx, map[string]any{"outcome": "skipped_keys", "root": pycompat.Path(root), "keys": skipped})
 	}
-	slices.Sort(found) // bytewise: Go compares strings by bytes
-	return found
+	slices.Sort(own) // bytewise: Go compares strings by bytes
+	slices.Sort(found)
+	m.names = append(own, found...)
+	return m
 }
 
 func matchesAny(patterns []any, relpaths []string) bool {
@@ -215,18 +258,10 @@ func firstMatch(patterns []any, relpaths []string) (glob, path string, ok bool) 
 }
 
 // explainMatches reports, per rule file that matched, the glob and the edited path (explain only).
-func explainMatches(ctx context.Context, rep *explain.Report, root string, relpaths []string, names []string) {
-	entries, ok := readTable(ctx, root)
-	if !ok {
-		return
-	}
-	for _, name := range names {
-		for _, e := range entries {
-			if list, isList := e.patterns.([]any); e.key == name && isList {
-				if glob, path, hit := firstMatch(list, relpaths); hit {
-					rep.Line(2, "match: %s (glob %s, path %s)", name, glob, path)
-				}
-			}
+func explainMatches(rep *explain.Report, relpaths []string, m matches) {
+	for _, name := range m.names {
+		if glob, path, hit := firstMatch(m.patterns[name], relpaths); hit {
+			rep.Line(2, "match: %s (glob %s, path %s)", name, glob, path)
 		}
 	}
 }
@@ -462,8 +497,8 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decis
 		rep.Line(2, "decision: nothing (no edited path is inside %s)", base)
 		return model.Decision{}, nil
 	}
-	names := Matched(ctx, base, rels)
-	if len(names) == 0 {
+	m := matchRules(ctx, base, rels)
+	if len(m.names) == 0 {
 		if rep.Enabled() {
 			if _, ok := readTable(ctx, base); !ok {
 				rep.Line(2, "rule table: none usable at %s", filepath.Join(rulesDir(base), Table))
@@ -475,11 +510,11 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decis
 		return model.Decision{}, nil
 	}
 	if rep.Enabled() {
-		explainMatches(ctx, rep, base, rels, names)
+		explainMatches(rep, rels, m)
 	}
 	st := newState(env.DataDir, base, ev.SessionID)
 	budgetLeft := &room{budget: readOptions(env.Options).budgetChars, harness: env.Budget, harnessRoom: env.Room}
-	sel := selectRules(ctx, rep, base, names, st.sent(), budgetLeft)
+	sel := selectRules(ctx, rep, base, m, st.sent(), budgetLeft)
 	sel.fitRestLines(env.Budget, budgetLeft)
 	if rep.Enabled() {
 		sel.explain(rep, env.Budget)
@@ -514,9 +549,9 @@ type selection struct {
 // selectRules takes the matched rules in order: one already sent this session (same digest) is
 // left out; the others go out as blocks while they fit budgetLeft, and from the first that does
 // not fit on, each is only named.
-func selectRules(ctx context.Context, rep *explain.Report, base string, names []string, already map[string]string, budgetLeft *room) selection {
+func selectRules(ctx context.Context, rep *explain.Report, base string, m matches, already map[string]string, budgetLeft *room) selection {
 	sel := selection{blocks: []string{}, rest: []string{}, added: map[string]string{}, sentOrder: []string{}, sentBlocks: map[string]string{}}
-	for _, name := range names {
+	for _, name := range m.names {
 		text, ok := readRule(ctx, rulesDir(base), name)
 		if !ok {
 			continue

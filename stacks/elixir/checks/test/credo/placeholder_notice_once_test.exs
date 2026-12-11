@@ -69,4 +69,15 @@ defmodule Buenzli.Credo.PlaceholderNoticeOnceTest do
       assert [_one] = notices
     end
   end
+
+  # `Buenzli.Credo.Common.first_reportable/2` never meets a file that does not parse, because
+  # Credo (1.7.19) filters it out before any check runs: `Credo.SourceFile.parse/2` marks it
+  # `:invalid` when `Credo.Code.ast/2` fails (`lib/credo/source_file.ex`, `lib/credo/code.ex`),
+  # `Credo.CLI.Task.LoadAndValidateSourceFiles` keeps only the `:valid` ones in the execution
+  # (`lib/credo/cli/task/load_and_validate_source_files.ex`), and `Credo.Check.Runner` reads the
+  # files of the checks from there (`lib/credo/check/runner.ex`). Re-read them on a Credo bump.
+  test "Credo never hands a check an unparsable file (first_reportable relies on it)" do
+    assert Credo.SourceFile.parse("defmodule A do\n", "a.ex").status == :invalid
+    assert Credo.SourceFile.parse("defmodule A do\nend\n", "a.ex").status == :valid
+  end
 end

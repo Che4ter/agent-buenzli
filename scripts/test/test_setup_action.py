@@ -1,4 +1,4 @@
-"""setup/action.yml (0.5.0-P3 Task 7): the composite action that installs the pinned buenzli binary.
+"""setup/action.yml: the composite action that installs the pinned buenzli binary.
 
 A text test: actionlint (suite `ci: actionlint`) lints ci.yml and release.yml only, never setup/action.yml, so
 this file is the only static check of the action. Its live proof is the `setup-scripts` job of ci.yml (a

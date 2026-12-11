@@ -17,6 +17,11 @@ import (
 // gitWaitDelay bounds how long Go waits for a killed git's pipes (unit: time.Duration).
 const gitWaitDelay = 500 * time.Millisecond
 
+// signalGrace bounds how long a git that ended by SIGINT or SIGTERM waits for the caller's ctx to be
+// cancelled: a terminal Ctrl-C reaches git and the binary at once, and the binary's cancel may come
+// after git's exit (unit: time.Duration).
+const signalGrace = 500 * time.Millisecond
+
 // maxLinks bounds the symlinks Lenient follows (like the kernel's limit).
 const maxLinks = 40
 
@@ -113,9 +118,10 @@ func ExpandUser(p string) string {
 // RunGit runs `git <args>` in dir with output captured, at most timeout (0 or less: ctx alone, see
 // RunGitEnv). Pathspecs are literal (a file named "[ab].ex" never names "a.ex") unless literal is
 // false. A timeout returns
-// context.DeadlineExceeded and a ctx cancelled by the caller context.Canceled (ctx.Err(), the process
-// tree killed in both cases); a git that cannot start returns that error; a git that exits non-zero
-// returns its code with a nil error. Child stdout is captured, never inherited.
+// context.DeadlineExceeded and a ctx cancelled by the caller context.Canceled (ctx.Err(), git killed
+// in both cases: on Unix the git process, on Windows the tree); a git that cannot start returns that
+// error; a git that exits non-zero returns its code with a nil error. Child stdout is captured, never
+// inherited.
 func RunGit(ctx context.Context, dir string, args []string, timeout time.Duration, literal bool) (out, errOut []byte, code int, err error) {
 	argv := args
 	if literal {
@@ -125,9 +131,11 @@ func RunGit(ctx context.Context, dir string, args []string, timeout time.Duratio
 }
 
 // RunGitEnv is RunGit with the environment given (nil: the process's own) and the arguments as
-// they are: at most timeout (0 or less: no bound of its own, ctx alone bounds it), the whole process
-// tree killed on a timeout or when ctx is cancelled (then ctx.Err(), context.DeadlineExceeded or
-// context.Canceled), output captured. Every git call of the binary goes through it.
+// they are: at most timeout (0 or less: no bound of its own, ctx alone bounds it), git killed on a
+// timeout or when ctx is cancelled (on Unix the git process, on Windows the tree; then ctx.Err(),
+// context.DeadlineExceeded or context.Canceled), output captured. A git ended by SIGINT or SIGTERM
+// while ctx is still live waits up to signalGrace for ctx to end and then reports ctx.Err(), so a
+// terminal Ctrl-C answers as the cancel does. Every git call of the binary goes through it.
 func RunGitEnv(ctx context.Context, dir string, env []string, args []string, timeout time.Duration) (out, errOut []byte, code int, err error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -141,6 +149,14 @@ func RunGitEnv(ctx context.Context, dir string, env []string, args []string, tim
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = gitWaitDelay
 	runErr := runTree(ctx, cmd)
+	if ctx.Err() == nil && exitedBySignal(runErr) {
+		grace := time.NewTimer(signalGrace)
+		select {
+		case <-ctx.Done():
+		case <-grace.C:
+		}
+		grace.Stop()
+	}
 	if err := ctx.Err(); err != nil {
 		return stdout.Bytes(), stderr.Bytes(), -1, err
 	}
@@ -154,8 +170,8 @@ func RunGitEnv(ctx context.Context, dir string, env []string, args []string, tim
 	return stdout.Bytes(), stderr.Bytes(), 0, nil
 }
 
-// runTree is cmd.Run with the whole process tree of cmd killed on a timeout (see startTree); ctx
-// carries the run's logger.
+// runTree is cmd.Run with git killed on a timeout (on Unix the git process, on Windows the tree; see
+// startTree); ctx carries the run's logger.
 func runTree(ctx context.Context, cmd *exec.Cmd) error {
 	t, err := startTree(ctx, cmd)
 	if err != nil {
@@ -183,7 +199,7 @@ func GitRoot(ctx context.Context, path string, timeout time.Duration) string {
 // spec-check`): a git that hangs (an fsmonitor hook, a lock) never blocks them.
 const cliRootTimeout = 10 * time.Second
 
-// GitRootOrSelf is GitRoot of dir (at most 10 s, the process tree killed on a timeout), or dir
+// GitRootOrSelf is GitRoot of dir (at most 10 s, git killed on a timeout), or dir
 // itself when that is "": the one root lookup of the read-only commands.
 func GitRootOrSelf(ctx context.Context, dir string) string {
 	return gitRootOrSelf(ctx, dir, cliRootTimeout)

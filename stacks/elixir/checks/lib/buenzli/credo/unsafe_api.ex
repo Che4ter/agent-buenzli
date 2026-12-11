@@ -98,8 +98,10 @@ defmodule Buenzli.Credo.UnsafeApi do
         * `sobelow`: Sobelow class (or class prefix) => the marker category a skip of it
           needs. Keys are classes of Sobelow 0.19.0 (`lib/sobelow.ex`, `get_mod/1`); the example
           config's map names each one it maps. A class not in the map accepts a marker of any
-          category. A config notice (the placeholder table, `detectors:`) is reported once per
-          run, on the first file without a `credo:disable-for-this-file` comment, not per file.
+          category. A config notice (the placeholder table, `detectors:`) is
+          reported once per run, on the first file whose Credo config comments do not drop it (for
+          example a `credo:disable-for-this-file` with no check list, or with a list
+          naming this check, also as a trailing comment), not per file.
       """,
       params: [
         categories: "The category table, see above.",

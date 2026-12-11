@@ -92,6 +92,14 @@ defmodule Buenzli.Credo.UnsafeApiTest do
     |> refute_issues()
   end
 
+  describe "explain text" do
+    test "explanation describes the config comments as Credo reads them" do
+      text = UnsafeApi.explanations()[:check]
+      assert text =~ "naming this check"
+      refute text =~ "without a `credo:disable-for-this-file` comment"
+    end
+  end
+
   describe "SQL built at runtime" do
     test "an interpolated string is reported although a marker is present" do
       [issue] =

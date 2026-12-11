@@ -1,8 +1,8 @@
-# Ruff config of the repo's own Python (P6b-5). The file list comes only from `scripts/lint-files python`.
+# Ruff config of the repo's own Python. The file list comes only from `scripts/lint-files python`.
 # target-version: the oldest Python the CI runners and the setup scripts run on (ubuntu-24.04 ships 3.12).
 target-version = "py312"
-# 120 is a chosen bound, not the measured maximum: on the lint list the longest line is 235 columns, 48 lines are
-# over 120 and 417 over 100. Task 3's `ruff format` reflows those lines.
+# 120 is a chosen bound, not the measured maximum: some lines of the lint list are longer, and `ruff format` leaves
+# the ones it cannot reflow (long strings).
 line-length = 120
 
 [lint]

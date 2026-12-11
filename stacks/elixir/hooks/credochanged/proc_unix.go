@@ -9,18 +9,12 @@ import (
 	"syscall"
 )
 
-// confine puts the Credo run in its own session and makes the timeout kill
-// the whole process group with SIGKILL, so mise, the BEAM and anything they started die with it. A
-// grandchild that still holds a pipe cannot hang the hook: WaitDelay closes the pipes after killWait.
+// confine leaves the Credo run in the caller's process group, so a harness that kills the hook's
+// group ends Mise, the BEAM and anything they started. The timeout keeps exec.CommandContext's
+// default Cancel, which kills the started process: Mise and the Elixir launcher exec into the BEAM,
+// so that process is the BEAM. A process the BEAM started is not killed with it and ends by itself;
+// WaitDelay closes the pipes it still holds after killWait, so it cannot hang the hook.
 func confine(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if err != nil && !errors.Is(err, syscall.ESRCH) {
-			return cmd.Process.Kill()
-		}
-		return err
-	}
 	cmd.WaitDelay = killWait
 }
 

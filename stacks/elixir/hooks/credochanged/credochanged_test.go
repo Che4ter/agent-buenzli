@@ -398,7 +398,7 @@ func TestUntrustedOrBrokenMiseConfigSkips(t *testing.T) {
 
 func TestSlowMiseSkips(t *testing.T) {
 	s := newSandbox(t)
-	script(t, filepath.Join(s.bin, "mise"), "sleep 5")
+	script(t, filepath.Join(s.bin, "mise"), "exec sleep 5")
 	t0 := time.Now()
 	_, err := mixRunner(context.Background(), s.root, 300*time.Millisecond)
 	var nr *noRunner
@@ -563,7 +563,7 @@ func TestTheLogErrorValuesAreKinds(t *testing.T) {
 func TestTheEnvBudgetCapsTheRun(t *testing.T) {
 	s := newSandbox(t)
 	t.Setenv("BUENZLI_CREDO_BUDGET", "1")
-	s.mix("sleep 10")
+	s.mix("exec sleep 10")
 	t0 := time.Now()
 	s.handle("post_edit", whole(s.target))
 	if time.Since(t0) > 6*time.Second {
@@ -643,7 +643,7 @@ func TestSlowMixOnTwoFilesEndsBelowTheHookDeadline(t *testing.T) {
 	s := newSandbox(t)
 	shrink(s, 6*time.Second, 2*time.Second)
 	t.Setenv("BUENZLI_CREDO_BUDGET", "60")
-	s.mix("sleep 100")
+	s.mix("exec sleep 100")
 	first, second := twoFiles(t, s)
 	t0 := time.Now()
 	d := s.handle("post_edit", first, second)

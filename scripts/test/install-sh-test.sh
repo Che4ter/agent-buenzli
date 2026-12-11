@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests for setup/install.sh (0.5.0-P3 Task 5). No network: a fake curl, gh and uname on an isolated PATH serve a
+# Tests for setup/install.sh. No network: a fake curl, gh and uname on an isolated PATH serve a
 # fixture folder; every case runs the real script with that PATH only. shellcheck is not run here: the gate suite
 # `shell: shellcheck` of scripts/check (and CI's shell-tests job) runs the pinned image on this script.
 # Usage: scripts/test/install-sh-test.sh   Exit 0 when every case passes.

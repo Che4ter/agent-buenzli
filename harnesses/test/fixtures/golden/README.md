@@ -3,7 +3,7 @@
 One JSON file per case, in a folder per area (`entry/`, `adapter/`, `dispatch/`; later areas add their own folder). A case builds a plugin tree, runs the hook once per call exactly as a harness does (payload on stdin, an empty environment holding only what is listed below) and checks what came out. The runner is `harnesses/golden/` (`go test ./harnesses/golden/`); it builds the Go binary and runs every case against it.
 
 - **Go mode** (default): builds the binary once with `-tags goldentest` (which adds the `test.*` handlers of `core/go/testhooks/`) and the global build flags, and runs `plugin/bin/buenzli-<goos>-<goarch> hook <harness> <event>`.
-The cases were proven against 0.4.0 (commit `a2ef470`) before any Go code answered them, and once more at the end of 0.5.0-P1; the reference mode and the Python stand-ins went with the Python hooks.
+The cases were proven against 0.4.0 (commit `a2ef470`) before any Go code answered them; the reference mode and the Python stand-ins went with the Python hooks.
 
 A new key needs its line here (`TestREADMEDocumentsEveryKey` fails on a key without a line; an unknown key in a case file fails the load).
 

@@ -64,7 +64,7 @@ SUITES=(
   # settings harnesses/PSScriptAnalyzerSettings.psd1) on scripts/lint-files powershell; any record, a failing or an empty
   # list fails the suite. Without pwsh it is SKIP, like setup: install.ps1 (CI runs it on ubuntu-24.04 and windows-latest).
   "powershell: PSScriptAnalyzer|if command -v pwsh >/dev/null 2>&1; then files=\$(scripts/lint-files powershell) && [ -n \"\$files\" ] && printf '%s\\n' \"\$files\" | xargs -d '\\n' pwsh -NoProfile -File scripts/lint-powershell.ps1; else echo 'SKIP: pwsh not installed (CI runs it)'; fi"
-  "scripts: release zip and workflow|.venv/bin/python -m pytest -q scripts/test/test_build_release_zip.py scripts/test/test_release_workflow.py"
+  "scripts: release zip and workflow|.venv/bin/python -m pytest -q scripts/test/test_build_release_zip.py scripts/test/test_release_workflow.py scripts/test/test_release_notes.py"
   "scripts: publish-install-source|.venv/bin/python -m pytest -q scripts/test/test_publish_install_source.py scripts/test/test_sha256sums_cases.py"
   "tree: rule lines|scripts/check-rule-lines"
   # gofmt's exit code counts too (a missing gofmt, or a file it cannot parse, prints nothing on stdout), and so does

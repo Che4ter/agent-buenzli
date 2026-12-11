@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,22 +19,11 @@ import (
 // unknownHeader stands for a header version that does not fit an int; it is in no known list.
 const unknownHeader = -1
 
-var headerRe = regexp.MustCompile(`^<!-- GENERATED v([0-9]+) by `)
-
 // headerLine is the generator line at byte 0 of a rule file or right after its frontmatter
-// (core/process/rule-delivery.md section 5); "" when the file has none.
+// (core/process/rule-delivery.md section 5, read by mdscan.GeneratedHeader); "" when the file has none.
 func headerLine(text string) string {
-	lines := strings.Split(text, "\n")
-	i := 0
-	if _, body, ok := mdscan.FrontMatter(text); ok {
-		i = body
-	} else if mdscan.IsDelimiter(lines[0]) {
-		return "" // an opener without a closer: no header
-	}
-	if i < len(lines) && headerRe.MatchString(strings.TrimRight(lines[i], "\r")) {
-		return strings.TrimRight(lines[i], "\r")
-	}
-	return ""
+	line, _ := mdscan.GeneratedHeader(text)
+	return line
 }
 
 // HasGeneratedHeader reports whether text (the start of a rule file, at least its first
@@ -61,8 +49,8 @@ func generatedHeaders(p Probe, root string) []int {
 			skipFile(p, path, err)
 			continue
 		}
-		if m := headerRe.FindStringSubmatch(headerLine(string(data))); m != nil {
-			n, err := strconv.Atoi(m[1])
+		if line, version := mdscan.GeneratedHeader(string(data)); line != "" {
+			n, err := strconv.Atoi(version)
 			if err != nil {
 				n = unknownHeader // a version too large for an int is no version this plugin reads
 			}

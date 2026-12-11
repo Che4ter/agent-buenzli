@@ -300,7 +300,7 @@ func mixSpecGate(dir, lock string) string {
 }
 
 // anySpecTracked lists `git ls-files -z` (run at the toplevel through project.RunGit: the
-// linked-worktree GIT_DIR handling, literal pathspecs, the time bound and the process-tree kill)
+// linked-worktree GIT_DIR handling, literal pathspecs, the time bound and the kill of git on a timeout)
 // and reports whether any path matches the spec globs. On a timeout the paths that arrived are
 // still scanned: a match answers true, otherwise the timeout is the error. A ctx cancelled by the
 // caller takes the same branch.
