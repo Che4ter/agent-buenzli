@@ -2,7 +2,6 @@ package setup
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -48,7 +47,7 @@ func HasGeneratedHeader(text string) bool { return headerLine(text) != "" }
 func generatedHeaders(p Probe, root string) []int {
 	dir := filepath.Join(root, filepath.FromSlash(rulesDir))
 	files, err := fileio.List(dir, ".md")
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && !fileio.IsNotExist(err, dir) {
 		skipFile(p, dir, err)
 	}
 	if len(files) > MaxFiles {
@@ -170,7 +169,7 @@ func scanHandCopies(root string, read func(path string, limit int64) ([]byte, er
 	var scan HandCopyScan
 	dir := filepath.Join(root, filepath.FromSlash(rulesDir))
 	files, subErrs, err := ruleTree(dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && !fileio.IsNotExist(err, dir) {
 		scan.DirErr = err
 	}
 	scan.Files = subErrs // listed before the files; callers sort by name where order shows
@@ -287,7 +286,7 @@ func fileList(names []string) string {
 
 // updateCommand is how the harness updates the plugin: the builder derives the text (options update_claude, update_codex) from the fixes of core.rule_header.
 func updateCommand(p Probe) (string, error) {
-	text, _ := p.Options["update_"+string(p.Harness)].(string)
+	text := p.Options.String("update_"+string(p.Harness), "")
 	if text == "" {
 		return "", fmt.Errorf("core.rules_ref has no update_%s option", p.Harness)
 	}
@@ -373,7 +372,8 @@ func detectRules(_ context.Context, p Probe) (Result, error) {
 	if len(generatedHeaders(p, root)) == 0 {
 		return Result{Missing: true, Root: root}, nil
 	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rulesDir), "glob-table.json")); errors.Is(err, os.ErrNotExist) {
+	table := filepath.Join(root, filepath.FromSlash(rulesDir), "glob-table.json")
+	if _, err := os.Stat(table); fileio.IsNotExist(err, table) {
 		return Result{Missing: true, Root: root}, nil
 	} else if err != nil {
 		return Result{}, err

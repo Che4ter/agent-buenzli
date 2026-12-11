@@ -26,6 +26,13 @@ func TestOf(t *testing.T) {
 	var syntaxErr error = json.Unmarshal([]byte("{"), new(any))
 	var typeErr error = json.Unmarshal([]byte(`"x"`), new(int))
 	_, dirErr := os.ReadFile(t.TempDir())
+	file := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, belowFileErr := os.Stat(filepath.Join(file, "x")) // ENOTDIR on Linux; Windows: ERROR_PATH_NOT_FOUND
+	_, listFileErr := os.ReadDir(file)
+	renameErr := os.Rename(filepath.Join(filepath.Dir(file), "absent"), file) // missing source over a file
 	for _, c := range []struct {
 		name string
 		err  error
@@ -42,6 +49,9 @@ func TestOf(t *testing.T) {
 		{"not regular", fmt.Errorf("x: %w", fileio.ErrNotRegular), NotRegular},
 		{"a folder", dirErr, NotRegular},
 		{"absent file", statErr, NotFound},
+		{"a path below a file", belowFileErr, IO},
+		{"a file read as a folder", listFileErr, IO},
+		{"rename of a missing source over a file", renameErr, NotFound},
 		{"absent program", exec.ErrNotFound, NotFound},
 		{"permission", &fs.PathError{Op: "open", Path: "x", Err: syscall.EACCES}, Permission},
 		{"json syntax", syntaxErr, Decode},

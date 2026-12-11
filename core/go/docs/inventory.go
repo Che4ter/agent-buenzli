@@ -68,7 +68,7 @@ type Inventory struct {
 // is an unreadable root or the context's; the partial inventory comes with the latter.
 func Scan(ctx context.Context, root string, maxFiles, maxBytes int) (Inventory, error) {
 	sv, cerr := readSpecView(root)
-	p, err := collect(ctx, root, sv, maxFiles, maxBytes, 0, maxFiles)
+	p, err := collect(ctx, root, sv, readLimits{files: maxFiles, bytes: maxBytes, records: maxFiles})
 	if p == nil {
 		return Inventory{}, err
 	}
@@ -547,6 +547,7 @@ func guard(ctx context.Context, p *probe, maxBytes int) Capability {
 			continue
 		}
 		found := ""
+		// The callback never returns an error, so WalkDir returns nil.
 		_ = filepath.WalkDir(full, func(f string, d os.DirEntry, err error) error {
 			if err != nil || ctx.Err() != nil || looked >= guardFiles || found != "" {
 				return filepath.SkipAll

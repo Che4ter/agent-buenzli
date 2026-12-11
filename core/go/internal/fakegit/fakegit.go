@@ -55,7 +55,7 @@ func run(raw string, args []string) int {
 	// leave the PID in the shim's folder: when the folder cannot be removed, the cleanup says which
 	// shims were started and whether they are still alive (a diagnostic for CI, no behaviour)
 	if self, err := os.Executable(); err == nil {
-		_ = os.WriteFile(filepath.Join(filepath.Dir(self), fmt.Sprintf("pid-%d", os.Getpid())), nil, 0o644)
+		_ = os.WriteFile(filepath.Join(filepath.Dir(self), fmt.Sprintf("pid-%d", os.Getpid())), nil, 0o644) // a diagnostic marker; the test notices a missing one
 	}
 	var s spec
 	if err := json.Unmarshal([]byte(raw), &s); err != nil {
@@ -75,11 +75,11 @@ func run(raw string, args []string) int {
 		if r.ChildPID != "" {
 			child := exec.Command("sleep", "47")
 			if err := child.Start(); err == nil {
-				_ = os.WriteFile(r.ChildPID, []byte(strconv.Itoa(child.Process.Pid)), 0o644)
+				_ = os.WriteFile(r.ChildPID, []byte(strconv.Itoa(child.Process.Pid)), 0o644) // a missing pid file fails the test that reads it
 			}
 		}
 		if r.Print != "" {
-			_, _ = os.Stdout.WriteString(r.Print)
+			_, _ = os.Stdout.WriteString(r.Print) // a closed stdout fails the test that compares the output
 		}
 		if r.Sleep > 0 {
 			sleepAway(r.Sleep)
@@ -107,7 +107,7 @@ func run(raw string, args []string) int {
 func sleepAway(d time.Duration) {
 	if wd, err := os.Getwd(); err == nil {
 		if self, err := os.Executable(); err == nil && os.Chdir(filepath.Dir(self)) == nil {
-			defer func() { _ = os.Chdir(wd) }()
+			defer func() { _ = os.Chdir(wd) }() // restoring the directory of a shim that exits right after
 		}
 	}
 	time.Sleep(d)

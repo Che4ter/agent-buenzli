@@ -3,7 +3,7 @@ Spec review: pending
 
 # Guest reader desk: invited guests reserve books
 
-A worked reference spec for `core/rules/core-spec.md`; the domain is a library's lending desk with a librarian and an invited guest reader. `buenzli spec-check` passes on this file, and a spec of your own follows its shape (spec format 1): copy it, replace the domain, keep the status line, the section, the eight columns and the plan excerpt rules. A spec that touches no screen, route or access has no section: it carries the line `Screens, actors and data flow: not applicable: <reason>` instead, on its own line outside a code fence, never both (for example directly under the title, after the status and review lines; `spec-check` reads it anywhere outside a code fence).
+A worked reference spec for [core/rules/core-spec.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/core-spec.md); the domain is a library's lending desk with a librarian and an invited guest reader. `buenzli spec-check` passes on this file, and a spec of your own follows its shape (spec format 1): copy it, replace the domain, keep the status line, the section, the eight columns and the plan excerpt rules. A spec that touches no screen, route or access has no section: it carries the line `Screens, actors and data flow: not applicable: <reason>` instead, on its own line outside a code fence, never both (for example directly under the title, after the status and review lines; `spec-check` reads it anywhere outside a code fence).
 
 ## Goal
 

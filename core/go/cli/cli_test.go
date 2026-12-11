@@ -14,7 +14,7 @@ import (
 
 func TestVersion(t *testing.T) {
 	var out, errb bytes.Buffer
-	code := Main([]string{"version"}, strings.NewReader(""), &out, &errb)
+	code := Wiring{}.Main(t.Context(), []string{"version"}, strings.NewReader(""), &out, &errb)
 	if code != 0 || out.String() != version.String()+"\n" {
 		t.Errorf("code %d, stdout %q", code, out.String())
 	}
@@ -22,7 +22,7 @@ func TestVersion(t *testing.T) {
 
 func TestFetchRulesIsRouted(t *testing.T) {
 	var out, errb bytes.Buffer
-	code := Main([]string{"fetch-rules", "--elixir-config", "--bogus"}, strings.NewReader(""), &out, &errb)
+	code := Wiring{}.Main(t.Context(), []string{"fetch-rules", "--elixir-config", "--bogus"}, strings.NewReader(""), &out, &errb)
 	if code != 2 || errb.Len() != 0 || !strings.Contains(out.String(), `"kind": "config"`) {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
@@ -30,11 +30,11 @@ func TestFetchRulesIsRouted(t *testing.T) {
 
 func TestRulesCompareIsRouted(t *testing.T) {
 	var out, errb bytes.Buffer
-	if code := Main([]string{"rules", "compare", "--help"}, strings.NewReader(""), &out, &errb); code != 0 || !strings.Contains(out.String(), "usage: buenzli rules compare") {
+	if code := (Wiring{}).Main(t.Context(), []string{"rules", "compare", "--help"}, strings.NewReader(""), &out, &errb); code != 0 || !strings.Contains(out.String(), "usage: buenzli rules compare") {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
 	out.Reset()
-	if code := Main([]string{"--help"}, strings.NewReader(""), &out, &errb); code != 0 || !strings.Contains(out.String(), "buenzli rules compare --root <dir>") {
+	if code := (Wiring{}).Main(t.Context(), []string{"--help"}, strings.NewReader(""), &out, &errb); code != 0 || !strings.Contains(out.String(), "buenzli rules compare --root <dir>") {
 		t.Errorf("--help lists rules compare: %q", out.String())
 	}
 }
@@ -43,7 +43,7 @@ func TestUnknownSubcommand(t *testing.T) {
 	for _, args := range [][]string{{"nope"}, {}} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			var out, errb bytes.Buffer
-			code := Main(args, strings.NewReader(""), &out, &errb)
+			code := Wiring{}.Main(t.Context(), args, strings.NewReader(""), &out, &errb)
 			if code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), "usage") {
 				t.Errorf("args %v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
 			}
@@ -56,7 +56,7 @@ func TestHookFailureBeforeTheRunLogsStageEntry(t *testing.T) {
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
 	noExe := func() (string, error) { return "", errors.New("no executable") }
 	var out, errb bytes.Buffer
-	if code := hook(noExe, []string{"claude", "session_start"}, strings.NewReader("{}"), &out, &errb); code != 0 || out.Len() != 0 {
+	if code := (Wiring{}).hook(t.Context(), noExe, []string{"claude", "session_start"}, strings.NewReader("{}"), &out, &errb); code != 0 || out.Len() != 0 {
 		t.Errorf("code %d stdout %q", code, out.String())
 	}
 	raw, _ := os.ReadFile(logPath)
@@ -71,7 +71,7 @@ func TestHookUnknownHarnessExitsZeroAndLogs(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "hook.log")
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
 	var out, errb bytes.Buffer
-	if code := Main([]string{"hook"}, strings.NewReader(""), &out, &errb); code != 0 || out.Len() != 0 {
+	if code := (Wiring{}).Main(t.Context(), []string{"hook"}, strings.NewReader(""), &out, &errb); code != 0 || out.Len() != 0 {
 		t.Errorf("code %d stdout %q", code, out.String())
 	}
 	if raw, _ := os.ReadFile(logPath); !strings.Contains(string(raw), `"stage":"entry"`) {
@@ -83,7 +83,7 @@ func TestExplainHelpIsPlainTextExitZero(t *testing.T) {
 	for _, args := range [][]string{{"explain", "--help"}, {"explain", "claude", "post_edit", "-h"}} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			var out, errb bytes.Buffer
-			if code := Main(args, strings.NewReader(""), &out, &errb); code != 0 || errb.Len() != 0 ||
+			if code := (Wiring{}).Main(t.Context(), args, strings.NewReader(""), &out, &errb); code != 0 || errb.Len() != 0 ||
 				!strings.Contains(out.String(), "usage: buenzli explain <harness> <event>") {
 				t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
 			}
@@ -96,7 +96,7 @@ func TestExplainUsageErrorsExitTwo(t *testing.T) {
 		{"explain", "vim", "post_edit"}, {"explain", "claude", "bogus"}, {"explain", "codex", "instructions_loaded"}} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			var out, errb bytes.Buffer
-			if code := Main(args, strings.NewReader("{}"), &out, &errb); code != 2 || out.Len() != 0 ||
+			if code := (Wiring{}).Main(t.Context(), args, strings.NewReader("{}"), &out, &errb); code != 2 || out.Len() != 0 ||
 				!strings.Contains(errb.String(), "usage: buenzli explain") {
 				t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
 			}
@@ -112,7 +112,7 @@ func TestExplainUnreadablePayloadIsReportedAndLogsNothing(t *testing.T) {
 	for _, payload := range []string{"", "not json", "[1]", `{"cwd": 5} trailing`} {
 		t.Run(fmt.Sprintf("%q", payload), func(t *testing.T) {
 			var out, errb bytes.Buffer
-			if code := Main([]string{"explain", "claude", "session_start"}, strings.NewReader(payload), &out, &errb); code != 0 || errb.Len() != 0 ||
+			if code := (Wiring{}).Main(t.Context(), []string{"explain", "claude", "session_start"}, strings.NewReader(payload), &out, &errb); code != 0 || errb.Len() != 0 ||
 				!strings.Contains(out.String(), "buenzli explain claude session_start") || !strings.Contains(out.String(), "the hooks would skip this event") {
 				t.Errorf("%q: code %d, stdout %q, stderr %q", payload, code, out.String(), errb.String())
 			}
@@ -123,7 +123,7 @@ func TestExplainUnreadablePayloadIsReportedAndLogsNothing(t *testing.T) {
 	}
 	// the mute was the explain run's own logger: a hook run of the same process still logs
 	var out, errb bytes.Buffer
-	if code := Main([]string{"hook", "nope", "session_start"}, strings.NewReader("{}"), &out, &errb); code != 0 {
+	if code := (Wiring{}).Main(t.Context(), []string{"hook", "nope", "session_start"}, strings.NewReader("{}"), &out, &errb); code != 0 {
 		t.Fatalf("hook: code %d", code)
 	}
 	if raw, err := os.ReadFile(logPath); err != nil || !strings.Contains(string(raw), `"error":"unknown harness"`) {
@@ -134,7 +134,7 @@ func TestExplainUnreadablePayloadIsReportedAndLogsNothing(t *testing.T) {
 func TestExplainReportsAFieldItCouldNotRead(t *testing.T) {
 	var out, errb bytes.Buffer
 	payload := `{"cwd": 42, "session_id": ["x"], "source": "startup"}`
-	if code := Main([]string{"explain", "codex", "session_start"}, strings.NewReader(payload), &out, &errb); code != 0 {
+	if code := (Wiring{}).Main(t.Context(), []string{"explain", "codex", "session_start"}, strings.NewReader(payload), &out, &errb); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, errb.String())
 	}
 	for _, want := range []string{"cwd: not a string (a number), ignored", "session_id: not a string (a list), ignored", "source: startup"} {
@@ -148,7 +148,7 @@ func TestTopLevelHelpIsExitZeroOnStdout(t *testing.T) {
 	for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			var out, errb bytes.Buffer
-			code := Main(args, strings.NewReader(""), &out, &errb)
+			code := Wiring{}.Main(t.Context(), args, strings.NewReader(""), &out, &errb)
 			if code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), "buenzli fetch-rules") {
 				t.Errorf("args %v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
 			}
@@ -157,12 +157,12 @@ func TestTopLevelHelpIsExitZeroOnStdout(t *testing.T) {
 }
 
 // TestHookUnknownHarnessNameLogsIt: an unknown harness string from the command line is logged
-// under its own name and never reaches the adapter (IDIOM-6).
+// under its own name and never reaches the adapter.
 func TestHookUnknownHarnessNameLogsIt(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "hook.log")
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
 	var out, errb bytes.Buffer
-	if code := Main([]string{"hook", "vim", "post_edit"}, strings.NewReader("{}"), &out, &errb); code != 0 || out.Len()+errb.Len() != 0 {
+	if code := (Wiring{}).Main(t.Context(), []string{"hook", "vim", "post_edit"}, strings.NewReader("{}"), &out, &errb); code != 0 || out.Len()+errb.Len() != 0 {
 		t.Errorf("code %d stdout %q stderr %q", code, out.String(), errb.String())
 	}
 	raw, _ := os.ReadFile(logPath)
@@ -183,7 +183,7 @@ func TestExplainUnknownNamesExactMessages(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			var out, errb bytes.Buffer
-			if code := Main([]string{"explain", args[0], args[1]}, strings.NewReader("{}"), &out, &errb); code != 2 || out.Len() != 0 ||
+			if code := (Wiring{}).Main(t.Context(), []string{"explain", args[0], args[1]}, strings.NewReader("{}"), &out, &errb); code != 2 || out.Len() != 0 ||
 				errb.String() != first+explainUsage {
 				t.Errorf("%v: code %d, stdout %q, stderr %q", args, code, out.String(), errb.String())
 			}

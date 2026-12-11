@@ -50,7 +50,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
           function of that name and arity (`{"Task.start_link", "start_link/1"}`: the start
           function of a supervised child)
 
-      A key not listed here is reported once per file, on line 1 (a typo such as `path:`
+      A key not listed here is reported once per run, on line 1 of the first file (a typo such as `path:`
       would otherwise widen the rule to every file). A table still holding the `MyApp`
       placeholder reports once on line 1 instead of matching nothing; `placeholders: :allow`
       skips that for an app really named `MyApp`.
@@ -72,11 +72,38 @@ defmodule Buenzli.Credo.ForbiddenCall do
   def run(%SourceFile{} = source_file, params),
     do: Common.when_configured(source_file, params, __MODULE__, [:rules], &configured_run/2)
 
+  # A placeholder table is the whole notice; a typo key or a bad arity joins the findings, so
+  # the first file carries it and the others run with `config_notice: false`.
+  @doc false
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    problem = Common.unconfigured(params, __MODULE__, [:rules])
+
+    Common.once_per_run(exec, source_files, params, __MODULE__, problem, fn run_params ->
+      rules = Params.get(run_params, :rules, __MODULE__)
+      notice? = unknown_key_message(rules) != nil or bad_arity_message(rules) != nil
+
+      Common.notice_once(
+        exec,
+        source_files,
+        run_params,
+        __MODULE__,
+        notice?,
+        Keyword.put(run_params, :config_notice, false),
+        &super(exec, &1, &2)
+      )
+    end)
+  end
+
   defp configured_run(%SourceFile{} = source_file, params) do
     rules = Params.get(params, :rules, __MODULE__)
     file = relative(source_file.filename)
     issue_meta = IssueMeta.for(source_file, params)
-    unknown = unknown_key_issue(rules, issue_meta) ++ bad_arity_issue(rules, issue_meta)
+
+    unknown =
+      if Keyword.get(params, :config_notice, true),
+        do: Enum.map(rule_messages(rules), &Common.issue(issue_meta, __MODULE__, &1, 1)),
+        else: []
 
     case Enum.filter(rules, &applies?(&1, file)) do
       [] -> unknown
@@ -84,27 +111,23 @@ defmodule Buenzli.Credo.ForbiddenCall do
     end
   end
 
-  defp unknown_key_issue(rules, issue_meta) do
+  defp rule_messages(rules),
+    do: Enum.reject([unknown_key_message(rules), bad_arity_message(rules)], &is_nil/1)
+
+  defp unknown_key_message(rules) do
     found =
       for rule <- rules, keys = Map.keys(rule) -- @keys, keys != [] do
         "rule #{inspect(Map.get(rule, :id, "?"))}: #{Enum.map_join(keys, ", ", &inspect/1)}"
       end
 
-    case found do
-      [] ->
-        []
-
-      _ ->
-        message =
-          "#{inspect(__MODULE__)}: unknown rule key(s) (#{Enum.join(found, "; ")}); " <>
-            "known keys: #{Enum.map_join(@keys, ", ", &inspect/1)}."
-
-        [Common.issue(issue_meta, __MODULE__, message, 1)]
+    if found != [] do
+      "#{inspect(__MODULE__)}: unknown rule key(s) (#{Enum.join(found, "; ")}); " <>
+        "known keys: #{Enum.map_join(@keys, ", ", &inspect/1)}."
     end
   end
 
   # An `arity:` that is not a non-negative integer would match no call and turn the row off.
-  defp bad_arity_issue(rules, issue_meta) do
+  defp bad_arity_message(rules) do
     found =
       for rule <- rules,
           Map.has_key?(rule, :arity),
@@ -112,15 +135,8 @@ defmodule Buenzli.Credo.ForbiddenCall do
         "rule #{inspect(Map.get(rule, :id, "?"))}: #{inspect(rule.arity)}"
       end
 
-    case found do
-      [] ->
-        []
-
-      _ ->
-        message =
-          "#{inspect(__MODULE__)}: :arity must be a non-negative integer (#{Enum.join(found, "; ")})."
-
-        [Common.issue(issue_meta, __MODULE__, message, 1)]
+    if found != [] do
+      "#{inspect(__MODULE__)}: :arity must be a non-negative integer (#{Enum.join(found, "; ")})."
     end
   end
 

@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"reflect"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 type jsonEvent struct {
@@ -51,8 +52,8 @@ func TestTablesMatchJSON(t *testing.T) {
 		"context_events":  {j.ContextEvents, names(ContextEvents())},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if !reflect.DeepEqual(pair[0], pair[1]) {
-				t.Errorf("%s: json %v, go %v", name, pair[0], pair[1])
+			if diff := cmp.Diff(pair[0], pair[1]); diff != "" {
+				t.Errorf("%s: json table vs Go table mismatch (-want +got):\n%s", name, diff)
 			}
 		})
 	}
@@ -74,12 +75,15 @@ func TestTablesMatchJSON(t *testing.T) {
 				if got[string(kind)] == nil {
 					got[string(kind)] = map[string]HarnessEvent{}
 				}
-				got[string(kind)][string(h)] = e
+				got[string(kind)][string(h)] = HarnessEvent{Name: e.Name, Matcher: e.Matcher} // Tool is compared below
+				if (e.Tool == nil) != (e.Matcher == "") {
+					t.Errorf("HarnessEventOf(%q, %q).Tool = %v for matcher %q: nil exactly when there is no matcher", kind, h, e.Tool, e.Matcher)
+				}
 			}
 		}
 	}
-	if !reflect.DeepEqual(want, got) {
-		t.Errorf("harness_events: go %v, json %v", got, want)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("harness_events: json table vs Go table mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -88,8 +92,8 @@ func TestTablesMatchJSON(t *testing.T) {
 func TestEveryEventAndHarnessHasAConstant(t *testing.T) {
 	j := readTables(t)
 	kinds := []EventKind{SessionStart, SubagentStart, InstructionsLoaded, PreShell, PostEdit, PostShell}
-	if !reflect.DeepEqual(names(kinds), j.Events) {
-		t.Errorf("event constants %v, json %v", kinds, j.Events)
+	if diff := cmp.Diff(j.Events, names(kinds)); diff != "" {
+		t.Errorf("event constants vs json events mismatch (-want +got):\n%s", diff)
 	}
 	for _, s := range j.Events {
 		if k, ok := ParseEventKind(s); !ok || string(k) != s {
@@ -97,8 +101,8 @@ func TestEveryEventAndHarnessHasAConstant(t *testing.T) {
 		}
 	}
 	hs := []Harness{Claude, Codex}
-	if !reflect.DeepEqual(names(hs), j.Harnesses) {
-		t.Errorf("harness constants %v, json %v", hs, j.Harnesses)
+	if diff := cmp.Diff(j.Harnesses, names(hs)); diff != "" {
+		t.Errorf("harness constants vs json harnesses mismatch (-want +got):\n%s", diff)
 	}
 	for _, s := range j.Harnesses {
 		if h, ok := ParseHarness(s); !ok || string(h) != s {
@@ -159,7 +163,7 @@ func TestMergeKeepsOrder(t *testing.T) {
 		{Context: []string{"b", "c"}, Block: []string{"y"}},
 	})
 	want := Decision{Context: []string{"a", "b", "c"}, Block: []string{"x", "y"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Merge(decisions) mismatch (-want +got):\n%s", diff)
 	}
 }

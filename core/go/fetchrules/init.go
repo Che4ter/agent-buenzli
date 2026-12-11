@@ -2,15 +2,14 @@ package fetchrules
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
@@ -26,22 +25,17 @@ type InitPart struct {
 }
 
 // InitFunc reports whether its stack is present at root and what it adds. An error refuses the
-// whole --init (nothing is written). The core names no language: stacks register themselves.
+// whole --init (nothing is written). The core names no language: the binary's wiring hands each
+// stack's contributor in through Options.Inits.
 type InitFunc func(ctx context.Context, root string) (part InitPart, present bool, err error)
-
-var inits = map[string]InitFunc{}
-
-// RegisterInit adds a stack's contributor for `fetch-rules --init`. It is the layering seam: core
-// imports no stack, so the binary's wiring registers each contributor.
-func RegisterInit(stack string, f InitFunc) { inits[stack] = f }
 
 // runInit is `--init`: compose, validate with the config parser, create the file exclusively
 // (WRITE-01: never overwrite; a re-run reports the file and exits 2).
-func runInit(ctx context.Context, root string, extra []string, stdout io.Writer, fail func(string) int) int {
+func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra []string, stdout io.Writer, fail func(string) int) int {
 	path := filepath.Join(root, ConfigName)
 	if _, err := os.Lstat(path); err == nil {
 		return fail(fmt.Sprintf("%s exists; --init never overwrites it", path))
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	} else if !fileio.IsNotExist(err, path) {
 		return fail(fmt.Sprintf("cannot check %s: %v", path, err))
 	}
 	names := make([]string, 0, len(inits))

@@ -708,6 +708,32 @@ defmodule Buenzli.Credo.ForWithoutKeyTest do
       end
     end
 
+    test "a cond that reads assigns in its heads is no rebind: exempt" do
+      """
+      defmodule Sample do
+        use Phoenix.Component
+
+        slot :col
+        def table(assigns) do
+          cond do
+            assigns.compact -> header_row(assigns)
+            true -> header_row(assigns)
+          end
+        end
+
+        attr :col, :list, required: true
+        defp header_row(assigns) do
+          ~H\"\"\"
+          <tr><th :for={col <- @col}>{col.label}</th></tr>
+          \"\"\"
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(ForWithoutKey)
+      |> refute_issues()
+    end
+
     test "a pinned ^assigns in a pattern is no rebind: exempt" do
       """
       defmodule Sample do

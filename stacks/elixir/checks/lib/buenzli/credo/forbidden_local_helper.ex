@@ -72,6 +72,25 @@ defmodule Buenzli.Credo.ForbiddenLocalHelper do
     end
   end
 
+  # The placeholder `web_path:` notice joins the `names:` findings: the first file carries it,
+  # the others run without the `shapes:` part, which the notice turns off anyway.
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    notice? =
+      params |> Params.get(:shapes, __MODULE__) |> List.wrap() != [] and
+        Common.unconfigured(params, __MODULE__, [:web_path]) != nil
+
+    Common.notice_once(
+      exec,
+      source_files,
+      params,
+      __MODULE__,
+      notice?,
+      Keyword.put(params, :shapes, []),
+      &super(exec, &1, &2)
+    )
+  end
+
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)

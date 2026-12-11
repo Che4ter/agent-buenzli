@@ -89,17 +89,20 @@ func runCheck(ctx context.Context, root string, maxFiles int) ([]Finding, []stri
 	if err != nil {
 		return nil, nil, &ConfigError{Err: err}
 	}
-	p, err := collect(ctx, root, sv, maxFiles, checkMaxBytes, 0, maxFiles)
+	p, err := collect(ctx, root, sv, readLimits{files: maxFiles, bytes: checkMaxBytes, records: maxFiles})
 	if err != nil {
 		return nil, nil, err
 	}
-	c := &checker{p: p, res: map[string]*regexp.Regexp{}}
+	c := &checker{p: p}
 	c.skipped()
 	c.records()
 	c.statusLines()
 	c.docsIndex()
 	c.decisionIndex()
 	c.citations()
+	if c.err != nil {
+		return nil, nil, c.err
+	}
 	slices.SortStableFunc(c.out, func(a, b Finding) int {
 		if a.Path != b.Path {
 			return cmp.Compare(a.Path, b.Path)
@@ -129,15 +132,31 @@ type checker struct {
 	// (core/process/rule-delivery.md section 5: the spec format is its own choice).
 	symlinks []string // skipped symlinks under docs/
 	res      map[string]*regexp.Regexp
+	// err is the first pattern that did not compile; runCheck returns it after the checks.
+	err error
 }
 
-// re compiles pattern once per check.
+// neverMatches is what re hands back for a pattern that did not compile.
+var neverMatches = regexp.MustCompile(`\z.\A`)
+
+// re compiles pattern once per check. A pattern that does not compile is recorded in c.err (the
+// first one) and gives a matcher that matches nothing. Every pattern is built from fixed text and
+// regexp.QuoteMeta, so this is a defect in the check, reported as an error, never a panic.
 func (c *checker) re(pattern string) *regexp.Regexp {
-	r, ok := c.res[pattern]
-	if !ok {
-		r = regexp.MustCompile(pattern)
-		c.res[pattern] = r
+	if r, ok := c.res[pattern]; ok {
+		return r
 	}
+	r, err := regexp.Compile(pattern)
+	if err != nil {
+		if c.err == nil {
+			c.err = fmt.Errorf("docs check: pattern %q: %w", pattern, err)
+		}
+		r = neverMatches
+	}
+	if c.res == nil {
+		c.res = map[string]*regexp.Regexp{}
+	}
+	c.res[pattern] = r
 	return r
 }
 

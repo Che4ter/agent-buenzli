@@ -52,6 +52,21 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelper do
     end
   end
 
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    bad? = params |> Params.get(:helper, __MODULE__) |> helper_list() == :error
+    problem = if bad?, do: "bad helper"
+
+    Common.once_per_run(
+      exec,
+      source_files,
+      params,
+      __MODULE__,
+      problem,
+      &super(exec, source_files, &1)
+    )
+  end
+
   defp run_with(source_file, params, issue_meta, helpers) do
     exempt_on_mount = Params.get(params, :exempt_on_mount, __MODULE__)
     ast = SourceFile.ast(source_file)

@@ -21,7 +21,7 @@ var (
 	linkTitleParen = regexp.MustCompile(`\s+\([^()]*\)$`)
 	backtickRef    = regexp.MustCompile("`([^`]+)`")
 	taskHeading    = regexp.MustCompile(`^###\s+Task\s+(\d+)\b`)
-	// specNone is the value `none` or `none: <reason>` of a plan that has no spec (FR-5).
+	// specNone is the value `none` or `none: <reason>` of a plan that has no spec.
 	specNone = regexp.MustCompile(`^none(?::(.*))?$`)
 	// specNoneNear is a near-miss of that form (`None: x`, `none - x`, `NONE`): it gets the form
 	// note, not "cannot be read". A path that only starts with "none" (`none-spec.md`) stays a path.

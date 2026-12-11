@@ -80,6 +80,18 @@ defmodule Buenzli.Credo.SizeGuard do
         &configured_run/2
       )
 
+  @impl true
+  def run_on_all_source_files(exec, source_files, params),
+    do:
+      Common.once_per_run(
+        exec,
+        source_files,
+        params,
+        __MODULE__,
+        Common.unconfigured(params, __MODULE__, [:web_path, :context_path, :web_module]),
+        &super(exec, source_files, &1)
+      )
+
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
     if excluded?(source_file.filename, Params.get(params, :excluded, __MODULE__)),
       do: [],

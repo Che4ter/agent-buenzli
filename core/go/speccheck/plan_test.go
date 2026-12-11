@@ -18,7 +18,6 @@ func planDoc(tasks string) string {
 
 func checkPlan(t *testing.T, root, plan string) ([]Finding, []Note) {
 	t.Helper()
-	setup(t)
 	put(t, root, "docs/plans/p.md", plan)
 	f, n, err := CheckPlan(context.Background(), root, "docs/plans/p.md")
 	if err != nil {
@@ -108,7 +107,7 @@ func TestPlanSpecMissing(t *testing.T) {
 	}
 }
 
-// A plan with no spec says so with `**Spec:** none: <reason>` (FR-5): silent with a reason, one
+// A plan with no spec says so with `**Spec:** none: <reason>`: silent with a reason, one
 // note asking for the reason without one; a plan with no Spec line keeps its note.
 func TestPlanSpecNone(t *testing.T) {
 	root := t.TempDir()
@@ -128,7 +127,7 @@ func TestPlanSpecNone(t *testing.T) {
 			t.Fatalf("%q: %s %v", line, texts(f), n)
 		}
 	}
-	// Near-misses of the accepted form get the form note, not "cannot be read" (FR-5).
+	// Near-misses of the accepted form get the form note, not "cannot be read".
 	for _, line := range []string{"**Spec:** None: a typo fix", "**Spec:** none - a typo fix", "**Spec:** NONE", "**Spec:** None"} {
 		f, n := checkPlan(t, root, "# Plan\n\n"+line+"\n\n### Task 1: Fix\n\nFix it.\n")
 		want := "SPEC-08 not checked: the **Spec:** line is not in the form for a plan without a spec: write `**Spec:** none: <reason>`"
@@ -219,7 +218,6 @@ func TestPlanSpecPathEscapesRoot(t *testing.T) {
 	put(t, outside, "a.md", planSpec)
 	for _, p := range []string{"../a.md", "../../../../" + strings.TrimPrefix(outside, "/") + "/a.md", outside + "/a.md"} {
 		t.Run(p, func(t *testing.T) {
-			setup(t)
 			put(t, root, "docs/plans/p.md", "# Plan\n\n**Spec:** `"+p+"`\n\n"+goodTasks)
 			f, n, err := CheckPlan(context.Background(), root, "docs/plans/p.md")
 			if err != nil || len(f) != 0 || len(n) != 1 || !strings.Contains(n[0].Text, "outside the root") {

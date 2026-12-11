@@ -29,7 +29,7 @@ type stagedChange struct {
 // plan's `**Spec:**` path stays relative to root. starts are extra folders to detect stacks from
 // (the CLI passes the working folder); the spec's folder and root are always starts. Git is only
 // read. An error (not a repository, a git that fails, a cancelled context) is the CLI's exit 2.
-func CheckStaged(ctx context.Context, root string, g Globs, starts ...string) ([]Finding, []Note, error) {
+func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts ...string) ([]Finding, []Note, error) {
 	top, rootPrefix, err := gitToplevel(ctx, root)
 	if err != nil {
 		return nil, nil, err
@@ -65,7 +65,7 @@ func CheckStaged(ctx context.Context, root string, g Globs, starts ...string) ([
 			continue
 		}
 		dirs := append([]string{filepath.Dir(filepath.Join(top, filepath.FromSlash(rel)))}, starts...)
-		f, n, err := checkSpecData(ctx, top, rel, data, small, detectStacks(ctx, append(dirs, root, top), top))
+		f, n, err := o.checkSpecData(ctx, top, rel, data, small, o.detectStacks(ctx, append(dirs, root, top), top))
 		findings, notes = append(findings, f...), append(notes, n...)
 		if err != nil {
 			return findings, notes, err

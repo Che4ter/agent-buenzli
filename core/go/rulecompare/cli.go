@@ -54,14 +54,18 @@ var cliConfig = argparse.Config{
 	EmptyIsNoValue: true,
 }
 
-// Main runs `buenzli rules <args>`; only the subcommand compare exists.
-func Main(args []string, stdout, stderr io.Writer) (code int) {
+// Main runs `buenzli rules <args>` under ctx; only the subcommand compare exists.
+func Main(ctx context.Context, args []string, stdout, stderr io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil { // crash guard: exit 2 with one line, never a traceback
 			fmt.Fprintf(stderr, "rules compare: %v\n", r)
 			code = 2
 		}
 	}()
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprint(stdout, Usage)
+		return 0
+	}
 	if len(args) == 0 || args[0] != "compare" {
 		fmt.Fprint(stderr, Usage)
 		return 2
@@ -107,7 +111,7 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 		}
 		opts.Repo = fetchrules.ResolveRepo(wd, opts.Repo)
 	}
-	r, err := Compare(context.Background(), opts, stderr)
+	r, err := Compare(ctx, opts, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "rules compare: %v\n", err)
 		return 2

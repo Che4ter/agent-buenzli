@@ -43,6 +43,18 @@ defmodule Buenzli.Credo.NoIoInInit do
   def run(%Credo.SourceFile{} = source_file, params \\ []),
     do: Common.when_configured(source_file, params, __MODULE__, [:forbidden], &configured_run/2)
 
+  @impl true
+  def run_on_all_source_files(exec, source_files, params),
+    do:
+      Common.once_per_run(
+        exec,
+        source_files,
+        params,
+        __MODULE__,
+        Common.unconfigured(params, __MODULE__, [:forbidden]),
+        &super(exec, source_files, &1)
+      )
+
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
     forbidden = Params.get(params, :forbidden, __MODULE__)

@@ -3,8 +3,8 @@
 // and the command that records the user's no.
 //
 // The items come from the stack.toml `[[setup]]` tables, merged by the build into
-// options.setup_items of the hook (shape: harnesses/build_lib.py). A detector (a Go function
-// registered under the item's `detect` name) only reads; the hook itself writes nothing, the one
+// options.setup_items of the hook (shape: harnesses/build_lib.py). A detector (a Go function under
+// the item's `detect` name: built in for core, Options.Detectors for a stack) only reads; the hook itself writes nothing, the one
 // writer is `buenzli setup decline|reset` (store.go), run by the agent after the user's answer.
 //
 // Fail open (rule INPUT-01): a detector that fails, panics or is late skips its item (one log line,
@@ -40,6 +40,14 @@ type Options struct {
 	// Deadline is the time all detectors of one event share; 0 means DefaultDeadline. Only the
 	// goldentest build sets it (core/go/cmd/buenzli), so a golden case can run a late detector fast.
 	Deadline time.Duration
+	// Detectors are the stacks' setup detectors by the `detect` names of their items (the binary's
+	// wiring; core imports no stack). The core items' detectors are built in (coreDetectors) and
+	// win over one of the same name here.
+	Detectors map[string]Detector
+	// PinnedVersions are, by stack, how a project whose buenzli.toml carries no `ref` pins its
+	// agent-buenzli version at a root (the Elixir form: mix.lock): the pinned version ("" when none
+	// can be read) or an error. The docs and spec offers read them.
+	PinnedVersions map[string]func(root string) (string, error)
 
 	goos     string                            // the OS the commands are rendered for; "" = runtime.GOOS (tests)
 	exePath  func() string                     // the running binary; nil = runningBinary (tests)
@@ -74,11 +82,6 @@ func Handler(o Options) model.Handler {
 	}
 }
 
-// Handle is the hook `core.setup_check` with the zero Options.
-func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
-	return Options{}.handle(ctx, ev, env)
-}
-
 // OptOutFile is the file, below .claude/ at the Git root or a stack root, that silences the check.
 const OptOutFile = ".claude/buenzli-setup-check-off"
 
@@ -97,7 +100,7 @@ type Probe struct {
 	PluginRoot string            // the plugin's root (the parent of the tree's hooks/ folder)
 	Stacks     []string          // the stacks present, in dispatch order
 	StackRoots map[string]string // stack name -> the root its detector found
-	Options    map[string]any    // the item's `options`
+	Options    model.Options     // the item's `options`
 	ItemID     string            // the id of the item being detected (for log lines)
 	// Declined tells whether the item's finding at a root is declined (the decline store); nil
 	// means none is. A detector that looks at several roots skips a declined root's finding.
@@ -111,6 +114,8 @@ type Probe struct {
 	log hooklog.Logger
 	// goos is the OS commands are rendered for ("" = runtime.GOOS).
 	goos string
+	// pinned are the run's pinned-version readers by stack (Options.PinnedVersions).
+	pinned map[string]func(root string) (string, error)
 }
 
 func (p Probe) targetOS() string {
@@ -166,28 +171,13 @@ type Result struct {
 // ctx is the parent of every git call it makes.
 type Detector func(ctx context.Context, p Probe) (Result, error)
 
-var (
-	registryMu sync.RWMutex
-	registry   = map[string]Detector{}
-)
-
-// Register makes a stack's detector callable by the `detect` name of a setup item. It is the
-// layering seam: core imports no stack, so a stack package plugs its detectors in here (the binary's
-// wiring calls it once at start). The core items' detectors are built in (coreDetectors) and win
-// over a registered one of the same name.
-func Register(name string, d Detector) {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	registry[name] = d
-}
-
-func detector(name string) (Detector, bool) {
+// detector is the detector of a setup item's `detect` name: a built-in core one first, else one of
+// o.Detectors.
+func (o Options) detector(name string) (Detector, bool) {
 	if d, ok := coreDetectors[name]; ok {
 		return d, true
 	}
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-	d, ok := registry[name]
+	d, ok := o.Detectors[name]
 	return d, ok
 }
 
@@ -196,7 +186,7 @@ type item struct {
 	ID, Stack, Detect, Scope, Message, Fix string
 	Optional                               bool
 	Requires                               []string
-	Options                                map[string]any
+	Options                                model.Options // the item's own "options" object, for its detector
 }
 
 func logItem(l hooklog.Logger, id, outcome string, extra map[string]any) {
@@ -210,40 +200,37 @@ func logItem(l hooklog.Logger, id, outcome string, extra map[string]any) {
 	l.Event(rec, "setup_check")
 }
 
-func str(m map[string]any, key string) (string, bool) {
-	s, ok := m[key].(string)
-	return s, ok
+// hookOptions are the entry options of the setup check (an unexported options struct; the name
+// options would differ from the exported Options only in case).
+type hookOptions struct {
+	items []item // options.setup_items, the well-formed items
 }
 
-// parseItems reads options.setup_items; a malformed element is skipped and logged through log.
-func parseItems(log hooklog.Logger, options map[string]any) []item {
-	raw, _ := options["setup_items"].([]any)
+func readHookOptions(log hooklog.Logger, o model.Options) hookOptions {
+	return hookOptions{items: parseItems(log, o)}
+}
+
+// parseItems reads options.setup_items (no items when it is not a list); a malformed element is
+// skipped and logged through log. An item's id, stack, detect, scope and message must be JSON
+// strings (fix a string or none, optional true or false, requires the string items of a list).
+func parseItems(log hooklog.Logger, options model.Options) []item {
 	var items []item
-	for i, v := range raw {
-		m, ok := v.(map[string]any)
-		if !ok {
+	for i, obj := range options.Objects("setup_items") {
+		if !obj.OK {
 			logItem(log, "", "skipped", map[string]any{"reason": "setup item is not an object", "error": "setup item is not an object", "index": i})
 			continue
 		}
-		it := item{Options: map[string]any{}}
+		m := obj.Options
+		it := item{Options: m.Sub("options")}
 		var ok1, ok2, ok3, ok4, ok5 bool
-		it.ID, ok1 = str(m, "id")
-		it.Stack, ok2 = str(m, "stack")
-		it.Detect, ok3 = str(m, "detect")
-		it.Scope, ok4 = str(m, "scope")
-		it.Message, ok5 = str(m, "message")
-		it.Fix, _ = str(m, "fix")
-		it.Optional, _ = m["optional"].(bool)
-		if reqs, isList := m["requires"].([]any); isList {
-			for _, r := range reqs {
-				if s, isStr := r.(string); isStr {
-					it.Requires = append(it.Requires, s)
-				}
-			}
-		}
-		if o, isMap := m["options"].(map[string]any); isMap {
-			it.Options = o
-		}
+		it.ID, ok1 = m.StringOK("id")
+		it.Stack, ok2 = m.StringOK("stack")
+		it.Detect, ok3 = m.StringOK("detect")
+		it.Scope, ok4 = m.StringOK("scope")
+		it.Message, ok5 = m.StringOK("message")
+		it.Fix = m.String("fix", "")
+		it.Optional = m.Bool("optional", false)
+		it.Requires = m.Strings("requires", nil)
 		if !(ok1 && ok2 && ok3 && ok4 && ok5) || !idPattern.MatchString(it.ID) || (it.Scope != "project" && it.Scope != "machine") {
 			logItem(log, it.ID, "skipped", map[string]any{"reason": "malformed setup item", "error": "malformed setup item", "index": i})
 			continue
@@ -273,7 +260,10 @@ type outcome struct {
 	err error
 }
 
-// runDetector runs d in its own goroutine and sends its outcome; a panic is an error.
+// runDetector runs d in its own goroutine and sends its outcome; a panic is an error. The
+// goroutine owns out's send side and sends exactly once; out is buffered, so a detector that
+// misses the shared deadline is abandoned: it ends with the process or when the detector honours
+// ctx, and nothing waits for it.
 func runDetector(ctx context.Context, d Detector, p Probe, out chan<- outcome) {
 	go func() {
 		defer func() {
@@ -357,10 +347,10 @@ func (o Options) evaluate(ctx context.Context, log hooklog.Logger, ev model.Even
 	present := func(it item) bool { return it.Stack == "core" || slices.Contains(env.Stacks, it.Stack) }
 	declines := loadDeclines(log, env.DataDir)
 	base := Probe{Harness: ev.Harness, Start: ev.Start, Top: ev.Root, DataDir: env.DataDir, PluginRoot: pluginRoot(env),
-		Stacks: env.Stacks, StackRoots: env.StackRoots, Declined: declines.Has, configs: newConfigCache(o.readFile), memo: &runMemo{keys: map[string]*memoEntry{}}, log: log, goos: o.targetOS()}
+		Stacks: env.Stacks, StackRoots: env.StackRoots, Declined: declines.Has, configs: newConfigCache(o.readFile), memo: &runMemo{keys: map[string]*memoEntry{}}, log: log, goos: o.targetOS(), pinned: o.PinnedVersions}
 	dctx, cancel := context.WithTimeout(ctx, o.deadline())
 	defer cancel()
-	chans := startDetectors(dctx, base, items, present)
+	chans := o.startDetectors(dctx, base, items, present)
 	st := settler{log: log, ev: ev, env: env, items: items, present: present, declines: declines,
 		outs: collectOutcomes(dctx, chans), byID: map[string]int{}, memo: map[string]*evaluated{}}
 	for i, it := range items {
@@ -375,29 +365,30 @@ func (o Options) evaluate(ctx context.Context, log hooklog.Logger, ev model.Even
 
 // startDetectors starts the detector of every item whose stack is present; the outcome comes on
 // the item's channel (nil for an item that runs none). An unknown detector is an outcome at once.
-func startDetectors(dctx context.Context, base Probe, items []item, present func(item) bool) []chan outcome {
-	chans := make([]chan outcome, len(items))
+func (o Options) startDetectors(dctx context.Context, base Probe, items []item, present func(item) bool) []<-chan outcome {
+	chans := make([]<-chan outcome, len(items))
 	for i, it := range items {
 		if !present(it) {
 			continue
 		}
-		chans[i] = make(chan outcome, 1)
-		d, ok := detector(it.Detect)
+		ch := make(chan outcome, 1)
+		chans[i] = ch
+		d, ok := o.detector(it.Detect)
 		if !ok {
-			chans[i] <- outcome{err: errors.New("unknown setup detector")}
+			ch <- outcome{err: errors.New("unknown setup detector")}
 			continue
 		}
 		p := base
 		p.Options = it.Options
 		p.ItemID = it.ID
-		runDetector(dctx, d, p, chans[i])
+		runDetector(dctx, d, p, ch)
 	}
 	return chans
 }
 
 // collectOutcomes waits for each started detector until the shared deadline; a detector that has
 // not answered by then is a deadlineError.
-func collectOutcomes(dctx context.Context, chans []chan outcome) []outcome {
+func collectOutcomes(dctx context.Context, chans []<-chan outcome) []outcome {
 	outs := make([]outcome, len(chans))
 	for i := range chans {
 		if chans[i] == nil {
@@ -492,7 +483,7 @@ func (o Options) handle(ctx context.Context, ev model.Event, env model.HookEnv) 
 		return model.Decision{}, nil
 	}
 	log := hooklog.FromContext(ctx) // the one read of the run's logger; everything below takes log
-	items := parseItems(log, env.Options)
+	items := readHookOptions(log, env.Options).items
 	if len(items) == 0 {
 		rep.Line(2, "setup items: none declared")
 		rep.Line(2, "decision: nothing")
@@ -553,7 +544,7 @@ func expand(log hooklog.Logger, text string, e evaluated, buenzli, root string) 
 // expandText is the one scan for item text (withVars) and var values (not withVars: a var may name
 // {buenzli} and {root} and use {{ }}, but no other var, so there is no recursion and no log line).
 func expandText(log hooklog.Logger, text string, e evaluated, buenzli, root string, withVars bool) string {
-	allowed, _ := e.it.Options["vars"].([]any)
+	allowed := e.it.Options.Strings("vars", nil) // the item's options.vars: the vars a placeholder may name
 	return placeholderRe.ReplaceAllStringFunc(text, func(m string) string {
 		switch m {
 		case "{{":

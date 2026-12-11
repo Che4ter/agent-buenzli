@@ -12,12 +12,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 )
 
-// tree is the process tree of one started command: kill ends all of it, close frees what the OS holds for it.
-type tree interface {
-	kill() error
-	close() error
-}
-
 var (
 	kernel32               = syscall.NewLazyDLL("kernel32.dll")
 	procCreateJobObject    = kernel32.NewProc("CreateJobObjectW")
@@ -52,6 +46,8 @@ type jobExtendedLimits struct {
 	PeakJobMemoryUsed       uintptr
 }
 
+// jobTree is the process tree of one started command: kill ends all of it, close frees what the OS
+// holds for it. Each build has its own concrete type; project.go calls only these two methods.
 type jobTree struct {
 	mu   sync.Mutex
 	cmd  *exec.Cmd
@@ -70,7 +66,7 @@ type jobTree struct {
 //
 // Race window: a child the launcher spawns before AssignProcessToJobObject completes is outside the job
 // (os/exec gives no CREATE_SUSPENDED plus resume); only children spawned later are caught.
-func startTree(ctx context.Context, cmd *exec.Cmd) (tree, error) {
+func startTree(ctx context.Context, cmd *exec.Cmd) (*jobTree, error) {
 	t := &jobTree{cmd: cmd}
 	cmd.Cancel = t.kill
 	t.mu.Lock()
@@ -97,17 +93,17 @@ func assignJob(pid int) (syscall.Handle, error) {
 	h := syscall.Handle(job)
 	info := jobExtendedLimits{LimitFlags: jobObjectLimitKillOnJobClose}
 	if r, _, err := procSetInformationJob.Call(job, jobObjectExtendedLimitInfoClass, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info)); r == 0 {
-		_ = syscall.CloseHandle(h)
+		_ = syscall.CloseHandle(h) // the error returned is the failed call's; a close error adds nothing
 		return 0, err
 	}
 	proc, err := syscall.OpenProcess(processSetQuota|processTerminate, false, uint32(pid))
 	if err != nil {
-		_ = syscall.CloseHandle(h)
+		_ = syscall.CloseHandle(h) // the error returned is the failed call's; a close error adds nothing
 		return 0, err
 	}
 	defer syscall.CloseHandle(proc)
 	if r, _, err := procAssignProcessToJob.Call(job, uintptr(proc)); r == 0 {
-		_ = syscall.CloseHandle(h)
+		_ = syscall.CloseHandle(h) // the error returned is the failed call's; a close error adds nothing
 		return 0, err
 	}
 	return h, nil
@@ -118,7 +114,7 @@ func (t *jobTree) kill() error {
 	defer t.mu.Unlock()
 	t.killed = true
 	if t.job != 0 && !t.done {
-		_, _, _ = procTerminateJobObject.Call(uintptr(t.job), 1)
+		_, _, _ = procTerminateJobObject.Call(uintptr(t.job), 1) // the job may be gone already; Process.Kill reports the lead process
 	}
 	return t.cmd.Process.Kill()
 }
@@ -135,6 +131,7 @@ func (t *jobTree) close() error {
 	t.done = true
 	if !t.killed {
 		var info jobExtendedLimits // LimitFlags 0: no kill-on-close
+		// Best effort: if the limit stays, the job is killed when its handle closes.
 		_, _, _ = procSetInformationJob.Call(uintptr(t.job), jobObjectExtendedLimitInfoClass, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info))
 	}
 	return syscall.CloseHandle(t.job)

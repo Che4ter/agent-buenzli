@@ -6,10 +6,8 @@ package rulecompare
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -122,7 +120,7 @@ func Compare(ctx context.Context, opts Options, stderr io.Writer) (Report, error
 	if err != nil {
 		return Report{}, err
 	}
-	dir, sha, err := fetchrules.Source(ctx, opts.Root, repo, ref, stacks, true, stderr)
+	dir, sha, err := fetchrules.Source(ctx, fetchrules.SourceRequest{Root: opts.Root, Repo: repo, Ref: ref, Stacks: stacks, Core: true}, stderr)
 	if err != nil {
 		return Report{}, err
 	}
@@ -324,9 +322,10 @@ func playbookIndex(dir string, stacks []string) (map[string]entry, map[string]bo
 	names := map[string]bool{}
 	lines := map[string]bool{}
 	for _, folder := range folders {
-		paths, err := fileio.List(filepath.Join(dir, filepath.FromSlash(folder)), ".md")
+		folderPath := filepath.Join(dir, filepath.FromSlash(folder))
+		paths, err := fileio.List(folderPath, ".md")
 		if err != nil {
-			if folder != "core/rules" && errors.Is(err, fs.ErrNotExist) {
+			if folder != "core/rules" && fileio.IsNotExist(err, folderPath) {
 				continue // a stack without modules, or a stack the playbook at this ref lacks
 			}
 			return nil, nil, nil, err
@@ -369,8 +368,9 @@ func playbookIndex(dir string, stacks []string) (map[string]entry, map[string]bo
 // an error (the skill's check must not pass on a partial read).
 func generatedIDs(root string) ([]string, error) {
 	ids := []string{}
-	paths, err := fileio.List(filepath.Join(root, ".claude", "rules"), ".md")
-	if errors.Is(err, fs.ErrNotExist) {
+	rulesPath := filepath.Join(root, ".claude", "rules")
+	paths, err := fileio.List(rulesPath, ".md")
+	if fileio.IsNotExist(err, rulesPath) {
 		return ids, nil
 	}
 	if err != nil {

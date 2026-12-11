@@ -25,26 +25,25 @@ func patchedFiles(patch string) []pathTexts {
 	return out
 }
 
-// codexEvent is the neutral Event of a Codex payload. Fields read, each a fact row of
+// codexEvent is the neutral Event of a Codex payload p. Fields read, each a fact row of
 // harnesses/codex/README.md: cwd, session_id, source (C2, C3), tool_name and the apply_patch text
 // in tool_input.command (C4, no other key), shell calls as Bash or exec_command (C5), tool_use_id
-// (C6), tool_input.workdir when it names a directory (C7, fallback). The payload stays a map: each
-// field is read leniently (a wrong-typed field reads as absent, the golden adapter cases pin it),
-// where decoding into a struct would drop the whole event on one wrong type.
-func codexEvent(ctx context.Context, kind model.EventKind, payload map[string]any) (model.Event, bool) {
-	if !toolMatches(kind, model.Codex, payload) {
+// (C6), tool_input.workdir when it names a directory (C7, fallback). Each field is read leniently
+// (payload.go): a wrong-typed field reads as absent.
+func codexEvent(ctx context.Context, kind model.EventKind, p codexPayload) (model.Event, bool) {
+	if !toolMatches(kind, model.Codex, p.toolName) {
 		return model.Event{}, false
 	}
-	cwd := payloadCwd(payload)
+	cwd := payloadCwd(p.commonPayload)
 	switch kind {
 	case model.PostEdit:
 		// relative patch paths resolve against the tool's cwd; hooks bound them by the root
-		edits := edited(patchedFiles(text(toolInput(payload), "command")), cwd)
-		return newEvent(ctx, kind, model.Codex, payload, cwd, edits, "", "", nil), true
+		ev := newEvent(ctx, kind, model.Codex, p.commonPayload, cwd)
+		ev.Edits = edited(patchedFiles(string(p.toolInput.command)), cwd)
+		return ev, true
 	case model.PreShell, model.PostShell:
 		// a shell call runs in its workdir when it names one
-		workdir := directoryOr(toolInput(payload)["workdir"], cwd)
-		return newEvent(ctx, kind, model.Codex, payload, workdir, nil, "", "", nil), true
+		return newEvent(ctx, kind, model.Codex, p.commonPayload, directoryOr(string(p.toolInput.workdir), cwd)), true
 	}
-	return newEvent(ctx, kind, model.Codex, payload, cwd, nil, "", "", nil), true
+	return newEvent(ctx, kind, model.Codex, p.commonPayload, cwd), true
 }

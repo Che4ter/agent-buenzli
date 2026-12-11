@@ -269,3 +269,20 @@ func TestCodexByConfig(t *testing.T) {
 		t.Fatalf("got %+v", s)
 	}
 }
+
+// TestCodexCacheThatIsAFileLogged runs on every OS: a file where the Codex plugin cache folder
+// goes is logged once as unreadable, as on Linux (ENOTDIR), never taken for a missing cache
+// (Windows says ERROR_PATH_NOT_FOUND, which Go counts as not-exist).
+func TestCodexCacheThatIsAFileLogged(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	logPath := filepath.Join(t.TempDir(), "hooks.log")
+	t.Setenv("BUENZLI_CREDO_LOG", logPath)
+	write(t, filepath.Join(home, "plugins", "cache"), "not a folder")
+	if s := Read(t.Context(), "codex", "/tmp/p", t.TempDir(), names); s.Known || len(s.Found) != 0 {
+		t.Errorf("Read(codex) with a file as the cache = %+v, want nothing known", s)
+	}
+	if l := logLines(t, logPath); len(l) != 1 || !strings.Contains(l[0], "cache") {
+		t.Errorf("Read(codex) with a file as the cache logged %v, want one line naming the cache", l)
+	}
+}

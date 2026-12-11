@@ -1,4 +1,4 @@
-> **Status (2026-12-11):** current: release v0.5.0-rc.3 (2026-12-11). One version for the whole repo: `VERSION`, tag `v<X.Y.Z>`, root `CHANGELOG.md`.
+> **Status (2026-12-11):** current: release v0.5.0-rc.4 (2026-12-11). One version for the whole repo: `VERSION`, tag `v<X.Y.Z>`, root `CHANGELOG.md`.
 
 # agent-buenzli
 

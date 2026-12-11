@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
@@ -88,7 +89,7 @@ type resolver struct {
 	maxFiles int // the file cap of one index (New: maxFiles)
 }
 
-// New returns the resolver to register for the "elixir" stack.
+// New returns the resolver of the "elixir" stack (wired in core/go/cmd/buenzli).
 func New() speccheck.Resolver { return newResolver(maxFiles) }
 
 // newResolver is a resolver whose indexes read at most limit files each.
@@ -218,8 +219,9 @@ func (r *resolver) depsIndex(ctx context.Context, root string) *index {
 	if ix, ok := r.deps[root]; ok {
 		return ix
 	}
-	entries, err := os.ReadDir(filepath.Join(root, "deps"))
-	if errors.Is(err, fs.ErrNotExist) {
+	deps := filepath.Join(root, "deps")
+	entries, err := os.ReadDir(deps)
+	if fileio.IsNotExist(err, deps) {
 		return nil
 	}
 	if err != nil {
@@ -255,6 +257,7 @@ func walk(ctx context.Context, root string, starts []string, project bool, limit
 		speccheck.LogSkipped(ctx, rel, err)
 	}
 	for _, start := range starts {
+		// The callback never returns an error, so WalkDir returns nil.
 		_ = filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
 			rel, rerr := filepath.Rel(root, path)
 			if rerr != nil {
@@ -266,7 +269,7 @@ func walk(ctx context.Context, root string, starts []string, project bool, limit
 				return filepath.SkipAll
 			}
 			if err != nil {
-				if os.IsNotExist(err) && path == start && !project {
+				if fileio.IsNotExist(err, path) && path == start && !project {
 					return nil // a dependency without lib/
 				}
 				skip(rel, err, "a folder or file could not be read")

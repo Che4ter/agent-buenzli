@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -35,8 +34,8 @@ const (
 	rulesDir     = ".claude/rules"
 )
 
-// coreDetectors are the detectors of the core items, by `detect` name: built in, never registered
-// (Register is for the stacks, which core does not import).
+// coreDetectors are the detectors of the core items, by `detect` name: built in, never wired
+// (Options.Detectors is for the stacks, which core does not import).
 var coreDetectors = map[string]Detector{
 	"core.superpowers":   detectSuperpowers,
 	"core.rtk":           detectRtk,
@@ -179,8 +178,9 @@ func readConfig(p Probe, root string) (configState, error) {
 // loadConfig reads and parses <root>/buenzli.toml once. An absent file is the zero state; a file
 // that cannot be read or parsed exists but is not ok, with the error. read reads the file.
 func loadConfig(read func(string) ([]byte, error), root string) (configState, error) {
-	data, err := read(filepath.Join(root, configName))
-	if errors.Is(err, os.ErrNotExist) {
+	path := filepath.Join(root, configName)
+	data, err := read(path)
+	if fileio.IsNotExist(err, path) {
 		return configState{}, nil
 	}
 	if err != nil {
@@ -219,8 +219,9 @@ func detectTeamSettings(_ context.Context, p Probe) (Result, error) {
 			return Result{}, err
 		}
 	}
-	data, err := fileio.Read(filepath.Join(p.Top, ".claude", "settings.json"), MaxFileBytes)
-	if errors.Is(err, os.ErrNotExist) {
+	settingsPath := filepath.Join(p.Top, ".claude", "settings.json")
+	data, err := fileio.Read(settingsPath, MaxFileBytes)
+	if fileio.IsNotExist(err, settingsPath) {
 		return Result{Missing: true, Root: p.Top}, nil
 	}
 	if err != nil {

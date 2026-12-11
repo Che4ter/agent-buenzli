@@ -260,7 +260,7 @@ jobs:
       # golang.org/x/vuln v1.10.0 is the latest release (https://proxy.golang.org/golang.org/x/vuln/@latest, read
       # 2026-12-10); the version is pinned with scripts/check by scripts/test/test_toolchain_pins.py.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-      - run: CGO_ENABLED=1 go test -race ./...
+      - run: CGO_ENABLED=1 go test -race ./... && CGO_ENABLED=1 go test -race -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/
       - name: "The repo's own docs in docs format 1 (scripts/check suite docs: check)"
         run: go run ./core/go/cmd/buenzli docs check --root .
 

@@ -17,7 +17,7 @@ type V struct {
 }
 
 // Oldest and Newest bound the supported minor versions (Patch 0). A pre-release counts as its
-// minor. Newest follows VERSION; P6 stamps both together.
+// minor. Newest follows VERSION; the release stamp raises both together.
 var (
 	Oldest = V{Major: 0, Minor: 4}
 	Newest = V{Major: 0, Minor: 5}

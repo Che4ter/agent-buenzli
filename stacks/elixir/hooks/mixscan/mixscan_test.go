@@ -4,11 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/google/go-cmp/cmp"
 )
 
 func mixFile(t *testing.T, text string) string {
@@ -117,8 +117,9 @@ func TestInterpEndSkipsComment(t *testing.T) {
 func TestMixLinesOneDecodePath(t *testing.T) {
 	data := []byte("defmodule D do\n  @s \"\xff\"\n  def project, do: [app: :lending\xfe]\nend\n")
 	path := mixFile(t, string(data))
-	if got, want := Lines(context.Background(), path), Decode(data); !reflect.DeepEqual(got, want) {
-		t.Errorf("Lines %+v, Decode %+v", got, want)
+	got, want := Lines(context.Background(), path), Decode(data)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Lines(path) vs Decode(data) mismatch (-want +got):\n%s", diff)
 	}
 }
 

@@ -4,6 +4,7 @@ package model
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strconv"
 
@@ -73,16 +74,29 @@ func ParseHarness(s string) (Harness, bool) {
 type HarnessEvent struct {
 	Name    string
 	Matcher string
+	// Tool is Matcher as a full match, compiled once where the table is built; nil when there is
+	// no matcher (every tool name matches).
+	Tool *regexp.Regexp
+}
+
+// harnessEvent builds a table entry; a matcher that does not compile is a mistake in the table
+// below, so it panics at start-up and the first test run shows it.
+func harnessEvent(name, matcher string) HarnessEvent {
+	e := HarnessEvent{Name: name, Matcher: matcher}
+	if matcher != "" {
+		e.Tool = regexp.MustCompile(`^(?:` + matcher + `)$`)
+	}
+	return e
 }
 
 // harnessEvents maps neutral event -> harness -> harness event. Codex has no instructions_loaded.
 var harnessEvents = map[EventKind]map[Harness]HarnessEvent{
-	SessionStart:       {Claude: {"SessionStart", ""}, Codex: {"SessionStart", ""}},
-	SubagentStart:      {Claude: {"SubagentStart", ""}, Codex: {"SubagentStart", ""}},
-	InstructionsLoaded: {Claude: {"InstructionsLoaded", ""}},
-	PreShell:           {Claude: {"PreToolUse", "Bash|PowerShell"}, Codex: {"PreToolUse", "^(Bash|exec_command)$"}},
-	PostEdit:           {Claude: {"PostToolUse", "Edit|Write|MultiEdit"}, Codex: {"PostToolUse", "^apply_patch$"}},
-	PostShell:          {Claude: {"PostToolUse", "Bash|PowerShell"}, Codex: {"PostToolUse", "^(Bash|exec_command)$"}},
+	SessionStart:       {Claude: harnessEvent("SessionStart", ""), Codex: harnessEvent("SessionStart", "")},
+	SubagentStart:      {Claude: harnessEvent("SubagentStart", ""), Codex: harnessEvent("SubagentStart", "")},
+	InstructionsLoaded: {Claude: harnessEvent("InstructionsLoaded", "")},
+	PreShell:           {Claude: harnessEvent("PreToolUse", "Bash|PowerShell"), Codex: harnessEvent("PreToolUse", "^(Bash|exec_command)$")},
+	PostEdit:           {Claude: harnessEvent("PostToolUse", "Edit|Write|MultiEdit"), Codex: harnessEvent("PostToolUse", "^apply_patch$")},
+	PostShell:          {Claude: harnessEvent("PostToolUse", "Bash|PowerShell"), Codex: harnessEvent("PostToolUse", "^(Bash|exec_command)$")},
 }
 
 // HarnessEventOf is the harness event of kind on harness; false when the harness has no such event.
@@ -105,17 +119,20 @@ type Event struct {
 	Harness                                                            Harness
 	Cwd, Start, Root, SessionID, AgentID, AgentType, ToolUseID, Source string // Root "" = no Git root
 	Edits                                                              []EditedFile
-	Record                                                             map[string]any
+	// Record is the event's log record: the whole payload for instructions_loaded (logged as it
+	// came), empty otherwise. It stays a map[string]any, unlike the typed payloads it comes from,
+	// because hooklog.Event takes a map and the record keeps fields no mapping reads.
+	Record map[string]any
 }
 
 // HookEnv is what a hook gets besides the event.
 type HookEnv struct {
 	PluginRoot string // the tree's hooks/ folder
 	DataDir    string
-	// Options is the entry's `options` of dispatch.json, a map on purpose: each handler coerces
-	// each option itself (a wrong type gives the default; the golden `options` cases -1, true,
-	// "100" and 1.5 pin it), which decoding into a struct would turn into an error.
-	Options map[string]any
+	// Options is the entry's `options` of dispatch.json. A wrong-typed or absent option gives the
+	// handler's default, never an error (the coercion contract on Options); each handler reads it
+	// once into its own options struct.
+	Options Options
 	Budget  Budget // the output budget of this harness event (Max 0 = no cap)
 	Room    int    // what is left of Budget.Max in Budget.Unit for this hook's output; ignored when Budget.Max is 0
 	// Stacks are the names of the stacks present for this event, in dispatch.json order (core is not

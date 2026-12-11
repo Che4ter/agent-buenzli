@@ -38,7 +38,7 @@ IN_CI = {
     "go: vet other targets": "GOOS=windows go vet ./... && GOOS=darwin go vet ./...",
     "go: staticcheck": "go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...",
     "go: govulncheck": "go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...",
-    "go: test": "CGO_ENABLED=1 go test -race ./...",
+    "go: test": "CGO_ENABLED=1 go test -race ./... && CGO_ENABLED=1 go test -race -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/",
     "docs: check": "go run ./core/go/cmd/buenzli docs check --root .",
     "python: pytest": ".venv/bin/python -m pytest -q",
     "python: ruff": 'files=$(scripts/lint-files python) && [ -n "$files" ]'

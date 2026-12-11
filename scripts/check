@@ -76,8 +76,9 @@ SUITES=(
   # golang.org/x/vuln at the pin of scripts/test/test_toolchain_pins.py (GOVULNCHECK); a reachable vulnerability fails
   # the suite, and so does a missing network (the vulnerability database is online only): intended, never a skip.
   "go: govulncheck|go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./..."
-  # includes the golden cases (harnesses/golden/)
-  "go: test|CGO_ENABLED=1 go test -race ./..."
+  # includes the golden cases (harnesses/golden/); the second run is the goldentest-tagged tests (the hook seams
+  # of core/go/testhooks and the binary they are built into), which the untagged run skips
+  "go: test|CGO_ENABLED=1 go test -race ./... && CGO_ENABLED=1 go test -race -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/"
   # the repo's own docs/ in docs format 1 (the binary of the build prelude)
   "docs: check|\"\$BUENZLI_BIN\" docs check --root ."
   # The pinned shellcheck image (config .shellcheckrc) on scripts/lint-files sh with -s sh and bash with -s bash; a failing

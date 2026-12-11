@@ -32,7 +32,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -144,7 +143,7 @@ func (r reader) readFile(file string) (data []byte, exists, ok bool) {
 	switch {
 	case err == nil:
 		return data, true, true
-	case errors.Is(err, fs.ErrNotExist):
+	case fileio.IsNotExist(err, file):
 		return nil, false, false
 	}
 	r.skipped(file, err)
@@ -313,7 +312,7 @@ func (r reader) codex() State {
 	cache := filepath.Join(home, "plugins", "cache")
 	markets, err := os.ReadDir(cache)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !fileio.IsNotExist(err, cache) {
 			r.skipped(cache, err)
 		}
 		return State{}

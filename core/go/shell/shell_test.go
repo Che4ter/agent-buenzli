@@ -71,7 +71,7 @@ func event(root string, kind model.EventKind, session, tool string) model.Event 
 }
 
 func env(data string) model.HookEnv {
-	return model.HookEnv{PluginRoot: "/tmp/plugin/hooks", DataDir: data, Options: map[string]any{}}
+	return model.HookEnv{PluginRoot: "/tmp/plugin/hooks", DataDir: data}
 }
 
 func logged(t *testing.T, path string) []map[string]any {
@@ -293,7 +293,7 @@ func TestGitStatusTimeoutSkipped(t *testing.T) {
 	}
 }
 
-// A caller that cancels its context during git status takes the timeout branch (IDIOM-3).
+// A caller that cancels its context during git status takes the timeout branch.
 func TestGitStatusCancelSkippedAsTimeout(t *testing.T) {
 	root, data, logPath := newProject(t)
 	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
@@ -452,5 +452,42 @@ func TestSymlinkAndOutsideRootIgnored(t *testing.T) {
 	writeFile(t, outside, "outside, changed\n")
 	if got := Changed(context.Background(), event(root, "post_shell", "s1", "t1"), env(data), suffixes); len(got) != 0 {
 		t.Errorf("changed %v", got)
+	}
+}
+
+func TestSameFingerprint(t *testing.T) {
+	fp := [4]string{"1", "2", "3", "4"}
+	nums := func(s ...string) []any {
+		out := make([]any, len(s))
+		for i, v := range s {
+			out[i] = json.Number(v)
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		prev any
+		want bool
+	}{
+		{"equal", nums("1", "2", "3", "4"), true},
+		{"missing entry", nil, false},
+		{"first differs", nums("9", "2", "3", "4"), false},
+		{"last differs", nums("1", "2", "3", "9"), false},
+		{"too short", nums("1", "2", "3"), false},
+		{"too long", nums("1", "2", "3", "4", "5"), false},
+		{"empty list", []any{}, false},
+		{"strings, not numbers", []any{"1", "2", "3", "4"}, false},
+		{"floats, not numbers", []any{1.0, 2.0, 3.0, 4.0}, false},
+		{"one null", []any{json.Number("1"), nil, json.Number("3"), json.Number("4")}, false},
+		{"a string", "1234", false},
+		{"an object", map[string]any{"0": json.Number("1")}, false},
+		{"a number", json.Number("1"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sameFingerprint(tc.prev, fp); got != tc.want {
+				t.Errorf("sameFingerprint(%#v, %v) = %v, want %v", tc.prev, fp, got, tc.want)
+			}
+		})
 	}
 }

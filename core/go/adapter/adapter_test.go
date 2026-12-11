@@ -3,6 +3,7 @@ package adapter
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,7 +11,8 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/Che4ter/agent-buenzli/core/go/dispatch"
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
@@ -69,7 +71,7 @@ func TestRunRecoversFromAFailingStage(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "hook.log")
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
 	var out, errOut strings.Builder
-	code := Run("claude", "session_start", brokenReader{}, t.TempDir(), "", &out, &errOut)
+	code := Run(t.Context(), Request{Harness: "claude", Kind: "session_start", Stdin: brokenReader{}, HooksDir: t.TempDir(), Stdout: &out, Stderr: &errOut})
 	raw, _ := os.ReadFile(logPath)
 	if code != 0 || out.Len() != 0 || errOut.Len() != 0 {
 		t.Errorf("code %d stdout %q stderr %q", code, out.String(), errOut.String())
@@ -85,12 +87,12 @@ func TestRunRecoversFromAFailingStage(t *testing.T) {
 // type name.
 func TestExplainNamesTheReadFailureByKind(t *testing.T) {
 	var rep strings.Builder
-	Explain("claude", "session_start", brokenReader{}, t.TempDir(), "", &rep)
+	Explain(t.Context(), Request{Harness: "claude", Kind: "session_start", Stdin: brokenReader{}, HooksDir: t.TempDir(), Stdout: &rep})
 	if !strings.Contains(rep.String(), "stdin cannot be read (other): the hooks would skip this event") {
 		t.Errorf("explain:\n%s", rep.String())
 	}
 	rep.Reset()
-	Explain("claude", "session_start", iotest.ErrReader(os.ErrDeadlineExceeded), t.TempDir(), "", &rep)
+	Explain(t.Context(), Request{Harness: "claude", Kind: "session_start", Stdin: iotest.ErrReader(os.ErrDeadlineExceeded), HooksDir: t.TempDir(), Stdout: &rep})
 	if !strings.Contains(rep.String(), "stdin cannot be read (timeout): the hooks would skip this event") {
 		t.Errorf("explain:\n%s", rep.String())
 	}
@@ -110,7 +112,7 @@ func TestRunSkipsNonObjectPayloads(t *testing.T) {
 	} {
 		t.Run(string(c.harness)+" "+c.kind+" "+c.stdin, func(t *testing.T) {
 			var out, errOut strings.Builder
-			if code := Run(c.harness, c.kind, strings.NewReader(c.stdin), t.TempDir(), "", &out, &errOut); code != 0 || out.Len()+errOut.Len() != 0 {
+			if code := Run(t.Context(), Request{Harness: c.harness, Kind: c.kind, Stdin: strings.NewReader(c.stdin), HooksDir: t.TempDir(), Stdout: &out, Stderr: &errOut}); code != 0 || out.Len()+errOut.Len() != 0 {
 				t.Errorf("%v: code %d out %q err %q", c, code, out.String(), errOut.String())
 			}
 		})
@@ -153,7 +155,7 @@ func TestRunSkipsAPayloadOverTheCap(t *testing.T) {
 	t.Setenv("BUENZLI_CREDO_LOG", logPath)
 	small := options{maxPayload: 64}
 	var out, errOut strings.Builder
-	if code := small.run("claude", "session_start", endless{}, t.TempDir(), "", &out, &errOut); code != 0 || out.Len()+errOut.Len() != 0 {
+	if code := small.run(t.Context(), Request{Harness: "claude", Kind: "session_start", Stdin: endless{}, HooksDir: t.TempDir(), Stdout: &out, Stderr: &errOut}); code != 0 || out.Len()+errOut.Len() != 0 {
 		t.Fatalf("code %d out %q err %q", code, out.String(), errOut.String())
 	}
 	raw, _ := os.ReadFile(logPath)
@@ -163,7 +165,7 @@ func TestRunSkipsAPayloadOverTheCap(t *testing.T) {
 	padded := `{"session_id":"s"}` + strings.Repeat(" ", 64-18)
 	out.Reset()
 	before, _ := os.ReadFile(logPath)
-	if code := small.run("claude", "session_start", strings.NewReader(padded), t.TempDir(), "", &out, &errOut); code != 0 {
+	if code := small.run(t.Context(), Request{Harness: "claude", Kind: "session_start", Stdin: strings.NewReader(padded), HooksDir: t.TempDir(), Stdout: &out, Stderr: &errOut}); code != 0 {
 		t.Fatalf("a payload of exactly the cap: code %d", code)
 	}
 	// the event ran: the only line of this call is the dispatch step's (no dispatch.json in the
@@ -177,7 +179,7 @@ func TestRunSkipsAPayloadOverTheCap(t *testing.T) {
 		t.Errorf("a payload of exactly the cap did not reach dispatch:\n%s", after[len(before):])
 	}
 	var rep strings.Builder
-	small.explain("claude", "session_start", endless{}, t.TempDir(), "", &rep)
+	small.explain(t.Context(), Request{Harness: "claude", Kind: "session_start", Stdin: endless{}, HooksDir: t.TempDir(), Stdout: &rep})
 	if !strings.Contains(rep.String(), "larger than 64 bytes: the hooks would skip this event") {
 		t.Errorf("explain:\n%s", rep.String())
 	}
@@ -189,13 +191,14 @@ var stdoutProbe struct {
 	ran      bool
 }
 
-func init() {
-	dispatch.Register("test.stdoutprobe", func(_ context.Context, _ model.Event, _ model.HookEnv) (model.Decision, error) {
+// probeHandlers is the handler table of the stdout probe.
+var probeHandlers = map[string]model.Handler{
+	"test.stdoutprobe": func(_ context.Context, _ model.Event, _ model.HookEnv) (model.Decision, error) {
 		stdoutProbe.ran = true
 		stdoutProbe.onStderr = os.Stdout == os.Stderr
 		_, _ = os.Stdout.WriteString("")
 		return model.Decision{Context: []string{"probe"}}, nil
-	})
+	},
 }
 
 func TestRunPointsOsStdoutAtStderrWhileAHandlerRuns(t *testing.T) {
@@ -207,7 +210,8 @@ func TestRunPointsOsStdoutAtStderrWhileAHandlerRuns(t *testing.T) {
 	stdoutProbe.ran, stdoutProbe.onStderr = false, false
 	before := os.Stdout
 	var out, errOut strings.Builder
-	Run("claude", "session_start", strings.NewReader(`{}`), hooks, "", &out, &errOut)
+	Run(t.Context(), Request{Harness: "claude", Kind: "session_start", Stdin: strings.NewReader(`{}`), HooksDir: hooks, Stdout: &out, Stderr: &errOut,
+		Handlers: probeHandlers})
 	if !stdoutProbe.ran {
 		t.Fatal("the probe handler did not run")
 	}
@@ -253,16 +257,16 @@ func TestToolMatcherIsAnchored(t *testing.T) {
 		{"post_edit", "claude", "", false},
 	} {
 		t.Run(string(c.harness)+"/"+string(c.kind)+"/"+c.tool, func(t *testing.T) {
-			got := toolMatches(c.kind, c.harness, map[string]any{"tool_name": c.tool})
+			got := toolMatches(c.kind, c.harness, jsonOptText{text: c.tool, ok: true})
 			if got != c.want {
 				t.Errorf("%s/%s tool %q: matches %v, want %v", c.harness, c.kind, c.tool, got, c.want)
 			}
 		})
 	}
-	if toolMatches("post_edit", "claude", map[string]any{}) || toolMatches("post_edit", "claude", map[string]any{"tool_name": 5}) {
+	if toolMatches("post_edit", "claude", jsonOptText{}) || toolMatches("post_edit", "claude", readCommon(payloadOf(t, map[string]any{"tool_name": 5})).toolName) {
 		t.Error("a payload without a string tool_name matches")
 	}
-	if !toolMatches("session_start", "claude", map[string]any{}) {
+	if !toolMatches("session_start", "claude", jsonOptText{}) {
 		t.Error("an event without a matcher takes every payload")
 	}
 }
@@ -289,7 +293,7 @@ func TestToEventCodexPatchHeaders(t *testing.T) {
 	cwd := t.TempDir()
 	cwd, _ = filepath.EvalSymlinks(cwd)
 	patch := "*** Begin Patch\n*** Add File: a.ex\n+x\n*** Update File: old.ex\n*** Move to: new.ex\n*** Delete File: gone.ex\n*** Update File: a.ex\n*** End Patch\n"
-	ev, ok := ToEvent(context.Background(), "codex", "post_edit", map[string]any{"cwd": cwd, "tool_name": "apply_patch", "tool_input": map[string]any{"command": patch}})
+	ev, ok := toEvent(t.Context(), "codex", "post_edit", payloadOf(t, map[string]any{"cwd": cwd, "tool_name": "apply_patch", "tool_input": map[string]any{"command": patch}}))
 	if !ok || len(ev.Edits) != 2 || ev.Edits[0].Path != filepath.Join(cwd, "a.ex") || ev.Edits[1].Path != filepath.Join(cwd, "new.ex") || !ev.Edits[0].ByDiff {
 		t.Errorf("ok %v edits %+v", ok, ev.Edits)
 	}
@@ -299,7 +303,7 @@ func TestToEventClaudeNewTexts(t *testing.T) {
 	cwd, _ := filepath.EvalSymlinks(t.TempDir())
 	of := func(tool string, input map[string]any) model.EditedFile {
 		input["file_path"] = "f.ex"
-		ev, ok := ToEvent(context.Background(), "claude", "post_edit", map[string]any{"cwd": cwd, "tool_name": tool, "tool_input": input})
+		ev, ok := toEvent(t.Context(), "claude", "post_edit", payloadOf(t, map[string]any{"cwd": cwd, "tool_name": tool, "tool_input": input}))
 		if !ok || len(ev.Edits) != 1 {
 			t.Fatalf("%s: ok %v edits %v", tool, ok, ev.Edits)
 		}
@@ -323,7 +327,7 @@ func TestToEventClaudeNewTexts(t *testing.T) {
 }
 
 // TestRunUnknownEventLogsNoSuchEvent: an event string that is no event kind, or one the harness
-// lacks, is skipped with the same log line as before the kinds were typed (IDIOM-6).
+// lacks, is skipped with the same log line as before the kinds were typed.
 func TestRunUnknownEventLogsNoSuchEvent(t *testing.T) {
 	for _, c := range []struct{ harness, kind string }{
 		{"claude", "nope"}, {"claude", ""}, {"claude", "Post_edit"}, {"codex", "instructions_loaded"},
@@ -332,7 +336,7 @@ func TestRunUnknownEventLogsNoSuchEvent(t *testing.T) {
 			logPath := filepath.Join(t.TempDir(), "hook.log")
 			t.Setenv("BUENZLI_CREDO_LOG", logPath)
 			var out, errOut strings.Builder
-			if code := Run(model.Harness(c.harness), c.kind, strings.NewReader(`{}`), t.TempDir(), "", &out, &errOut); code != 0 || out.Len()+errOut.Len() != 0 {
+			if code := Run(t.Context(), Request{Harness: model.Harness(c.harness), Kind: c.kind, Stdin: strings.NewReader(`{}`), HooksDir: t.TempDir(), Stdout: &out, Stderr: &errOut}); code != 0 || out.Len()+errOut.Len() != 0 {
 				t.Errorf("code %d out %q err %q", code, out.String(), errOut.String())
 			}
 			raw, _ := os.ReadFile(logPath)
@@ -354,14 +358,14 @@ func TestExplainLogsNothingWhereRunLogs(t *testing.T) {
 	t.Setenv("BUENZLI_INSTRUCTIONS_LOG", filepath.Join(t.TempDir(), "inst.log"))
 	payload := `{"cwd":"` + filepath.ToSlash(t.TempDir()) + `","session_id":"s","source":"startup"}`
 	var out strings.Builder
-	Explain("claude", "session_start", strings.NewReader(payload), t.TempDir(), "", &out)
+	Explain(t.Context(), Request{Harness: "claude", Kind: "session_start", Stdin: strings.NewReader(payload), HooksDir: t.TempDir(), Stdout: &out})
 	if _, err := os.Stat(logPath); err == nil {
 		raw, _ := os.ReadFile(logPath)
 		t.Fatalf("explain wrote the hook log:\n%s", raw)
 	}
 	var errOut strings.Builder
 	out.Reset()
-	if code := Run("claude", "session_start", strings.NewReader(payload), t.TempDir(), "", &out, &errOut); code != 0 {
+	if code := Run(t.Context(), Request{Harness: "claude", Kind: "session_start", Stdin: strings.NewReader(payload), HooksDir: t.TempDir(), Stdout: &out, Stderr: &errOut}); code != 0 {
 		t.Fatalf("run: code %d", code)
 	}
 	if raw, _ := os.ReadFile(logPath); !strings.Contains(string(raw), "not readable") {
@@ -373,5 +377,63 @@ func TestExplainLogsNothingWhereRunLogs(t *testing.T) {
 func TestDefaultPayloadCap(t *testing.T) {
 	if got := (options{}).payloadCap(); got != 16<<20 {
 		t.Errorf("payload cap %d, want %d", got, 16<<20)
+	}
+}
+
+// payloadOf is v as the one decode of a payload gives it.
+func payloadOf(t *testing.T, v map[string]any) jsonObject {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("Marshal(%v): %v", v, err)
+	}
+	o, problem := decodePayload(raw)
+	if problem != payloadOK {
+		t.Fatalf("decodePayload(%s): problem %d", raw, problem)
+	}
+	return o
+}
+
+// TestLenientPayloadTypes: each lenient type keeps its own JSON type and reads every other value
+// (null included) as absent, never as an error.
+func TestLenientPayloadTypes(t *testing.T) {
+	values := []string{`"s"`, `""`, `5`, `1.5`, `true`, `null`, `[]`, `["s"]`, `{}`, `{"a":"b"}`}
+	for _, in := range values {
+		var text jsonText
+		var opt jsonOptText
+		var list jsonList
+		var obj jsonObject
+		for _, u := range []json.Unmarshaler{&text, &opt, &list, &obj} {
+			if err := u.UnmarshalJSON([]byte(in)); err != nil {
+				t.Errorf("%T.UnmarshalJSON(%s) = %v, want nil", u, in, err)
+			}
+		}
+		wantText := map[string]jsonText{`"s"`: "s"}[in]
+		wantOpt := map[string]jsonOptText{`"s"`: {"s", true}, `""`: {"", true}}[in]
+		wantList := map[string]jsonList{`[]`: {}, `["s"]`: {json.RawMessage(`"s"`)}}[in]
+		wantObj := map[string]jsonObject{`{}`: {}, `{"a":"b"}`: {"a": json.RawMessage(`"b"`)}}[in]
+		if text != wantText || opt != wantOpt {
+			t.Errorf("UnmarshalJSON(%s): jsonText %q, jsonOptText %+v; want %q, %+v", in, text, opt, wantText, wantOpt)
+		}
+		if diff := cmp.Diff(wantList, list); diff != "" || (wantList == nil) != (list == nil) {
+			t.Errorf("jsonList.UnmarshalJSON(%s) = %#v (-want +got):\n%s", in, list, diff)
+		}
+		if diff := cmp.Diff(wantObj, obj); diff != "" || (wantObj == nil) != (obj == nil) {
+			t.Errorf("jsonObject.UnmarshalJSON(%s) = %#v (-want +got):\n%s", in, obj, diff)
+		}
+	}
+}
+
+// TestDecodePayloadProblems: the one decode tells a payload that is no JSON, one with data after
+// its value and one that is no object apart, in the order Run and Explain report them.
+func TestDecodePayloadProblems(t *testing.T) {
+	for in, want := range map[string]payloadProblem{
+		``: notJSON, `{`: notJSON, `{"a":}`: notJSON, `{} {}`: trailingData, `[] {}`: trailingData, `{} x`: trailingData,
+		`[]`: notObject, `null`: notObject, `"s"`: notObject, `5`: notObject, `true`: notObject, `[1,{"a":2}]`: notObject,
+		`{}`: payloadOK, " {\"a\":[1]} \n": payloadOK,
+	} {
+		if _, got := decodePayload([]byte(in)); got != want {
+			t.Errorf("decodePayload(%q) = problem %d, want %d", in, got, want)
+		}
 	}
 }

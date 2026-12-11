@@ -1,4 +1,4 @@
-# PSScriptAnalyzer settings of the repo's own PowerShell (P6b-5). The file list comes only from
+# PSScriptAnalyzer settings of the repo's own PowerShell. The file list comes only from
 # `scripts/lint-files powershell`. No rule is excluded: the scripts never call Write-Host.
 @{
     # The same set the gate passes (scripts/lint-powershell.ps1 -Severity), so a run with this file alone keeps parse errors.

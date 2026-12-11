@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/google/go-cmp/cmp"
 )
 
 // newProject writes a demo project with a glob table and rules, and a hook log; it returns the root
@@ -80,7 +80,7 @@ func env(data string, options map[string]any) model.HookEnv {
 	if options == nil {
 		options = map[string]any{}
 	}
-	return model.HookEnv{PluginRoot: "/tmp/plugin/hooks", DataDir: data, Options: options}
+	return model.HookEnv{PluginRoot: "/tmp/plugin/hooks", DataDir: data, Options: model.NewOptions(options)}
 }
 
 func handle(t *testing.T, ev model.Event, e model.HookEnv) []string {
@@ -94,12 +94,14 @@ func TestMatchedSortedByNameNotTableOrder(t *testing.T) {
 	// Go's encoding/json writes the keys sorted: write the table by hand to keep zeta first
 	write(t, filepath.Join(root, ".claude", "rules", Table),
 		`{"zeta.md": ["lib/**"], "Beta.md": ["test/**"], "alpha.md": ["lib/demo_app/**"]}`)
-	if got := Matched(context.Background(), root, []string{"lib/demo_app/a.ex"}); !reflect.DeepEqual(got, []string{"alpha.md", "zeta.md"}) {
-		t.Errorf("got %v", got)
+	got := Matched(context.Background(), root, []string{"lib/demo_app/a.ex"})
+	if diff := cmp.Diff([]string{"alpha.md", "zeta.md"}, got); diff != "" {
+		t.Errorf("Matched(a.ex) mismatch (-want +got):\n%s", diff)
 	}
 	// bytewise: upper case before lower case, in any locale
-	if got := Matched(context.Background(), root, []string{"lib/demo_app/a.ex", "test/a_test.exs"}); !reflect.DeepEqual(got, []string{"Beta.md", "alpha.md", "zeta.md"}) {
-		t.Errorf("got %v", got)
+	got = Matched(context.Background(), root, []string{"lib/demo_app/a.ex", "test/a_test.exs"})
+	if diff := cmp.Diff([]string{"Beta.md", "alpha.md", "zeta.md"}, got); diff != "" {
+		t.Errorf("Matched(a.ex, a_test.exs) mismatch (-want +got):\n%s", diff)
 	}
 	if got := Matched(context.Background(), root, []string{"priv/x.sql"}); len(got) != 0 {
 		t.Errorf("got %v", got)
@@ -110,13 +112,13 @@ func TestMatchedSkippedKeysAreLoggedInTableOrder(t *testing.T) {
 	root, logPath := newProject(t, nil, nil)
 	write(t, filepath.Join(root, ".claude", "rules", Table), `{"b..md": ["**"], "ok.md": ["**"], "list.md": "lib/**", "ok.md": ["lib/**"], ".md": ["**"], "ü.md": ["**"], "x.md": [1, "lib/**"]}`)
 	got := Matched(context.Background(), root, []string{"lib/a.ex"})
-	if !reflect.DeepEqual(got, []string{"ok.md", "x.md", "ü.md"}) {
-		t.Errorf("got %v", got)
+	if diff := cmp.Diff([]string{"ok.md", "x.md", "ü.md"}, got); diff != "" {
+		t.Errorf("Matched(skipped keys) mismatch (-want +got):\n%s", diff)
 	}
 	recs := logged(t, logPath)
 	if len(recs) != 1 || recs[0]["outcome"] != "skipped_keys" || recs[0]["hook"] != "path_rules" ||
-		!reflect.DeepEqual(recs[0]["keys"], []any{"b..md", "list.md", ".md"}) {
-		t.Errorf("log %v", recs)
+		cmp.Diff([]any{"b..md", "list.md", ".md"}, recs[0]["keys"]) != "" {
+		t.Errorf("logged records = %v, want one skipped_keys record of path_rules with keys [b..md list.md .md]", recs)
 	}
 }
 
@@ -232,8 +234,9 @@ func TestTwoWritersInterleavedKeepAValidState(t *testing.T) {
 	first.add(context.Background(), map[string]string{"a.md": strings.Repeat("1", 64)})
 	second.add(context.Background(), map[string]string{"b.md": strings.Repeat("2", 64)})
 	want := map[string]string{"a.md": strings.Repeat("1", 64), "b.md": strings.Repeat("2", 64)}
-	if got := first.sent(); !reflect.DeepEqual(got, want) {
-		t.Errorf("sent %v", got)
+	got := first.sent()
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("sent() after two writers mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -291,7 +294,7 @@ func TestBudgetOption(t *testing.T) {
 			if c.v != nil {
 				options["budget_chars"] = c.v
 			}
-			if got := budget(options); got != c.want {
+			if got := readOptions(model.NewOptions(options)).budgetChars; got != c.want {
 				t.Errorf("%s: budget = %d, want %d", c.name, got, c.want)
 			}
 		})

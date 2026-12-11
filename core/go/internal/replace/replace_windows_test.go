@@ -11,7 +11,7 @@ import (
 
 // The target is held open WITHOUT FILE_SHARE_DELETE (Go's os.Open shares delete, so the handle is made
 // with CreateFile), so the first renames fail with a sharing violation or access denied. The hook
-// releases the handle after the third failed attempt: File must have retried and then succeed.
+// releases the handle after the third failed attempt: the rename must have retried and then succeed.
 func TestRetryFiresWhileAnotherHandleHoldsTheTarget(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "state.json")
@@ -37,16 +37,15 @@ func TestRetryFiresWhileAnotherHandleHoldsTheTarget(t *testing.T) {
 		}
 	})
 	retries := 0
-	onRetry = func(attempt int) {
+	onRetry := func(attempt int) {
 		retries = attempt
 		if attempt == 3 && held {
 			held = false
 			syscall.CloseHandle(h)
 		}
 	}
-	t.Cleanup(func() { onRetry = nil })
-	if err := File(from, target); err != nil {
-		t.Fatalf("File: %v (after %d retries)", err, retries)
+	if err := renameRetrying(from, target, onRetry); err != nil {
+		t.Fatalf("renameRetrying(%q, %q): %v (after %d retries)", from, target, err, retries)
 	}
 	if retries != 3 {
 		t.Errorf("retried %d times, want 3 (the hold must have made the first renames fail)", retries)

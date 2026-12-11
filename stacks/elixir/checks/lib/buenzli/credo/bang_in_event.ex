@@ -67,12 +67,21 @@ defmodule Buenzli.Credo.BangInEvent do
   @impl true
   def run_on_all_source_files(exec, source_files, params),
     do:
-      Writes.with_schema_index(
+      Common.once_per_run(
         exec,
         source_files,
         params,
-        Writes.configured?(params, __MODULE__),
-        &super(exec, source_files, &1)
+        __MODULE__,
+        Common.unconfigured(params, __MODULE__, [:context_prefix]),
+        fn run_params ->
+          Writes.with_schema_index(
+            exec,
+            source_files,
+            run_params,
+            true,
+            &super(exec, source_files, &1)
+          )
+        end
       )
 
   defp configured_run(%Credo.SourceFile{} = source_file, params) do

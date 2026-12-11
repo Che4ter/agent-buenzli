@@ -3,12 +3,12 @@ package fetchrules
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
-// The validator's refusals, byte for byte, one case per message (the inventory of rule IDIOM-11's
-// struct decoding: every message the validator can give is pinned here or in config_test.go).
+// The validator's refusals, byte for byte, one case per message (every message the validator can give is pinned here or in config_test.go).
 func TestValidateMessagesPinned(t *testing.T) {
 	const files = "[[elixir.files]]\nname = \"liveview.md\"\nsources = [\"x\"]\n"
 	cases := []struct{ name, text, want string }{
@@ -79,7 +79,7 @@ func TestValidateMessagesPinned(t *testing.T) {
 }
 
 // Two faults in one file: the validator reports the one it checks first, whatever the document
-// order. One case per table and per step boundary of validate (rule IDIOM-11: the precedence is the
+// order. One case per table and per step boundary of validate (the precedence is the
 // validator's, not the struct decoder's).
 func TestValidateTwoFaultsReportTheFirstCheck(t *testing.T) {
 	cases := []struct{ name, text, want string }{
@@ -135,8 +135,12 @@ func TestPartialReadersTwoFaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, err := pc.Spec(); err != nil || !reflect.DeepEqual(st, &SpecTable{Specs: []string{"s/*.md"}, Choice: Choice{Value: "own", Set: true}}) {
-		t.Errorf("Spec = %+v, %v, want the [spec] table", st, err)
+	st, err := pc.Spec()
+	if err != nil {
+		t.Errorf("Spec() error = %v, want the [spec] table", err)
+	}
+	if diff := cmp.Diff(&SpecTable{Specs: []string{"s/*.md"}, Choice: Choice{Value: "own", Set: true}}, st); diff != "" {
+		t.Errorf("Spec() mismatch (-want +got):\n%s", diff)
 	}
 	want := "buenzli.toml: [docs] `choice` must be \"own\" or \"playbook\", got 1"
 	if _, err := pc.Choices(); err == nil || err.Error() != want {
@@ -188,13 +192,13 @@ func TestValidatedConfigFields(t *testing.T) {
 		}},
 		Spec: &SpecTable{GateAllow: []string{"docs/**"}, Choice: Choice{Value: "own", Format: 1, Set: true}},
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Load =\n%#v\nwant\n%#v", got, want)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Load(full config) mismatch (-want +got):\n%s", diff)
 	}
 	got = accepted(t, "stacks = []\nrepo = \"r\"\nref = \"v\"\ncore = false\n[modules]\n")
 	want = &Config{Repo: "r", Ref: "v", Stacks: []string{}, Modules: map[string][]string{}, Overrides: map[string]Override{}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("minimal Load =\n%#v\nwant\n%#v", got, want)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Load(minimal config) mismatch (-want +got):\n%s", diff)
 	}
 	got = accepted(t, androidCfg+"[modules]\nandroid = []\n")
 	if names, ok := got.Modules["android"]; !ok || names != nil {

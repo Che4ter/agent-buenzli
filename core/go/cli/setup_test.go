@@ -14,7 +14,7 @@ import (
 func runSetup(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := Main(append([]string{"setup"}, args...), strings.NewReader(""), &out, &errb)
+	code := Wiring{}.Main(t.Context(), append([]string{"setup"}, args...), strings.NewReader(""), &out, &errb)
 	return code, out.String(), errb.String()
 }
 

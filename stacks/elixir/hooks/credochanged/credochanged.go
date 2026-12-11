@@ -80,7 +80,14 @@ const (
 const lockPause = 200 * time.Millisecond
 
 // credoRunner runs one Credo call (runCredo in the binary).
-type credoRunner func(ctx context.Context, root, rel string, budget time.Duration, prefix []string, runner string) (issues []any, ok bool, err error)
+type credoRunner func(ctx context.Context, root, rel string, budget time.Duration, mix mixCommand) (issues []credoIssue, ok bool, err error)
+
+// mixCommand is how Mix runs: runner is its name in the log ("mix" or "mise"), prefix the argv
+// before the Mix task.
+type mixCommand struct {
+	runner string
+	prefix []string
+}
 
 // hook is the clock, the Credo runner and the time budget of one hook run. The zero hook is the
 // binary's; the unit tests set fields (a fake clock, a stub run, a shrunk budget).
@@ -156,7 +163,7 @@ func probe(ctx context.Context, root string, timeout time.Duration, name string,
 	out := &capBuffer{limit: maxProbeBytes}
 	cmd.Stdout = out // captured, never inherited
 	cmd.Stderr = nil
-	confine(cmd)                   // own session or job: a timeout kills Mise and any backend it started
+	confine(cmd)                   // own session (Unix) or a taskkill of the tree on cancel (Windows): a timeout kills Mise and any backend it started
 	cmd.WaitDelay = probeWaitDelay // after confine, which sets the longer killWait
 	runErr := cmd.Run()
 	if err := ctx.Err(); err != nil {
@@ -279,42 +286,46 @@ func miseManagesBeam(ctx context.Context, mise, root string, timeout time.Durati
 	return truthy(requested), nil
 }
 
-// mixRunner is the runner name and argv prefix for Mix. Without Mise, or with a Mise that manages no
+// mixRunner is the command for Mix. Without Mise, or with a Mise that manages no
 // Elixir or Erlang for the project (Elixir from asdf, nix or the distro), plain `mix` from the path.
 // When Mise does manage them, Mix runs through `mise exec`, and a Mise that cannot resolve Mix within
 // timeout (2 s) is a *noRunner: a system Elixir from the path could compile into the project's _build.
-func mixRunner(ctx context.Context, root string, timeout time.Duration) (string, []string, error) {
+func mixRunner(ctx context.Context, root string, timeout time.Duration) (mixCommand, error) {
+	plain := mixCommand{runner: "mix", prefix: []string{"mix"}}
 	mise, lookErr := exec.LookPath("mise")
 	if lookErr != nil {
-		return "mix", []string{"mix"}, nil
+		return plain, nil
 	}
 	managed, err := miseManagesBeam(ctx, mise, root, timeout)
 	if err != nil {
-		return "", nil, err
+		return mixCommand{}, err
 	}
 	if !managed {
-		return "mix", []string{"mix"}, nil
+		return plain, nil
 	}
 	_, code, err := probe(ctx, root, timeout, mise, "which", "mix")
 	if err != nil {
-		return "", nil, &noRunner{string(errkind.Of(err))}
+		return mixCommand{}, &noRunner{string(errkind.Of(err))}
 	}
 	if code != 0 {
-		return "", nil, &noRunner{fmt.Sprintf("exit %d", code)}
+		return mixCommand{}, &noRunner{fmt.Sprintf("exit %d", code)}
 	}
-	return "mise", []string{mise, "exec", "--", "mix"}, nil
+	return mixCommand{runner: "mise", prefix: []string{mise, "exec", "--", "mix"}}, nil
 }
 
-// runCredo runs `<prefix> credo ...` for rel in root, at most budget. The issue list, or ok false
+// runCredo runs `<mix.prefix> credo ...` for rel in root, at most budget. The issue list, or ok false
 // when the run failed (logged here); errTimeout when the budget ran out (the whole process group is
-// killed, as when ctx is cancelled by the caller), another error when the run could not start.
-func runCredo(ctx context.Context, root, rel string, budget time.Duration, prefix []string, runner string) (issues []any, ok bool, err error) {
-	return runCredoCapped(ctx, root, rel, budget, prefix, runner, maxCredoBytes)
+// killed, as when ctx is cancelled by the caller), errIssueNotObject for a report of a clean run
+// whose issues list holds something other than a JSON object, another error when the run could
+// not start.
+func runCredo(ctx context.Context, root, rel string, budget time.Duration, mix mixCommand) (issues []credoIssue, ok bool, err error) {
+	return runCredoCapped(ctx, root, rel, budget, mix, maxCredoBytes)
 }
 
 // runCredoCapped is runCredo with Credo's stdout captured up to stdoutCap bytes.
-func runCredoCapped(ctx context.Context, root, rel string, budget time.Duration, prefix []string, runner string, stdoutCap int) (issues []any, ok bool, err error) {
-	argv := append(append([]string(nil), prefix...), "credo", "--strict", "--format", "json", "--mute-exit-status", rel)
+func runCredoCapped(ctx context.Context, root, rel string, budget time.Duration, mix mixCommand, stdoutCap int) (issues []credoIssue, ok bool, err error) {
+	runner := mix.runner
+	argv := append(append([]string(nil), mix.prefix...), "credo", "--strict", "--format", "json", "--mute-exit-status", rel)
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -325,7 +336,7 @@ func runCredoCapped(ctx context.Context, root, rel string, budget time.Duration,
 	cmd.Env = append(os.Environ(), "ERL_FLAGS="+flags)
 	stdout, stderr := &capBuffer{limit: stdoutCap}, &tailBuffer{keep: stderrKeep}
 	cmd.Stdout, cmd.Stderr = stdout, stderr // captured (bounded), never inherited: stdout is the response only
-	confine(cmd)                            // own session or job, so a timeout kills mise, the BEAM and anything they started
+	confine(cmd)                            // own session (Unix) or a taskkill of the tree on cancel (Windows), so a timeout kills mise, the BEAM and anything they started
 	runErr := cmd.Run()
 	if ctx.Err() != nil { // the budget ran out or the caller cancelled: the same timeout branch
 		return nil, false, errTimeout
@@ -353,8 +364,8 @@ func runCredoCapped(ctx context.Context, root, rel string, budget time.Duration,
 		return nil, false, nil
 	}
 	out := pycompat.UniversalNewlines(pycompat.DecodeReplace(stdout.buf.Bytes()))
-	issues, found := parseIssues(out)
-	if !found || code != 0 {
+	issues, found, err := parseIssues(out)
+	if !found || code != 0 { // a failed run's report is not read, so its issues are never a decode error
 		rec := map[string]any{"file": rel, "outcome": "error", "runner": runner,
 			"error": "credo exited nonzero", "exit": code, "stderr_bytes": stderrBytes}
 		if !found {
@@ -365,6 +376,9 @@ func runCredoCapped(ctx context.Context, root, rel string, budget time.Duration,
 		}
 		logEvent(ctx, rec)
 		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
 	}
 	return issues, true, nil
 }
@@ -383,96 +397,138 @@ const pySpace = `[\t\n\v\f\r \x{1c}-\x{1f}\x{85}\p{Z}]`
 
 var issuesStart = regexp.MustCompile(`\{` + pySpace + `*"issues"`)
 
+// credoIssue is one issue of a Credo report: the fields the hook reads, each in its raw JSON form
+// (nil when absent). Credo writes `line_no` as an integer and `check` and `message` as strings,
+// but the hook reads every field leniently (lineOf, checkName, credoText), so a field of another
+// type is never a decode error. `filename` is not read: the report is of the one file Credo ran on.
+type credoIssue struct {
+	LineNo  json.RawMessage
+	Check   json.RawMessage
+	Message json.RawMessage
+}
+
 // parseIssues is the `issues` list of the first JSON object in out that starts with an `issues`
-// key, else found false.
-func parseIssues(out string) (issues []any, found bool) {
+// key and holds a list there, else found false. err is errIssueNotObject when that list holds
+// something other than a JSON object.
+func parseIssues(out string) (issues []credoIssue, found bool, err error) {
 	for _, loc := range issuesStart.FindAllStringIndex(out, -1) {
-		dec := json.NewDecoder(strings.NewReader(out[loc[0]:]))
-		dec.UseNumber()
-		var obj map[string]any
-		if dec.Decode(&obj) != nil {
+		var obj map[string]json.RawMessage
+		if json.NewDecoder(strings.NewReader(out[loc[0]:])).Decode(&obj) != nil {
 			continue
 		}
-		if list, ok := obj["issues"].([]any); ok {
-			return list, true
+		var list []json.RawMessage
+		if raw := obj["issues"]; len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &list) != nil {
+			continue
 		}
+		issues = make([]credoIssue, len(list))
+		for n, raw := range list {
+			if issues[n], err = newIssue(raw); err != nil {
+				return nil, true, err
+			}
+		}
+		return issues, true, nil
 	}
-	return nil, false
+	return nil, false, nil
 }
 
-// lastCheck is the part of an issue's check name after the last dot.
-func lastCheck(issue map[string]any) string {
-	v, ok := issue["check"]
-	if !ok {
-		return ""
+// newIssue is the issue of one JSON object (keys match exactly, the last of a repeated key wins), or
+// errIssueNotObject.
+func newIssue(raw json.RawMessage) (credoIssue, error) {
+	var fields map[string]json.RawMessage
+	if raw[0] != '{' || json.Unmarshal(raw, &fields) != nil {
+		return credoIssue{}, errIssueNotObject
 	}
-	s, _ := v.(string) // checkNames refused a non-string check of a reported issue before render
-	return s[strings.LastIndex(s, ".")+1:]
+	return credoIssue{LineNo: fields["line_no"], Check: fields["check"], Message: fields["message"]}, nil
 }
 
-// credoStr is the text of a decoded JSON scalar in the report line (null prints as None, booleans
-// as True and False; kept byte-identical with 0.4.0 output, tests pin it).
-func credoStr(v any) string {
-	switch x := v.(type) {
-	case nil:
+// checkName is the part of an issue's check name after the last dot ("" when absent). A present
+// check that is not a JSON string is errCheckNotString; the hook asks only for the issues it reports.
+func (i credoIssue) checkName() (string, error) {
+	if i.Check == nil {
+		return "", nil
+	}
+	var s string
+	if i.Check[0] != '"' || json.Unmarshal(i.Check, &s) != nil {
+		return "", errCheckNotString
+	}
+	return s[strings.LastIndex(s, ".")+1:], nil
+}
+
+// credoText is the text of a raw JSON value in the report line: a string unquoted, a number as
+// written, null and an absent field as None, booleans as True and False, a list or an object as
+// compact JSON with sorted keys (kept byte-identical with 0.4.0 output, tests pin it).
+func credoText(raw json.RawMessage) string {
+	switch {
+	case raw == nil || string(raw) == "null":
 		return "None"
-	case bool:
-		if x {
-			return "True"
-		}
+	case string(raw) == "true":
+		return "True"
+	case string(raw) == "false":
 		return "False"
-	case string:
-		return x
-	case json.Number:
-		return string(x)
+	case raw[0] == '"':
+		var s string
+		_ = json.Unmarshal(raw, &s) // valid: the report decoded
+		return s
+	case raw[0] == '{' || raw[0] == '[':
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var v any
+		_ = dec.Decode(&v) // valid: the report decoded
+		b, _ := json.Marshal(v)
+		return string(b)
 	}
-	b, _ := json.Marshal(v)
-	return string(b)
+	return string(raw) // a number, as written
+}
+
+// reported is an issue on a changed line with its check name.
+type reported struct {
+	credoIssue
+	check string
 }
 
 // render is the text for the issues on changed lines (blocking ones first, then a count of the
-// rest) and whether any is blocking.
-func render(mine []map[string]any, rel string) (text string, isBlocking bool) {
-	var ordered []map[string]any
+// rest) and whether any is blocking, or errCheckNotString when one of them has a check that is
+// not a string.
+func render(mine []credoIssue, rel string) (text string, isBlocking bool, err error) {
+	var first, rest []reported
 	for _, i := range mine {
-		if blocking[lastCheck(i)] {
-			ordered = append(ordered, i)
-			isBlocking = true
+		check, err := i.checkName()
+		if err != nil {
+			return "", false, err
+		}
+		if blocking[check] {
+			first = append(first, reported{i, check})
+		} else {
+			rest = append(rest, reported{i, check})
 		}
 	}
-	for _, i := range mine {
-		if !blocking[lastCheck(i)] {
-			ordered = append(ordered, i)
-		}
-	}
+	ordered := append(first, rest...)
 	var lines []string
-	for n, i := range ordered {
-		if n >= maxIssues {
-			break
-		}
-		lines = append(lines, fmt.Sprintf("%s:%s: [%s] %s", rel, credoStr(i["line_no"]), lastCheck(i), credoStr(i["message"])))
+	for _, i := range ordered[:min(len(ordered), maxIssues)] {
+		lines = append(lines, fmt.Sprintf("%s:%s: [%s] %s", rel, credoText(i.LineNo), i.check, credoText(i.Message)))
 	}
 	text = strings.Join(lines, "\n")
 	if len(ordered) > maxIssues {
 		text += fmt.Sprintf("\n(+%d more)", len(ordered)-maxIssues)
 	}
-	return text, isBlocking
+	return text, len(first) > 0, nil
 }
 
-// lineOf is an issue's line number as the changed-line lookup counts it: an int, an
-// integral float, or a bool (True is 1).
-func lineOf(issue map[string]any) (int, bool) {
-	switch x := issue["line_no"].(type) {
-	case bool:
-		if x {
-			return 1, true
-		}
+// lineOf is an issue's line number as the changed-line lookup counts it: an integer, an integral
+// float, or a boolean (true is 1).
+func lineOf(issue credoIssue) (int, bool) {
+	switch raw := string(issue.LineNo); {
+	case raw == "true":
+		return 1, true
+	case raw == "false":
 		return 0, true
-	case json.Number:
-		if n, err := strconv.ParseInt(string(x), 10, 64); err == nil {
+	case raw == "" || raw[0] == '"' || raw[0] == '{' || raw[0] == '[' || raw == "null":
+		return 0, false
+	default: // a number, as written
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
 			return int(n), true
 		}
-		if f, err := strconv.ParseFloat(string(x), 64); err == nil && f == math.Trunc(f) && math.Abs(f) < 1<<31 {
+		if f, err := strconv.ParseFloat(raw, 64); err == nil && f == math.Trunc(f) && math.Abs(f) < 1<<31 {
 			return int(f), true
 		}
 	}
@@ -488,8 +544,8 @@ type fileResult struct {
 // checkFile is the result for one edited Elixir file, or nil (nothing to report, skipped or failed
 // open; the reason is in the log). budget caps the Credo run; deadline bounds the whole file: the
 // change lookup, the lock wait, the Mise lookups and the run all stop margin before it. The error
-// is a _build folder or lock file that cannot be made or opened, or a Credo issue that is no JSON
-// object; Handle returns it and the dispatch logs it. ctx is the parent of every child (git, Mise,
+// is a _build folder or lock file that cannot be made or opened, a Credo issue that is no JSON
+// object, or a reported issue whose check is no JSON string; Handle returns it and the dispatch logs it. ctx is the parent of every child (git, Mise,
 // Credo); the budget arithmetic stays on now and deadline.
 func (h hook) checkFile(ctx context.Context, root string, edited model.EditedFile, budget time.Duration, deadline time.Time) (*fileResult, error) {
 	t0 := h.now()
@@ -515,16 +571,20 @@ func (h hook) checkFile(ctx context.Context, root string, edited model.EditedFil
 	if stop.Before(lockUntil) {
 		lockUntil = stop
 	}
-	release, ok, err := h.acquire(filepath.Join(root, "_build", ".credo-hook.lock"), lockUntil)
+	release, ok, err := h.acquire(ctx, filepath.Join(root, "_build", ".credo-hook.lock"), lockUntil)
 	if err != nil {
 		return nil, err
+	}
+	if !ok && ctx.Err() != nil { // cancelled while waiting: the timeout branch of a Credo run (no runner chosen yet)
+		logEvent(ctx, map[string]any{"file": rel, "outcome": "timeout", "seconds": h.seconds(t0)})
+		return nil, nil
 	}
 	if !ok {
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "skipped", "reason": "lock busy"})
 		return nil, nil
 	}
 	defer release()
-	runner, prefix, err := mixRunner(ctx, root, max(100*time.Millisecond, min(probeTimeout, stop.Sub(h.now()))))
+	mix, err := mixRunner(ctx, root, max(100*time.Millisecond, min(probeTimeout, stop.Sub(h.now()))))
 	if err != nil {
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "skipped", "reason": "mise cannot resolve mix", "error": err.Error()})
 		return nil, nil
@@ -534,10 +594,14 @@ func (h hook) checkFile(ctx context.Context, root string, edited model.EditedFil
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "skipped", "reason": "hook time budget"})
 		return nil, nil
 	}
-	issues, ok, err := h.credo()(ctx, root, rel, budget, prefix, runner)
+	runner := mix.runner
+	issues, ok, err := h.credo()(ctx, root, rel, budget, mix)
 	if errors.Is(err, errTimeout) {
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "timeout", "runner": runner, "seconds": h.seconds(t0)})
 		return nil, nil
+	}
+	if errors.Is(err, errIssueNotObject) {
+		return nil, err
 	}
 	if err != nil {
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "error", "runner": runner, "error": string(errkind.Of(err))})
@@ -546,21 +610,32 @@ func (h hook) checkFile(ctx context.Context, root string, edited model.EditedFil
 	if !ok {
 		return nil, nil
 	}
-	items, err := issueObjects(issues)
-	if err != nil {
-		return nil, err
-	}
-	mine := changes.Within(items, lines, all, lineOf)
+	mine := onChangedLines(issues, lines, all)
 	logEvent(ctx, map[string]any{"file": rel, "outcome": "checked", "runner": runner,
 		"seconds": h.seconds(t0), "issues": len(mine)})
 	if len(mine) == 0 {
 		return nil, nil
 	}
-	if err := checkNames(mine); err != nil {
+	text, isBlocking, err := render(mine, rel)
+	if err != nil {
 		return nil, err
 	}
-	text, isBlocking := render(mine, rel)
 	return &fileResult{text, isBlocking}, nil
+}
+
+// onChangedLines is the issues on a changed line (all of them when all is true); an issue with no
+// line number is kept only for the whole file.
+func onChangedLines(issues []credoIssue, lines map[int]bool, all bool) []credoIssue {
+	if all {
+		return issues
+	}
+	var out []credoIssue
+	for _, is := range issues {
+		if n, has := lineOf(is); has && lines[n] {
+			out = append(out, is)
+		}
+	}
+	return out
 }
 
 // changedLines is the changed lines of the edited file (all: the whole file counts), looked up
@@ -585,34 +660,6 @@ func (h hook) changedLines(ctx context.Context, root, rel string, edited model.E
 	return lines, all, true
 }
 
-// issueObjects is the issues of a Credo report as JSON objects. The issues stay maps: lineOf and
-// render read each field leniently (`line_no` as an integer, a whole float or a boolean; a field
-// of another type or a missing one), which typed decoding would turn into errors.
-func issueObjects(issues []any) ([]map[string]any, error) {
-	items := make([]map[string]any, len(issues))
-	for n, i := range issues {
-		item, isObject := i.(map[string]any)
-		if !isObject {
-			return nil, errIssueNotObject
-		}
-		items[n] = item
-	}
-	return items, nil
-}
-
-// checkNames is errCheckNotString when an issue's "check" is present and not a JSON string (render
-// reads it as the check name); a missing check is the empty name.
-func checkNames(issues []map[string]any) error {
-	for _, i := range issues {
-		if v, ok := i["check"]; ok {
-			if _, isString := v.(string); !isString {
-				return errCheckNotString
-			}
-		}
-	}
-	return nil
-}
-
 // errIssueNotObject is a Credo report whose issues list holds something other than a JSON object.
 var errIssueNotObject = errkind.New(errkind.Decode, "credo issue is not a JSON object")
 
@@ -624,10 +671,13 @@ func (h hook) seconds(t0 time.Time) float64 {
 	return math.Round(h.now().Sub(t0).Seconds()*100) / 100
 }
 
-// acquire waits for the per-project lock until `until`: one attempt is always made, then every
-// lockPause until the time is past. ok false means the lock stayed busy; the error is a lock file
-// that cannot be opened.
-func (h hook) acquire(path string, until time.Time) (release func(), ok bool, err error) {
+// acquire waits for the per-project lock until `until` or until ctx is cancelled (a signal to the
+// binary): one attempt is always made, then one every lockPause until the time is past. ok false
+// means the lock stayed busy or the wait was cancelled (ctx.Err tells them apart); the error is a
+// lock file that cannot be opened.
+func (h hook) acquire(ctx context.Context, path string, until time.Time) (release func(), ok bool, err error) {
+	tick := time.NewTicker(lockPause) // lock polling inside one hook run, not a LiveView-style poll
+	defer tick.Stop()
 	for {
 		release, got, err := tryLock(path)
 		if err != nil {
@@ -639,7 +689,11 @@ func (h hook) acquire(path string, until time.Time) (release func(), ok bool, er
 		if h.now().After(until) {
 			return nil, false, nil
 		}
-		time.Sleep(lockPause) // lock polling inside one hook run, not a LiveView-style poll
+		select {
+		case <-ctx.Done():
+			return nil, false, nil
+		case <-tick.C:
+		}
 	}
 }
 
@@ -747,13 +801,13 @@ func explainFile(ctx context.Context, rep *explain.Report, root string, edited m
 		}
 		rep.Line(2, "changed lines: %s (of %s)", strings.Join(text, ", "), source)
 	}
-	runner, prefix, err := mixRunner(ctx, root, probeTimeout)
+	mix, err := mixRunner(ctx, root, probeTimeout)
 	if err != nil {
 		rep.Line(2, "decision: skip, mise cannot resolve mix (%s)", err.Error())
 		return
 	}
 	rep.Line(2, "would run: %s credo --strict --format json --mute-exit-status %s (runner %s; not run by explain)",
-		strings.Join(prefix, " "), rel, runner)
+		strings.Join(mix.prefix, " "), rel, mix.runner)
 	rep.Line(2, "decision: report the Credo issues on those lines; blocking checks stop the edit (the size of the report is not estimated)")
 }
 

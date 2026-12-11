@@ -272,7 +272,11 @@ unsafe_categories = [
 ]
 
 # Sobelow finding class (or prefix) => the category its `# unsafe-ok:` marker names (UNSAFE-19).
-# A class that is not listed accepts a reasoned marker of any category.
+# A class that is not listed accepts a reasoned marker of any category. Every key is a class (or a
+# prefix of classes) of Sobelow 0.19.0 (`lib/sobelow.ex`, `get_mod/1`); a key that is no class there
+# never matches a skip. Left unmapped on purpose: `Config.*` (configuration, no code site),
+# `Crypto.WeakCipher` and `Crypto.WeakSignature` (no UNSAFE-02 category), `DOS.XML` (UNSAFE-18:
+# no marker exempts it), `Vuln.*` except `Vuln.Redirect` (dependency and framework findings).
 sobelow_categories = %{
   "SQL" => "sql",
   "Traversal" => "path",
@@ -280,10 +284,20 @@ sobelow_categories = %{
   "RCE" => "eval",
   "CI" => "cmd",
   "Misc.BinToTerm" => "term",
+  "Misc.FilePath" => "path",
+  "Crypto.WeakHash" => "weak-hash",
   "DOS.BinToAtom" => "atom",
   "DOS.StringToAtom" => "atom",
   "DOS.ListToAtom" => "atom",
-  "Misc.FilePath" => "path"
+  "DOS.DecodeAtoms" => "atom",
+  "DOS.ModuleConcat" => "atom",
+  "DOS.Consult" => "term",
+  "DOS.Regex" => "regex",
+  "DOS.Tar" => "decompression",
+  "DOS.Zip" => "decompression",
+  "DOS.Decompression" => "decompression",
+  "DOS.CompressedFile" => "decompression",
+  "Vuln.Redirect" => "redirect"
 }
 
 %{

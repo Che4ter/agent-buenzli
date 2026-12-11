@@ -37,6 +37,36 @@ defmodule Buenzli.Credo.UnsafeApiTest do
                  do: params[:sobelow]
            )
 
+  # Every class of Sobelow 0.19.0 (`lib/sobelow.ex` `get_mod/1`), written from the Hex tarball.
+  @sobelow_classes "../fixtures/sobelow_classes_0.19.0.txt"
+                   |> Path.expand(__DIR__)
+                   |> File.read!()
+                   |> String.split("\n", trim: true)
+                   |> Enum.reject(&String.starts_with?(&1, "#"))
+
+  test "sobelow map names only real classes" do
+    assert length(@sobelow_classes) == 59
+    assert "DOS.Tar" in @sobelow_classes and "Crypto.WeakHash" in @sobelow_classes
+
+    for key <- Map.keys(@classes) do
+      assert key in @sobelow_classes or
+               Enum.any?(@sobelow_classes, &String.starts_with?(&1, key <> ".")),
+             "sobelow: #{inspect(key)} is no Sobelow 0.19.0 class or class prefix"
+    end
+
+    for {class, category} <- [
+          {"Crypto.WeakHash", "weak-hash"},
+          {"DOS.ModuleConcat", "atom"},
+          {"DOS.Regex", "regex"},
+          {"DOS.Tar", "decompression"},
+          {"DOS.Zip", "decompression"},
+          {"DOS.Decompression", "decompression"},
+          {"DOS.CompressedFile", "decompression"}
+        ] do
+      assert @classes[class] == category, "#{class} must map to #{category}"
+    end
+  end
+
   test "the tests read the shipped sobelow map" do
     assert @classes["SQL"] == "sql" and @classes["Traversal"] == "path"
     assert @classes["Misc.FilePath"] == "path"

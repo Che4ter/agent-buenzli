@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -103,10 +102,11 @@ var errTooLarge = errors.New("decline file is over the size cap")
 
 // read parses the store. A missing file is empty and no error.
 func read(dataDir string) (Declines, error) {
-	data, err := fileio.Read(filepath.Join(dataDir, StoreFile), MaxStoreBytes)
+	path := filepath.Join(dataDir, StoreFile)
+	data, err := fileio.Read(path, MaxStoreBytes)
 	var big *fileio.TooLargeError
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case fileio.IsNotExist(err, path):
 		return Declines{}, nil
 	case errors.As(err, &big):
 		return Declines{}, errTooLarge
@@ -174,7 +174,8 @@ func Reset(dataDir string) (n int, err error) {
 	if d, rerr := read(dataDir); rerr == nil {
 		n = d.Len()
 	}
-	if err := os.Remove(filepath.Join(dataDir, StoreFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	path := filepath.Join(dataDir, StoreFile)
+	if err := os.Remove(path); err != nil && !fileio.IsNotExist(err, path) {
 		return 0, err
 	}
 	return n, nil
@@ -234,7 +235,7 @@ func write(dataDir string, doc document) error {
 		err = replace.File(name, filepath.Join(dataDir, StoreFile)) // retries a transient Windows lock
 	}
 	if err != nil {
-		_ = os.Remove(name)
+		_ = os.Remove(name) // cleanup of a temp file after a failure; the original error is what is returned
 	}
 	return err
 }

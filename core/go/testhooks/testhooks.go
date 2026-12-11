@@ -24,7 +24,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
 
-// Handlers returns the test handlers by name; the goldentest build of main registers them.
+// Handlers returns the test handlers by name; the goldentest build of main wires them.
 func Handlers() map[string]model.Handler {
 	return map[string]model.Handler{
 		"test.record":  record,
@@ -32,10 +32,11 @@ func Handlers() map[string]model.Handler {
 		"test.raise":   raise,
 		"test.block":   block,
 		"test.context": text,
+		"test.sleep":   sleep,
 	}
 }
 
-// Detectors returns the test stack detectors by name (the golden build of main registers them).
+// Detectors returns the test stack detectors by name (the golden build of main wires them).
 func Detectors() map[string]stacks.Detector {
 	return map[string]stacks.Detector{"test.marker_root": markerRoot}
 }
@@ -106,8 +107,9 @@ func record(_ context.Context, ev model.Event, env model.HookEnv) (model.Decisio
 	if err != nil {
 		return model.Decision{}, err
 	}
-	if path, ok := env.Options["record"].(string); ok {
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	opts := readOptions(env.Options)
+	if path := opts.record; path != nil {
+		f, err := os.OpenFile(*path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
 			return model.Decision{}, err
 		}
@@ -119,11 +121,11 @@ func record(_ context.Context, ev model.Event, env model.HookEnv) (model.Decisio
 			return model.Decision{}, err
 		}
 	}
-	if s, ok := env.Options["print"].(string); ok {
-		fmt.Println(s)
+	if s := opts.print; s != nil {
+		fmt.Println(*s)
 	}
-	if s, ok := env.Options["print_child"].(string); ok {
-		cmd := exec.Command("sh", "-c", `printf '%s\n' "$1"`, "sh", s)
+	if s := opts.printChild; s != nil {
+		cmd := exec.Command("sh", "-c", `printf '%s\n' "$1"`, "sh", *s)
 		cmd.Stdout = os.Stdout
 		_ = cmd.Run() // a child that cannot start prints nothing; the case would notice
 	}
@@ -168,29 +170,56 @@ func lines(ctx context.Context, ev model.Event, _ model.HookEnv) (model.Decision
 	return model.Decision{Context: found}, nil
 }
 
+// sleepFor is how long test.sleep sleeps (unit: time.Duration).
+const sleepFor = 30 * time.Second
+
+// sleep ignores ctx on purpose: it writes the file named by the option "mark", then sleeps
+// sleepFor. A test signals the binary while it sleeps: the first signal cancels the run's context
+// and leaves this handler running, the second ends the binary (cli's signal tests).
+func sleep(_ context.Context, _ model.Event, env model.HookEnv) (model.Decision, error) {
+	if mark := readOptions(env.Options).mark; mark != nil {
+		if err := os.WriteFile(*mark, nil, 0o644); err != nil {
+			return model.Decision{}, err
+		}
+	}
+	time.Sleep(sleepFor)
+	return model.Decision{}, nil
+}
+
 // raise panics on purpose: the golden cases prove the dispatch's per-handler recover fails open.
 func raise(_ context.Context, _ model.Event, _ model.HookEnv) (model.Decision, error) {
 	panic("test.raise asked to fail")
 }
 
+// options are the entry options of the test handlers. A string option is nil unless it is a JSON
+// string ("" included).
+type options struct {
+	record     *string // test.record: append the event to this file
+	print      *string // test.record: print this line
+	printChild *string // test.record: let a child print this line
+	mark       *string // test.sleep: write this file first
+	text       *string // test.block, test.context: the text
+	repeat     int     // test.block, test.context: the text's count, an int64-range JSON integer; else 1
+}
+
+func readOptions(o model.Options) options {
+	str := func(name string) *string {
+		if s, ok := o.StringOK(name); ok {
+			return &s
+		}
+		return nil
+	}
+	return options{record: str("record"), print: str("print"), printChild: str("print_child"), mark: str("mark"),
+		text: str("text"), repeat: o.IntInRange("repeat", 1)}
+}
+
 // repeated is options.text repeated options.repeat times (default once); "" when text is not a string.
 func repeated(env model.HookEnv) (string, bool) {
-	s, ok := env.Options["text"].(string)
-	if !ok {
+	opts := readOptions(env.Options)
+	if opts.text == nil {
 		return "", false
 	}
-	n := 1
-	switch v := env.Options["repeat"].(type) {
-	case float64:
-		n = int(v)
-	case json.Number:
-		if i, err := v.Int64(); err == nil {
-			n = int(i)
-		}
-	case int:
-		n = v
-	}
-	return strings.Repeat(s, n), true
+	return strings.Repeat(*opts.text, opts.repeat), true
 }
 
 func block(_ context.Context, _ model.Event, env model.HookEnv) (model.Decision, error) {
@@ -212,14 +241,13 @@ func text(_ context.Context, _ model.Event, env model.HookEnv) (model.Decision, 
 // test.present (not missing), test.error (fails) and test.slow (blocks past any deadline).
 func SetupDetectors() map[string]setup.Detector {
 	vars := func(p setup.Probe) map[string]string {
-		if v, ok := p.Options["v"].(string); ok {
+		if v, ok := p.Options.StringOK("v"); ok {
 			return map[string]string{"v": v}
 		}
 		return nil
 	}
 	root := func(p setup.Probe) string {
-		s, _ := p.Options["root"].(string)
-		return s
+		return p.Options.String("root", "")
 	}
 	return map[string]setup.Detector{
 		"test.missing": func(_ context.Context, p setup.Probe) (setup.Result, error) {

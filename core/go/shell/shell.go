@@ -26,7 +26,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -178,11 +177,11 @@ func write(target string, files map[string][4]string) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			_ = os.Remove(temp.Name())
+			_ = os.Remove(temp.Name()) // cleanup of a temp file after a failure; the original error is what is returned
 		}
 	}()
 	if _, err = temp.Write(data); err != nil {
-		_ = temp.Close()
+		_ = temp.Close() // the write error is what is returned; a close error adds nothing
 		return err
 	}
 	if err = temp.Close(); err != nil {
@@ -225,14 +224,14 @@ const maxSnapshotBytes = 16 * 1024 * 1024
 // take returns the snapshot's content; the file is removed (consumed once).
 func take(target string) (map[string]any, error) {
 	data, err := fileio.Read(target, maxSnapshotBytes)
-	if errors.Is(err, fs.ErrNotExist) {
+	if fileio.IsNotExist(err, target) {
 		return nil, skip("no shell snapshot for this tool call")
 	}
 	removeErr := error(nil)
 	if err == nil {
 		removeErr = os.Remove(target)
 	} else {
-		_ = os.Remove(target)
+		_ = os.Remove(target) // cleanup on a path where the primary error is already set
 	}
 	if err != nil || removeErr != nil || !utf8.Valid(data) {
 		return nil, skip("unreadable shell snapshot")
@@ -250,6 +249,22 @@ func take(target string) (map[string]any, error) {
 		return nil, skip("unreadable shell snapshot")
 	}
 	return previous, nil
+}
+
+// sameFingerprint reports whether a decoded snapshot entry is a list of exactly the four numbers of fp.
+// Anything else (missing, another length, another element type, a float) is a difference.
+func sameFingerprint(prev any, fp [4]string) bool {
+	list, ok := prev.([]any)
+	if !ok || len(list) != len(fp) {
+		return false
+	}
+	for i, v := range list {
+		n, ok := v.(json.Number)
+		if !ok || string(n) != fp[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // Changed is the post_shell step: the files with suffixes that appeared or changed since this call's
@@ -277,8 +292,7 @@ func changed(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []
 	}
 	names := make([]string, 0, len(current))
 	for name, fp := range current {
-		want := []any{json.Number(fp[0]), json.Number(fp[1]), json.Number(fp[2]), json.Number(fp[3])}
-		if !reflect.DeepEqual(previous[normName(name)], want) {
+		if !sameFingerprint(previous[normName(name)], fp) {
 			names = append(names, name)
 		}
 	}

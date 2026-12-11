@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -495,11 +496,21 @@ func filterError(name, text string) error { return &uncaughtError{Name: name, Te
 // stop the run; modes lose the group/other write bits and the set-id bits, and
 // a file that is not user-executable loses every executable bit. On Windows the modes carry no
 // permissions: a file is created with the default access and the mode arguments have no effect.
+//
+// The lexical checks give the refusals; an os.Root opened on dest enforces them under the calls
+// Go 1.24's Root has (Lstat, Remove, OpenFile), so a link swapped in after a check cannot move a
+// write out of dest. The calls Root gains only in Go 1.25 (MkdirAll, Symlink, Link, Chmod) keep
+// the lexical checks alone.
 func extractTar(r io.Reader, dest string) error {
 	if err := os.MkdirAll(dest, 0o777); err != nil {
 		return osCallFailed(dest, "", err)
 	}
 	destReal := project.Lenient(dest)
+	root, err := os.OpenRoot(destReal)
+	if err != nil {
+		return osCallFailed(destReal, "", err)
+	}
+	defer root.Close()
 	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
@@ -542,13 +553,16 @@ func extractTar(r io.Reader, dest string) error {
 		default:
 			return filterError("SpecialFileError", fmt.Sprintf("%s is a special file", pyReprStr(orig)))
 		}
-		if err := extractMember(tr, hdr, filepath.Join(destReal, filepath.FromSlash(name)), destReal); err != nil {
+		if err := extractMember(tr, hdr, root, filepath.Clean(filepath.FromSlash(name)), destReal); err != nil {
 			return err
 		}
 	}
 }
 
-func extractMember(tr *tar.Reader, hdr *tar.Header, target, destReal string) error {
+// extractMember writes one member at rel, its path below root (destReal) cleaned as filepath.Join
+// cleans it, so rel names the target the checks of extractTar passed.
+func extractMember(tr *tar.Reader, hdr *tar.Header, root *os.Root, rel, destReal string) error {
+	target := filepath.Join(destReal, rel)
 	if hdr.Typeflag == tar.TypeDir {
 		if err := os.MkdirAll(target, 0o700); err != nil {
 			return osCallFailed(target, "", err)
@@ -558,10 +572,8 @@ func extractMember(tr *tar.Reader, hdr *tar.Header, target, destReal string) err
 	if err := os.MkdirAll(filepath.Dir(target), 0o777); err != nil {
 		return osCallFailed(filepath.Dir(target), "", err)
 	}
-	if lexists(target) {
-		if fi, err := os.Lstat(target); err == nil && !fi.IsDir() {
-			os.Remove(target) // never write through an existing link
-		}
+	if fi, err := root.Lstat(rel); err == nil && !fi.IsDir() {
+		_ = root.Remove(rel) // never write through an existing link; a failed removal fails the exclusive create below
 	}
 	switch hdr.Typeflag {
 	case tar.TypeSymlink:
@@ -579,9 +591,9 @@ func extractMember(tr *tar.Reader, hdr *tar.Header, target, destReal string) err
 			mode &^= 0o111
 		}
 		mode |= 0o600
-		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			return osCallFailed(target, "", err)
+			return osCallFailed(target, "", atTarget(target, err))
 		}
 		_, err = io.Copy(f, tr)
 		if cerr := f.Close(); err == nil {
@@ -595,6 +607,17 @@ func extractMember(tr *tar.Reader, hdr *tar.Header, target, destReal string) err
 		}
 	}
 	return nil
+}
+
+// atTarget re-roots the error of an os.Root call, which names the root-relative path, at the
+// absolute target, so the classifiers that look at the path (fileio.IsNotDir on Windows stats its
+// parent) look at the right place. An error without a path is returned as is.
+func atTarget(target string, err error) error {
+	var pe *fs.PathError
+	if !errors.As(err, &pe) {
+		return err
+	}
+	return &fs.PathError{Op: pe.Op, Path: target, Err: pe.Err}
 }
 
 // localCheckout validates a local playbook checkout (a clean work tree whose HEAD is ref) and
@@ -671,31 +694,46 @@ func locate(ctx context.Context, root string, cfg *Config, mode *[2]string, stde
 		}
 		return mode[0], sha, nil
 	}
-	return locatePaths(ctx, root, cfg.Repo, cfg.Ref, paths, nil, stderr)
+	return locatePaths(ctx, origin{root: root, repo: cfg.Repo, ref: cfg.Ref}, paths, nil, stderr)
 }
 
-// Source returns the playbook folder and commit sha for repo at ref, holding stacks/<s> of every
-// stack (stacks/elixir included) and, when core is set, core: the BUENZLI_CHECKOUT folder when that
-// is set (its HEAD must be ref and the read folders clean, as for fetch-rules), else the fetch
-// cache, fetching what is missing. A stack folder the playbook does not have at ref is left out
-// (dir/stacks/<s> is then absent), core is required. It only reads; the cache is the one
-// fetch-rules writes.
-func Source(ctx context.Context, root, repo, ref string, stacks []string, core bool, stderr io.Writer) (dir, sha string, err error) {
+// SourceRequest names the playbook Source returns: Repo at Ref, as the project at Root names it
+// (a relative Repo is resolved against Root), with stacks/<s> of every stack in Stacks and, when
+// Core is set, core.
+type SourceRequest struct {
+	Root, Repo, Ref string
+	Stacks          []string
+	Core            bool
+}
+
+// Source returns the playbook folder and commit sha for req.Repo at req.Ref, holding stacks/<s> of
+// every stack of req.Stacks (stacks/elixir included) and, when req.Core is set, core: the
+// BUENZLI_CHECKOUT folder when that is set (its HEAD must be the ref and the read folders clean, as
+// for fetch-rules), else the fetch cache, fetching what is missing. A stack folder the playbook
+// does not have at the ref is left out (dir/stacks/<s> is then absent), core is required. It only
+// reads; the cache is the one fetch-rules writes.
+func Source(ctx context.Context, req SourceRequest, stderr io.Writer) (dir, sha string, err error) {
 	var paths []string
 	optional := map[string]bool{}
-	for _, s := range stacks {
+	for _, s := range req.Stacks {
 		paths = append(paths, "stacks/"+s)
 		optional["stacks/"+s] = true
 	}
-	if core {
+	if req.Core {
 		paths = append(paths, "core")
 	}
-	return locatePaths(ctx, root, repo, ref, paths, optional, stderr)
+	return locatePaths(ctx, origin{root: req.Root, repo: req.Repo, ref: req.Ref}, paths, optional, stderr)
+}
+
+// origin is where the playbook comes from: repo at ref, as the project at root names it.
+type origin struct {
+	root, repo, ref string
 }
 
 // locatePaths is locate outside Elixir mode, for the given playbook paths; a path in optional may
 // be absent.
-func locatePaths(ctx context.Context, root, repo, ref string, paths []string, optional map[string]bool, stderr io.Writer) (string, string, error) {
+func locatePaths(ctx context.Context, from origin, paths []string, optional map[string]bool, stderr io.Writer) (string, string, error) {
+	root, repo, ref := from.root, from.repo, from.ref
 	if checkout := os.Getenv("BUENZLI_CHECKOUT"); checkout != "" {
 		var have []string
 		for _, p := range paths {

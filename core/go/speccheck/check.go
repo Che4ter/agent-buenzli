@@ -38,17 +38,17 @@ func LogSkipped(ctx context.Context, rel string, err error) {
 // CheckSpec reads root/rel and returns the SPEC-01 and SPEC-02 findings; present are the stacks
 // found, each with its own root (a resolver is looked up for each; it resolves under that root). An unreadable file is a note and one log line, never
 // an error; the error is for a cancelled context.
-func CheckSpec(ctx context.Context, root, rel string, present []Stack) ([]Finding, []Note, error) {
+func (o Options) CheckSpec(ctx context.Context, root, rel string, present []Stack) ([]Finding, []Note, error) {
 	data, small, err := ReadCapped(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
 		LogSkipped(ctx, rel, err)
 		return nil, []Note{{Rel: rel, Text: "not checked: cannot read the file", Transient: true}}, nil
 	}
-	return checkSpecData(ctx, root, rel, data, small, present)
+	return o.checkSpecData(ctx, root, rel, data, small, present)
 }
 
 // checkSpecData is CheckSpec on bytes already read (small is false when over the cap).
-func checkSpecData(ctx context.Context, root, rel string, data []byte, small bool, present []Stack) ([]Finding, []Note, error) {
+func (o Options) checkSpecData(ctx context.Context, root, rel string, data []byte, small bool, present []Stack) ([]Finding, []Note, error) {
 	// A history spec records what was shipped and is not checked; any other state (or no status
 	// line) is checked as before. The ok flag is not needed: no status line gives "" here.
 	if state, _ := SpecStatus(data); state == "history" {
@@ -68,7 +68,7 @@ func checkSpecData(ctx context.Context, root, rel string, data []byte, small boo
 	}
 	var rs []bound
 	for _, s := range present {
-		if r, ok := resolverFor(s.Name); ok {
+		if r, ok := o.resolverFor(s.Name); ok {
 			sroot := s.Root
 			if sroot == "" {
 				sroot = root
@@ -125,11 +125,11 @@ func checkSpecData(ctx context.Context, root, rel string, data []byte, small boo
 	return findings, notes, nil
 }
 
-// detectStacks are the stacks the registered resolvers' detectors find from the start folders
+// detectStacks are the stacks the resolvers' detectors find from the start folders
 // (empty and repeated starts are skipped), each with the root its detector found. When the starts
 // find none, the root's child folders are tried (depth 1; not deps, _build, node_modules or hidden).
-func detectStacks(ctx context.Context, starts []string, root string) []Stack {
-	present := detectIn(ctx, starts, root)
+func (o Options) detectStacks(ctx context.Context, starts []string, root string) []Stack {
+	present := o.detectIn(ctx, starts, root)
 	if len(present) > 0 {
 		return present
 	}
@@ -152,7 +152,7 @@ func detectStacks(ctx context.Context, starts []string, root string) []Stack {
 	// stack, so SPEC-02 stays a note.
 	var found []Stack
 	for _, child := range children {
-		for _, st := range detectIn(ctx, []string{child}, root) {
+		for _, st := range o.detectIn(ctx, []string{child}, root) {
 			if slices.ContainsFunc(found, func(o Stack) bool { return o.Name == st.Name }) {
 				found = slices.DeleteFunc(found, func(o Stack) bool { return o.Name == st.Name })
 				ambiguous = append(ambiguous, st.Name)
@@ -164,9 +164,9 @@ func detectStacks(ctx context.Context, starts []string, root string) []Stack {
 	return found
 }
 
-func detectIn(ctx context.Context, starts []string, root string) []Stack {
+func (o Options) detectIn(ctx context.Context, starts []string, root string) []Stack {
 	var present []Stack
-	for _, f := range stacks.Detect(ctx, starts, root, Defs()) {
+	for _, f := range stacks.Detect(ctx, o.Stacks, starts, root, o.Defs()) {
 		if f.Present {
 			r := f.Root
 			if r == "" {

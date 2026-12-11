@@ -64,7 +64,25 @@ defmodule Buenzli.Credo.NoInlineStyle do
       Common.issue(issue_meta, __MODULE__, message(tag, allows?), line, "style")
     end)
     |> Common.finish(__MODULE__, source_file, issue_meta)
-    |> Kernel.++(bad_param_issue(allows?, issue_meta))
+    |> Kernel.++(
+      if Keyword.get(params, :config_notice, true),
+        do: bad_param_issue(allows?, issue_meta),
+        else: []
+    )
+  end
+
+  # A bad `csp_allows_inline_style:` joins the findings: the first file carries the notice.
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    Common.notice_once(
+      exec,
+      source_files,
+      params,
+      __MODULE__,
+      not is_boolean(Params.get(params, :csp_allows_inline_style, __MODULE__)),
+      Keyword.put(params, :config_notice, false),
+      &super(exec, &1, &2)
+    )
   end
 
   # A value that is not a boolean (`"false"`) would silently pick the default message.

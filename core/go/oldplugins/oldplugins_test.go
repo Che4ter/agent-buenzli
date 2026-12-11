@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/google/go-cmp/cmp"
 )
 
 // state writes a Claude installed-plugins file under a temp CLAUDE_CONFIG_DIR and returns the log path.
@@ -50,16 +50,18 @@ const userAndProject = `{"version":2,"plugins":{
 func TestClaudeUserScopeCountsEverywhere(t *testing.T) {
 	claudeState(t, userAndProject)
 	got := installed("claude", "/tmp/elsewhere")
-	if want := []string{"buenzli-core@m"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
+	want := []string{"buenzli-core@m"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("plugin list mismatch (-want +got):\n%s", diff)
 	}
 }
 
 func TestClaudeProjectScopeCountsOnlyForItsProject(t *testing.T) {
 	claudeState(t, userAndProject)
 	got := installed("claude", "/tmp/demo_app")
-	if want := []string{"buenzli-core@m", "buenzli-elixir@m"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
+	want := []string{"buenzli-core@m", "buenzli-elixir@m"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("plugin list mismatch (-want +got):\n%s", diff)
 	}
 	// local scope for another project does not silence this one
 	if got := installed("claude", "/tmp/third"); len(got) != 1 {
@@ -145,8 +147,9 @@ enabled = true
 source = "x"
 `)
 	got := installed("codex", "/tmp/demo_app")
-	if want := []string{"buenzli-core@m"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, want %v (a disabled plugin does not run)", got, want)
+	want := []string{"buenzli-core@m"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("plugin list, a disabled plugin does not run mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -209,8 +212,9 @@ func TestClaudeDisabledPluginDoesNotCount(t *testing.T) {
 	}
 	// project settings enable it again (local > project > user)
 	write(filepath.Join(root, ".claude", "settings.json"), `{"enabledPlugins":{"buenzli-core@m":true}}`)
-	if got := installed("claude", root); !reflect.DeepEqual(got, []string{"buenzli-core@m"}) {
-		t.Fatalf("project enables: %v", got)
+	got := installed("claude", root)
+	if diff := cmp.Diff([]string{"buenzli-core@m"}, got); diff != "" {
+		t.Fatalf("installed(claude, project enables) mismatch (-want +got):\n%s", diff)
 	}
 	write(filepath.Join(root, ".claude", "settings.local.json"), `{"enabledPlugins":{"buenzli-core@m":false}}`)
 	if got := installed("claude", root); len(got) != 0 {

@@ -471,6 +471,82 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
       assert [%{line_no: 1}] = ExecutionIssues.get(exec, other)
     end
 
+    # Credo reads every comment, trailing ones too, and a directive that names checks
+    # disables only those (`Credo.Check.ConfigComment`); the notice follows the same reading.
+    for {name, first_line} <- [
+          {"a trailing directive", "x = 1 # credo:disable-for-this-file"},
+          {"a directive naming this check",
+           "# credo:disable-for-this-file Buenzli.Credo.NoReadInBroadcastHandler"},
+          {"a directive with a regex matching this check",
+           "# credo:disable-for-this-file /NoReadInBroadcast/"}
+        ] do
+      test "skips a first file with #{name}" do
+        disabled =
+          to_source_file(
+            unquote(first_line) <> "\ndefmodule Sample0 do\nend\n",
+            "lib/sample0.ex"
+          )
+
+        other = to_source_file("defmodule Sample1 do\nend\n", "lib/sample1.ex")
+        exec = Execution.build() |> Execution.put_source_files([disabled, other])
+
+        assert :ok =
+                 NoReadInBroadcastHandler.run_on_all_source_files(exec, [disabled, other], [])
+
+        assert ExecutionIssues.get(exec, disabled) == []
+        assert [%{line_no: 1}] = ExecutionIssues.get(exec, other)
+      end
+    end
+
+    test "a first file disabled only for another check keeps the notice" do
+      limited =
+        to_source_file(
+          "# credo:disable-for-this-file Credo.Check.Readability.ModuleDoc\n" <>
+            "defmodule Sample0 do\nend\n",
+          "lib/sample0.ex"
+        )
+
+      other = to_source_file("defmodule Sample1 do\nend\n", "lib/sample1.ex")
+      exec = Execution.build() |> Execution.put_source_files([limited, other])
+
+      assert :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, [limited, other], [])
+
+      assert [%{line_no: 1}] = ExecutionIssues.get(exec, limited)
+      assert ExecutionIssues.get(exec, other) == []
+    end
+
+    test "a directive line inside a heredoc does not disable the file" do
+      heredoc =
+        to_source_file(
+          ~s(defmodule Sample0 do\n  @moduledoc """\n# credo:disable-for-this-file\n"""\nend\n),
+          "lib/sample0.ex"
+        )
+
+      other = to_source_file("defmodule Sample1 do\nend\n", "lib/sample1.ex")
+      exec = Execution.build() |> Execution.put_source_files([heredoc, other])
+
+      assert :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, [heredoc, other], [])
+
+      assert [%{line_no: 1}] = ExecutionIssues.get(exec, heredoc)
+      assert ExecutionIssues.get(exec, other) == []
+    end
+
+    test "the directive text inside a string literal does not disable the file" do
+      quoted =
+        to_source_file(
+          "defmodule Sample0 do\n  @doc \"credo:disable-for-this-file\"\n  def a, do: 1\nend\n",
+          "lib/sample0.ex"
+        )
+
+      other = to_source_file("defmodule Sample1 do\nend\n", "lib/sample1.ex")
+      exec = Execution.build() |> Execution.put_source_files([quoted, other])
+
+      assert :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, [quoted, other], [])
+
+      assert [%{line_no: 1}] = ExecutionIssues.get(exec, quoted)
+      assert ExecutionIssues.get(exec, other) == []
+    end
+
     test "no source file, no issue" do
       exec = Execution.build()
       assert :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, [], [])

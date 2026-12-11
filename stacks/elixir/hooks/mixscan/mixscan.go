@@ -7,8 +7,6 @@ package mixscan
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -45,7 +43,7 @@ func ReadCapped(path string) ([]byte, error) { return fileio.Read(path, setup.Ma
 func Lines(ctx context.Context, path string) []Line {
 	data, err := ReadCapped(path)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !fileio.IsNotExist(err, path) {
 			hooklog.Event(ctx, map[string]any{"event": "setup_check", "outcome": "skipped", "file": path,
 				"reason": err.Error(), "error": string(errkind.Of(err))}, "setup_check")
 		}

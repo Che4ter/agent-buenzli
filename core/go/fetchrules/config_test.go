@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/google/go-cmp/cmp"
 )
 
 const (
@@ -59,8 +60,11 @@ func accepted(t *testing.T, text string) *Config {
 
 func TestRootConfigIsRead(t *testing.T) {
 	cfg := accepted(t, androidCfg)
-	if ConfigName != "buenzli.toml" || !reflect.DeepEqual(cfg.Stacks, []string{"android"}) || !cfg.Core || cfg.Elixir != nil {
+	if ConfigName != "buenzli.toml" || !cfg.Core || cfg.Elixir != nil {
 		t.Errorf("unexpected config %+v", cfg)
+	}
+	if diff := cmp.Diff([]string{"android"}, cfg.Stacks); diff != "" {
+		t.Errorf("cfg.Stacks mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -151,8 +155,8 @@ func TestOverrideOfElixirFileRefused(t *testing.T) {
 	refused(t, elixirCfg+liveviewT+"[overrides.\"liveview.md\"]\nskip = true\n", "liveview.md", "[overrides")
 	cfg := accepted(t, elixirCfg+liveviewT+"[overrides.\"core-time.md\"]\npaths = [\"lib/demo_app/**\"]\n")
 	want := map[string]Override{"core-time.md": {Paths: []string{"lib/demo_app/**"}, HasPaths: true}}
-	if !reflect.DeepEqual(cfg.Overrides, want) {
-		t.Errorf("overrides %+v", cfg.Overrides)
+	if diff := cmp.Diff(want, cfg.Overrides); diff != "" {
+		t.Errorf("cfg.Overrides mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -207,8 +211,9 @@ func TestUnknownPathsShorthandRefused(t *testing.T) {
 	base := elixirCfg + "[[elixir.files]]\nname = \"a.md\"\nsources = [\"x\"]\n"
 	refused(t, base+"paths = [\"lib/**\", \":foo\"]\n", ":foo")
 	cfg := accepted(t, base+"paths = [\"lib/demo_app_web/**\", \":oban_workers\"]\n")
-	if got := cfg.Elixir.Files[0].Paths; !reflect.DeepEqual(got, []string{"lib/demo_app_web/**", ":oban_workers"}) {
-		t.Errorf("paths %v", got)
+	got := cfg.Elixir.Files[0].Paths
+	if diff := cmp.Diff([]string{"lib/demo_app_web/**", ":oban_workers"}, got); diff != "" {
+		t.Errorf("cfg.Elixir.Files[0].Paths mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -293,8 +298,8 @@ func TestMessagesByteEqualToZeroFour(t *testing.T) {
 
 func TestOverridesKeepDocumentOrder(t *testing.T) {
 	cfg := accepted(t, androidCfg+"[overrides.\"zz-a.md\"]\nskip = true\n[overrides.\"aa-b.md\"]\npaths = []\n")
-	if !reflect.DeepEqual(cfg.OverrideNames, []string{"zz-a.md", "aa-b.md"}) {
-		t.Errorf("order %v", cfg.OverrideNames)
+	if diff := cmp.Diff([]string{"zz-a.md", "aa-b.md"}, cfg.OverrideNames); diff != "" {
+		t.Errorf("cfg.OverrideNames mismatch (-want +got):\n%s", diff)
 	}
 	if !Truthy(cfg.Overrides["zz-a.md"].Skip) || cfg.Overrides["aa-b.md"].HasSkip {
 		t.Errorf("skip %+v", cfg.Overrides)
@@ -334,7 +339,7 @@ func TestUnexpectedReadFailuresAnswerLikeZeroFour(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errb bytes.Buffer
-	if code := Main([]string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
+	if code := (Options{}).Main(t.Context(), []string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
 		t.Fatalf("code %d stderr %q", code, errb.String())
 	}
 	msg := "fetch-rules: unexpected IsADirectoryError: [Errno 21] Is a directory: " + pyReprStr(filepath.Join(root, ConfigName))
@@ -351,7 +356,7 @@ func TestUnexpectedReadFailuresAnswerLikeZeroFour(t *testing.T) {
 		t.Run(data, func(t *testing.T) {
 			writeCfg(t, root, data)
 			out.Reset()
-			Main([]string{"--root", root, "--elixir-config"}, &out, &errb)
+			Options{}.Main(t.Context(), []string{"--root", root, "--elixir-config"}, &out, &errb)
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("%q: got %s", data, out.String())
 			}
@@ -366,7 +371,7 @@ func TestElixirConfigFloorIsJson(t *testing.T) {
 	for _, args := range [][]string{{"--elixir-config", "--bogus"}, {"--elixir-config", "--check"}, {"--elixir-config"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var out, errb bytes.Buffer
-			if code := Main(append([]string{"--root", root}, args...), &out, &errb); code != 2 || errb.Len() != 0 {
+			if code := (Options{}).Main(t.Context(), append([]string{"--root", root}, args...), &out, &errb); code != 2 || errb.Len() != 0 {
 				t.Fatalf("%v: code %d stderr %q", args, code, errb.String())
 			}
 			var obj map[string]string
@@ -382,7 +387,7 @@ func TestElixirConfigUnexpectedExceptionIsJson(t *testing.T) {
 	writeCfg(t, root, elixirCfg)
 	panicky := func(string) (*Config, error) { panic("synthetic") }
 	var out, errb bytes.Buffer
-	if code := mainWith(panicky, []string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
+	if code := (Options{}).mainWith(t.Context(), panicky, []string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
 		t.Fatalf("code %d stderr %q", code, errb.String())
 	}
 	var obj map[string]string
@@ -397,7 +402,7 @@ func TestMainUsageAndModes(t *testing.T) {
 	writeCfg(t, root, elixirCfg+liveviewT)
 	run := func(args ...string) (int, string, string) {
 		var out, errb bytes.Buffer
-		code := Main(append([]string{"--root", root}, args...), &out, &errb)
+		code := Options{}.Main(t.Context(), append([]string{"--root", root}, args...), &out, &errb)
 		return code, out.String(), errb.String()
 	}
 	if code, out, errs := run("--elixir-conf"); code != 2 || out != "" || !strings.Contains(errs, "unrecognized arguments: --elixir-conf") || !strings.HasPrefix(errs, "usage: fetch-rules") {
@@ -461,7 +466,7 @@ func TestHelpIsAnsweredAsSoonAsSeen(t *testing.T) {
 	for _, args := range [][]string{{"-h", "--bogus"}, {"-h", "--root"}, {"--help", "--check=x"}, {"--bogus", "-h"}, {"--elixir-config", "-h", "--sha"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var out, errb bytes.Buffer
-			if code := Main(args, &out, &errb); code != 0 || !strings.HasPrefix(out.String(), "usage: fetch-rules") || errb.Len() != 0 {
+			if code := (Options{}).Main(t.Context(), args, &out, &errb); code != 0 || !strings.HasPrefix(out.String(), "usage: fetch-rules") || errb.Len() != 0 {
 				t.Errorf("%v: %d %q %q", args, code, out.String(), errb.String())
 			}
 		})
@@ -470,7 +475,7 @@ func TestHelpIsAnsweredAsSoonAsSeen(t *testing.T) {
 	for _, args := range [][]string{{"--root", "-h"}, {"--check=x", "-h"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var out, errb bytes.Buffer
-			if code := Main(args, &out, &errb); code != 2 {
+			if code := (Options{}).Main(t.Context(), args, &out, &errb); code != 2 {
 				t.Errorf("%v: %d %q", args, code, out.String())
 			}
 		})
@@ -500,10 +505,17 @@ func TestReprOfDatesAndTablesFollowsPython(t *testing.T) {
 
 func TestConfigSpecTable(t *testing.T) {
 	cfg := accepted(t, androidCfg+"[spec]\nspecs = [\"specs/*.md\"]\nplans = [\"plans/*.md\"]\ngate_allow = [\"docs/**\", \"fixtures/**\"]\n")
-	if cfg.Spec == nil || !reflect.DeepEqual(cfg.Spec.Specs, []string{"specs/*.md"}) ||
-		!reflect.DeepEqual(cfg.Spec.Plans, []string{"plans/*.md"}) ||
-		!reflect.DeepEqual(cfg.Spec.GateAllow, []string{"docs/**", "fixtures/**"}) {
-		t.Fatalf("spec table: %+v", cfg.Spec)
+	if cfg.Spec == nil {
+		t.Fatal("cfg.Spec = nil, want the [spec] table")
+	}
+	if diff := cmp.Diff([]string{"specs/*.md"}, cfg.Spec.Specs); diff != "" {
+		t.Errorf("cfg.Spec.Specs mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"plans/*.md"}, cfg.Spec.Plans); diff != "" {
+		t.Errorf("cfg.Spec.Plans mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"docs/**", "fixtures/**"}, cfg.Spec.GateAllow); diff != "" {
+		t.Errorf("cfg.Spec.GateAllow mismatch (-want +got):\n%s", diff)
 	}
 	if cfg := accepted(t, androidCfg+"[spec]\nplans = [\"p/*.md\"]\n"); cfg.Spec == nil || cfg.Spec.Specs != nil || cfg.Spec.Plans == nil {
 		t.Fatalf("partial table keeps unset keys nil: %+v", cfg.Spec)
@@ -625,7 +637,7 @@ func TestEmptyStacksValid(t *testing.T) {
 }
 
 // TestChoiceFormatWithoutChoiceIsError: `format` alone in [docs] or [spec] is a config error naming
-// the missing `choice` key, through every reader (owner ruling O3, N10).
+// the missing `choice` key, through every reader (an owner ruling, as for the other invalid answers).
 func TestChoiceFormatWithoutChoiceIsError(t *testing.T) {
 	for _, table := range []string{"docs", "spec"} {
 		t.Run(table, func(t *testing.T) {
@@ -746,6 +758,99 @@ func TestFolderAnswerIsErrnoTwentyOneOnEveryOS(t *testing.T) {
 	}
 }
 
+// TestFolderReadAnswerOnEveryOS: the error of reading a real folder as a file (EISDIR on POSIX,
+// ERROR_INVALID_FUNCTION on Windows) answers as IsADirectoryError with errno 21 and kind
+// not_regular on every OS.
+func TestFolderReadAnswerOnEveryOS(t *testing.T) {
+	dir := t.TempDir()
+	_, readErr := os.ReadFile(dir)
+	if readErr == nil {
+		t.Fatalf("os.ReadFile(%q) = nil error, want one", dir)
+	}
+	call := &osCallError{path: dir, err: readErr}
+	name, text, ok := pyExceptionText(call)
+	want := "[Errno 21] Is a directory: " + pyReprStr(dir)
+	if !ok || name != "IsADirectoryError" || text != want {
+		t.Errorf("pyExceptionText(%v) = %v %q %q, want IsADirectoryError %q", readErr, ok, name, text, want)
+	}
+	if got := errkind.Of(call); got != errkind.NotRegular {
+		t.Errorf("errkind.Of(osCallError{%q, %v}) = %q, want %q", dir, readErr, got, errkind.NotRegular)
+	}
+}
+
+// TestOSCallAnswerIsLinuxOnEveryOS: real failed calls answer with the exception name, errno and
+// message Linux gives (Windows codes go through CPython's winerror_to_errno, PC/errmap.h).
+func TestOSCallAnswerIsLinuxOnEveryOS(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	writeFileT(t, file, "x")
+	full := filepath.Join(dir, "full")
+	writeFileT(t, filepath.Join(full, "f"), "x")
+	enotempty := 39 // Linux's number, which Windows answers too
+	if runtime.GOOS != "windows" {
+		enotempty = int(syscall.ENOTEMPTY) // macOS: 66, as CPython there says
+	}
+	below := filepath.Join(file, "x")
+	missingBelow := filepath.Join(dir, "absent", "x")
+	_, belowErr := os.OpenFile(below, os.O_CREATE|os.O_WRONLY, 0o600)
+	_, missingErr := os.OpenFile(missingBelow, os.O_CREATE|os.O_WRONLY, 0o600)
+	missingSrc := filepath.Join(dir, "absent-src")
+	renameErr := os.Rename(missingSrc, file)
+	for _, c := range []struct {
+		name, path, path2 string
+		err               error
+		wantName          string
+		wantText          string
+		wantKind          errkind.Kind
+	}{
+		{"rename a missing source over a file", missingSrc, file, renameErr, "FileNotFoundError", "[Errno 2] No such file or directory: " + pyReprStr(missingSrc) + " -> " + pyReprStr(file), errkind.NotFound},
+		{"mkdir over a file", file, "", os.Mkdir(file, 0o755), "FileExistsError", "[Errno 17] File exists: " + pyReprStr(file), errkind.IO},
+		{"create below a file", below, "", belowErr, "NotADirectoryError", "[Errno 20] Not a directory: " + pyReprStr(below), errkind.IO},
+		{"create below a missing folder", missingBelow, "", missingErr, "FileNotFoundError", "[Errno 2] No such file or directory: " + pyReprStr(missingBelow), errkind.NotFound},
+		{"remove a folder that is not empty", full, "", os.Remove(full), "OSError", fmt.Sprintf("[Errno %d] Directory not empty: %s", enotempty, pyReprStr(full)), errkind.IO},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.err == nil {
+				t.Fatalf("%s: the call did not fail", c.name)
+			}
+			call := &osCallError{path: c.path, path2: c.path2, err: c.err}
+			name, text, ok := pyExceptionText(call)
+			if !ok || name != c.wantName || text != c.wantText {
+				t.Errorf("pyExceptionText(%v) = %v %q %q, want %q %q", c.err, ok, name, text, c.wantName, c.wantText)
+			}
+			if got := errkind.Of(call); got != c.wantKind {
+				t.Errorf("errkind.Of(osCallError{%q, %v}) = %q, want %q", c.path, c.err, got, c.wantKind)
+			}
+		})
+	}
+}
+
+// TestWindowsCodesMapAsCPython: the Windows error codes and the errno CPython's winerror_to_errno
+// (PC/errmap.h) gives them, answered as Linux names that errno; a pure table, run on every OS.
+func TestWindowsCodesMapAsCPython(t *testing.T) {
+	for _, c := range []struct {
+		code      syscall.Errno
+		underFile bool
+		want      pyPosix
+		ok        bool
+	}{
+		{2, false, pyENOENT, true}, {3, false, pyENOENT, true}, {15, false, pyENOENT, true},
+		{53, false, pyENOENT, true}, {67, false, pyENOENT, true}, {161, false, pyENOENT, true},
+		{206, false, pyENOENT, true},
+		{2, true, pyENOTDIR, true}, {3, true, pyENOTDIR, true}, {267, false, pyENOTDIR, true},
+		{5, false, pyEACCES, true}, {32, false, pyEACCES, true}, {33, false, pyEACCES, true},
+		{65, false, pyEACCES, true}, {167, false, pyEACCES, true},
+		{80, false, pyEEXIST, true}, {183, false, pyEEXIST, true},
+		{145, false, pyENOTEMPTY, true},
+		{1, false, pyPosix{}, false}, {112, false, pyPosix{}, false}, {87, false, pyPosix{}, false},
+	} {
+		got, ok := winPyPosix(c.code, c.underFile)
+		if got != c.want || ok != c.ok {
+			t.Errorf("winPyPosix(%d, %v) = %v %v, want %v %v", c.code, c.underFile, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 // TestConfigReadFailuresAreErrors: a folder named buenzli.toml and a text that is not UTF-8 come
 // back as errors from Load, ReadConfig and ParseConfig (never a panic), each carrying the exception name and text that Main prints after "unexpected ", and their kinds.
 func TestConfigReadFailuresAreErrors(t *testing.T) {
@@ -801,5 +906,49 @@ func TestOSCallFailedKeepsTheCauseKind(t *testing.T) {
 	}
 	if got := errkind.Of(&uncaughtError{Name: "IndexError", Text: "list index out of range"}); got != errkind.Other {
 		t.Errorf("no cause: %s", got)
+	}
+}
+
+// writeFileT writes text to path, its folders made first.
+func writeFileT(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDecodeAfterTheChecksReportsADisagreement settles the open question on the post-check decode
+// error: no buenzli.toml that the checks accept reaches it (a probe of wrong-typed,
+// wrong-cased and out-of-range values for every key found none), but the branch stays, because the
+// decoder and the checks are two readers of one text. This pins what it reports when they disagree
+// (a check that lets a type through): the decoder's error, wrapped and named, never a zero value.
+func TestDecodeAfterTheChecksReportsADisagreement(t *testing.T) {
+	const prefix = "buenzli.toml: decode after the checks accepted it: "
+	disagree := func(text string, raw map[string]any) *ParsedConfig {
+		return &ParsedConfig{text: text, raw: raw}
+	}
+	for name, run := range map[string]func() error{
+		"Validate's decodeConfig": func() error {
+			_, err := disagree("repo = 1\n", map[string]any{}).decodeConfig()
+			return err
+		},
+		"Spec": func() error {
+			_, err := disagree("[spec]\nformat = \"x\"\n", map[string]any{"spec": map[string]any{}}).Spec()
+			return err
+		},
+		"Choices": func() error {
+			_, err := disagree("[docs]\nformat = \"x\"\n", map[string]any{"docs": map[string]any{}}).Choices()
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := run()
+			if err == nil || !strings.HasPrefix(err.Error(), prefix) || errors.Unwrap(err) == nil {
+				t.Errorf("%s on a text the checks did not see: error %v, want a wrapped error starting %q", name, err, prefix)
+			}
+		})
 	}
 }

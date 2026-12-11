@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/ruleids"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
@@ -117,7 +118,7 @@ func TestPatternsMatchUnicodeSpace(t *testing.T) {
 
 // probeAt is a probe for a session started in dir without Git.
 func probeAt(dir string, options map[string]any) setup.Probe {
-	return setup.Probe{Harness: "claude", Start: dir, Options: options}
+	return setup.Probe{Harness: "claude", Start: dir, Options: model.NewOptions(options)}
 }
 
 func detect(t *testing.T, d setup.Detector, p setup.Probe) setup.Result {

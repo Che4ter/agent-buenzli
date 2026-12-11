@@ -10,7 +10,7 @@ import (
 
 // The typed form of a buenzli.toml. It is decoded from the text only after validate (or, for a
 // partial reader, the check of its tables) accepted the map, so a decoding error cannot replace a
-// refusal and the refusals keep their order and words (rule IDIOM-11). Every table it names has
+// refusal and the refusals keep their order and words. Every table it names has
 // its keys checked first, so the decoder's case-insensitive key matching never sees a key the
 // validator did not allow.
 type configFile struct {
@@ -59,9 +59,10 @@ type docsFile struct {
 // elixirDefaults are the values of the [elixir] folder keys when the table leaves them out.
 var elixirDefaults = map[string]string{"house_dir": "rules/house", "edits_file": "rules/upstream_edits.exs"}
 
-// decode decodes the parsed text into v, a struct whose tables were checked. The error is
-// unreachable by construction: the text parsed once already and validate accepted every key and
-// type the struct holds, so only a type the checks let through (a bug) reaches it, reported as such.
+// decode decodes the parsed text into v, a struct whose tables were checked. No text the checks
+// accept reaches the error (the text parsed once already, and validate accepted every key and type
+// the struct holds); it is kept for a check that lets a type through (a bug), reported as such and
+// pinned by TestDecodeAfterTheChecksReportsADisagreement.
 func (pc *ParsedConfig) decode(v any) (toml.MetaData, error) {
 	md, err := toml.Decode(pc.text, v)
 	if err != nil {

@@ -227,7 +227,7 @@ def test_status_map_wording_uses_the_bare_word():
     assert "`status` through the status map, from the bare word the inventory printed" in text("docs-migrate")
 
 
-# rules-migrate (P6b-4a Task 5): the hand-copy offer's skill. Its own "Never" list, the commands, the rulings
+# rules-migrate: the hand-copy offer's skill. Its own "Never" list, the commands, the rulings
 # of what it removes, and the stops.
 RM = "rules-migrate"
 RM_NEVER = [
@@ -493,7 +493,7 @@ def test_fetches_and_compares_main_before_the_worktree(name):
 
 
 def test_spec_upgrade_commits_the_status_line_with_the_flow_section_per_spec():
-    """FR-11: spec-check --staged refuses a status line without a flow section, so no status-only commit."""
+    """spec-check --staged refuses a status line without a flow section, so no status-only commit."""
     body = text("spec-upgrade")
     assert "## 1. Status lines (one commit for all open specs)" not in body
     step1 = body[body.index("## 1. ") : body.index("## 2. ")]
@@ -504,7 +504,7 @@ def test_spec_upgrade_commits_the_status_line_with_the_flow_section_per_spec():
 
 
 def test_the_files_of_a_folder_spec_need_a_status_line_and_an_index_needs_links():
-    """FR-12 and FR-9."""
+    """The files of a folder spec need a status line, and an index needs its links."""
     assert "need a status line" in text("spec-upgrade")
     migrate = text("docs-migrate")
     assert "a backticked path does not count" in migrate

@@ -70,15 +70,24 @@ defmodule Buenzli.Credo.CatchAllElse do
   end
 
   @impl true
-  def run_on_all_source_files(exec, source_files, params),
-    do:
+  def run_on_all_source_files(exec, source_files, params) do
+    writing? = Params.get(params, :scope, __MODULE__) != :any
+
+    problem =
+      writing? and
+        (Common.unconfigured(params, __MODULE__, [:context_prefix]) ||
+           bad_write_call(Params.get(params, :write_calls, __MODULE__)))
+
+    Common.once_per_run(exec, source_files, params, __MODULE__, problem, fn run_params ->
       Writes.with_schema_index(
         exec,
         source_files,
-        params,
-        Params.get(params, :scope, __MODULE__) != :any and Writes.configured?(params, __MODULE__),
+        run_params,
+        writing?,
         &super(exec, source_files, &1)
       )
+    end)
+  end
 
   defp writing_run(source_file, params) do
     case bad_write_call(Params.get(params, :write_calls, __MODULE__)) do

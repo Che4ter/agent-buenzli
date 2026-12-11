@@ -21,7 +21,7 @@ func TestTimeoutKillsTheWholeProcessGroup(t *testing.T) {
 	marker := filepath.Join(s.root, "child.pid")
 	s.mix("sleep 60 &\necho $! > '" + marker + "'\nwait")
 	t0 := time.Now()
-	_, _, err := runCredo(context.Background(), s.root, "lib/a.ex", time.Second, []string{"mix"}, "mix")
+	_, _, err := runCredo(context.Background(), s.root, "lib/a.ex", time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
 	elapsed := time.Since(t0)
 	if !errors.Is(err, errTimeout) {
 		t.Fatalf("err = %v", err)
@@ -85,7 +85,7 @@ func TestProbeTimeoutKillsTheWholeProcessGroup(t *testing.T) {
 
 // TestCallerCancelKillsCredoLikeATimeout: a caller that cancels its context mid-run kills the
 // Credo run's whole process group and takes the timeout branch (errTimeout), well inside the
-// budget (IDIOM-3); a probe cancelled so is named as a timeout in the log.
+// budget; a probe cancelled so is named as a timeout in the log.
 func TestCallerCancelKillsCredoLikeATimeout(t *testing.T) {
 	s := newSandbox(t)
 	marker := filepath.Join(s.root, "child.pid")
@@ -94,7 +94,7 @@ func TestCallerCancelKillsCredoLikeATimeout(t *testing.T) {
 	defer cancel()
 	go cancelOnMarker(marker, cancel) // cancel once the fake mix runs, never after a fixed sleep
 	t0 := time.Now()
-	_, _, err := runCredo(ctx, s.root, "lib/a.ex", 30*time.Second, []string{"mix"}, "mix")
+	_, _, err := runCredo(ctx, s.root, "lib/a.ex", 30*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
 	if !errors.Is(err, errTimeout) {
 		t.Fatalf("err = %v, want errTimeout", err)
 	}

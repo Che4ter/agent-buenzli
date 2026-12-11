@@ -16,12 +16,19 @@ defmodule Buenzli.Credo.StreamResetPlacement do
       On a tick, a broadcast or a toggle, re-insert the one changed row
       (`stream_insert/4`) or delete it (`stream_delete/3`).
 
-      Flags `reset: true` in a `stream/4` call unless the enclosing function is in
-      `allowed_functions:` or its name contains one of `allowed_name_parts:` (a filter,
-      selection, screen change, or a panel or dialog that opens or shows a list).
+      Flags an unmarked `reset: true` in a `stream/4` call, unless the enclosing function is
+      in `allowed_functions:` or its name contains one of `allowed_name_parts:` (a filter,
+      selection, screen change, or a panel or dialog that opens or shows a list), in two
+      cases only: a `handle_info` clause reaches it through local calls (a broadcast path,
+      PUB-06, LV-12), or the rows are the old list plus one new item (the append shape:
+      `[item | rest]` or `rest ++ [item]`, also inside `Enum.take/2`, where `rest` is read
+      from the socket's assigns or a variable bound from them): add the one row with
+      `stream_insert(socket, :name, item, at: 0, limit: n)`. A whole re-read of the list
+      elsewhere (a filter, a cursor jump, a page load) is not reported.
       A literal `[]` as the rows (`stream(socket, :items, [], reset: true)`: clear the list, a
       first paint) is never reported; a variable that may be empty is.
-      Marker: `# stream-reset-ok: <reason>` on the line or the line above.
+      Marker: `# stream-reset-ok: <reason>` on the line or the line above; it silences the
+      default report (with `reach_from:` off).
 
       Opt-in (`reach_from:`, off by default; advisory until measured): with
       `reach_from: [:handle_info]` a marked reset is still reported when a `handle_info`
@@ -30,9 +37,10 @@ defmodule Buenzli.Credo.StreamResetPlacement do
       A reset that a `handle_info` clause reaches (an unmarked one outside an allowed
       function, or a marked one whose reason is not exempt) gets a message that names
       PUB-06: a reset on a broadcast path re-sends the window on every message, so coalesce
-      the burst first. With `reach_exempt_reasons: []` no marker keeps a reached reset
-      silent: set `reach_exempt_reasons:` and mark it with one of them, or narrow
-      `reach_from:`.
+      the burst first. With `reach_from:` set, that message names `reach_exempt_reasons:`
+      (with `[]` no marker keeps a reached reset silent: set `reach_exempt_reasons:` and mark
+      it with one of them, or narrow `reach_from:`); in the default mode an unmarked reset
+      on a `handle_info` path gets the broadcast text above, and a marker silences it.
       A marker whose reason text starts with one of `reach_exempt_reasons:` (for example
       `"position unknown:"`, for a row whose position only the list sort can decide)
       keeps the reset exempt.
@@ -66,8 +74,8 @@ defmodule Buenzli.Credo.StreamResetPlacement do
     aliases = Aliases.aliases(ast)
     reached = reached(funs, aliases, reach)
 
-    from_info =
-      reached(funs, aliases, %{reach | from: Enum.filter(reach.from, &(&1 == :handle_info))})
+    # always computed: the `handle_info` path is the default report (PUB-06, LV-12)
+    from_info = reached(funs, aliases, %{reach | from: [:handle_info]})
 
     issues =
       for {{name, _arity} = key, clauses} <- funs,
@@ -79,7 +87,7 @@ defmodule Buenzli.Credo.StreamResetPlacement do
             message(
               name,
               stream,
-              path(key, reached, from_info),
+              {paths(key, reached, from_info, reach), append_shape?(rows, clause.body, line)},
               lines,
               line,
               {allowed, parts, reach}
@@ -91,8 +99,16 @@ defmodule Buenzli.Credo.StreamResetPlacement do
     Common.finish(issues, __MODULE__, source_file, issue_meta)
   end
 
-  # :broadcast = a `handle_info` clause reaches the function; :reached = only another
-  # `reach_from` function does; nil = none.
+  # {unmarked path, marked path}. :broadcast = a `handle_info` clause reaches the function;
+  # :reached = only another `reach_from` function does; nil = none. An unmarked reset is
+  # always judged against the `handle_info` clauses; a marked one only when `reach_from:`
+  # names `:handle_info` (as before 0.5.0-rc.4, so no marker's site becomes a new hit).
+  defp paths(key, reached, from_info, reach) do
+    marked_info = if :handle_info in reach.from, do: from_info, else: MapSet.new()
+
+    {path(key, reached, from_info), path(key, reached, marked_info)}
+  end
+
   defp path(key, reached, from_info) do
     cond do
       key in from_info -> :broadcast
@@ -101,43 +117,118 @@ defmodule Buenzli.Credo.StreamResetPlacement do
     end
   end
 
-  defp message(name, stream, path, lines, line, {allowed, parts, reach}) do
+  defp message(name, stream, {{path, marked_path}, append?}, lines, line, {allowed, parts, reach}) do
     marked? = Common.marked?(lines, line, ["stream-reset"])
     exempt? = fn -> exempt?(lines, line, reach.exempt) end
+    # a marked reset is judged only when `reach_from:` is set
+    path = if marked?, do: if(reach.from == [], do: nil, else: marked_path), else: path
 
-    case verdict(marked?, path, allowed?(name, allowed, parts), exempt?) do
+    case verdict(marked?, path, allowed?(name, allowed, parts), append?, exempt?) do
+      {:broadcast, :unmarked} when reach.from == [] ->
+        "stream(:#{stream}, reset: true) in #{name} is reached from handle_info: a reset on a " <>
+          "broadcast path re-sends the window on every message; coalesce the burst and " <>
+          "re-insert the changed rows (PUB-06, LV-12), or `# stream-reset-ok: <reason>` when " <>
+          "the reset is deliberate (a coalesced flush of a one-page list)."
+
       {:broadcast, kind} ->
         "stream(:#{stream}, reset: true) in #{name} is reached from handle_info: a reset on a " <>
           "broadcast path re-sends the window on every message; coalesce first (PUB-06), then " <>
           "re-insert or delete the changed rows so the pages the viewer loaded stay (LV-12) " <>
           "(or #{way_out(kind, reach.exempt)})."
 
-      :plain ->
-        "stream(:#{stream}, reset: true) in #{name}: re-insert or delete the changed row; " <>
-          "reset only when a filter, screen or selection changes (or `# stream-reset-ok: <reason>`)."
+      :append ->
+        "stream(:#{stream}, reset: true) in #{name} re-sends the whole list to add one row: " <>
+          "add the one row with `stream_insert(socket, :name, item, at: 0, limit: n)` " <>
+          "(LV-12), or `# stream-reset-ok: <reason>` when the reset is deliberate."
 
-      :reached ->
+      {:reached, kind} ->
         "stream(:#{stream}, reset: true) in #{name} is reached from #{reach_names(reach)}: a ping " <>
           "must not drop the pages the viewer loaded; re-insert or delete the changed row " <>
-          "(or #{way_out(:marked, reach.exempt)})."
+          "(or #{way_out(kind, reach.exempt)})."
 
       nil ->
         nil
     end
   end
 
-  # verdict(marked?, path, allowed?, exempt?): which message a reset gets, nil for none.
-  # An unmarked reset in an allowed function stays silent even on a broadcast path; a marked
-  # one is judged by its reason only.
-  defp verdict(false, :broadcast, false, _exempt?), do: {:broadcast, :unmarked}
-  defp verdict(false, _path, false, _exempt?), do: :plain
-  defp verdict(false, _path, true, _exempt?), do: nil
+  # verdict(marked?, path, allowed?, append?, exempt?): which message a reset gets, nil for
+  # none. An unmarked reset in an allowed function stays silent even on a broadcast path; a
+  # marked one is judged by its reason only, and only when `reach_from:` is set. An unmarked
+  # one outside an allowed function is reported when a `handle_info` clause reaches it, when
+  # another `reach_from` function does, or when it is the append shape; a whole re-read
+  # anywhere else is not (the generic report was 2 true of 14 on project A, 14 %; the
+  # older 13 % of 15 figure is superseded).
+  defp verdict(false, _path, true, _append?, _exempt?), do: nil
+  defp verdict(false, :broadcast, false, _append?, _exempt?), do: {:broadcast, :unmarked}
+  defp verdict(false, :reached, false, _append?, _exempt?), do: {:reached, :unmarked}
+  defp verdict(false, nil, false, true, _exempt?), do: :append
+  defp verdict(false, nil, false, false, _exempt?), do: nil
 
-  defp verdict(true, :broadcast, _allowed?, exempt?),
+  defp verdict(true, :broadcast, _allowed?, _append?, exempt?),
     do: if(exempt?.(), do: nil, else: {:broadcast, :marked})
 
-  defp verdict(true, :reached, _allowed?, exempt?), do: if(exempt?.(), do: nil, else: :reached)
-  defp verdict(true, nil, _allowed?, _exempt?), do: nil
+  defp verdict(true, :reached, _allowed?, _append?, exempt?),
+    do: if(exempt?.(), do: nil, else: {:reached, :marked})
+
+  defp verdict(true, nil, _allowed?, _append?, _exempt?), do: nil
+
+  # The append shape: the rows are the old list plus one new item, `[item | rest]` or
+  # `rest ++ [item]`, also inside `Enum.take/2` (pipes are resolved), with `rest` an assigns
+  # read (`socket.assigns.key`, `assigns.key`, `socket.assigns[:key]`, `Map.get(assigns, :key)`)
+  # or a variable bound directly to one earlier in the clause. A re-fetch that only takes the
+  # assigns as an argument (`Items.list(socket.assigns.scope)`) is not the shape.
+  defp append_shape?(rows, body, line) do
+    bound = assigns_bindings(body, line)
+
+    case rows do
+      {{:., _, [{:__aliases__, _, [:Enum]}, :take]}, _, [inner, _n]} -> append?(inner, bound)
+      _ -> append?(rows, bound)
+    end
+  end
+
+  defp append?([{:|, _, [_item, rest]}], bound), do: from_assigns?(rest, bound)
+  defp append?({:++, _, [rest, [_item]]}, bound), do: from_assigns?(rest, bound)
+  defp append?(_other, _bound), do: false
+
+  defp from_assigns?({name, _, ctx}, bound) when is_atom(name) and is_atom(ctx),
+    do: MapSet.member?(bound, name)
+
+  defp from_assigns?(expr, _bound), do: assigns_read?(expr)
+
+  defp assigns_read?({{:., _, [node, key]}, _, []}) when is_atom(key), do: assigns_node?(node)
+
+  # `socket.assigns[:key]` parses to `Access.get` with the bare module atom
+  defp assigns_read?({{:., _, [Access, :get]}, _, [node, _key | _]}), do: assigns_node?(node)
+
+  defp assigns_read?({{:., _, [{:__aliases__, _, [:Map]}, :get]}, _, [node, _key | _]}),
+    do: assigns_node?(node)
+
+  defp assigns_read?(_expr), do: false
+
+  defp assigns_node?({{:., _, [_socket, :assigns]}, _, []}), do: true
+  defp assigns_node?({:assigns, _, ctx}) when is_atom(ctx), do: true
+  defp assigns_node?(_node), do: false
+
+  # Variables bound straight to an assigns read by a `name = ...` before the stream call's
+  # line; a later rebinding to anything else drops the name again.
+  defp assigns_bindings(body, line) do
+    {_, names} =
+      Macro.prewalk(body, MapSet.new(), fn
+        {:=, meta, [{name, _, ctx}, value]} = node, acc when is_atom(name) and is_atom(ctx) ->
+          {node, bind(acc, name, value, (meta[:line] || 0) < line)}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    names
+  end
+
+  defp bind(acc, _name, _value, false), do: acc
+
+  defp bind(acc, name, value, true) do
+    if assigns_read?(value), do: MapSet.put(acc, name), else: MapSet.delete(acc, name)
+  end
 
   # With no exempt reasons configured, no marker silences a reached reset: name the params.
   defp way_out(_kind, []),

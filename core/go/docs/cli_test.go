@@ -27,7 +27,7 @@ func TestSymlinkedIndexNotesOnStderr(t *testing.T) {
 		t.Skip("no symlinks:", err)
 	}
 	var out, errOut bytes.Buffer
-	if code := testOptions.Main([]string{"check", "--root", root}, &out, &errOut); code != 0 {
+	if code := testOptions.Main(t.Context(), []string{"check", "--root", root}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d, out %q, err %q", code, out.String(), errOut.String())
 	}
 	if errOut.String() != "docs check: skipped symlink docs/README.md\n" {
@@ -47,13 +47,13 @@ func TestUnreadableConfigIsAConfigError(t *testing.T) {
 	root := formatOK(t)
 	put(t, root, "buenzli.toml", "\xff")
 	var out, errOut bytes.Buffer
-	if code := testOptions.Main([]string{"check", "--root", root}, &out, &errOut); code != 2 ||
+	if code := testOptions.Main(t.Context(), []string{"check", "--root", root}, &out, &errOut); code != 2 ||
 		errOut.String() != "buenzli docs check: UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\n" {
 		t.Errorf("check: exit %d, out %q, err %q", code, out.String(), errOut.String())
 	}
 	out.Reset()
 	errOut.Reset()
-	if code := testOptions.Main([]string{"inventory", "--root", root, "--json"}, &out, &errOut); code != 0 ||
+	if code := testOptions.Main(t.Context(), []string{"inventory", "--root", root, "--json"}, &out, &errOut); code != 0 ||
 		!strings.Contains(out.String(), "UnicodeDecodeError") {
 		t.Errorf("inventory: exit %d, out %q, err %q", code, out.String(), errOut.String())
 	}
@@ -71,7 +71,7 @@ func manyDocs(t *testing.T, root string, n int) {
 func runInventory(t *testing.T, o Options, root string) (int, Inventory, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code := o.Main([]string{"inventory", "--root", root, "--json"}, &out, &errOut)
+	code := o.Main(t.Context(), []string{"inventory", "--root", root, "--json"}, &out, &errOut)
 	var inv Inventory
 	if err := json.Unmarshal(out.Bytes(), &inv); err != nil {
 		t.Fatalf("exit %d, stdout not JSON: %v\n%s\nstderr %q", code, err, out.String(), errOut.String())
@@ -79,7 +79,7 @@ func runInventory(t *testing.T, o Options, root string) (int, Inventory, string)
 	return code, inv, errOut.String()
 }
 
-// FR-7: with the binary's caps the inventory reads a 510-doc tree whole: exit 0, and the counts
+// With the binary's caps the inventory reads a 510-doc tree whole: exit 0, and the counts
 // cover every doc.
 func TestInventoryReadsTheWholeTreeAtTheCLICaps(t *testing.T) {
 	root := t.TempDir()
@@ -101,7 +101,7 @@ func TestInventoryReadsTheWholeTreeAtTheCLICaps(t *testing.T) {
 	}
 }
 
-// FR-7: files left unread past the cap make the inventory exit 2 with the cause on stderr; the
+// Files left unread past the cap make the inventory exit 2 with the cause on stderr; the
 // partial JSON is still printed (the files can be listed).
 func TestInventoryPastTheCapIsExitTwo(t *testing.T) {
 	root := t.TempDir()
@@ -129,7 +129,7 @@ func TestInventoryOneFilePastTheCap(t *testing.T) {
 	}
 }
 
-// FR-8: specs under docs/superpowers/specs/ and plans under docs/superpowers/plans/, no
+// Specs under docs/superpowers/specs/ and plans under docs/superpowers/plans/, no
 // buenzli.toml. Read whole, the default globs find the specs. Capped, the plans fill the cap
 // first (keepFirst keeps the first paths in path order, and plans sorts before specs): the
 // inventory exits 2 instead of reporting "no specs folder under docs/" as a result.

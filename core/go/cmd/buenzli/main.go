@@ -2,13 +2,16 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/Che4ter/agent-buenzli/core/go/cli"
 	"github.com/Che4ter/agent-buenzli/core/go/digest"
-	"github.com/Che4ter/agent-buenzli/core/go/dispatch"
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/instlog"
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/pathrules"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
@@ -20,36 +23,57 @@ import (
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/specresolve"
 )
 
+// main is the one root context of the binary: Ctrl-C or SIGTERM cancels it, which ends a running
+// git or Credo child through its timeout path. The first signal also stops the relay, so a second
+// signal gets the default action and ends the binary at once (a handler that ignores ctx cannot
+// hold it).
 func main() {
-	wire()
-	os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	w := wire()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	code := w.Main(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	stop() // os.Exit runs no deferred call
+	os.Exit(code)
 }
 
-// wire plugs the binary together, once, before the first command runs. Core imports no stack, so
-// every stack package reaches core through a Register seam here: every handler dispatch.json may
-// name, the stack detectors, the Elixir setup detectors, pinned-version reader, init part, umbrella
+// wire plugs the binary together, before the first command runs. Core imports no stack, so every
+// stack package reaches core through the Wiring built here: every handler dispatch.json may name,
+// the stack detectors, the Elixir setup detectors, pinned-version reader, init part, umbrella
 // reader and spec resolver. The goldentest build adds the golden cases' test.* handlers and
 // detectors and a shorter setup deadline (main_goldentest.go); the release build adds nothing
 // (main_release.go).
-func wire() {
-	dispatch.Register("core.path_rules", pathrules.Handle)
-	dispatch.Register("core.digest", digest.Handle)
-	dispatch.Register("core.digest_bundled", digest.HandleBundled)
-	dispatch.Register("core.instlog", instlog.Handle)
-	dispatch.Register("core.spec_phase", speccheck.Handle)
-	dispatch.Register("core.setup_check", setup.Handler(setupOptions()))
-	dispatch.Register("elixir.credo_changed", credochanged.Handle)
-	dispatch.Register("elixir.flow_reminder", flowreminder.Handle)
-	// Setup detectors of the Elixir items (the core items' detectors are built into package setup).
-	setupcheck.RegisterDetectors()
-	setup.RegisterPinnedVersion("elixir", setupcheck.PinnedVersion)
-	// Stack detectors (stack.toml `detect`): a stack's hooks run only where its detector finds a root.
-	stacks.Register("elixir.mix_root", setupcheck.MixRoot)
-	fetchrules.RegisterInit("elixir", setupcheck.InitPart)
-	// fetch-rules' umbrella warning reads mix.exs through the Elixir stack's one reader.
-	fetchrules.RegisterUmbrellaReader(mixscan.UmbrellaFile)
-	// `buenzli spec-check` (no dispatch.json at hand): a resolver registered with its stack's detector name;
-	// the CLI builds the stack definitions from these (pinned to stacks/elixir/stack.toml by a test).
-	speccheck.RegisterResolver("elixir", specresolve.Detector, specresolve.New())
-	wireTestHooks()
+func wire() cli.Wiring {
+	w := cli.Wiring{
+		Handlers: map[string]model.Handler{
+			"core.path_rules":      pathrules.Handle,
+			"core.digest":          digest.Handle,
+			"core.digest_bundled":  digest.HandleBundled,
+			"core.instlog":         instlog.Handle,
+			"elixir.credo_changed": credochanged.Handle,
+			"elixir.flow_reminder": flowreminder.Handle,
+		},
+		// Stack detectors (stack.toml `detect`): a stack's hooks run only where its detector finds a root.
+		StackDetectors: map[string]stacks.Detector{
+			"elixir.mix_root": setupcheck.MixRoot,
+		},
+		// Setup detectors of the Elixir items (the core items' detectors are built into package setup).
+		SetupDetectors: setupcheck.Detectors(),
+		PinnedVersions: map[string]func(root string) (string, error){"elixir": setupcheck.PinnedVersion},
+		Inits:          map[string]fetchrules.InitFunc{"elixir": setupcheck.InitPart},
+		// fetch-rules' umbrella warning reads mix.exs through the Elixir stack's one reader.
+		UmbrellaReader: mixscan.UmbrellaFile,
+		// a stack's resolver with its stack's detector name (pinned to stacks/elixir/stack.toml by a
+		// test); `buenzli spec-check` (no dispatch.json at hand) builds its stack definitions from these
+		Resolvers: []speccheck.StackResolver{{Stack: "elixir", Detect: specresolve.Detector, Resolver: specresolve.New()}},
+	}
+	wireTestHooks(&w)
+	// The two handlers built from tables take them after the goldentest additions.
+	o := setupOptions()
+	o.Detectors, o.PinnedVersions = w.SetupDetectors, w.PinnedVersions
+	w.Handlers["core.setup_check"] = setup.Handler(o)
+	w.Handlers["core.spec_phase"] = speccheck.NewHandler(w.StackDetectors, w.Resolvers)
+	return w
 }

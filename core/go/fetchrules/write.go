@@ -264,7 +264,7 @@ func check(root string, files []outFile, stale []string, regenerate string, stdo
 		data, err := fileio.Read(path, MaxReadBytes)
 		var big *fileio.TooLargeError
 		switch {
-		case errors.Is(err, fs.ErrNotExist):
+		case fileio.IsNotExist(err, path):
 			problems = append(problems, "rules: "+f.rel+" is missing")
 			continue
 		case errors.As(err, &big) || errors.Is(err, fileio.ErrNotRegular):
@@ -329,28 +329,21 @@ func writeFile(path, text string) error {
 // code; the read, its cap and the decode are the reader's.
 type UmbrellaReader func(mixExs string) (bool, error)
 
-// umbrellaReader is the registered UmbrellaReader, nil until RegisterUmbrellaReader.
-var umbrellaReader UmbrellaReader
-
-// RegisterUmbrellaReader sets the reader of the umbrella warning. It is the layering seam: the
-// reader is the Elixir stack's one mix.exs reader (the binary's wiring registers
-// stacks/elixir/hooks/mixscan.UmbrellaFile once at start), and core imports no stack. Unregistered,
-// a run that needs it is an internal error, never a silent skip. Call it once at start, before any
-// run: it is not safe for concurrent use.
-func RegisterUmbrellaReader(r UmbrellaReader) { umbrellaReader = r }
-
 // warnUmbrella: in an Elixir umbrella the core globs name lib/ of one app, so each delivered core
 // file needs `paths` (a core file whose globs name no app, such as the spec rules on docs/, does not).
-func warnUmbrella(root string, cfg *Config, files []outFile, stderr io.Writer) error {
+// umbrellaReader is Options.UmbrellaReader: nil, a run that needs it is an internal error, never a
+// silent skip.
+func warnUmbrella(umbrellaReader UmbrellaReader, root string, cfg *Config, files []outFile, stderr io.Writer) error {
 	if cfg.Elixir == nil || !cfg.Core {
 		return nil
 	}
 	if umbrellaReader == nil {
-		return errf("internal error: umbrella reader not wired (fetchrules.RegisterUmbrellaReader was not called)")
+		return errf("internal error: umbrella reader not wired (fetchrules.Options.UmbrellaReader is nil)")
 	}
-	umbrella, err := umbrellaReader(filepath.Join(root, "mix.exs"))
+	mixExs := filepath.Join(root, "mix.exs")
+	umbrella, err := umbrellaReader(mixExs)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !fileio.IsNotExist(err, mixExs) {
 			fmt.Fprintf(stderr, "fetch-rules: warning: %v; the umbrella check is skipped\n", err)
 		}
 		return nil
@@ -375,7 +368,7 @@ func warnUmbrella(root string, cfg *Config, files []outFile, stderr io.Writer) e
 
 // generate is the rest of a plain or Elixir-mode run after the option checks: plan, refuse, then
 // compare (--check) or write and prune. Returns the exit code.
-func generate(ctx context.Context, root string, cfg *Config, opts options, stdout, stderr io.Writer) (int, error) {
+func (o Options) generate(ctx context.Context, root string, cfg *Config, opts options, stdout, stderr io.Writer) (int, error) {
 	var mode *[2]string
 	if opts.checkout != "" {
 		mode = &[2]string{opts.checkout, strings.ToLower(opts.sha)}
@@ -417,7 +410,7 @@ func generate(ctx context.Context, root string, cfg *Config, opts options, stdou
 	if err != nil {
 		return 0, err
 	}
-	if err := warnUmbrella(root, cfg, files, stderr); err != nil {
+	if err := warnUmbrella(o.UmbrellaReader, root, cfg, files, stderr); err != nil {
 		return 0, err
 	}
 	for _, f := range files { // refuse before the first write, and under --check too (no write may fail later)

@@ -40,6 +40,13 @@ func (s shell) quote(p string) string {
 	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }
 
+// posixQuote is p as one POSIX shell word whatever the harness: single quotes, a `'` inside
+// closes the quote, adds \' and reopens it. The words of the pre-commit gate line use it: that
+// line runs under sh, never under the agent's shell.
+func posixQuote(p string) string {
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+}
+
 // command is the exact command that runs this binary from the agent's shell: the quoted
 // <plugin root>/bin/buenzli (the launcher), or on Codex for Windows `& '<the running .exe>'`.
 func (s shell) command(pluginRoot, exe string) string {

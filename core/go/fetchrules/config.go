@@ -3,7 +3,6 @@ package fetchrules
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,7 +131,8 @@ type ParsedConfig struct {
 // ReadConfig reads and parses <root>/buenzli.toml; an absent file is (nil, nil). Reading and
 // decoding fail as Load does.
 func ReadConfig(root string) (*ParsedConfig, error) {
-	if _, err := os.Lstat(filepath.Join(root, ConfigName)); errors.Is(err, fs.ErrNotExist) {
+	path := filepath.Join(root, ConfigName)
+	if _, err := os.Lstat(path); fileio.IsNotExist(err, path) {
 		return nil, nil
 	}
 	data, err := readConfigFile(root)
@@ -253,7 +253,7 @@ func readConfigFile(root string) ([]byte, error) {
 	switch {
 	case err == nil:
 		return data, nil
-	case errors.Is(err, fs.ErrNotExist):
+	case fileio.IsNotExist(err, path):
 		return nil, errf("%s not found under %s", ConfigName, root)
 	case errors.As(err, &big):
 		return nil, errf("%s is larger than %d bytes", ConfigName, MaxReadBytes)

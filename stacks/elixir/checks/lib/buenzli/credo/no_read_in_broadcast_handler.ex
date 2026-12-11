@@ -102,23 +102,17 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
   @typedoc "Runs the check on the files with the given params."
   @type per_file_run(result) :: (keyword() -> result)
 
-  # An empty `messages:` is one configuration error, reported once per run, not once per file:
-  # on the first file of the run that has no `credo:disable-for-this-file` comment (one there
-  # would drop the issue). A run whose `files:` filter passes no file reports nothing.
+  # An empty `messages:` or a placeholder `forbidden:` is one configuration error, reported
+  # once per run, not once per file (`Common.report_once/4`).
   @impl true
   def run_on_all_source_files(exec, source_files, params) do
-    if Params.get(params, :messages, __MODULE__) == [] do
-      source_files
-      |> Enum.find(
-        &(not String.contains?(Credo.SourceFile.source(&1), "credo:disable-for-this-file"))
-      )
-      |> List.wrap()
-      |> Enum.each(&run_on_source_file(exec, &1, params))
+    problem =
+      Params.get(params, :messages, __MODULE__) == [] or
+        Common.unconfigured(params, __MODULE__, [:forbidden])
 
-      :ok
-    else
-      with_project_index(exec, source_files, params, &super(exec, source_files, &1))
-    end
+    Common.once_per_run(exec, source_files, params, __MODULE__, problem || nil, fn run_params ->
+      with_project_index(exec, source_files, run_params, &super(exec, source_files, &1))
+    end)
   end
 
   @doc false

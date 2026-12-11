@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,4 +108,24 @@ func List(dir string, suffixes ...string) ([]string, error) {
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// IsNotExist reports whether err says path is not there the way Linux says it: fs.ErrNotExist,
+// except a file where a folder was expected (IsNotDir), which Windows also counts as not-exist.
+func IsNotExist(err error, path string) bool {
+	return errors.Is(err, fs.ErrNotExist) && !IsNotDir(err, path)
+}
+
+// ErrPaths are the paths a failed call names in err's chain: a *fs.PathError's Path, an
+// *os.LinkError's Old and New; none for a bare errno. IsDirRead and IsNotDir take one of them.
+func ErrPaths(err error) []string {
+	var pe *fs.PathError
+	var le *os.LinkError
+	switch {
+	case errors.As(err, &pe):
+		return []string{pe.Path}
+	case errors.As(err, &le):
+		return []string{le.Old, le.New}
+	}
+	return nil
 }

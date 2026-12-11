@@ -1,7 +1,7 @@
 // Package stacks decides which stacks a project has, so one plugin can carry every stack and run a
 // stack's hooks only where that stack is present (ADR 0006).
 //
-// A stack is declared by a Def: its name, the name of a registered Detector (stack.toml `detect`)
+// A stack is declared by a Def: its name, the name of its Detector (stack.toml `detect`)
 // and the marker file names it looks for (stack.toml `markers`; documentation and `buenzli explain`
 // only, the detector decides). Present runs the detectors of the defs against the start folders
 // of an event. A detector only stats and reads files; an error counts as "absent" and is logged
@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
@@ -24,7 +23,7 @@ import (
 // Def is one stack of dispatch.json's top-level "stacks" list.
 type Def struct {
 	Name    string
-	Detect  string   // a registered detector name, "" = always present
+	Detect  string   // the detector's name (a key of Detect's table), "" = always present
 	Markers []string // the files the detector looks for (docs, explain)
 }
 
@@ -33,26 +32,6 @@ type Def struct {
 // $HOME, as the walk always did). An error means "could not tell"; Present counts it as absent. ctx carries the run's
 // logger (hooklog.FromContext).
 type Detector func(ctx context.Context, start, top string) (root string, err error)
-
-var (
-	registryMu sync.RWMutex
-	registry   = map[string]Detector{}
-)
-
-// Register makes a detector callable by name from dispatch.json (`detect`). It is the layering
-// seam: core imports no stack, so a stack's detector is registered by the binary's wiring.
-func Register(name string, d Detector) {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	registry[name] = d
-}
-
-func detector(name string) (Detector, bool) {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-	d, ok := registry[name]
-	return d, ok
-}
 
 func logStack(ctx context.Context, name, reason, err string) {
 	record := map[string]any{"outcome": "error", "reason": reason, "stack": name}
@@ -93,8 +72,9 @@ type Finding struct {
 
 // Detect is, for each def, whether its stack is present and why: the one detection both the hooks and
 // `buenzli explain` use, so the report says exactly what the hooks decide. ctx carries the log of
-// the run (hooklog.FromContext).
-func Detect(ctx context.Context, starts []string, top string, defs []Def) []Finding {
+// the run (hooklog.FromContext). detectors are the detectors by name (the binary's wiring); a def
+// whose detector is not among them is not present, with an error.
+func Detect(ctx context.Context, detectors map[string]Detector, starts []string, top string, defs []Def) []Finding {
 	var dirs []string
 	for _, s := range starts {
 		if s != "" && !slices.Contains(dirs, s) {
@@ -109,7 +89,7 @@ func Detect(ctx context.Context, starts []string, top string, defs []Def) []Find
 			out = append(out, f)
 			continue
 		}
-		d, ok := detector(def.Detect)
+		d, ok := detectors[def.Detect]
 		if !ok {
 			logStack(ctx, def.Name, "unknown detector", "")
 			f.Err = fmt.Errorf("unknown detector %s", def.Detect)

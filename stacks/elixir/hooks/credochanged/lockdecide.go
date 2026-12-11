@@ -42,7 +42,7 @@ func takeLock(ops lockOps, budget time.Duration) (release func(), got bool, err 
 			// The lock file read as stale, so any failure to remove it means someone else owns it: not-exist
 			// or exist (another hook took it over), or access denied / a sharing violation (Go opens files
 			// without FILE_SHARE_DELETE, so a hook that still holds it open blocks the removal). That is
-			// busy, never an error (P0 Credo E race).
+			// busy, never an error (two hooks racing for a stale lock).
 			return nil, false, nil
 		}
 	}

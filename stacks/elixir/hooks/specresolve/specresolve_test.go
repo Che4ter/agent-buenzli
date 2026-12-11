@@ -80,12 +80,12 @@ func check(t *testing.T, root, spec string) ([]speccheck.Finding, []speccheck.No
 	return checkWith(t, root, spec, New())
 }
 
-// checkWith is check with the resolver r registered for the elixir stack.
+// checkWith is check with r as the resolver of the elixir stack.
 func checkWith(t *testing.T, root, spec string, r speccheck.Resolver) ([]speccheck.Finding, []speccheck.Note) {
 	t.Helper()
-	speccheck.RegisterResolver("elixir", Detector, r)
+	o := speccheck.Options{Resolvers: []speccheck.StackResolver{{Stack: "elixir", Detect: Detector, Resolver: r}}}
 	write(t, root, "docs/specs/s.md", spec)
-	fs, ns, err := speccheck.CheckSpec(context.Background(), root, "docs/specs/s.md", []speccheck.Stack{{Name: "elixir", Root: root}})
+	fs, ns, err := o.CheckSpec(context.Background(), root, "docs/specs/s.md", []speccheck.Stack{{Name: "elixir", Root: root}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,10 +317,10 @@ func TestMonorepoStackRoot(t *testing.T) {
 	write(t, root, "backend/mix.exs", "defmodule LendingDesk.MixProject do\nend\n")
 	write(t, root, "backend/lib/lending_desk/loans.ex", loans)
 	write(t, root, "backend/docs/specs/s.md", specWith([4]string{"`LendingDesk.Loans`", "`LendingDesk.Loans.lend/3`", "-", "-"}))
-	speccheck.RegisterResolver("elixir", Detector, New())
-	stacks.Register(Detector, setupcheck.MixRoot)
+	o := speccheck.Options{Stacks: map[string]stacks.Detector{Detector: setupcheck.MixRoot},
+		Resolvers: []speccheck.StackResolver{{Stack: "elixir", Detect: Detector, Resolver: New()}}}
 	var out, errb bytes.Buffer
-	code := speccheck.Main([]string{"--root", root, "backend/docs/specs/s.md"}, &out, &errb)
+	code := o.Main(t.Context(), []string{"--root", root, "backend/docs/specs/s.md"}, &out, &errb)
 	if code != 1 || !strings.Contains(out.String(), "backend/docs/specs/s.md:5: SPEC-02: `LendingDesk.Loans.lend/3`") {
 		t.Fatalf("%d %q %q", code, out.String(), errb.String())
 	}

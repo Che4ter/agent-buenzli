@@ -37,7 +37,7 @@ func TestSpecStatus(t *testing.T) {
 
 func TestHistorySpecSkipped(t *testing.T) {
 	data := []byte("> **Status (2026-01-01):** history — shipped in v0.4.0\nSpec review: approved\n\n# Old feature\n\nNo flow section.\n")
-	fs, notes, err := checkSpecData(context.Background(), t.TempDir(), "docs/specs/old.md", data, true, nil)
+	fs, notes, err := Options{}.checkSpecData(context.Background(), t.TempDir(), "docs/specs/old.md", data, true, nil)
 	if err != nil || len(fs) != 0 {
 		t.Fatalf("findings %v err %v", fs, err)
 	}
@@ -48,7 +48,7 @@ func TestHistorySpecSkipped(t *testing.T) {
 
 func TestUnknownStateChecked(t *testing.T) {
 	data := []byte("> **Status (2026-01-01):** current — parked\nSpec review: none\n\n# Parked feature\n\nNo flow section.\n")
-	fs, notes, err := checkSpecData(context.Background(), t.TempDir(), "docs/specs/p.md", data, true, nil)
+	fs, notes, err := Options{}.checkSpecData(context.Background(), t.TempDir(), "docs/specs/p.md", data, true, nil)
 	if err != nil || len(fs) != 1 || fs[0].Rule != "SPEC-01" || len(notes) != 0 {
 		t.Fatalf("findings %v notes %v err %v", fs, notes, err)
 	}

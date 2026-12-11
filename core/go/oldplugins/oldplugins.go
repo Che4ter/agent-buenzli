@@ -72,7 +72,7 @@ func NoticeFor(harness model.Harness, found []Found) string {
 
 func removeCommand(harness model.Harness, f Found) string {
 	if harness == model.Codex {
-		return "codex plugin remove " + f.ID // verified in the P0 spike: removes the cache and the config entry
+		return "codex plugin remove " + f.ID // verified against a real Codex: removes the cache and the config entry
 	}
 	return fmt.Sprintf("claude plugin uninstall %s --scope %s", f.ID, f.Scope)
 }

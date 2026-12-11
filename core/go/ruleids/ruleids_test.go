@@ -2,10 +2,11 @@ package ruleids
 
 import (
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestPrefixesMatchIDPrefixesFile(t *testing.T) {
@@ -25,8 +26,8 @@ func TestPrefixesMatchIDPrefixesFile(t *testing.T) {
 		}
 		want[f[0]] = f[1]
 	}
-	if !reflect.DeepEqual(want, prefixes) {
-		t.Errorf("prefixes differ from core/id-prefixes.txt:\nfile: %v\ngo:   %v", want, prefixes)
+	if diff := cmp.Diff(want, prefixes); diff != "" {
+		t.Errorf("prefixes vs core/id-prefixes.txt mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -58,8 +59,8 @@ func TestParse(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Parse(tc.in)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("got %+v\nwant %+v", got, tc.want)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("Parse(text) %s mismatch (-want +got):\n%s", tc.name, diff)
 			}
 		})
 	}
@@ -103,8 +104,8 @@ func TestParseBody(t *testing.T) {
 			for _, l := range Parse(tc.in) {
 				got[l.ID] = l.Body
 			}
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("got %q\nwant %q", got, tc.want)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("case %s mismatch (-want +got):\n%s", tc.name, diff)
 			}
 		})
 	}
@@ -127,8 +128,8 @@ func TestParseEnd(t *testing.T) {
 		got[l.ID] = [2]int{l.No, l.End}
 	}
 	want := map[string][2]int{"LV-01": {3, 6}, "LV-02": {8, 8}, "LV-03": {11, 14}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("Parse(text) end lines mismatch (-want +got):\n%s", diff)
 	}
 }
 

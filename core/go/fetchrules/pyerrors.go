@@ -3,13 +3,13 @@ package fetchrules
 import (
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
 	"syscall"
 	"unicode/utf8"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
@@ -89,27 +89,15 @@ func pyExceptionText(v any) (name, text string, ok bool) {
 		if !errors.As(t.err, &errno) {
 			return "OSError", t.err.Error(), true
 		}
-		kind, msg, num := "OSError", errno.Error(), int(errno)
-		if runtime.GOOS == "windows" && errno == 1 { // ERROR_INCORRECT_FUNCTION
-			// reading a folder as a file fails so on Windows; answer as on POSIX
-			if info, err := os.Stat(t.path); err == nil && info.IsDir() {
-				errno = syscall.EISDIR
-			}
+		if fileio.IsDirRead(t.err, t.path) { // a folder read as a file (Windows: ERROR_INVALID_FUNCTION); answer as on POSIX
+			errno = syscall.EISDIR
 		}
-		switch errno {
-		case syscall.EISDIR:
-			// EISDIR is 21 in the text; Go's syscall.EISDIR is an invented number on Windows
-			kind, msg, num = "IsADirectoryError", "Is a directory", 21
-		case syscall.ENOTDIR:
-			kind, msg = "NotADirectoryError", "Not a directory"
-		case syscall.EACCES:
-			kind, msg = "PermissionError", "Permission denied"
-		case syscall.ENOENT:
-			kind, msg = "FileNotFoundError", "No such file or directory"
-		case syscall.EEXIST:
-			kind, msg = "FileExistsError", "File exists"
-		case syscall.ENOTEMPTY:
-			msg = "Directory not empty"
+		kind, msg, num := posixAnswer(errno)
+		if runtime.GOOS == "windows" {
+			// a Windows code answers as Linux names the errno CPython maps it to
+			if p, ok := winPyPosix(errno, callNotDir(t.err)); ok {
+				kind, msg, num = p.name, p.msg, p.num
+			}
 		}
 		text := fmt.Sprintf("[Errno %d] %s: %s", num, msg, pyReprStr(t.path))
 		if t.path2 != "" {
@@ -120,6 +108,81 @@ func pyExceptionText(v any) (name, text string, ok bool) {
 		return "UnicodeDecodeError", "'utf-8' codec can't decode " + t.detail(), true
 	}
 	return "", "", false
+}
+
+// posixAnswer is the exception name, message and number Python gives errno on Linux and macOS
+// (the number is the OS's own; EISDIR is 21 on every OS).
+func posixAnswer(errno syscall.Errno) (kind, msg string, num int) {
+	kind, msg, num = "OSError", errno.Error(), int(errno)
+	switch errno {
+	case syscall.EISDIR:
+		// EISDIR is 21 in the text; Go's syscall.EISDIR is an invented number on Windows
+		kind, msg, num = "IsADirectoryError", "Is a directory", 21
+	case syscall.ENOTDIR:
+		kind, msg = "NotADirectoryError", "Not a directory"
+	case syscall.EACCES:
+		kind, msg = "PermissionError", "Permission denied"
+	case syscall.ENOENT:
+		kind, msg = "FileNotFoundError", "No such file or directory"
+	case syscall.EEXIST:
+		kind, msg = "FileExistsError", "File exists"
+	case syscall.ENOTEMPTY:
+		msg = "Directory not empty"
+	}
+	return kind, msg, num
+}
+
+// pyPosix is an errno as CPython on Linux answers it: the number, the exception name
+// (Objects/exceptions.c, ADD_ERRNO) and the message (strerror).
+type pyPosix struct {
+	num       int
+	name, msg string
+}
+
+// The errnos pyExceptionText names, with Linux's numbers.
+var (
+	pyENOENT    = pyPosix{2, "FileNotFoundError", "No such file or directory"}
+	pyEACCES    = pyPosix{13, "PermissionError", "Permission denied"}
+	pyEEXIST    = pyPosix{17, "FileExistsError", "File exists"}
+	pyENOTDIR   = pyPosix{20, "NotADirectoryError", "Not a directory"}
+	pyENOTEMPTY = pyPosix{39, "OSError", "Directory not empty"}
+)
+
+// winPyPosix is the errno CPython's winerror_to_errno (PC/errmap.h) gives the Windows error code,
+// for the errnos above; ok is false for any other code. underFile (a file where a folder was
+// expected) makes a not-found code ENOTDIR, as Linux answers that failure. A pure table, so a
+// test runs it on every OS.
+func winPyPosix(code syscall.Errno, underFile bool) (pyPosix, bool) {
+	switch code {
+	case 2, 3: // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+		if underFile {
+			return pyENOTDIR, true
+		}
+		return pyENOENT, true
+	case 15, 18, 53, 67, 161, 206: // INVALID_DRIVE, NO_MORE_FILES, BAD_NETPATH, BAD_NET_NAME, BAD_PATHNAME, FILENAME_EXCED_RANGE
+		return pyENOENT, true
+	case 5, 16, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 65, 82, 83, 108, 132, 158, 167:
+		// ACCESS_DENIED, CURRENT_DIRECTORY, WRITE_PROTECT ... SHARING_VIOLATION, LOCK_VIOLATION ... LOCK_FAILED
+		return pyEACCES, true
+	case 80, 183: // ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+		return pyEEXIST, true
+	case 267: // ERROR_DIRECTORY
+		return pyENOTDIR, true
+	case 145: // ERROR_DIR_NOT_EMPTY
+		return pyENOTEMPTY, true
+	}
+	return pyPosix{}, false
+}
+
+// callNotDir reports whether a failed call met a file where a folder was expected, at one of the
+// paths its error names (fileio.IsNotDir); a bare errno that fetch-rules made names none.
+func callNotDir(err error) bool {
+	for _, p := range fileio.ErrPaths(err) {
+		if fileio.IsNotDir(err, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // detail is the tail of the UnicodeDecodeError text for the first invalid sequence (kept

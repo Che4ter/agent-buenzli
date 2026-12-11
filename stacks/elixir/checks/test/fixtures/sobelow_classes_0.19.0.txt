@@ -1,0 +1,65 @@
+# Sobelow 0.19.0 finding classes (the names `# sobelow_skip [...]` accepts).
+# Source: Hex tarball sobelow-0.19.0 (latest stable, verified 2026-12-11), `lib/sobelow.ex`
+# lines 181-240, the clauses of `get_mod/1` that map a class name to its module,
+# written here class by class. A class that is only an alias of another one
+# (`Vuln.Plug`, line 211) is listed too: Sobelow accepts it in a skip.
+# One class per line; lines starting with `#` are comments.
+XSS
+XSS.Raw
+XSS.SendResp
+XSS.ContentType
+XSS.HTML
+SQL
+SQL.Query
+SQL.Stream
+Misc
+Misc.BinToTerm
+Misc.FilePath
+RCE
+RCE.EEx
+RCE.CodeModule
+RCE.File
+RCE.Compile
+Config
+Config.CSRF
+Config.CSRFRoute
+Config.Headers
+Config.CSP
+Config.Secrets
+Config.HTTPS
+Config.HSTS
+Config.CSWH
+Config.TLSVerify
+Config.WeakTLS
+Vuln
+Vuln.CookieRCE
+Vuln.Plug
+Vuln.HeaderInject
+Vuln.PlugNull
+Vuln.Redirect
+Vuln.Coherence
+Vuln.Ecto
+Traversal
+Traversal.SendFile
+Traversal.FileModule
+Traversal.SendDownload
+CI
+CI.System
+CI.OS
+Crypto
+Crypto.WeakHash
+Crypto.WeakCipher
+Crypto.WeakSignature
+DOS
+DOS.StringToAtom
+DOS.ListToAtom
+DOS.BinToAtom
+DOS.DecodeAtoms
+DOS.Consult
+DOS.ModuleConcat
+DOS.Zip
+DOS.Decompression
+DOS.Tar
+DOS.XML
+DOS.CompressedFile
+DOS.Regex

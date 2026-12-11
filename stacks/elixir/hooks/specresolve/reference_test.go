@@ -17,8 +17,8 @@ import (
 // testdata copy byte for byte. It lives with the resolver: core never imports a stack, not even in a
 // test (core/go/guards).
 func TestReferenceSpecPasses(t *testing.T) {
-	stacks.Register(specresolve.Detector, setupcheck.MixRoot)
-	speccheck.RegisterResolver("elixir", specresolve.Detector, specresolve.New())
+	o := speccheck.Options{Stacks: map[string]stacks.Detector{specresolve.Detector: setupcheck.MixRoot},
+		Resolvers: []speccheck.StackResolver{{Stack: "elixir", Detect: specresolve.Detector, Resolver: specresolve.New()}}}
 	src, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "core", "templates", "reference-spec.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -32,11 +32,11 @@ func TestReferenceSpecPasses(t *testing.T) {
 	}
 	root, _ := filepath.Abs(filepath.Join("testdata", "reference"))
 	var out, errb bytes.Buffer
-	if code := speccheck.Main([]string{"--root", root, "docs/specs/reference-spec.md"}, &out, &errb); code != 0 || out.String() != "" {
+	if code := o.Main(t.Context(), []string{"--root", root, "docs/specs/reference-spec.md"}, &out, &errb); code != 0 || out.String() != "" {
 		t.Fatalf("spec: exit %d\n%s%s", code, out.String(), errb.String())
 	}
 	out.Reset()
-	if code := speccheck.Main([]string{"--root", root, "--plan", "docs/specs/reference-spec.md"}, &out, &errb); code != 0 || out.String() != "" {
+	if code := o.Main(t.Context(), []string{"--root", root, "--plan", "docs/specs/reference-spec.md"}, &out, &errb); code != 0 || out.String() != "" {
 		t.Fatalf("plan: exit %d\n%s%s", code, out.String(), errb.String())
 	}
 }

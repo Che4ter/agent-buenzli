@@ -1,6 +1,6 @@
-"""Every lint suppression in the files the lint suites read carries a reason (CLAUDE.md "Lint file lists", the P6b-5
-Global Constraints): a ruff `# noqa: <rule>  # reason: ...`, a `# shellcheck disable=SCxxxx # reason: ...` and a
-PowerShell `SuppressMessageAttribute(..., Justification = 'reason: ...')`. The lists come from scripts/lint-files.
+"""Every lint suppression in the files the lint suites read carries a reason (CLAUDE.md "Lint file lists"): a
+ruff `# noqa: <rule>  # reason: ...`, a `# shellcheck disable=SCxxxx # reason: ...` and a PowerShell
+`SuppressMessageAttribute(..., Justification = 'reason: ...')`. The lists come from scripts/lint-files.
 Stdlib only plus pytest.
 """
 

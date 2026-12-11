@@ -133,12 +133,18 @@ func readSpecView(root string) (specView, error) {
 	return specView{globs: speccheck.GlobsOf(st), status: choices.Spec.Set && choices.Spec.Value == "playbook"}, nil
 }
 
-// collect lists docs/ and the decision folders and reads at most maxFiles files: the records
-// first (at most recordShare), then the rest; the files past the cap are one summary line in
-// skipped. head > 0 reads only the first head bytes of a file and skips nothing for its size;
-// head == 0 skips a file over maxBytes. A symlink is never
-// followed. The only error is an unreadable root or the context's.
-func collect(ctx context.Context, root string, sv specView, maxFiles, maxBytes, head, recordShare int) (*probe, error) {
+// readLimits bound what collect reads: at most files files, the records first (at most records of
+// them). head > 0 reads only the first head bytes of a file and skips nothing for its size;
+// head == 0 skips a file over bytes.
+type readLimits struct {
+	files, bytes, head, records int
+}
+
+// collect lists docs/ and the decision folders and reads at most lim.files files: the records
+// first (at most lim.records), then the rest; the files past the cap are one summary line in
+// skipped. A symlink is never followed. The only error is an unreadable root or the context's.
+func collect(ctx context.Context, root string, sv specView, lim readLimits) (*probe, error) {
+	maxFiles, maxBytes, head, recordShare := lim.files, lim.bytes, lim.head, lim.records
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -531,7 +537,7 @@ func styleOf(p *probe) Style {
 // a docs tree within that bound.
 func Quick(ctx context.Context, root string) (Style, error) {
 	sv, _ := readSpecView(root) // an unreadable buenzli.toml: the defaults (the setup item for it reports it)
-	p, err := collect(ctx, root, sv, quickFiles, 0, quickHead, quickRecords)
+	p, err := collect(ctx, root, sv, readLimits{files: quickFiles, head: quickHead, records: quickRecords})
 	if err != nil {
 		return StyleNone, err
 	}

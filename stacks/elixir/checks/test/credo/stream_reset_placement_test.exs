@@ -5,7 +5,7 @@ defmodule Buenzli.Credo.StreamResetPlacementTest do
 
   defp check(code), do: code |> to_source_file() |> run_check(StreamResetPlacement)
 
-  test "flags reset: true in a broadcast handler and in a toggle" do
+  test "flags reset: true in a handle_info clause, not a whole re-read in a toggle" do
     """
     defmodule Sample do
       def handle_info({:entry_events, _}, socket), do: {:noreply, stream(socket, :items, rows(), reset: true)}
@@ -16,7 +16,7 @@ defmodule Buenzli.Credo.StreamResetPlacementTest do
     end
     """
     |> check()
-    |> assert_issues(fn issues -> assert length(issues) == 2 end)
+    |> assert_issue(fn issue -> assert issue.line_no == 2 end)
   end
 
   test "accepts reset in mount, handle_params and filter/select/screen functions" do
@@ -74,7 +74,7 @@ defmodule Buenzli.Credo.StreamResetPlacementTest do
     |> refute_issues()
   end
 
-  test "reset with a non-empty list outside a filter change is reported" do
+  test "reset with a non-empty list in handle_info is reported, a re-fetch in handle_event is not" do
     """
     defmodule Sample do
       def handle_info(:tick, socket), do: {:noreply, stream(socket, :items, [row()], reset: true)}
@@ -82,7 +82,7 @@ defmodule Buenzli.Credo.StreamResetPlacementTest do
     end
     """
     |> check()
-    |> assert_issues(fn issues -> assert length(issues) == 2 end)
+    |> assert_issue(fn issue -> assert issue.line_no == 2 end)
   end
 
   describe "reach_from (opt-in)" do
@@ -319,7 +319,7 @@ defmodule Buenzli.Credo.StreamResetPlacementTest do
       end)
     end
 
-    test "default params: an unmarked reset in handle_info keeps the plain message" do
+    test "default params: an unmarked reset in handle_info gets the broadcast message" do
       """
       defmodule Sample do
         def handle_info(:tick, socket), do: {:noreply, stream(socket, :rows, rows(), reset: true)}
@@ -327,8 +327,13 @@ defmodule Buenzli.Credo.StreamResetPlacementTest do
       """
       |> check()
       |> assert_issue(fn issue ->
-        refute issue.message =~ "PUB-06"
-        assert issue.message =~ "re-insert or delete the changed row"
+        assert issue.message =~ "is reached from handle_info"
+
+        assert issue.message =~
+                 "coalesce the burst and re-insert the changed rows (PUB-06, LV-12)"
+
+        assert issue.message =~
+                 "`# stream-reset-ok: <reason>` when the reset is deliberate (a coalesced flush of a one-page list)"
       end)
     end
 
@@ -365,6 +370,222 @@ defmodule Buenzli.Credo.StreamResetPlacementTest do
       """
       |> to_source_file()
       |> run_check(StreamResetPlacement, reach_from: [:handle_info])
+      |> refute_issues()
+    end
+  end
+
+  describe "default narrowing: handle_info path and the append shape" do
+    test "a re-fetch of the whole list in a handle_event is silent" do
+      """
+      defmodule Sample do
+        def handle_event("refresh", _, socket) do
+          {:noreply, stream(socket, :items, Items.list(socket.assigns.scope), reset: true)}
+        end
+      end
+      """
+      |> check()
+      |> refute_issues()
+    end
+
+    test "a filter handle_event is silent" do
+      """
+      defmodule Sample do
+        def handle_event("filter", %{"q" => q}, socket) do
+          {:noreply, stream(socket, :items, Items.search(q), reset: true)}
+        end
+      end
+      """
+      |> check()
+      |> refute_issues()
+    end
+
+    test "a handle_info path reaches an unmarked reset in a helper, also without reach_from" do
+      """
+      defmodule Sample do
+        def handle_info({:row, _}, socket), do: {:noreply, reload(socket)}
+        defp reload(socket), do: stream(socket, :items, rows(), reset: true)
+      end
+      """
+      |> check()
+      |> assert_issue(fn issue -> assert issue.message =~ "PUB-06" end)
+    end
+
+    test "the append shape [item | rest] in a handle_event is reported" do
+      """
+      defmodule Sample do
+        def handle_event("add", %{"text" => text}, socket) do
+          rest = socket.assigns.items
+          {:noreply, stream(socket, :items, [%{text: text} | rest], reset: true)}
+        end
+      end
+      """
+      |> check()
+      |> assert_issue(fn issue ->
+        assert issue.line_no == 4
+        assert issue.message =~ "stream_insert(socket, :name, item, at: 0, limit: n)"
+        assert issue.message =~ "LV-12"
+      end)
+    end
+
+    test "the append shape rest ++ [item] read straight from the assigns is reported" do
+      """
+      defmodule Sample do
+        def handle_event("add", %{"text" => text}, socket) do
+          {:noreply, stream(socket, :items, socket.assigns.items ++ [%{text: text}], reset: true)}
+        end
+      end
+      """
+      |> check()
+      |> assert_issue(fn issue -> assert issue.message =~ "stream_insert(" end)
+    end
+
+    test "the append shape inside Enum.take/2, also piped, is reported" do
+      for rows <- [
+            "Enum.take([item | socket.assigns.items], 50)",
+            "[item | socket.assigns.items] |> Enum.take(50)",
+            "Enum.take(socket.assigns.items ++ [item], -50)"
+          ] do
+        """
+        defmodule Sample do
+          def handle_event("add", %{"item" => item}, socket) do
+            {:noreply, stream(socket, :items, #{rows}, reset: true)}
+          end
+        end
+        """
+        |> check()
+        |> assert_issue(fn issue -> assert issue.message =~ "stream_insert(" end)
+      end
+    end
+
+    test "a cons onto a list that is not read from the assigns is silent" do
+      """
+      defmodule Sample do
+        def handle_event("add", %{"item" => item}, socket) do
+          {:noreply, stream(socket, :items, [item | Items.list()], reset: true)}
+        end
+      end
+      """
+      |> check()
+      |> refute_issues()
+    end
+
+    test "a marked append-shape reset is silent by default" do
+      """
+      defmodule Sample do
+        def handle_event("add", %{"item" => item}, socket) do
+          # stream-reset-ok: the list holds one page
+          {:noreply, stream(socket, :items, [item | socket.assigns.items], reset: true)}
+        end
+      end
+      """
+      |> check()
+      |> refute_issues()
+    end
+
+    test "a marked reset on the handle_info path is silent by default, reported under reach_from" do
+      code = """
+      defmodule Sample do
+        def handle_info(:tick, socket) do
+          # stream-reset-ok: coalesced flush
+          {:noreply, stream(socket, :items, rows(), reset: true)}
+        end
+      end
+      """
+
+      code |> check() |> refute_issues()
+
+      code
+      |> to_source_file()
+      |> run_check(StreamResetPlacement, reach_from: [:handle_info])
+      |> assert_issue()
+    end
+
+    test "an append shape in an allowed function is silent" do
+      """
+      defmodule Sample do
+        def handle_params(%{"item" => item}, _, socket) do
+          {:noreply, stream(socket, :items, [item | socket.assigns.items], reset: true)}
+        end
+      end
+      """
+      |> check()
+      |> refute_issues()
+    end
+
+    test "a re-fetch that only takes the assigns as an argument is not the append shape" do
+      for body <- [
+            "[item | Items.list(socket.assigns.scope)]",
+            "Enum.take([item | Items.list(socket.assigns.scope)], 50)"
+          ] do
+        """
+        defmodule Sample do
+          def handle_event("add", %{"item" => item}, socket) do
+            {:noreply, stream(socket, :items, #{body}, reset: true)}
+          end
+        end
+        """
+        |> check()
+        |> refute_issues()
+      end
+
+      """
+      defmodule Sample do
+        def handle_event("add", %{"item" => item}, socket) do
+          rows = Items.list(socket.assigns.scope)
+          {:noreply, stream(socket, :items, [item | rows], reset: true)}
+        end
+      end
+      """
+      |> check()
+      |> refute_issues()
+    end
+
+    test "a variable bound to an assigns read after the stream call or rebound is not counted" do
+      for code <- [
+            "{:noreply, stream(socket, :items, [item | rows], reset: true)}\n    rows = socket.assigns.items",
+            "rows = socket.assigns.items\n    rows = Items.list()\n    {:noreply, stream(socket, :items, [item | rows], reset: true)}"
+          ] do
+        """
+        defmodule Sample do
+          def handle_event("add", %{"item" => item}, socket) do
+            #{code}
+          end
+        end
+        """
+        |> check()
+        |> refute_issues()
+      end
+    end
+
+    test "a variable bound to socket.assigns[:key] or Map.get is the append shape" do
+      for read <- ["socket.assigns[:items]", "Map.get(socket.assigns, :items, [])"] do
+        """
+        defmodule Sample do
+          def handle_event("add", %{"item" => item}, socket) do
+            rows = #{read}
+            {:noreply, stream(socket, :items, rows ++ [item], reset: true)}
+          end
+        end
+        """
+        |> check()
+        |> assert_issue()
+      end
+    end
+
+    test "under reach_from: [:handle_cast] a marked reset only handle_info reaches stays silent" do
+      """
+      defmodule Sample do
+        def handle_info({:row, _}, socket), do: {:noreply, reload(socket)}
+        def handle_cast(:x, socket), do: {:noreply, socket}
+
+        defp reload(socket) do
+          # stream-reset-ok: the list is short
+          stream(socket, :items, rows(), reset: true)
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(StreamResetPlacement, reach_from: [:handle_cast])
       |> refute_issues()
     end
   end

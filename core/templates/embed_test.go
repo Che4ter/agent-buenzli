@@ -3,10 +3,11 @@ package templates
 import (
 	"io/fs"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // TestEmbeddedAreDocsTemplates pins the embedded set to the docs templates `buenzli docs template
@@ -23,8 +24,8 @@ func TestEmbeddedAreDocsTemplates(t *testing.T) {
 	slices.Sort(got)
 	want := []string{"adr-template.md", "arc42-README.md", "decisions-README.md", "docs-README.md",
 		"ideas.md", "mechanism-register.md", "product-decisions.md", "reference-spec.md"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("embedded %v, want %v", got, want)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("embedded templates mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -58,7 +59,7 @@ func TestEveryDocsTemplateEmbedded(t *testing.T) {
 	}
 	slices.Sort(folder)
 	slices.Sort(got)
-	if !reflect.DeepEqual(got, folder) {
-		t.Errorf("embedded %v, but the folder's docs templates are %v: add the //go:embed line, or name the file in notEmbedded and embed.go", got, folder)
+	if diff := cmp.Diff(folder, got); diff != "" {
+		t.Errorf("embedded templates vs the folder mismatch (-want +got):\n%s", diff)
 	}
 }

@@ -68,8 +68,8 @@ func usageMessage(err *argparse.Error) string {
 	}
 }
 
-// Main runs `buenzli spec-check` and returns the exit code.
-func Main(args []string, stdout, stderr io.Writer) int {
+// Main runs `buenzli spec-check` under ctx with o's tables and returns the exit code.
+func (o Options) Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if argparse.HasHelp(args) {
 		fmt.Fprint(stdout, Usage)
 		return 0
@@ -90,19 +90,19 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case !stagedMode && plan == "" && len(files) == 0:
 		return usageError(stderr, "no spec given")
 	}
-	f, msg := resolveFolders(root, rootGiven)
+	f, msg := resolveFolders(ctx, root, rootGiven)
 	if msg != "" {
 		return usageError(stderr, msg)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	switch {
 	case stagedMode:
-		return runStaged(ctx, f, stdout, stderr)
+		return o.runStaged(ctx, f, stdout, stderr)
 	case plan != "":
 		return runPlan(ctx, f, plan, stdout, stderr)
 	}
-	return runSpecs(ctx, f, files, stdout, stderr)
+	return o.runSpecs(ctx, f, files, stdout, stderr)
 }
 
 // folders are the folders of one run: the working folder (symlinks resolved), the project root
@@ -110,7 +110,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 type folders struct{ cwd, root, base string }
 
 // resolveFolders resolves the folders of a run; msg is a usage error ("" when none).
-func resolveFolders(root string, rootGiven bool) (f folders, msg string) {
+func resolveFolders(ctx context.Context, root string, rootGiven bool) (f folders, msg string) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return folders{}, "cannot read the working folder"
@@ -119,7 +119,7 @@ func resolveFolders(root string, rootGiven bool) (f folders, msg string) {
 		cwd = resolved
 	}
 	if !rootGiven {
-		root = project.GitRootOrSelf(context.Background(), cwd)
+		root = project.GitRootOrSelf(ctx, cwd)
 	}
 	root, err = filepath.Abs(root)
 	if err != nil {
@@ -136,12 +136,12 @@ func resolveFolders(root string, rootGiven bool) (f folders, msg string) {
 }
 
 // runStaged is `spec-check --staged`.
-func runStaged(ctx context.Context, f folders, stdout, stderr io.Writer) int {
+func (o Options) runStaged(ctx context.Context, f folders, stdout, stderr io.Writer) int {
 	g, err := LoadGlobs(f.root)
 	if err != nil {
 		return usageError(stderr, err.Error())
 	}
-	findings, notes, err := CheckStaged(ctx, f.root, g, f.cwd)
+	findings, notes, err := o.CheckStaged(ctx, f.root, g, f.cwd)
 	if err != nil {
 		return usageError(stderr, err.Error())
 	}
@@ -169,7 +169,7 @@ func runPlan(ctx context.Context, f folders, plan string, stdout, stderr io.Writ
 }
 
 // runSpecs is `spec-check <spec.md>...`: every spec must exist before any is checked.
-func runSpecs(ctx context.Context, f folders, files []string, stdout, stderr io.Writer) int {
+func (o Options) runSpecs(ctx context.Context, f folders, files []string, stdout, stderr io.Writer) int {
 	var abss []string
 	for _, file := range files {
 		abs := file
@@ -187,13 +187,13 @@ func runSpecs(ctx context.Context, f folders, files []string, stdout, stderr io.
 		// Detection starts at the spec's folder, then the working folder, then the root: a Mix root in
 		// a monorepo subfolder is found from a spec below it or from the folder the command runs in,
 		// and the resolver searches that root.
-		present := detectStacks(ctx, []string{filepath.Dir(abs), f.cwd, f.root}, f.root)
+		present := o.detectStacks(ctx, []string{filepath.Dir(abs), f.cwd, f.root}, f.root)
 		rel, err := filepath.Rel(f.root, abs)
 		if err != nil {
 			rel = file
 		}
 		rel = filepath.ToSlash(rel)
-		findings, notes, err := CheckSpec(ctx, f.root, rel, present)
+		findings, notes, err := o.CheckSpec(ctx, f.root, rel, present)
 		if err != nil {
 			notes = append(notes, Note{Rel: rel, Text: "not checked: " + err.Error()})
 		}

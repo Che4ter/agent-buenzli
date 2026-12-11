@@ -44,7 +44,7 @@ func TestRunGitTimeoutKillsChildren(t *testing.T) {
 }
 
 // A caller that cancels its context mid-call stops git like a timeout does: the process group is
-// killed and RunGit returns context.Canceled (IDIOM-3; the per-call timeout stays the bound).
+// killed and RunGit returns context.Canceled (the per-call timeout stays the bound).
 func TestRunGitParentCancelKillsChildren(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	fakegit.Install(t, fakegit.Rule{Sub: "*", Sleep: 30 * time.Second, ChildPID: pidFile})

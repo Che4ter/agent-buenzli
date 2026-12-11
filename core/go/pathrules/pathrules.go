@@ -30,12 +30,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -353,11 +350,11 @@ func (s *State) write(added map[string]string) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			_ = os.Remove(tmp.Name())
+			_ = os.Remove(tmp.Name()) // cleanup of a temp file after a failure; the original error is what is returned
 		}
 	}()
 	if _, err = tmp.Write(doc); err != nil {
-		_ = tmp.Close()
+		_ = tmp.Close() // the write error is what is returned; a close error adds nothing
 		return err
 	}
 	if err = tmp.Close(); err != nil {
@@ -397,38 +394,17 @@ func firstRelative(paths, bases []string) (string, bool) {
 	return "", false
 }
 
-var integerText = regexp.MustCompile(`^-?[0-9]+$`)
-
-// optionInt reads a budget option: only a JSON integer is accepted, not a bool, a string or a
-// float (kept byte-identical with 0.4.0 acceptance; tests pin it).
-func optionInt(v any) (int, bool) {
-	switch n := v.(type) {
-	case json.Number:
-		if !integerText.MatchString(n.String()) {
-			return 0, false
-		}
-		i, err := strconv.ParseInt(n.String(), 10, 64)
-		if err != nil { // beyond int64: the JSON integer is unbounded
-			if strings.HasPrefix(n.String(), "-") {
-				return math.MinInt64, true
-			}
-			return math.MaxInt64, true
-		}
-		return int(i), true
-	case int:
-		return n, true
-	case int64:
-		return int(n), true
-	}
-	return 0, false
+// options are the hook's entry options.
+type options struct {
+	budgetChars int // options.budget_chars: a non-negative JSON integer, else DefaultBudget
 }
 
-// budget is options["budget_chars"], DefaultBudget when it is missing or not a non-negative integer.
-func budget(options map[string]any) int {
-	if i, ok := optionInt(options["budget_chars"]); ok && i >= 0 {
-		return i
+func readOptions(o model.Options) options {
+	b := o.Int("budget_chars", DefaultBudget)
+	if b < 0 {
+		b = DefaultBudget
 	}
-	return DefaultBudget
+	return options{budgetChars: b}
 }
 
 // room is what is left of the budgets while rules are added; the one place they are counted: the
@@ -502,7 +478,7 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decis
 		explainMatches(ctx, rep, base, rels, names)
 	}
 	st := newState(env.DataDir, base, ev.SessionID)
-	budgetLeft := &room{budget: budget(env.Options), harness: env.Budget, harnessRoom: env.Room}
+	budgetLeft := &room{budget: readOptions(env.Options).budgetChars, harness: env.Budget, harnessRoom: env.Room}
 	sel := selectRules(ctx, rep, base, names, st.sent(), budgetLeft)
 	sel.fitRestLines(env.Budget, budgetLeft)
 	if rep.Enabled() {

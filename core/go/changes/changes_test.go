@@ -231,7 +231,7 @@ func TestGitTimeoutRaisesLookupError(t *testing.T) {
 }
 
 // TestCallerCancelIsTimeout: a caller that cancels its context mid-call takes the timeout branch
-// (ErrTimeout, the git cut off), the same as the lookup's own deadline (IDIOM-3).
+// (ErrTimeout, the git cut off), the same as the lookup's own deadline.
 func TestCallerCancelIsTimeout(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
 	write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
@@ -340,9 +340,6 @@ func TestChangedLinesUnreadableFileRaisesLookupError(t *testing.T) {
 	if !errors.As(err, &lookup) || lookup.Detail != "IsADirectoryError" {
 		t.Errorf("a folder: %v", err)
 	}
-	if got, _ := pythonErrorName(&os.PathError{Op: "read", Path: "x", Err: syscall.EISDIR}); got != "IsADirectoryError" {
-		t.Errorf("EISDIR: %s", got)
-	}
 	write(t, filepath.Join(root, "big.ex"), strings.Repeat("x", MaxTextBytes+1))
 	_, _, err = ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "big.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	if !errors.As(err, &lookup) || lookup.Detail != "FileTooLarge" {
@@ -381,10 +378,10 @@ func TestLookupErrorKinds(t *testing.T) {
 		kind errkind.Kind
 	}{
 		fs.ErrNotExist: {"FileNotFoundError", errkind.NotFound}, fs.ErrPermission: {"PermissionError", errkind.Permission},
-		syscall.EISDIR: {"IsADirectoryError", errkind.NotRegular}, syscall.EIO: {"OSError", errkind.IO},
+		syscall.EIO: {"OSError", errkind.IO},
 	} {
 		t.Run(fmt.Sprint(err), func(t *testing.T) {
-			if name, kind := pythonErrorName(&os.PathError{Op: "read", Path: "x", Err: err}); name != want.name || kind != want.kind {
+			if name, kind := pythonErrorName(&os.PathError{Op: "read", Path: "x", Err: err}, "x"); name != want.name || kind != want.kind {
 				t.Errorf("%v: %s %s, want %s %s", err, name, kind, want.name, want.kind)
 			}
 		})
@@ -394,33 +391,6 @@ func TestLookupErrorKinds(t *testing.T) {
 	}
 	if got := errkind.Of(ErrTimeout); got != errkind.Timeout {
 		t.Errorf("ErrTimeout: %s", got)
-	}
-}
-
-// within
-
-type issue struct {
-	line int
-	has  bool
-}
-
-func lineOf(i issue) (int, bool) { return i.line, i.has }
-
-func TestWithinFiltersByLine(t *testing.T) {
-	issues := []issue{{2, true}, {5, true}, {0, false}, {0, false}}
-	got := Within(issues, set(2, 3), false, lineOf)
-	if len(got) != 1 || got[0] != (issue{2, true}) {
-		t.Errorf("got %v", got)
-	}
-	if got := Within(issues, set(), false, lineOf); len(got) != 0 {
-		t.Errorf("empty set kept %v", got)
-	}
-}
-
-func TestWithinNoneKeepsAll(t *testing.T) {
-	issues := []issue{{2, true}, {0, false}}
-	if got := Within(issues, nil, true, lineOf); !slices.Equal(got, issues) {
-		t.Errorf("got %v", got)
 	}
 }
 
@@ -454,8 +424,8 @@ func TestLinesFromNewTextsIsLinear(t *testing.T) {
 	}
 }
 
-// A ctx without a deadline has no wall-clock pre-check: git runs, bounded by ctx alone (Task 4
-// review: the zero deadline of such a ctx read as "no time left", so the call never started). A ctx
+// A ctx without a deadline has no wall-clock pre-check: git runs, bounded by ctx alone (a
+// regression once: the zero deadline of such a ctx read as "no time left", so the call never started). A ctx
 // whose deadline has passed, or one cancelled, is still ErrTimeout without a call.
 func TestGitWithoutADeadlineRuns(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -476,5 +446,19 @@ func TestGitWithoutADeadlineRuns(t *testing.T) {
 	stop()
 	if _, _, err := git(cancelled, root, []string{"rev-parse"}); !errors.Is(err, ErrTimeout) {
 		t.Errorf("a cancelled ctx: err %v, want ErrTimeout", err)
+	}
+}
+
+// TestAnEditedPathBelowAFileIsOSError runs on every OS: an edited path below a file is OSError of
+// kind io, as Linux answers (ENOTDIR), never FileNotFoundError (Windows says
+// ERROR_PATH_NOT_FOUND, which Go counts as not-exist).
+func TestAnEditedPathBelowAFileIsOSError(t *testing.T) {
+	root := repo(t, nil)
+	write(t, filepath.Join(root, "f.ex"), "x\n")
+	path := filepath.Join(root, "f.ex", "x.ex")
+	_, _, err := ChangedLines(t.Context(), root, model.EditedFile{Path: path, NewTexts: []string{"x"}}, 5*time.Second)
+	var lookup *LookupError
+	if !errors.As(err, &lookup) || lookup.Detail != "OSError" || errkind.Of(err) != errkind.IO {
+		t.Errorf("ChangedLines(%q) = %v (kind %q), want LookupError OSError of kind io", path, err, errkind.Of(err))
 	}
 }

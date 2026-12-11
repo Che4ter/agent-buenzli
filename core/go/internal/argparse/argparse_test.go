@@ -2,8 +2,9 @@ package argparse
 
 import (
 	"fmt"
-	"reflect"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 // argparseLike is a Config in the argparse style of fetch-rules.
@@ -82,18 +83,21 @@ func TestParse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, err := Parse(tc.config, tc.args)
-			if !reflect.DeepEqual(err, tc.err) {
-				t.Fatalf("Parse(%q) error = %+v, want %+v", tc.args, err, tc.err)
+			if diff := cmp.Diff(tc.err, err); diff != "" {
+				t.Fatalf("Parse(%q) error mismatch (-want +got):\n%s", tc.args, diff)
 			}
 			if err != nil {
 				return
 			}
-			if r.Help != tc.help || !reflect.DeepEqual(r.Args, tc.pos) {
-				t.Errorf("Parse(%q) = help %v, args %q; want help %v, args %q", tc.args, r.Help, r.Args, tc.help, tc.pos)
+			if r.Help != tc.help {
+				t.Errorf("Parse(%q).Help = %v, want %v", tc.args, r.Help, tc.help)
+			}
+			if diff := cmp.Diff(tc.pos, r.Args); diff != "" {
+				t.Errorf("Parse(%q).Args mismatch (-want +got):\n%s", tc.args, diff)
 			}
 			for name, want := range tc.values {
-				if got := r.Values(name); !reflect.DeepEqual(got, want) {
-					t.Errorf("Values(%q) = %q, want %q", name, got, want)
+				if diff := cmp.Diff(want, r.Values(name)); diff != "" {
+					t.Errorf("Values(%q) mismatch (-want +got):\n%s", name, diff)
 				}
 			}
 			if !tc.help && len(r.values) != len(tc.values) {

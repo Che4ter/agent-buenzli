@@ -186,7 +186,7 @@ defmodule Buenzli.Credo.NoPollingTickTest do
     |> refute_issues()
   end
 
-  describe "alias-tagged messages (FR-15)" do
+  describe "alias-tagged messages" do
     test "{Mod, {:refresh_at, _}} arming {Mod, :tick} is a different message" do
       """
       defmodule Sample.Live do

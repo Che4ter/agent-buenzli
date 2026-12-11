@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
@@ -133,6 +132,19 @@ func hasCommand(text, pattern string) bool { return commandPresent(text, strings
 // CICommand is the shared logic of the CI items (core.ci_command), for stack detectors that gate it.
 func CICommand(ctx context.Context, p Probe) (Result, error) { return detectCICommand(ctx, p) }
 
+// ciOptions are the item options of core.ci_command; a value of another JSON type is as absent.
+type ciOptions struct {
+	pattern    string   // a JSON string; "" fails the detector
+	stack      string   // a JSON string; "" means the Git root
+	configGate bool     // true only for JSON true
+	extraFiles []string // the string items of a list ("" items skipped by the caller)
+}
+
+func readCIOptions(o model.Options) ciOptions {
+	return ciOptions{pattern: o.String("pattern", ""), stack: o.String("stack", ""), configGate: o.Bool("config_gate", false),
+		extraFiles: o.Strings("extra_files", nil)}
+}
+
 // detectCICommand: workflows exist at the Git root (the item root without Git) and none of them,
 // nor options.extra_files (relative to the item root), has options.pattern on a non-comment line.
 // Options: pattern (required), extra_files, config_gate (true: only for the non-Elixir
@@ -140,12 +152,13 @@ func CICommand(ctx context.Context, p Probe) (Result, error) { return detectCICo
 // its detector, instead of the Git root). A file over MaxFileBytes or beyond MaxFiles is logged
 // and not read; with no match and something unread the answer is "not missing", never a guess.
 func detectCICommand(_ context.Context, p Probe) (Result, error) {
-	pattern, _ := p.Options["pattern"].(string)
+	opts := readCIOptions(p.Options)
+	pattern := opts.pattern
 	if pattern == "" {
 		return Result{}, errors.New("core.ci_command needs options.pattern")
 	}
 	root := p.Top
-	if name, _ := p.Options["stack"].(string); name != "" {
+	if name := opts.stack; name != "" {
 		if root = p.StackRoots[name]; root == "" {
 			return Result{}, nil
 		}
@@ -153,7 +166,7 @@ func detectCICommand(_ context.Context, p Probe) (Result, error) {
 	if root == "" {
 		return Result{}, nil // no Git and no stack root: not a project
 	}
-	if gated, _ := p.Options["config_gate"].(bool); gated {
+	if opts.configGate {
 		gate, err := nonElixirConfig(p, root)
 		if err != nil || !gate {
 			return Result{}, err
@@ -166,7 +179,7 @@ func detectCICommand(_ context.Context, p Probe) (Result, error) {
 	workflows := filepath.Join(base, ".github", "workflows")
 	files, err := fileio.List(workflows, ".yml", ".yaml")
 	unread := false
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && !fileio.IsNotExist(err, workflows) {
 		skipFile(p, workflows, err)
 		unread = true
 	}
@@ -177,16 +190,14 @@ func detectCICommand(_ context.Context, p Probe) (Result, error) {
 		skipFile(p, filepath.Join(base, ".github", "workflows"), fmt.Errorf("more than %d workflow files, the rest is not read", MaxFiles))
 		files, unread = files[:MaxFiles], true
 	}
-	if extra, ok := p.Options["extra_files"].([]any); ok {
-		for _, e := range extra {
-			if rel, isStr := e.(string); isStr && rel != "" {
-				files = append(files, filepath.Join(root, filepath.FromSlash(rel)))
-			}
+	for _, rel := range opts.extraFiles {
+		if rel != "" {
+			files = append(files, filepath.Join(root, filepath.FromSlash(rel)))
 		}
 	}
 	for _, path := range files {
 		data, err := fileio.Read(path, MaxFileBytes)
-		if errors.Is(err, os.ErrNotExist) {
+		if fileio.IsNotExist(err, path) {
 			continue
 		}
 		if err != nil {
@@ -226,7 +237,7 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 			}
 			gateRoot = r
 			slashed := filepath.ToSlash(rel)
-			command = mixSpecGate(escapeBraces(sh.quote(slashed)), escapeBraces(sh.quote(slashed+"/mix.lock")))
+			command = mixSpecGate(escapeBraces(posixQuote(slashed)), escapeBraces(posixQuote(slashed+"/mix.lock")))
 		}
 	}
 	gateCfg, err := readConfig(p, gateRoot)
@@ -260,7 +271,7 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 	hook := filepath.Join(dir, "pre-commit")
 	data, err := fileio.Read(hook, HeaderBytes)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	case fileio.IsNotExist(err, hook):
 	case err != nil:
 		return Result{}, err
 	case commandPresent(string(data), []string{"spec-check", "--staged"}) ||
@@ -270,7 +281,7 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 	return Result{Missing: true, Root: top, Vars: map[string]string{"command": command, "hook": escapeBraces(sh.quote(hook))}}, nil
 }
 
-// mixSpecGate is the offered Mix form of the spec gate (FR-6): `.git/hooks` is shared by the main
+// mixSpecGate is the offered Mix form of the spec gate: `.git/hooks` is shared by the main
 // checkout and every linked worktree, and a checkout without the dependency yet (main during an
 // adoption on a branch) has no Mix task, so the line runs the task only where grep finds the
 // dependency's key "buenzli_elixir" in the Elixir root's mix.lock and otherwise skips with one

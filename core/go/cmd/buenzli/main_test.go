@@ -9,16 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
-
-// TestMain wires the binary as main does, so the tests run the wired packages.
-func TestMain(m *testing.M) {
-	wire()
-	os.Exit(m.Run())
-}
 
 func mustGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -76,7 +69,7 @@ func TestUmbrellaReaderCapped(t *testing.T) {
 		t.Error("the setup side's reader read a mix.exs over the cap")
 	}
 	var out, errb bytes.Buffer
-	code := fetchrules.Main([]string{"--checkout", pb, "--sha", sha, "--root", root}, &out, &errb)
+	code := wire().Main(t.Context(), []string{"fetch-rules", "--checkout", pb, "--sha", sha, "--root", root}, strings.NewReader(""), &out, &errb)
 	want := fmt.Sprintf("fetch-rules: warning: mix.exs is larger than %d bytes; the umbrella check is skipped\n", setup.MaxFileBytes)
 	if code != 0 || errb.String() != want {
 		t.Errorf("fetch-rules: %d %q %q", code, out.String(), errb.String())
@@ -108,7 +101,7 @@ func TestUmbrellaReadersAgree(t *testing.T) {
 			writeFile(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"elixir\"]\notp_app = \"demo_app\"\n")
 			writeFile(t, filepath.Join(root, "mix.exs"), text)
 			var out, errb bytes.Buffer
-			code := fetchrules.Main([]string{"--checkout", pb, "--sha", sha, "--root", root}, &out, &errb)
+			code := wire().Main(t.Context(), []string{"fetch-rules", "--checkout", pb, "--sha", sha, "--root", root}, strings.NewReader(""), &out, &errb)
 			if code != 0 {
 				t.Fatalf("fetch-rules: %d %q %q", code, out.String(), errb.String())
 			}

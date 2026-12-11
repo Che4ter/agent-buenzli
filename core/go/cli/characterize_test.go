@@ -90,7 +90,7 @@ func runChar(t *testing.T, cases []charCase) {
 				args[i] = strings.ReplaceAll(a, "<T>", dir)
 			}
 			var out, errb bytes.Buffer
-			code := Main(args, strings.NewReader(""), &out, &errb)
+			code := Wiring{}.Main(t.Context(), args, strings.NewReader(""), &out, &errb)
 			norm := func(s string) string {
 				s = strings.ReplaceAll(s, dir, "<T>")
 				for _, tok := range charTokens {
@@ -188,7 +188,8 @@ func TestCharacterizeRulesCompare(t *testing.T) {
 	runChar(t, []charCase{
 		{name: "no subcommand", args: []string{"rules"}, code: 2, stderr: "<RULES_USAGE>"},
 		{name: "unknown subcommand", args: []string{"rules", "bogus"}, code: 2, stderr: "<RULES_USAGE>"},
-		{name: "-h before the subcommand", args: []string{"rules", "-h"}, code: 2, stderr: "<RULES_USAGE>"},
+		{name: "-h before the subcommand", args: []string{"rules", "-h"}, code: 0, stdout: "<RULES_USAGE>"},
+		{name: "--help before the subcommand", args: []string{"rules", "--help"}, code: 0, stdout: "<RULES_USAGE>"},
 		{name: "unknown option", args: []string{"rules", "compare", "--bogus"}, code: 2, stderr: "unknown argument \"--bogus\"\n<RULES_USAGE>"},
 		{name: "missing value", args: []string{"rules", "compare", "--root"}, code: 2, stderr: "--root needs a value\n<RULES_USAGE>"},
 		{name: "empty value", args: []string{"rules", "compare", "--root", ""}, code: 2, stderr: "--root needs a value\n<RULES_USAGE>"},
@@ -222,7 +223,8 @@ func TestCharacterizeSetup(t *testing.T) {
 		{name: "interspersed positional", args: []string{"setup", "decline", "--data-dir", "<T>", "core.a"}, code: 0, stdout: "declined core.a on this machine\n"},
 		{name: "no data folder", args: []string{"setup", "decline", "core.a"}, code: 2, stderr: "no plugin data folder: pass --data-dir\n"},
 		{name: "-h", args: []string{"setup", "decline", "-h"}, code: 0, stdout: "<SETUP_USAGE>"},
-		{name: "-h as the verb", args: []string{"setup", "-h"}, code: 2, stderr: "<SETUP_USAGE>"},
+		{name: "-h as the verb", args: []string{"setup", "-h"}, code: 0, stdout: "<SETUP_USAGE>"},
+		{name: "--help as the verb", args: []string{"setup", "--help"}, code: 0, stdout: "<SETUP_USAGE>"},
 		{name: "-h after an unknown verb", args: []string{"setup", "bogus", "-h"}, code: 0, stdout: "<SETUP_USAGE>"},
 		{name: "-h as a value", args: []string{"setup", "decline", "core.a", "--root", "-h", "--data-dir", "<T>"}, code: 2, stderr: "--root must be an absolute path, got \"-h\"\n"},
 	})

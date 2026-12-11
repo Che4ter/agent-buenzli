@@ -106,15 +106,13 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
 
   @impl true
   def run_on_all_source_files(exec, source_files, params) do
-    Writes.with_schema_index(
-      exec,
-      source_files,
-      params,
-      Writes.configured?(params, __MODULE__),
-      fn run_params ->
-        with_spec_index(exec, source_files, run_params, &super(exec, source_files, &1))
-      end
-    )
+    problem = Common.unconfigured(params, __MODULE__, [:context_prefix])
+
+    Common.once_per_run(exec, source_files, params, __MODULE__, problem, fn run_params ->
+      Writes.with_schema_index(exec, source_files, run_params, true, fn schema_params ->
+        with_spec_index(exec, source_files, schema_params, &super(exec, source_files, &1))
+      end)
+    end)
   end
 
   @doc false

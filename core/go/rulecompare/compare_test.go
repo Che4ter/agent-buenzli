@@ -8,13 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
+	"github.com/google/go-cmp/cmp"
 )
 
 // The playbook fixture: written for these tests.
@@ -97,7 +97,7 @@ func rule(t *testing.T, root, name, text string) {
 func run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := Main(args, &out, &errb)
+	code := Main(t.Context(), args, &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -144,14 +144,21 @@ func TestCompareVerdicts(t *testing.T) {
 	rule(t, root, "core-time.md", "- **TIME-01** Use the wall clock.\n")
 	r := report(t, root)
 
-	if r.SHA != sha || !reflect.DeepEqual(r.Stacks, []string{"android"}) {
-		t.Fatalf("source: sha %q stacks %v", r.SHA, r.Stacks)
+	if r.SHA != sha {
+		t.Fatalf("report SHA = %q, want %q", r.SHA, sha)
+	}
+	if diff := cmp.Diff([]string{"android"}, r.Stacks); diff != "" {
+		t.Fatalf("report Stacks mismatch (-want +got):\n%s", diff)
 	}
 	if got := rowOf(t, r, "KTTEST-01"); got.Verdict != "covered" || got.File != "android-testing.md" || got.No != 3 || got.PlaybookFile != "stacks/android/rules/testing.md" {
 		t.Errorf("covered: %+v", got)
 	}
-	if got := rowOf(t, r, "KTTEST-02"); got.Verdict != "retired" || !reflect.DeepEqual(got.See, []string{"KTTEST-01"}) || got.Local != "Keep the old text." {
+	got := rowOf(t, r, "KTTEST-02")
+	if got.Verdict != "retired" || got.Local != "Keep the old text." {
 		t.Errorf("retired: %+v", got)
+	}
+	if diff := cmp.Diff([]string{"KTTEST-01"}, got.See); diff != "" {
+		t.Errorf("KTTEST-02 See mismatch (-want +got):\n%s", diff)
 	}
 	if got := rowOf(t, r, "KTTEST-99"); got.Verdict != "unknown" || got.Playbook != "" {
 		t.Errorf("unknown: %+v", got)
@@ -281,8 +288,8 @@ func TestCompareNonUTF8Unreadable(t *testing.T) {
 			t.Errorf("unreadable row: %+v", row)
 		}
 	}
-	if !reflect.DeepEqual(r.Stacks, []string{"android"}) {
-		t.Errorf("an unreadable non-UTF-8 file still names its stacks: %v", r.Stacks)
+	if diff := cmp.Diff([]string{"android"}, r.Stacks); diff != "" {
+		t.Errorf("Compare(non-UTF-8 file).Stacks mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -449,8 +456,11 @@ func TestCompareFetchesThroughTheCache(t *testing.T) {
 	root := t.TempDir()
 	rule(t, root, "ecto.md", "- **ECTO-01** e\n")
 	r := report(t, root, "--repo", repo, "--ref", "v1")
-	if r.SHA != sha || !reflect.DeepEqual(r.Stacks, []string{"elixir"}) {
-		t.Fatalf("source %+v", r)
+	if r.SHA != sha {
+		t.Fatalf("report SHA = %q, want %q", r.SHA, sha)
+	}
+	if diff := cmp.Diff([]string{"elixir"}, r.Stacks); diff != "" {
+		t.Fatalf("report Stacks mismatch (-want +got):\n%s", diff)
 	}
 	if got := rowOf(t, r, "ECTO-01"); got.Verdict != "covered" || got.PlaybookFile != "stacks/elixir/rules/ecto.md" {
 		t.Fatalf("elixir rule read from the fetched tree: %+v", got)
@@ -477,22 +487,25 @@ func TestCompareJSONShape(t *testing.T) {
 		slices.Sort(k)
 		return k
 	}
-	if got, want := keys(raw), []string{"checkout", "files", "generated_ids", "ref", "repo", "root", "rows", "sha", "stacks"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("report keys %v, want %v", got, want)
+	got, want := keys(raw), []string{"checkout", "files", "generated_ids", "ref", "repo", "root", "rows", "sha", "stacks"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("report keys mismatch (-want +got):\n%s", diff)
 	}
 	if _, ok := raw["generated_ids"].([]any); !ok {
 		t.Errorf("generated_ids is always a list: %v", raw["generated_ids"])
 	}
 	row := raw["rows"].([]any)[0].(map[string]any)
-	if got, want := keys(row), []string{"end", "file", "id", "local", "no", "playbook", "playbook_file", "see", "verdict"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("row keys %v, want %v", got, want)
+	got, want = keys(row), []string{"end", "file", "id", "local", "no", "playbook", "playbook_file", "see", "verdict"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("row keys mismatch (-want +got):\n%s", diff)
 	}
 	if _, ok := row["see"].([]any); !ok {
 		t.Errorf("see is always a list: %v", row["see"])
 	}
 	file := raw["files"].([]any)[0].(map[string]any)
-	if got, want := keys(file), []string{"covered", "edited", "file", "generated_name", "other_lines", "own", "rest", "retired", "unknown"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("file keys %v, want %v", got, want)
+	got, want = keys(file), []string{"covered", "edited", "file", "generated_name", "other_lines", "own", "rest", "retired", "unknown"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("file keys mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -543,8 +556,9 @@ func TestCompareWritesNothing(t *testing.T) {
 	if code, _, _ := run(t, "compare", "--root", root); code != 0 {
 		t.Fatal("text run failed")
 	}
-	if after := snapshot(); !reflect.DeepEqual(before, after) {
-		t.Fatalf("project changed:\nbefore %v\nafter  %v", before, after)
+	after := snapshot()
+	if diff := cmp.Diff(before, after); diff != "" {
+		t.Fatalf("project snapshot before and after mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -597,8 +611,9 @@ func TestCompareGeneratedIDs(t *testing.T) {
 		t.Skip("no symlinks here")
 	}
 	r := report(t, root)
-	if want := []string{"KTTEST-01", "KTTEST-03", "TIME-01"}; !reflect.DeepEqual(r.GeneratedIDs, want) {
-		t.Errorf("generated ids %v, want %v", r.GeneratedIDs, want)
+	want := []string{"KTTEST-01", "KTTEST-03", "TIME-01"}
+	if diff := cmp.Diff(want, r.GeneratedIDs); diff != "" {
+		t.Errorf("GeneratedIDs mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -674,5 +689,22 @@ func TestUnreadableConfigExitsTwo(t *testing.T) {
 	want := "rules compare: UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\n"
 	if code != 2 || out != "" || errs != want {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errs)
+	}
+}
+
+// TestAFileWhereARuleFolderGoesIsAnError runs on every OS: a file where a rule folder is expected
+// is an error, as Linux answers (ENOTDIR), never a missing folder (Windows says
+// ERROR_PATH_NOT_FOUND, which Go counts as not-exist).
+func TestAFileWhereARuleFolderGoesIsAnError(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, ".claude", "rules"), "not a folder")
+	if ids, err := generatedIDs(root); err == nil {
+		t.Errorf("generatedIDs(%q) with a file as .claude/rules = %v, nil; want an error", root, ids)
+	}
+	dir := t.TempDir()
+	put(t, filepath.Join(dir, "core", "rules", "core-a.md"), "- **CORE-01** a\n")
+	put(t, filepath.Join(dir, "stacks", "elixir", "rules"), "not a folder")
+	if _, _, _, err := playbookIndex(dir, []string{"elixir"}); err == nil {
+		t.Errorf("playbookIndex(%q) with a file as stacks/elixir/rules: nil error, want one", dir)
 	}
 }

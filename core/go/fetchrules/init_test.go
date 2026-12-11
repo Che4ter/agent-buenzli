@@ -13,14 +13,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
-// withInits replaces the registry for one test.
-func withInits(t *testing.T, m map[string]InitFunc) {
-	t.Helper()
-	old := inits
-	inits = m
-	t.Cleanup(func() { inits = old })
-}
-
 func fakeElixir(present bool, err error) InitFunc {
 	return func(_ context.Context, root string) (InitPart, bool, error) {
 		if err != nil {
@@ -30,20 +22,21 @@ func fakeElixir(present bool, err error) InitFunc {
 	}
 }
 
-func initMain(args ...string) (int, string, string) {
+// initMain runs fetch-rules with the init contributors inits.
+func initMain(t *testing.T, inits map[string]InitFunc, args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
-	code := Main(args, &out, &errb)
+	code := Options{Inits: inits}.Main(t.Context(), args, &out, &errb)
 	return code, out.String(), errb.String()
 }
 
 func TestInitRefusesExisting(t *testing.T) {
-	withInits(t, map[string]InitFunc{"elixir": fakeElixir(true, nil)})
+	inits := map[string]InitFunc{"elixir": fakeElixir(true, nil)}
 	root := t.TempDir()
 	path := filepath.Join(root, "buenzli.toml")
 	if err := os.WriteFile(path, []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, _, stderr := initMain("--init", "--root", root)
+	code, _, stderr := initMain(t, inits, "--init", "--root", root)
 	if code != 2 || !strings.Contains(stderr, path) {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
@@ -53,9 +46,9 @@ func TestInitRefusesExisting(t *testing.T) {
 }
 
 func TestInitContributorError(t *testing.T) {
-	withInits(t, map[string]InitFunc{"elixir": fakeElixir(false, errors.New("umbrella boom"))})
+	inits := map[string]InitFunc{"elixir": fakeElixir(false, errors.New("umbrella boom"))}
 	root := t.TempDir()
-	code, _, stderr := initMain("--init", "--root", root)
+	code, _, stderr := initMain(t, inits, "--init", "--root", root)
 	if code != 2 || !strings.Contains(stderr, "umbrella boom") {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
@@ -65,11 +58,11 @@ func TestInitContributorError(t *testing.T) {
 }
 
 func TestInitOtherFlagRefused(t *testing.T) {
-	withInits(t, map[string]InitFunc{"elixir": fakeElixir(true, nil)})
+	inits := map[string]InitFunc{"elixir": fakeElixir(true, nil)}
 	for _, extra := range [][]string{{"--check"}, {"--sha", strings.Repeat("a", 40)}, {"--elixir-config"}, {"--checkout", "x"}} {
 		t.Run(strings.Join(extra[:1], " "), func(t *testing.T) {
 			root := t.TempDir()
-			code, so, stderr := initMain(append([]string{"--init", "--root", root}, extra...)...)
+			code, so, stderr := initMain(t, inits, append([]string{"--init", "--root", root}, extra...)...)
 			stderr += so // --elixir-config answers on stdout (machine mode)
 			if code != 2 || !strings.Contains(stderr, "--init takes no other option than --root and --stack") {
 				t.Errorf("%v: code %d, stderr %q", extra, code, stderr)
@@ -82,9 +75,9 @@ func TestInitOtherFlagRefused(t *testing.T) {
 }
 
 func TestInitOutputParses(t *testing.T) {
-	withInits(t, map[string]InitFunc{"elixir": fakeElixir(true, nil)})
+	inits := map[string]InitFunc{"elixir": fakeElixir(true, nil)}
 	root := t.TempDir()
-	code, stdout, stderr := initMain("--init", "--root", root)
+	code, stdout, stderr := initMain(t, inits, "--init", "--root", root)
 	if code != 0 {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
@@ -109,17 +102,17 @@ func TestInitOutputParses(t *testing.T) {
 		}
 	}
 	// a re-run refuses and leaves the file
-	if code, _, stderr := initMain("--init", "--root", root); code != 2 || !strings.Contains(stderr, "buenzli.toml") {
+	if code, _, stderr := initMain(t, inits, "--init", "--root", root); code != 2 || !strings.Contains(stderr, "buenzli.toml") {
 		t.Errorf("re-run: %d %q", code, stderr)
 	}
 }
 
 func TestInitInvalidComposedTextIsNotWritten(t *testing.T) {
-	withInits(t, map[string]InitFunc{"elixir": func(context.Context, string) (InitPart, bool, error) {
+	inits := map[string]InitFunc{"elixir": func(context.Context, string) (InitPart, bool, error) {
 		return InitPart{Stack: "elixir", Body: "[elixir\n"}, true, nil
-	}})
+	}}
 	root := t.TempDir()
-	code, _, _ := initMain("--init", "--root", root)
+	code, _, _ := initMain(t, inits, "--init", "--root", root)
 	if code != 2 {
 		t.Fatalf("code %d", code)
 	}
@@ -138,9 +131,9 @@ func readToml(t *testing.T, root string) string {
 }
 
 func TestInitCoreOnly(t *testing.T) {
-	withInits(t, map[string]InitFunc{"elixir": fakeElixir(false, nil)})
+	inits := map[string]InitFunc{"elixir": fakeElixir(false, nil)}
 	root := t.TempDir()
-	code, _, stderr := initMain("--init", "--root", root)
+	code, _, stderr := initMain(t, inits, "--init", "--root", root)
 	if code != 0 {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
@@ -154,9 +147,9 @@ func TestInitCoreOnly(t *testing.T) {
 }
 
 func TestInitStackFlag(t *testing.T) {
-	withInits(t, map[string]InitFunc{})
+	inits := map[string]InitFunc{}
 	root := t.TempDir()
-	if code, _, stderr := initMain("--init", "--root", root, "--stack", "rust"); code != 0 {
+	if code, _, stderr := initMain(t, inits, "--init", "--root", root, "--stack", "rust"); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
 	got := readToml(t, root)
@@ -168,9 +161,9 @@ func TestInitStackFlag(t *testing.T) {
 }
 
 func TestInitStackFlagWithElixir(t *testing.T) {
-	withInits(t, map[string]InitFunc{"elixir": fakeElixir(true, nil)})
+	inits := map[string]InitFunc{"elixir": fakeElixir(true, nil)}
 	root := t.TempDir()
-	if code, _, stderr := initMain("--init", "--root", root, "--stack", "android", "--stack", "elixir"); code != 0 {
+	if code, _, stderr := initMain(t, inits, "--init", "--root", root, "--stack", "android", "--stack", "elixir"); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
 	got := readToml(t, root)
@@ -183,9 +176,9 @@ func TestInitStackFlagWithElixir(t *testing.T) {
 }
 
 func TestInitBadStackName(t *testing.T) {
-	withInits(t, map[string]InitFunc{})
+	inits := map[string]InitFunc{}
 	root := t.TempDir()
-	code, _, stderr := initMain("--init", "--root", root, "--stack", "Rust!")
+	code, _, stderr := initMain(t, inits, "--init", "--root", root, "--stack", "Rust!")
 	if code != 2 || !strings.Contains(stderr, "--stack") {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
@@ -195,11 +188,11 @@ func TestInitBadStackName(t *testing.T) {
 }
 
 func TestInitNeverOverwrites(t *testing.T) {
-	withInits(t, map[string]InitFunc{})
+	inits := map[string]InitFunc{}
 	root := t.TempDir()
 	path := filepath.Join(root, "buenzli.toml")
 	os.WriteFile(path, []byte("keep\n"), 0o644)
-	if code, _, _ := initMain("--init", "--root", root, "--stack", "rust"); code != 2 {
+	if code, _, _ := initMain(t, inits, "--init", "--root", root, "--stack", "rust"); code != 2 {
 		t.Fatalf("code %d", code)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "keep\n" {
@@ -208,16 +201,16 @@ func TestInitNeverOverwrites(t *testing.T) {
 }
 
 func TestStackWithoutInitRefused(t *testing.T) {
-	code, _, stderr := initMain("--stack", "rust", "--root", t.TempDir())
+	code, _, stderr := initMain(t, nil, "--stack", "rust", "--root", t.TempDir())
 	if code != 2 || !strings.Contains(stderr, "--stack") {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
 }
 
 func TestInitRepeatedStackOnce(t *testing.T) {
-	withInits(t, map[string]InitFunc{})
+	inits := map[string]InitFunc{}
 	root := t.TempDir()
-	if code, _, stderr := initMain("--init", "--root", root, "--stack", "rust", "--stack", "rust"); code != 0 {
+	if code, _, stderr := initMain(t, inits, "--init", "--root", root, "--stack", "rust", "--stack", "rust"); code != 0 {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
 	if got := readToml(t, root); !strings.Contains(got, `stacks = ["rust"]`+"\n") {

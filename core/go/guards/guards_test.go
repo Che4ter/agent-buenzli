@@ -67,7 +67,7 @@ func goList(t *testing.T, root string, env []string, args ...string) []string {
 // TestCoreImportsNoStack: no package under core/ (core/go and core/templates) except the binary's
 // wiring package cmd/buenzli imports a package under stacks/, in its code or in its tests (the
 // Deps of `go list -test`, test variants included), with and without the goldentest tag, and for
-// Windows too (its build-tagged files). P6b-3 T8: speccheck's reference test imported three Elixir
+// Windows too (its build-tagged files). It exists because the spec-check reference test once imported three Elixir
 // packages.
 func TestCoreImportsNoStack(t *testing.T) {
 	if testing.Short() {
@@ -510,24 +510,17 @@ func rootContextSites(t *testing.T, root string, files []string) []modeHit {
 	return out
 }
 
-// TestRootContextOnlyAtEntries: a context starts (context.Background or context.TODO) only where
-// the process enters: the hook and explain entries of the adapter, the CLI, and each subcommand's
-// Main or its root lookup before that Main makes its own bounded context (cmd/buenzli's main hands
-// over to the CLI and starts none). Non-test code only; tests start their own. Every
-// other function takes ctx from its caller, so a cancel, a deadline and the logger reach it. A
-// site entry is one function (file#function); a new call elsewhere fails here.
+// TestRootContextOnlyAtEntries: a context starts (context.Background or context.TODO) only in
+// cmd/buenzli's main: main is the one root. It makes the signal context (Ctrl-C, SIGTERM) and hands
+// it to the CLI, which passes it to every subcommand's Main, the hook and the explain entries.
+// Non-test code only; tests start their own. Every other function takes ctx from its caller, so a
+// signal, a deadline and the logger reach it. A site entry is one function (file#function); a new
+// call elsewhere fails here.
 func TestRootContextOnlyAtEntries(t *testing.T) {
 	root := repoRoot(t)
 	class := "context.Background or context.TODO outside an entry"
 	rest, unused := outsideSites(rootContextSites(t, root, goFiles(t, root, false, shipped...)), map[string]string{
-		"core/go/adapter/adapter.go#options.runSilent": "the hook entry (Run): one context per harness event",
-		"core/go/adapter/explain.go#options.explain":   "the explain entry (Explain): one muted context per run",
-		"core/go/cli/cli.go#logFailure":                "the CLI's log of a hook entry that failed before any run's context existed",
-		"core/go/docs/cli.go#Options.Main":             "`buenzli docs` Main: the root lookup, then its own bounded context",
-		"core/go/fetchrules/fetchrules.go#mainWith":    "`buenzli fetch-rules` Main (mainWith is Main with the config loader as a parameter)",
-		"core/go/rulecompare/cli.go#Main":              "`buenzli rules compare` Main",
-		"core/go/speccheck/cli.go#Main":                "`buenzli spec check` Main: its own bounded context",
-		"core/go/speccheck/cli.go#resolveFolders":      "`buenzli spec check`: Main's root lookup, before its bounded context",
+		"core/go/cmd/buenzli/main.go#main": "the one root: the signal context of the binary",
 	})
 	for _, site := range unused {
 		t.Errorf("%s: allowed site %s has no call any more; drop it from the list", class, site)
@@ -557,5 +550,73 @@ func TestRootContextSitesReadTheSyntaxTree(t *testing.T) {
 	want := []string{"x.go:6 x.go#f", "x.go:9 x.go#T.m"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// privateID matches the ids of the private plans and reviews: a phase (P, a digit, an optional
+// letter and an optional dash and number), a plan task ("Task" and a number), a field-report or
+// review finding (FR, IDIOM or AFTER, a dash and a number). A public comment says the reason in
+// words instead; the ids point nowhere outside the private repo (TestPrivateIDSitesReadComments
+// shows the forms).
+var privateID = regexp.MustCompile(`\bP[0-9][a-z]?(-[0-9]+)?\b|\bTask [0-9]+\b|\b(FR|IDIOM|AFTER)-[0-9]+\b`)
+
+// privateIDSites are "file:line" of every comment line of files that names a private id. It reads
+// the comments of the syntax tree, so the same text in a string (a plan heading in a test fixture)
+// is no hit.
+func privateIDSites(t *testing.T, root string, files []string) []string {
+	t.Helper()
+	var out []string
+	fset := token.NewFileSet()
+	for _, rel := range files {
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := parser.ParseFile(fset, rel, src, parser.ParseComments|parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, group := range f.Comments {
+			for _, c := range group.List {
+				for i, line := range strings.Split(c.Text, "\n") {
+					if privateID.MatchString(line) {
+						out = append(out, rel+":"+strconv.Itoa(fset.Position(c.Pos()).Line+i))
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// TestNoPrivateIDsInComments: no comment of a Go file (shipped code, tests and the golden runner)
+// names a private phase, task or finding id; it is the class the final review of the Go
+// code-quality round found in seven comments.
+func TestNoPrivateIDsInComments(t *testing.T) {
+	root := repoRoot(t)
+	files := goFiles(t, root, true, append(shipped, "harnesses")...)
+	for _, pos := range privateIDSites(t, root, files) {
+		t.Errorf("private id in a comment: %s (say the reason in words)", pos)
+	}
+}
+
+// The comment reader finds an id in a line and a block comment, on the right line, and skips the
+// same text in a string and look-alikes (`P256`, `TaskRunner 4`, `FR-x`).
+func TestPrivateIDSitesReadComments(t *testing.T) {
+	dir := t.TempDir()
+	src := "package x\n\n" +
+		"// checked in the P0 spike\n" +
+		"var a = \"### Task 1: A\"\n" +
+		"/* first line\n   until P6d-13 */\n" +
+		"var b = 1 // FR-20 fixed it\n" +
+		"// P256 curve, TaskRunner 4, FR-x, AFTER-, P6dx\n" +
+		"// a Task 4 review\n"
+	if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := privateIDSites(t, dir, []string{"x.go"})
+	want := []string{"x.go:3", "x.go:6", "x.go:7", "x.go:9"}
+	if !slices.Equal(got, want) {
+		t.Errorf("privateIDSites(x.go) = %q, want %q", got, want)
 	}
 }

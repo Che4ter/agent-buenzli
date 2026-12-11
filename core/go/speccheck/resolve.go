@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"context"
 	"slices"
-	"sync"
 
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
 
@@ -44,39 +44,39 @@ func (e *MissingError) Error() string { return e.Msg }
 // a monorepo is a subfolder of the Git root). Resolve gets this root.
 type Stack struct{ Name, Root string }
 
-type registration struct {
-	detect string
-	r      Resolver
+// StackResolver is a stack's resolver with the stack's name and the name of the stack's detector
+// (stack.toml `detect`), from which the spec check builds the stack definitions it detects with.
+type StackResolver struct {
+	Stack, Detect string
+	Resolver      Resolver
 }
 
-var (
-	resolversMu sync.RWMutex
-	resolvers   = map[string]registration{}
-)
-
-// RegisterResolver makes a stack's resolver known by stack name, with the name of the stack's
-// detector (stack.toml `detect`), from which the CLI builds the stack definitions it detects with.
-// It is the layering seam: core imports no stack, so the binary's wiring registers each resolver.
-func RegisterResolver(stack, detect string, r Resolver) {
-	resolversMu.Lock()
-	defer resolversMu.Unlock()
-	resolvers[stack] = registration{detect, r}
+// Options are the tables of the spec check, built by the binary's wiring (cli.Wiring; core imports
+// no stack): Stacks are the stack detectors by name, Resolvers the stacks' resolvers.
+type Options struct {
+	Stacks    map[string]stacks.Detector
+	Resolvers []StackResolver
 }
 
-func resolverFor(stack string) (Resolver, bool) {
-	resolversMu.RLock()
-	defer resolversMu.RUnlock()
-	reg, ok := resolvers[stack]
-	return reg.r, ok
+// NewHandler is the post_edit hook `core.spec_phase` (Options.Handle) with these tables.
+func NewHandler(stacks map[string]stacks.Detector, resolvers []StackResolver) model.Handler {
+	return Options{Stacks: stacks, Resolvers: resolvers}.Handle
 }
 
-// Defs are the stack definitions of the registered resolvers, by stack name.
-func Defs() []stacks.Def {
-	resolversMu.RLock()
-	defer resolversMu.RUnlock()
+func (o Options) resolverFor(stack string) (Resolver, bool) {
+	for _, sr := range o.Resolvers {
+		if sr.Stack == stack {
+			return sr.Resolver, true
+		}
+	}
+	return nil, false
+}
+
+// Defs are the stack definitions of the resolvers, by stack name.
+func (o Options) Defs() []stacks.Def {
 	var defs []stacks.Def
-	for name, reg := range resolvers {
-		defs = append(defs, stacks.Def{Name: name, Detect: reg.detect})
+	for _, sr := range o.Resolvers {
+		defs = append(defs, stacks.Def{Name: sr.Stack, Detect: sr.Detect})
 	}
 	slices.SortStableFunc(defs, func(a, b stacks.Def) int { return cmp.Compare(a.Name, b.Name) })
 	return defs

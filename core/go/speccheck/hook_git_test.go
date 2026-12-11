@@ -165,10 +165,10 @@ func TestStagedWithSeparateGitDirViaEnv(t *testing.T) {
 	put(t, work, "docs/specs/a.md", okSpec)
 	put(t, work, "lib/x.ex", "x\n")
 	gitw("add", ".")
-	setup(t)
+	o := setup(t)
 	t.Setenv("GIT_DIR", gitDir)
 	t.Chdir(work)
-	code, out, errs := run("--staged")
+	code, out, errs := run(t, o, "--staged")
 	if code != 1 || !strings.Contains(out, "SPEC-09") {
 		t.Fatalf("code %d out %q err %q", code, out, errs)
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
+	"github.com/google/go-cmp/cmp"
 )
 
 // decodeJSON decodes text as Read does (json.Number for numbers).
@@ -22,10 +23,9 @@ func decodeJSON(t *testing.T, text string) any {
 }
 
 // The refusal reason of every malformed entry, byte for byte, and the precedence of two faults in
-// one entry (the inventory of rule IDIOM-11: dispatch.json stays a map, read by parseEntry, so the
-// reasons the hook log records and their order hold).
+// one entry (parseEntry reads the JSON object key by key into the
+// typed Entry, so the reasons the hook log records and their order hold).
 func TestParseEntryReasons(t *testing.T) {
-	Register("t.ok", say("ok"))
 	declared := []stacks.Def{{Name: "elixir"}}
 	cases := []struct{ name, entry, want string }{
 		{"not an object", `[]`, "entry is not an object"},
@@ -60,7 +60,7 @@ func TestParseEntryReasons(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := parseEntry(decodeJSON(t, c.entry), model.Harnesses(), declared)
+			_, err := parseEntry(decodeJSON(t, c.entry), baseHandlers(), model.Harnesses(), declared)
 			if err == nil || err.Error() != c.want {
 				t.Errorf("parseEntry(%s) error = %v, want %s", c.entry, err, c.want)
 			}
@@ -71,25 +71,28 @@ func TestParseEntryReasons(t *testing.T) {
 // TestParseEntryLeniency pins what parseEntry accepts: an empty suffix list, a null suffix list,
 // absent optional keys and their defaults.
 func TestParseEntryLeniency(t *testing.T) {
-	Register("t.ok", say("ok"))
 	for _, text := range []string{
 		`{"name": "a", "call": "t.ok", "events": ["post_edit"], "suffixes": []}`,
 		`{"name": "a", "call": "t.ok", "events": ["post_edit"], "suffixes": null}`,
 		`{"name": "a", "call": "t.ok", "events": ["post_edit"], "extra": 1}`,
 	} {
 		t.Run(text, func(t *testing.T) {
-			e, err := parseEntry(decodeJSON(t, text), model.Harnesses(), nil)
+			e, err := parseEntry(decodeJSON(t, text), baseHandlers(), model.Harnesses(), nil)
 			if err != nil {
 				t.Fatalf("parseEntry(%s) error = %v, want nil", text, err)
 			}
-			if e.Stack != Core || e.Shell || e.Guidance || e.Suffixes != nil || e.Sources != nil || e.Options == nil || len(e.Options) != 0 {
+			if e.Stack != Core || e.Shell || e.Guidance || e.Suffixes != nil || e.Sources != nil || e.Options.Len() != 0 {
 				t.Errorf("parseEntry(%s) = %+v, want the defaults", text, e)
 			}
 		})
 	}
-	e, err := parseEntry(decodeJSON(t, `{"name": "a", "call": "t.ok", "events": ["post_edit"], "harnesses": ["codex"], "options": {"n": 1.50}}`), []model.Harness{model.Claude}, nil)
-	if err != nil || e.Harnesses != nil || e.Options["n"] != json.Number("1.50") {
-		t.Errorf("parseEntry = %+v, %v, want no harness left and the option's exact digits", e, err)
+	e, err := parseEntry(decodeJSON(t, `{"name": "a", "call": "t.ok", "events": ["post_edit"], "harnesses": ["codex"], "options": {"n": 1.50}}`), baseHandlers(), []model.Harness{model.Claude}, nil)
+	if err != nil || e.Harnesses != nil {
+		t.Errorf("parseEntry = %+v, %v, want no harness left", e, err)
+	}
+	want := model.NewOptions(map[string]any{"n": json.Number("1.50")})
+	if diff := cmp.Diff(want, e.Options, cmp.AllowUnexported(model.Options{})); diff != "" {
+		t.Errorf("parseEntry options, the option's exact digits (-want +got):\n%s", diff)
 	}
 }
 

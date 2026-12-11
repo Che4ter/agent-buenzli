@@ -3,13 +3,13 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"strconv"
 	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/dispatch"
+	"github.com/Che4ter/agent-buenzli/core/go/cli"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
-	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 	"github.com/Che4ter/agent-buenzli/core/go/testhooks"
 )
 
@@ -23,16 +23,10 @@ func setupOptions() setup.Options {
 	return o
 }
 
-// wireTestHooks registers the golden cases' test.* handlers and detectors, which exist only in the
+// wireTestHooks adds the golden cases' test.* handlers and detectors to w, which exist only in the
 // goldentest build.
-func wireTestHooks() {
-	for name, h := range testhooks.Handlers() {
-		dispatch.Register(name, h)
-	}
-	for name, d := range testhooks.Detectors() {
-		stacks.Register(name, d)
-	}
-	for name, d := range testhooks.SetupDetectors() {
-		setup.Register(name, d)
-	}
+func wireTestHooks(w *cli.Wiring) {
+	maps.Copy(w.Handlers, testhooks.Handlers())
+	maps.Copy(w.StackDetectors, testhooks.Detectors())
+	maps.Copy(w.SetupDetectors, testhooks.SetupDetectors())
 }

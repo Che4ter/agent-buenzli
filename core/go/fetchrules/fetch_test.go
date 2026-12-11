@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
@@ -416,6 +418,124 @@ func TestTarFilterLinkLoop(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(dest))
 	if len(entries) != 1 {
 		t.Fatalf("written outside the destination: %v", entries)
+	}
+}
+
+// TestTarFilterSubfolderLinkedOutside: a destination whose subfolder is a symlink to a folder
+// outside it. Every member that would land below the link, or link to a file there, stops the run
+// with the filter's message, and nothing is written outside. The lexical checks give the message;
+// the os.Root under them must not change it.
+func TestTarFilterSubfolderLinkedOutside(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need a privilege on Windows")
+	}
+	for _, c := range []struct {
+		name string
+		h    tar.Header
+		want func(outside string) string
+	}{
+		{"file below the link", tar.Header{Name: "rules/x.md", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2},
+			func(o string) string {
+				return "OutsideDestinationError: 'rules/x.md' would be extracted to " + pyReprStr(filepath.Join(o, "x.md")) + ", which is outside the destination"
+			}},
+		{"folder below the link", tar.Header{Name: "rules/sub/", Typeflag: tar.TypeDir, Mode: 0o755},
+			func(o string) string {
+				return "OutsideDestinationError: 'rules/sub' would be extracted to " + pyReprStr(filepath.Join(o, "sub")) + ", which is outside the destination"
+			}},
+		{"symlink below the link", tar.Header{Name: "rules/l", Typeflag: tar.TypeSymlink, Linkname: "x.md"},
+			func(o string) string {
+				return "OutsideDestinationError: 'rules/l' would be extracted to " + pyReprStr(filepath.Join(o, "l")) + ", which is outside the destination"
+			}},
+		{"hardlink to a file below the link", tar.Header{Name: "h", Typeflag: tar.TypeLink, Linkname: "rules/keep.md"},
+			func(o string) string {
+				return "LinkOutsideDestinationError: 'h' would link to " + pyReprStr(filepath.Join(o, "keep.md")) + ", which is outside the destination"
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			outside := project.Lenient(t.TempDir())
+			if err := os.WriteFile(filepath.Join(outside, "keep.md"), []byte("keep\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dest := filepath.Join(t.TempDir(), "out")
+			if err := os.MkdirAll(dest, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(dest, "rules")); err != nil {
+				t.Fatal(err)
+			}
+			err := extractTar(archive(t, c.h), dest)
+			if want := c.want(outside); err == nil || err.Error() != want {
+				t.Errorf("extractTar(%s) = %v, want %s", c.h.Name, err, want)
+			}
+			entries, err := os.ReadDir(outside)
+			if err != nil || len(entries) != 1 || entries[0].Name() != "keep.md" {
+				t.Errorf("extractTar(%s) wrote outside the destination: %v, %v", c.h.Name, entries, err)
+			}
+		})
+	}
+}
+
+// TestExtractMemberRootHoldsWithoutTheChecks: extractMember called past the lexical checks (as a
+// link swapped in after them would be) still writes nothing outside the destination: the os.Root
+// under the checks refuses the write.
+func TestExtractMemberRootHoldsWithoutTheChecks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need a privilege on Windows")
+	}
+	outside := project.Lenient(t.TempDir())
+	dest := project.Lenient(t.TempDir())
+	if err := os.Symlink(outside, filepath.Join(dest, "rules")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	tr := tar.NewReader(archive(t, tar.Header{Name: "rules/x.md", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2}))
+	hdr, err := tr.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := extractMember(tr, hdr, root, filepath.Join("rules", "x.md"), dest); err == nil {
+		t.Errorf("extractMember(rules/x.md) through a link out of the root = nil, want an error")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("extractMember(rules/x.md) wrote outside the root: %v", entries)
+	}
+}
+
+// TestRootErrorNamesTheTarget: an os.Root call names its root-relative path, so the classifiers
+// (callNotDir, which on Windows stats the parent of the path it is given) would look at the wrong
+// place; atTarget re-roots the error at the absolute target. Runs on every OS.
+func TestRootErrorNamesTheTarget(t *testing.T) {
+	dest := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dest, "a"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	rel := filepath.Join("a", "b")
+	_, openErr := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if openErr == nil {
+		t.Fatalf("root.OpenFile(%q) below a file = nil error", rel)
+	}
+	target := filepath.Join(dest, rel)
+	got := atTarget(target, openErr)
+	if diff := cmp.Diff([]string{target}, fileio.ErrPaths(got)); diff != "" {
+		t.Errorf("fileio.ErrPaths(atTarget(%q, %v)) (-want +got):\n%s", target, openErr, diff)
+	}
+	if !errors.Is(got, errors.Unwrap(openErr)) {
+		t.Errorf("atTarget(%q, %v) = %v, lost the errno", target, openErr, got)
+	}
+	if !callNotDir(got) {
+		t.Errorf("callNotDir(atTarget(%q, %v)) = false, want true (a path below a file)", target, openErr)
+	}
+	if bare := syscall.ENOENT; atTarget(target, bare) != error(bare) {
+		t.Errorf("atTarget(%q, ENOENT) changed an error without a path", target)
 	}
 }
 

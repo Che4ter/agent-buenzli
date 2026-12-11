@@ -921,7 +921,7 @@ func (tr *tree) check(c *Call, r result) {
 		t.Errorf("%s %s: exit %d, want %d\n%s", c.Harness, c.Event, r.exit, wantExit, dump())
 	}
 	if c.Harness == "codex" && c.subcommand() == "hook" {
-		// P0 Question 2: Codex reads any other stdout as plain text or a failed hook
+		// Codex reads any other stdout as plain text or a failed hook
 		if msg := codexStdoutError(c.Event, r.stdout); msg != "" {
 			t.Errorf("%s %s: %s\n%s", c.Harness, c.Event, msg, dump())
 		}
@@ -1275,7 +1275,8 @@ func verbCount(s *Step) int {
 	return n
 }
 
-// TestCodexStdoutShape pins the check every Codex call goes through (P0 Question 2).
+// TestCodexStdoutShape pins the check every Codex call goes through: Codex reads any stdout
+// other than the shapes of its event as plain text or a failed hook.
 func TestCodexStdoutShape(t *testing.T) {
 	ok := []struct{ event, out string }{
 		{"post_shell", ""},

@@ -16,10 +16,11 @@ const (
 	pause    = 10 * time.Millisecond
 )
 
-// onRetry is called with the number of the attempt that just failed transiently; nil outside tests.
-var onRetry func(attempt int)
+func rename(from, to string) error { return renameRetrying(from, to, nil) }
 
-func rename(from, to string) error {
+// renameRetrying is rename with onRetry, called with the number of the attempt that just failed
+// transiently; nil outside tests.
+func renameRetrying(from, to string, onRetry func(attempt int)) error {
 	var err error
 	for i := 0; i < attempts; i++ {
 		if err = os.Rename(from, to); err == nil || !transient(err) {

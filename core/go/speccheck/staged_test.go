@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
-	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
 
 // hermeticGit gives every git call of the test no global or system configuration (so no identity
@@ -50,12 +49,12 @@ const okSpec = "Screens, actors and data flow: not applicable: a refactor\n"
 
 func staged(t *testing.T, root string) ([]Finding, []Note) {
 	t.Helper()
-	setup(t)
+	o := setup(t)
 	g, err := LoadGlobs(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, n, err := CheckStaged(context.Background(), root, g)
+	f, n, err := o.CheckStaged(context.Background(), root, g)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,13 +64,13 @@ func staged(t *testing.T, root string) ([]Finding, []Note) {
 // stagedAt is staged with root a subfolder of the repository.
 func stagedAt(t *testing.T, top, sub string) ([]Finding, []Note) {
 	t.Helper()
-	setup(t)
+	o := setup(t)
 	root := filepath.Join(top, sub)
 	g, err := LoadGlobs(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, n, err := CheckStaged(context.Background(), root, g)
+	f, n, err := o.CheckStaged(context.Background(), root, g)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,9 +180,9 @@ func TestStagedCustomGlobs(t *testing.T) {
 }
 
 func TestStagedNotARepo(t *testing.T) {
-	setup(t)
+	o := setup(t)
 	root := t.TempDir()
-	if _, _, err := CheckStaged(context.Background(), root, Globs{Specs: []string{"*.md"}}); err == nil {
+	if _, _, err := o.CheckStaged(context.Background(), root, Globs{Specs: []string{"*.md"}}); err == nil {
 		t.Fatal("want an error outside a repository")
 	}
 	_ = os.Remove(root)
@@ -272,15 +271,15 @@ func TestStagedUnbornHead(t *testing.T) {
 }
 
 func TestStagedUsesGivenDetectionStart(t *testing.T) {
-	setup(t)
+	o := setup(t)
 	root := repo(t)
-	stacks.Register("fake.mixfile", func(_ context.Context, start, _ string) (string, error) {
+	o.Stacks["fake.mixfile"] = func(_ context.Context, start, _ string) (string, error) {
 		if _, err := os.Stat(filepath.Join(start, "mix.exs")); err == nil {
 			return start, nil
 		}
 		return "", nil
-	})
-	RegisterResolver("fake", "fake.mixfile", fakeResolver{})
+	}
+	useResolver(o, "fake", "fake.mixfile", fakeResolver{})
 	put(t, root, "services/backend/mix.exs", "x\n") // two folders down: the depth-1 pass does not see it
 	put(t, root, "docs/specs/a.md", "## Screens, actors and data flow\n\n"+
 		"| Flow | Screen (new/existing) | Route, access scope | Actor, where checked | Reads from | Writes through, dedupe key | Updated by (topic, message) | Reference module, difference |\n"+
@@ -288,11 +287,11 @@ func TestStagedUsesGivenDetectionStart(t *testing.T) {
 		"| f | `Mod.Gone` | r | a | x | x | x | x |\n")
 	git(t, root, "add", "docs")
 	g, _ := LoadGlobs(root)
-	f, _, err := CheckStaged(context.Background(), root, g)
+	f, _, err := o.CheckStaged(context.Background(), root, g)
 	if err != nil || len(f) != 0 {
 		t.Fatalf("without the start no stack is found: %s %v", texts(f), err)
 	}
-	f, _, err = CheckStaged(context.Background(), root, g, filepath.Join(root, "services", "backend"))
+	f, _, err = o.CheckStaged(context.Background(), root, g, filepath.Join(root, "services", "backend"))
 	if err != nil || len(f) != 1 || f[0].Rule != "SPEC-02" {
 		t.Fatalf("with the working folder: %s %v", texts(f), err)
 	}

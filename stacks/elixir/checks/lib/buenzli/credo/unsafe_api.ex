@@ -95,6 +95,11 @@ defmodule Buenzli.Credo.UnsafeApi do
           category covers (in the comment block above the site or above its function, or
           `@sobelow_skip` on its function), is reported once, by that reporter. A
           `detectors:` value that is not a list of known names is one issue on line 1.
+        * `sobelow`: Sobelow class (or class prefix) => the marker category a skip of it
+          needs. Keys are classes of Sobelow 0.19.0 (`lib/sobelow.ex`, `get_mod/1`); the example
+          config's map names each one it maps. A class not in the map accepts a marker of any
+          category. A config notice (the placeholder table, `detectors:`) is reported once per
+          run, on the first file without a `credo:disable-for-this-file` comment, not per file.
       """,
       params: [
         categories: "The category table, see above.",
@@ -119,6 +124,23 @@ defmodule Buenzli.Credo.UnsafeApi do
       message ->
         [issue(IssueMeta.for(source_file, params), message, 1, "detectors")]
     end
+  end
+
+  # A config issue is one per run (`Common.report_once/4`), not one per file.
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    problem =
+      detectors_problem(Params.get(params, :detectors, __MODULE__)) ||
+        Common.unconfigured(params, __MODULE__, [:categories])
+
+    Common.once_per_run(
+      exec,
+      source_files,
+      params,
+      __MODULE__,
+      problem,
+      &super(exec, source_files, &1)
+    )
   end
 
   # A config issue on line 1 (like a placeholder param) instead of a crash per file.

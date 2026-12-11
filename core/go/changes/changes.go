@@ -16,7 +16,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -189,13 +188,8 @@ func readText(path string) (string, error) {
 		return "", &LookupError{Detail: "NotARegularFile", kind: errkind.NotRegular}
 	}
 	if err != nil {
-		name, kind := pythonErrorName(err)
-		if name == "OSError" {
-			// Windows reports a folder as a generic error where POSIX says EISDIR
-			if st, serr := os.Stat(path); serr == nil && st.IsDir() {
-				name, kind = "IsADirectoryError", errkind.NotRegular
-			}
-		}
+		// a folder never gets here: fileio.Read reports it as ErrNotRegular on every OS (above)
+		name, kind := pythonErrorName(err, path)
 		return "", &LookupError{Detail: name, kind: kind}
 	}
 	if !utf8.Valid(data) {
@@ -206,15 +200,12 @@ func readText(path string) (string, error) {
 
 // pythonErrorName is the Python exception name the hook log carries for a read error (kept
 // byte-identical with 0.4.0 output; tests pin it), and its kind.
-func pythonErrorName(err error) (string, errkind.Kind) {
+func pythonErrorName(err error, path string) (string, errkind.Kind) {
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case fileio.IsNotExist(err, path): // a path below a file is OSError, as on Linux (ENOTDIR)
 		return "FileNotFoundError", errkind.NotFound
 	case errors.Is(err, fs.ErrPermission):
 		return "PermissionError", errkind.Permission
-	}
-	if errors.Is(err, syscall.EISDIR) {
-		return "IsADirectoryError", errkind.NotRegular
 	}
 	return "OSError", errkind.IO
 }
@@ -232,19 +223,4 @@ func ChangedLines(ctx context.Context, root string, f model.EditedFile, timeout 
 	}
 	lines, all := LinesFromNewTexts(text, f.NewTexts)
 	return lines, all, nil
-}
-
-// Within returns the items on a changed line (all of them when all is true); an item without a line is
-// kept only for the whole file.
-func Within[T any](items []T, lines map[int]bool, all bool, lineOf func(T) (int, bool)) []T {
-	if all {
-		return append([]T(nil), items...)
-	}
-	var out []T
-	for _, item := range items {
-		if n, ok := lineOf(item); ok && lines[n] {
-			out = append(out, item)
-		}
-	}
-	return out
 }

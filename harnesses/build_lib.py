@@ -8,8 +8,8 @@ Codex-only skill folder: `manifests/agent-buenzli/skills/`). Stdlib only (`tomll
 stack.toml (paths relative to the file's folder; `core/stack.toml` is the stack "core"):
 
     name = "elixir"                      # the folder name ("core" for core/stack.toml)
-    detect = "elixir.mix_root"           # the Go stack detector (core/go/cmd/buenzli/main.go,
-                                         # stacks.Register) that tells at run time whether the stack is
+    detect = "elixir.mix_root"           # the Go stack detector (core/go/cmd/buenzli/main.go, wire:
+                                         # Wiring.StackDetectors) that tells at run time whether the stack is
                                          # present; namespace = the stack's folder name. Without it the
                                          # stack is always on; core never has one (always on).
     markers = ["mix.exs"]                # the files the detector looks for: documentation and
@@ -20,7 +20,7 @@ stack.toml (paths relative to the file's folder; `core/stack.toml` is the stack 
     "elixir-digest.md" = "rules/digest.md"
     [[hooks]]
     name = "credo_changed"               # unique per file; letters, digits, '_'
-    call = "elixir.credo_changed"        # a Go handler name "<namespace>.<name>", registered in
+    call = "elixir.credo_changed"        # a Go handler name "<namespace>.<name>", wired in
                                          # core/go/cmd/buenzli/main.go; the namespace is "core"
                                          # or the stack's own folder name
     events = ["post_edit", "post_shell"] # neutral events (harnesses/hook-events.json)
@@ -39,8 +39,8 @@ stack.toml (paths relative to the file's folder; `core/stack.toml` is the stack 
     id = "package"                       # full id "<stack>.<id>" (core: "core.<id>"); the grammar
                                          # is the handler-name grammar `callPattern` of
                                          # core/go/dispatch/dispatch.go: ^[a-z][a-z0-9]*\\.[a-z][a-z0-9_]*$
-    detect = "elixir.package"            # a Go setup detector (setup.Register in
-                                         # core/go/cmd/buenzli/main.go); namespace core or this
+    detect = "elixir.package"            # a Go setup detector (built into core/go/setup for core,
+                                         # else wired in core/go/cmd/buenzli/main.go); namespace core or this
                                          # stack; required
     scope = "project"                    # "project" | "machine"
     optional = false                     # true: listed under "Optional:" after the others

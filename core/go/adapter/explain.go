@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,17 +15,19 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
-// Explain is `buenzli explain <harness> <kind>` (ADR 0006): the report of what the hooks
+// Explain is `buenzli explain <harness> <kind>` (ADR 0006), under ctx: the report of what the hooks
 // would do for the payload on stdin, written to stdout as plain text. It makes the decisions of
 // Run (the same payload mapping, the same dispatch and handlers) and acts on none of them: its
 // context carries a muted hooklog.Logger (no log record, the instruction log included), handlers
 // write no state and run no tool that writes.
-// It never fails: a payload it cannot read is a line of the report (rule INPUT-01).
-func Explain(harness model.Harness, kind model.EventKind, stdin io.Reader, hooksDir, dataDir string, stdout io.Writer) {
-	options{}.explain(harness, kind, stdin, hooksDir, dataDir, stdout)
+// It never fails: a payload it cannot read is a line of the report (rule INPUT-01). req.Kind is a
+// known event of req.Harness; req.Stderr is unused.
+func Explain(ctx context.Context, req Request) {
+	options{}.explain(ctx, req)
 }
 
-func (o options) explain(harness model.Harness, kind model.EventKind, stdin io.Reader, hooksDir, dataDir string, stdout io.Writer) {
+// explain writes the report for req (Kind a known event of the harness; Stderr unused) to req.Stdout.
+func (o options) explain(ctx context.Context, req Request) {
 	rep := explain.New()
 	func() {
 		defer func() {
@@ -35,15 +36,16 @@ func (o options) explain(harness model.Harness, kind model.EventKind, stdin io.R
 				rep.Line(1, "internal error: %s (the hooks fail open on it)", errkind.Panic)
 			}
 		}()
-		o.explainRun(hooklog.NewContext(context.Background(), hooklog.Logger{Muted: true}), rep, harness, kind, stdin, hooksDir, dataDir)
+		o.explainRun(hooklog.NewContext(ctx, hooklog.Logger{Muted: true}), rep, req)
 	}()
-	_, _ = io.WriteString(stdout, rep.String())
+	_, _ = io.WriteString(req.Stdout, rep.String()) // a closed stdout has no one to tell
 }
 
-func (o options) explainRun(ctx context.Context, rep *explain.Report, harness model.Harness, kind model.EventKind, stdin io.Reader, hooksDir, dataDir string) {
+func (o options) explainRun(ctx context.Context, rep *explain.Report, req Request) {
+	harness, kind := req.Harness, model.EventKind(req.Kind)
 	rep.Line(0, "buenzli explain %s %s", harness, kind)
 	rep.Section("payload")
-	raw, err := readPayload(stdin, o.payloadCap())
+	raw, err := readPayload(req.Stdin, o.payloadCap())
 	if errors.Is(err, errPayloadTooLarge) {
 		rep.Line(1, "larger than %d bytes: the hooks would skip this event", o.payloadCap())
 		return
@@ -52,38 +54,33 @@ func (o options) explainRun(ctx context.Context, rep *explain.Report, harness mo
 		rep.Line(1, "stdin cannot be read (%s): the hooks would skip this event", errkind.Of(err))
 		return
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var doc any
-	if err := dec.Decode(&doc); err != nil {
+	payload, problem := decodePayload(raw) // the one decode Run makes
+	switch problem {
+	case notJSON:
 		rep.Line(1, "not JSON: the hooks would skip this event")
 		return
-	}
-	if _, err := dec.Token(); err != io.EOF {
+	case trailingData:
 		rep.Line(1, "not JSON (data after the first value): the hooks would skip this event")
 		return
-	}
-	// a map, read as the hooks read it: field by field and leniently (claudeEvent, codexEvent)
-	payload, ok := doc.(map[string]any)
-	if !ok {
+	case notObject:
 		rep.Line(1, "not a JSON object: the hooks would skip this event")
 		return
 	}
 	for _, f := range payloadFields(harness, kind) {
 		f.report(rep, payload)
 	}
-	ev, ok := ToEvent(ctx, harness, kind, payload)
+	ev, ok := toEvent(ctx, harness, kind, payload)
 	if !ok {
-		rep.Line(1, "the hooks would skip this payload: %s", skipReason(harness, kind, payload))
+		rep.Line(1, "the hooks would skip this payload: %s", skipReason(harness, kind, readCommon(payload)))
 		return
 	}
 	rep.Section("project")
 	rep.Line(1, "working folder: %s", ev.Cwd)
 	rep.Line(1, "start folder: %s", ev.Start)
 	rep.Line(1, "root: %s", rootText(ev))
-	loaded := dispatch.Read(hooksDir) // read once: the limits and the entries
+	loaded := dispatch.Read(req.HooksDir) // read once: the limits and the entries
 	b := BudgetFor(harness, kind, loaded.ContextLimits())
-	dispatch.Explain(ctx, ev, loaded, dataDir, b, rep)
+	req.dispatchOptions().Explain(ctx, ev, loaded, req.DataDir, b, rep)
 }
 
 // rootText says how the project root was found (project.Resolve: the Git worktree of the working
@@ -102,12 +99,12 @@ func rootText(ev model.Event) string {
 	return "none (not in a git worktree, and BUENZLI_PROJECT_ROOT is not set or names no folder)"
 }
 
-func skipReason(harness model.Harness, kind model.EventKind, payload map[string]any) string {
-	if !toolMatches(kind, harness, payload) {
+func skipReason(harness model.Harness, kind model.EventKind, p commonPayload) string {
+	if !toolMatches(kind, harness, p.toolName) {
 		he, _ := model.HarnessEventOf(kind, harness)
 		matcher := he.Matcher
-		if name, ok := payload["tool_name"].(string); ok {
-			return fmt.Sprintf("tool_name %q does not match %s", name, strings.Trim(matcher, "^$()"))
+		if p.toolName.ok {
+			return fmt.Sprintf("tool_name %q does not match %s", p.toolName.text, strings.Trim(matcher, "^$()"))
 		}
 		return "tool_name is missing or not a string, so it matches no " + matcher
 	}
@@ -152,12 +149,19 @@ func payloadFields(harness model.Harness, kind model.EventKind) []payloadField {
 	return fields
 }
 
-// lookup is the value at a dotted path of the payload map ("tool_input.file_path"), ok false when a
-// step is absent or not an object; the payload stays a map so a wrong-typed field is reported, not
-// refused (the lenient reading of claudeEvent and codexEvent).
-func lookup(m map[string]any, dotted string) (any, bool) {
-	var cur any = m
-	for _, part := range strings.Split(dotted, ".") {
+// lookup is the value at a dotted path of the payload ("tool_input.file_path"), as a generic value,
+// ok false when a step is absent or not an object: the report names a wrong-typed field's type,
+// which the lenient payload types (payload.go) read as absent.
+func lookup(payload jsonObject, dotted string) (any, bool) {
+	first, rest, _ := strings.Cut(dotted, ".")
+	cur, ok := payload.value(first)
+	if !ok {
+		return nil, false
+	}
+	if rest == "" {
+		return cur, true
+	}
+	for _, part := range strings.Split(rest, ".") {
 		obj, ok := cur.(map[string]any)
 		if !ok {
 			return nil, false
@@ -187,7 +191,7 @@ func typeWord(v any) string {
 
 // report adds the field's line: its value when the mapping reads it, else why it is ignored
 // (rule INPUT-01: a field that cannot be read is reported, never silently dropped).
-func (f payloadField) report(rep *explain.Report, payload map[string]any) {
+func (f payloadField) report(rep *explain.Report, payload jsonObject) {
 	v, found := lookup(payload, f.path)
 	suffix := ""
 	if f.note != "" {

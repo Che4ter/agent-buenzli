@@ -25,7 +25,7 @@ func TestGitCallIsBoundedAndNamesTheStep(t *testing.T) {
 }
 
 // TestGitCallCancelTakesTheTimeoutBranch: a caller that cancels its context stops the git and gets
-// the timeout refusal (IDIOM-3; the binary itself never cancels).
+// the timeout refusal (the binary cancels on Ctrl-C or SIGTERM through its signal context).
 func TestGitCallCancelTakesTheTimeoutBranch(t *testing.T) {
 	fakegit.Install(t, fakegit.Rule{Sub: "ls-remote", Sleep: 30 * time.Second})
 	ctx, cancel := context.WithCancel(context.Background())

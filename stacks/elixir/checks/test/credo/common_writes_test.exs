@@ -78,7 +78,7 @@ defmodule Buenzli.Credo.CommonWritesTest do
     |> refute_issues()
   end
 
-  describe "changeset builders and schema modules are no writes (FR-16)" do
+  describe "changeset builders and schema modules are no writes" do
     defp file(code, name), do: to_source_file(code, "lib/#{name}.ex")
 
     defp owpe(files, params \\ []),

@@ -125,7 +125,7 @@ fix = "{fix}"
 # the builder adds options.update_claude and update_codex from the fixes of core.rule_header
 options = { vars = ["problem", "fix"] }
 
-# P6b-4 owner decision: hand-copied playbook rules get a one-time offer per root; the detector fills
+# Owner decision: hand-copied playbook rules get a one-time offer per root; the detector fills
 # files (the hand-copied file names, at most 5, then "and N more"). Listed before config: a yes runs
 # rules-migrate, which writes buenzli.toml itself.
 [[setup]]

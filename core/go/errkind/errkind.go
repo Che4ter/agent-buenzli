@@ -73,9 +73,9 @@ func Of(err error) Kind {
 		return Timeout
 	case errors.As(err, &big):
 		return TooLarge
-	case errors.Is(err, fileio.ErrNotRegular), errors.Is(err, syscall.EISDIR):
+	case errors.Is(err, fileio.ErrNotRegular), isDirRead(err):
 		return NotRegular
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, exec.ErrNotFound):
+	case isNotExist(err), errors.Is(err, exec.ErrNotFound):
 		return NotFound
 	case errors.Is(err, fs.ErrPermission):
 		return Permission
@@ -85,6 +85,30 @@ func Of(err error) Kind {
 		return IO
 	}
 	return Other
+}
+
+// isDirRead is fileio.IsDirRead with the paths err names (Windows needs one to tell a folder).
+func isDirRead(err error) bool {
+	for _, p := range fileio.ErrPaths(err) {
+		if fileio.IsDirRead(err, p) {
+			return true
+		}
+	}
+	return fileio.IsDirRead(err, "")
+}
+
+// isNotExist is fs.ErrNotExist the way Linux says it: not a file where a folder was expected at
+// one of the paths err names (fileio.IsNotDir; Windows counts that as not-exist).
+func isNotExist(err error) bool {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	for _, p := range fileio.ErrPaths(err) {
+		if fileio.IsNotDir(err, p) {
+			return false
+		}
+	}
+	return true
 }
 
 // New returns an error with text msg and kind k (for a sentinel that errors.New would make).

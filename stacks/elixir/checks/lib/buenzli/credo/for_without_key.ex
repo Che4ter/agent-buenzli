@@ -39,9 +39,9 @@ defmodule Buenzli.Credo.ForWithoutKey do
       caller's slot entries, which Phoenix.Component's own `table/1` examples iterate without a
       `:key` (`<th :for={col <- @col}>`); slot entries carry no row id. A public helper, a
       capture, another argument, a caller that rebinds `assigns`, a module with external
-      templates (`embed_templates`, a `:view` module, or a LiveView or LiveComponent without
-      `render/1`, which renders a colocated `.html.heex`), or one caller passing data keeps it reported (callers in other files are not
-      visible).
+      templates (`embed_templates`, a `:view` module, or a LiveView or LiveComponent
+      without `render/1`, which renders a colocated `.html.heex`), or one caller passing
+      data keeps it reported (callers in other files are not visible).
 
       A list that is replaced as a whole and never patched carries
       `<%!-- for-key-ok: <reason> --%>` on the tag's line or in the comment block above it
@@ -259,11 +259,16 @@ defmodule Buenzli.Credo.ForWithoutKey do
         _node, true -> {nil, true}
         {op, _, [pattern, _]} = node, _ when op in [:=, :<-] -> {node, binds_assigns?(pattern)}
         {:->, _, [heads, _]} = node, _ when is_list(heads) -> {node, binds_assigns?(heads)}
+        # a `cond` head is a condition, not a pattern: only its bodies can rebind
+        {:cond, _, [[do: clauses]]}, _ when is_list(clauses) -> {cond_bodies(clauses), false}
         node, acc -> {node, acc}
       end)
 
     found
   end
+
+  defp cond_bodies(clauses),
+    do: {:__block__, [], for({:->, _, [_head, body]} <- clauses, do: body)}
 
   defp binds_assigns?(pattern) do
     {_, found} =

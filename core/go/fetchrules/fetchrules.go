@@ -174,14 +174,23 @@ func ElixirConfigJSON(cfg *Config) (string, error) {
 		elixirConfigVersion, otp, jsonStr(cfg.Elixir.HouseDir), jsonStr(cfg.Elixir.EditsFile), strings.Join(files, ", ")), nil
 }
 
-// Main runs one `fetch-rules` invocation; args exclude the subcommand name.
-func Main(args []string, stdout, stderr io.Writer) int {
-	return mainWith(Load, args, stdout, stderr)
+// Options are the stack parts of `fetch-rules`, built by the binary's wiring (cli.Wiring; core
+// imports no stack): Inits are the stacks' contributors to `--init` by stack name, UmbrellaReader
+// the Elixir stack's one mix.exs reader for the umbrella warning.
+type Options struct {
+	Inits          map[string]InitFunc
+	UmbrellaReader UmbrellaReader
+}
+
+// Main runs one `fetch-rules` invocation under ctx with o's stack parts; args exclude the subcommand
+// name. A cancelled ctx (a signal to the binary) stops a running git as its timeout does.
+func (o Options) Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return o.mainWith(ctx, Load, args, stdout, stderr)
 }
 
 // mainWith is Main with buenzli.toml read by load (Load in the binary; a test proves through it
 // that an unexpected failure is answered, never a crash).
-func mainWith(load func(root string) (*Config, error), args []string, stdout, stderr io.Writer) int {
+func (o Options) mainWith(ctx context.Context, load func(root string) (*Config, error), args []string, stdout, stderr io.Writer) int {
 	machine := false
 	for _, a := range args {
 		if a == "--elixir-config" {
@@ -208,10 +217,10 @@ func mainWith(load func(root string) (*Config, error), args []string, stdout, st
 		fmt.Fprintf(stderr, "%sfetch-rules: error: %s\n", usageText, usageErr)
 		return 2
 	}
-	return run(context.Background(), load, opts, machine, stdout, stderr, fail)
+	return o.run(ctx, load, opts, stdout, stderr, fail)
 }
 
-func run(ctx context.Context, load func(root string) (*Config, error), opts options, machine bool, stdout, stderr io.Writer, fail func(string) int) (code int) {
+func (o Options) run(ctx context.Context, load func(root string) (*Config, error), opts options, stdout, stderr io.Writer, fail func(string) int) (code int) {
 	defer func() { // crash guard, never a traceback: exit 2 is "could not do it", 1 is drift
 		if r := recover(); r != nil {
 			code = fail(fmt.Sprintf("unexpected %s: %v", errkind.Panic, r))
@@ -234,7 +243,7 @@ func run(ctx context.Context, load func(root string) (*Config, error), opts opti
 		if opts.check || opts.elixirConfig || opts.checkout != "" || opts.sha != "" {
 			return fail("--init takes no other option than --root and --stack")
 		}
-		return runInit(ctx, root, opts.stacks, stdout, fail)
+		return runInit(ctx, o.Inits, root, opts.stacks, stdout, fail)
 	}
 	if opts.elixirConfig {
 		if opts.check || opts.checkout != "" || opts.sha != "" {
@@ -269,7 +278,7 @@ func run(ctx context.Context, load func(root string) (*Config, error), opts opti
 	} else if elixir {
 		return fail(fmt.Sprintf("%s lists \"elixir\": run `mix buenzli.rules_sync` (it writes the Elixir and the core rules from the dependency checkout); this script alone delivers the other stacks", ConfigName))
 	}
-	code, err = generate(ctx, root, cfg, opts, stdout, stderr)
+	code, err = o.generate(ctx, root, cfg, opts, stdout, stderr)
 	if err != nil {
 		return failErr(err)
 	}

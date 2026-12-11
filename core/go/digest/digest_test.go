@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/google/go-cmp/cmp"
 )
 
 // sandbox clears the digest variables, points the instruction log at a file of its own and keeps
@@ -58,7 +58,7 @@ func coreEnv(markers ...string) model.HookEnv {
 	for _, m := range markers {
 		list = append(list, m)
 	}
-	return model.HookEnv{Options: map[string]any{"bundle_markers": list}}
+	return model.HookEnv{Options: model.NewOptions(map[string]any{"bundle_markers": list})}
 }
 
 func text(t *testing.T, d model.Decision) string {
@@ -102,8 +102,8 @@ func TestStackDigestsSortedBytewise(t *testing.T) {
 	}
 	got := names(Select(filepath.Join(base, "mixed"), ""))
 	want := []string{"B-digest.md", "Z-digest.md", "a-digest.md", "digest.md", "zz-digest.md", "é-digest.md"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("names(Select(mixed folder)) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -119,8 +119,9 @@ func TestHiddenFileAndDanglingLinkAreNoDigest(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(rules, "dir-digest.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(Select(filepath.Join(base, "proj"), "")); !reflect.DeepEqual(got, []string{"digest.md"}) {
-		t.Errorf("got %v", got)
+	got := names(Select(filepath.Join(base, "proj"), ""))
+	if diff := cmp.Diff([]string{"digest.md"}, got); diff != "" {
+		t.Errorf("names(Select(proj)) mismatch (-want +got):\n%s", diff)
 	}
 	write(t, filepath.Join(base, "hidden-only", ".claude", "rules", ".digest.md"), "HIDDEN\n")
 	if got := Select(filepath.Join(base, "hidden-only"), ""); len(got) != 0 {
@@ -133,8 +134,9 @@ func TestOverrideWinsAndMissingOverrideIsEmpty(t *testing.T) {
 	write(t, filepath.Join(base, "proj", ".claude", "rules", "digest.md"), "PROJECT\n")
 	explicit := write(t, filepath.Join(base, "explicit.md"), "EXPLICIT\n")
 	t.Setenv("BUENZLI_DIGEST", explicit)
-	if got := Select(filepath.Join(base, "proj"), ""); !reflect.DeepEqual(got, []string{pycompat.Path(explicit)}) {
-		t.Errorf("got %v", got)
+	got := Select(filepath.Join(base, "proj"), "")
+	if diff := cmp.Diff([]string{pycompat.Path(explicit)}, got); diff != "" {
+		t.Errorf("Select(proj, explicit folder) mismatch (-want +got):\n%s", diff)
 	}
 	// a start folder that no longer exists still gets the explicit digest
 	out := text(t, handled(t)(Handle(context.Background(), event(filepath.Join(base, "deleted-worktree"), ""), coreEnv("mix.exs"))))
@@ -148,8 +150,9 @@ func TestOverrideWinsAndMissingOverrideIsEmpty(t *testing.T) {
 	// ~ in the override is the home folder
 	t.Setenv("HOME", base)
 	t.Setenv("BUENZLI_DIGEST", "~/explicit.md")
-	if got := Select(filepath.Join(base, "proj"), ""); !reflect.DeepEqual(got, []string{pycompat.Path(explicit)}) {
-		t.Errorf("tilde: %v", got)
+	got = Select(filepath.Join(base, "proj"), "")
+	if diff := cmp.Diff([]string{pycompat.Path(explicit)}, got); diff != "" {
+		t.Errorf("Select(proj, tilde folder) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -160,18 +163,21 @@ func TestWorktreeFallbackOnlyWithoutDigest(t *testing.T) {
 	write(t, filepath.Join(wt, "digest.md"), "FROM WORKTREE\n")
 	write(t, filepath.Join(wt, "android-digest.md"), "WORKTREE ANDROID\n")
 	write(t, filepath.Join(main, ".worktrees", ".hidden", ".claude", "rules", "digest.md"), "HIDDEN WORKTREE\n")
-	if got := names(Select(main, "")); !reflect.DeepEqual(got, []string{"android-digest.md", "digest.md"}) {
-		t.Errorf("got %v", got)
+	got := names(Select(main, ""))
+	if diff := cmp.Diff([]string{"android-digest.md", "digest.md"}, got); diff != "" {
+		t.Errorf("names(Select(main)) mismatch (-want +got):\n%s", diff)
 	}
 	write(t, filepath.Join(main, ".claude", "rules", "digest.md"), "OWN CWD\n")
-	if got := Select(main, ""); !reflect.DeepEqual(got, []string{filepath.Join(main, ".claude", "rules", "digest.md")}) {
-		t.Errorf("own folder: %v", got)
+	got = Select(main, "")
+	if diff := cmp.Diff([]string{filepath.Join(main, ".claude", "rules", "digest.md")}, got); diff != "" {
+		t.Errorf("Select(main, own folder) mismatch (-want +got):\n%s", diff)
 	}
 	// the older layout .claude/worktrees/* is a fallback too
 	old := filepath.Join(base, "old-layout")
 	write(t, filepath.Join(old, ".claude", "worktrees", "b", ".claude", "rules", "digest.md"), "OLD LAYOUT\n")
-	if got := Select(old, ""); !reflect.DeepEqual(got, []string{filepath.Join(old, ".claude", "worktrees", "b", ".claude", "rules", "digest.md")}) {
-		t.Errorf("old layout: %v", got)
+	got = Select(old, "")
+	if diff := cmp.Diff([]string{filepath.Join(old, ".claude", "worktrees", "b", ".claude", "rules", "digest.md")}, got); diff != "" {
+		t.Errorf("Select(old, old layout) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -188,8 +194,9 @@ func TestNewestWorktreeWithoutDigestSkippedAndTiesByPathBytewise(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := Select(wt, ""); !reflect.DeepEqual(got, []string{filepath.Join(rules("middle"), "digest.md")}) {
-		t.Errorf("got %v", got)
+	got := Select(wt, "")
+	if diff := cmp.Diff([]string{filepath.Join(rules("middle"), "digest.md")}, got); diff != "" {
+		t.Errorf("Select(wt, middle folder) mismatch (-want +got):\n%s", diff)
 	}
 	// equal mtimes: the path decides, bytewise ("B" < "a")
 	tie := filepath.Join(base, "tie")
@@ -200,8 +207,9 @@ func TestNewestWorktreeWithoutDigestSkippedAndTiesByPathBytewise(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := Select(tie, ""); !reflect.DeepEqual(got, []string{filepath.Join(tie, ".worktrees", "B", ".claude", "rules", "digest.md")}) {
-		t.Errorf("tie: %v", got)
+	got = Select(tie, "")
+	if diff := cmp.Diff([]string{filepath.Join(tie, ".worktrees", "B", ".claude", "rules", "digest.md")}, got); diff != "" {
+		t.Errorf("Select(tie, tie) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -212,27 +220,33 @@ func TestWalkStopsAtRoot(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := walk(sub, repo); !reflect.DeepEqual(got, []string{sub, filepath.Join(repo, "sub"), repo}) {
-		t.Errorf("walk = %v", got)
+	got := walk(sub, repo)
+	if diff := cmp.Diff([]string{sub, filepath.Join(repo, "sub"), repo}, got); diff != "" {
+		t.Errorf("walk(sub, repo) mismatch (-want +got):\n%s", diff)
 	}
-	if got := walk(sub, ""); !reflect.DeepEqual(got, []string{sub}) {
-		t.Errorf("outside Git: %v", got)
+	got = walk(sub, "")
+	if diff := cmp.Diff([]string{sub}, got); diff != "" {
+		t.Errorf("walk(sub, outside Git) mismatch (-want +got):\n%s", diff)
 	}
-	if got := walk(repo, repo); !reflect.DeepEqual(got, []string{repo}) {
-		t.Errorf("start is the root: %v", got)
+	got = walk(repo, repo)
+	if diff := cmp.Diff([]string{repo}, got); diff != "" {
+		t.Errorf("walk(repo, repo) mismatch (-want +got):\n%s", diff)
 	}
-	if got := walk(sub, filepath.Join(base, "elsewhere")); !reflect.DeepEqual(got, []string{sub}) {
-		t.Errorf("start outside the root: %v", got)
+	got = walk(sub, filepath.Join(base, "elsewhere"))
+	if diff := cmp.Diff([]string{sub}, got); diff != "" {
+		t.Errorf("walk(sub, elsewhere) mismatch (-want +got):\n%s", diff)
 	}
 	write(t, filepath.Join(base, "outer", ".claude", "rules", "digest.md"), "ABOVE THE REPO\n")
 	write(t, filepath.Join(repo, ".claude", "rules", "digest.md"), "TOPLEVEL\n")
-	if got := Select(sub, repo); !reflect.DeepEqual(got, []string{filepath.Join(repo, ".claude", "rules", "digest.md")}) {
-		t.Errorf("select: %v", got)
+	got = Select(sub, repo)
+	if diff := cmp.Diff([]string{filepath.Join(repo, ".claude", "rules", "digest.md")}, got); diff != "" {
+		t.Errorf("Select(sub, repo) mismatch (-want +got):\n%s", diff)
 	}
 	root := string(filepath.Separator)
 	if runtime.GOOS != "windows" {
-		if got := walk(root, root); !reflect.DeepEqual(got, []string{root}) {
-			t.Errorf("filesystem root: %v", got)
+		got := walk(root, root)
+		if diff := cmp.Diff([]string{root}, got); diff != "" {
+			t.Errorf("walk(root, root) mismatch (-want +got):\n%s", diff)
 		}
 	}
 }
@@ -249,8 +263,9 @@ func TestBundledOnlyWithMarkerAndNoProjectDigest(t *testing.T) {
 	}
 	write(t, filepath.Join(base, "mixapp", "mix.exs"), "")
 	mixapp := filepath.Join(base, "mixapp")
-	if got := Bundled(mixapp, "", "mix.exs", file); !reflect.DeepEqual(got, []string{file}) {
-		t.Errorf("marker: %v", got)
+	got := Bundled(mixapp, "", "mix.exs", file)
+	if diff := cmp.Diff([]string{file}, got); diff != "" {
+		t.Errorf("Bundled(mixapp, marker) mismatch (-want +got):\n%s", diff)
 	}
 	write(t, filepath.Join(mixapp, ".claude", "rules", "digest.md"), "PROJECT\n")
 	if got := Bundled(mixapp, "", "mix.exs", file); len(got) != 0 {
@@ -268,7 +283,7 @@ func bundleEnv(t *testing.T, base string, body *string) model.HookEnv {
 	if body != nil {
 		write(t, filepath.Join(hooks, "elixir-digest.md"), *body)
 	}
-	return model.HookEnv{PluginRoot: hooks, Options: map[string]any{"file": "elixir-digest.md", "marker": "mix.exs"}}
+	return model.HookEnv{PluginRoot: hooks, Options: model.NewOptions(map[string]any{"file": "elixir-digest.md", "marker": "mix.exs"})}
 }
 
 func TestBundledNestedMixAppBelowGitRoot(t *testing.T) {
@@ -297,7 +312,7 @@ func TestHandleBundledBadOptionsAndUnreadableFile(t *testing.T) {
 	write(t, filepath.Join(base, "mixapp", "mix.exs"), "")
 	ev := event(filepath.Join(base, "mixapp"), "")
 	for _, opts := range []map[string]any{nil, {"file": "x"}, {"marker": "mix.exs"}, {"file": 3, "marker": "mix.exs"}, {"file": "", "marker": "mix.exs"}} {
-		if d := handled(t)(HandleBundled(context.Background(), ev, model.HookEnv{PluginRoot: base, Options: opts})); len(d.Context) != 0 {
+		if d := handled(t)(HandleBundled(context.Background(), ev, model.HookEnv{PluginRoot: base, Options: model.NewOptions(opts)})); len(d.Context) != 0 {
 			t.Errorf("options %v: %v", opts, d)
 		}
 	}
@@ -338,11 +353,11 @@ func TestCoreGuidance(t *testing.T) {
 		})
 	}
 	// markers that are not strings or are empty never match
-	env := model.HookEnv{Options: map[string]any{"bundle_markers": []any{3, "", nil}}}
+	env := model.HookEnv{Options: model.NewOptions(map[string]any{"bundle_markers": []any{3, "", nil}})}
 	if out := text(t, handled(t)(Handle(ctx, event(empty, ""), env))); !strings.Contains(out, notLoaded) {
 		t.Errorf("odd markers: %q", out)
 	}
-	env = model.HookEnv{Options: map[string]any{"bundle_markers": "mix.exs"}}
+	env = model.HookEnv{Options: model.NewOptions(map[string]any{"bundle_markers": "mix.exs"})}
 	if out := text(t, handled(t)(Handle(ctx, event(empty, ""), env))); !strings.Contains(out, notLoaded) {
 		t.Errorf("markers not a list: %q", out)
 	}
@@ -470,8 +485,9 @@ func TestNoGitOnPathNeedsNoGit(t *testing.T) {
 		t.Fatal("git is still on PATH")
 	}
 	file := write(t, filepath.Join(base, "proj", ".claude", "rules", "digest.md"), "X\n")
-	if got := Select(filepath.Join(base, "proj"), ""); !reflect.DeepEqual(got, []string{file}) {
-		t.Errorf("got %v", got)
+	got := Select(filepath.Join(base, "proj"), "")
+	if diff := cmp.Diff([]string{file}, got); diff != "" {
+		t.Errorf("Select(proj, file) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -482,7 +498,7 @@ func stackEnv(present []string, bundleStacks ...string) model.HookEnv {
 	for _, s := range bundleStacks {
 		list = append(list, s)
 	}
-	return model.HookEnv{Stacks: present, Options: map[string]any{"bundle_markers": []any{"mix.exs"}, "bundle_stacks": list}}
+	return model.HookEnv{Stacks: present, Options: model.NewOptions(map[string]any{"bundle_markers": []any{"mix.exs"}, "bundle_stacks": list})}
 }
 
 func TestHandleUsesThePresentStacksWhenTheFileDeclaresStacks(t *testing.T) {
@@ -516,7 +532,7 @@ func TestHandleBundledTrustsTheDispatchWhenStacksAreDeclared(t *testing.T) {
 	start := filepath.Join(base, "work")
 	os.MkdirAll(start, 0o755) // no mix.exs anywhere: only the dispatch's stack detection says Elixir
 	env := model.HookEnv{PluginRoot: filepath.Dir(file), Stacks: []string{"elixir"},
-		Options: map[string]any{"file": "elixir-digest.md", "marker": "mix.exs"}}
+		Options: model.NewOptions(map[string]any{"file": "elixir-digest.md", "marker": "mix.exs"})}
 	if out := text(t, handled(t)(HandleBundled(context.Background(), event(start, ""), env))); !strings.Contains(out, "# bundled") {
 		t.Errorf("declared stacks: %q", out)
 	}

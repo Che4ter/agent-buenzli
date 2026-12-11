@@ -341,40 +341,40 @@ func explainDecision(env model.HookEnv, what string, d model.Decision) {
 	env.Explain.Output(size)
 }
 
-// stringItems is the string items of a list value, others dropped (fetchrules' stringList refuses a
-// list with a non-string item instead: a different rule, so a different name).
-func stringItems(value any) []string {
-	var out []string
-	if list, ok := value.([]any); ok {
-		for _, m := range list {
-			if s, ok := m.(string); ok {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
+// options are the entry options of the digest hooks: bundle_stacks and bundle_markers (core.digest;
+// the string items of a list, other items dropped, no names when not a list), file and marker
+// (digest_bundled; a JSON string, else "").
+type options struct {
+	bundleStacks, bundleMarkers []string
+	file, marker                string
+}
+
+func readOptions(o model.Options) options {
+	return options{bundleStacks: o.Strings("bundle_stacks", nil), bundleMarkers: o.Strings("bundle_markers", nil),
+		file: o.String("file", ""), marker: o.String("marker", "")}
 }
 
 // bundleApplies: a stack with a bundled digest is there. With a stacks-declaring dispatch.json
 // (env.Stacks not nil) that is the stack detector's answer (options["bundle_stacks"]); without one,
 // the marker walk of options["bundle_markers"].
 func bundleApplies(ev model.Event, env model.HookEnv) bool {
+	opts := readOptions(env.Options)
 	if env.Stacks != nil {
-		for _, name := range stringItems(env.Options["bundle_stacks"]) {
+		for _, name := range opts.bundleStacks {
 			if slices.Contains(env.Stacks, name) {
 				return true
 			}
 		}
 		return false
 	}
-	return markerFound(ev.Start, ev.Root, stringItems(env.Options["bundle_markers"]))
+	return markerFound(ev.Start, ev.Root, opts.bundleMarkers)
 }
 
 // HandleBundled is the stack hook "digest_bundled" (options {"file": "<hooks-relative path>",
 // "marker": "<file name>"}).
 func HandleBundled(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
-	file, _ := env.Options["file"].(string)
-	marker, _ := env.Options["marker"].(string)
+	opts := readOptions(env.Options)
+	file, marker := opts.file, opts.marker
 	if file == "" || marker == "" {
 		env.Explain.Line(2, "decision: nothing (the entry names no file or marker)")
 		return model.Decision{}, nil

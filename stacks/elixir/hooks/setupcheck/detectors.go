@@ -2,7 +2,6 @@ package setupcheck
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,13 +19,16 @@ import (
 // logs it and skips the item). Sizes (rule INPUT-03): mix.lock and the checkout's mix.exs are read up to
 // setup.MaxFileBytes.
 
-// RegisterDetectors registers the five detectors; the binary calls it once at start.
-func RegisterDetectors() {
-	setup.Register("elixir.package", detectPackage)
-	setup.Register("elixir.config", detectConfig)
-	setup.Register("elixir.rules", detectRules)
-	setup.Register("elixir.version", detectVersion)
-	setup.Register("elixir.ci", detectCI)
+// Detectors are the five detectors by their `detect` names, for the binary's wiring
+// (setup.Options.Detectors).
+func Detectors() map[string]setup.Detector {
+	return map[string]setup.Detector{
+		"elixir.package": detectPackage,
+		"elixir.config":  detectConfig,
+		"elixir.rules":   detectRules,
+		"elixir.version": detectVersion,
+		"elixir.ci":      detectCI,
+	}
 }
 
 // itemRoot is the Mix root of the probe, "" when there is none (or its mix.exs cannot be read: no
@@ -83,7 +85,8 @@ func detectConfig(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	if root == "" {
 		return setup.Result{}, err
 	}
-	if _, err := os.Stat(filepath.Join(root, "buenzli.toml")); errors.Is(err, os.ErrNotExist) {
+	cfg := filepath.Join(root, "buenzli.toml")
+	if _, err := os.Stat(cfg); fileio.IsNotExist(err, cfg) {
 		return setup.Result{Missing: true, Root: root}, nil
 	} else if err != nil {
 		return setup.Result{}, err
@@ -113,7 +116,8 @@ var (
 // pin, how 0.4 consumers pin) the @version of the checkout in the deps folder (MIX_DEPS_PATH honoured).
 // "" when neither is readable.
 func PinnedVersion(root string) (string, error) {
-	lock, err := mixscan.ReadCapped(filepath.Join(root, "mix.lock"))
+	lockPath := filepath.Join(root, "mix.lock")
+	lock, err := mixscan.ReadCapped(lockPath)
 	switch {
 	case err == nil:
 		for _, line := range strings.Split(string(lock), "\n") {
@@ -124,7 +128,7 @@ func PinnedVersion(root string) (string, error) {
 				break
 			}
 		}
-	case !errors.Is(err, os.ErrNotExist):
+	case !fileio.IsNotExist(err, lockPath):
 		return "", err
 	}
 	deps := os.Getenv("MIX_DEPS_PATH")
@@ -134,8 +138,9 @@ func PinnedVersion(root string) (string, error) {
 	if !filepath.IsAbs(deps) {
 		deps = filepath.Join(root, deps)
 	}
-	data, err := mixscan.ReadCapped(filepath.Join(deps, checkoutRel))
-	if errors.Is(err, os.ErrNotExist) {
+	checkout := filepath.Join(deps, checkoutRel)
+	data, err := mixscan.ReadCapped(checkout)
+	if fileio.IsNotExist(err, checkout) {
 		return "", nil
 	}
 	if err != nil {
@@ -169,7 +174,7 @@ func detectVersion(ctx context.Context, p setup.Probe) (setup.Result, error) {
 			"fix":     "Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync.",
 		}}, nil
 	case versions.ProjectNewer:
-		update, _ := p.Options["update_"+string(p.Harness)].(string)
+		update := p.Options.String("update_"+string(p.Harness), "")
 		if update == "" {
 			return setup.Result{}, fmt.Errorf("elixir.version has no update_%s option", p.Harness)
 		}

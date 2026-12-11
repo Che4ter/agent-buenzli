@@ -130,7 +130,7 @@ func nonEmptyString(v any) (string, bool) {
 // validate is the full check of a parsed config whose top-level keys topKeysErr accepted. It
 // checks the tables in a fixed order and returns the first refusal; it builds nothing (the result
 // is decoded from the text after it accepted the map, see decodeConfig), so the order of its
-// steps alone decides which of two faults is reported (rule IDIOM-11).
+// steps alone decides which of two faults is reported.
 func validate(cfg map[string]any, keys []toml.Key) error {
 	stacks, err := checkStacks(cfg)
 	if err != nil {

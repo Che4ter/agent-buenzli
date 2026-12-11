@@ -20,6 +20,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/rulecompare"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
+	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
 
 const usage = "usage: buenzli version | buenzli hook <harness> <event> | buenzli explain <harness> <event> | buenzli setup decline|reset ... | buenzli fetch-rules [options] | buenzli spec-check [--root <dir>] <spec.md>... | buenzli docs inventory [--root <dir>] [--json] | buenzli docs check [--root <dir>] | buenzli docs template --list | <name> | buenzli rules compare --root <dir> [--ref <ref>] [--repo <url>] [--json]\n"
@@ -40,8 +41,31 @@ and no state file and runs no tool that writes; it reads Git (rev-parse, diff, l
 Example: echo '{"cwd":"/tmp/demo_app","source":"startup"}' | buenzli explain claude session_start
 `
 
-// Main runs one invocation and returns the exit code.
-func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// Wiring is the binary plugged together: the tables core looks stack code up in, one field per
+// seam. Core imports no stack, so the binary's main builds the Wiring (its wire function) and
+// every stack package reaches core through it; nothing is registered in a package variable.
+type Wiring struct {
+	// Handlers are the hook handlers by the `call` names of dispatch.json.
+	Handlers map[string]model.Handler
+	// StackDetectors are the stack detectors by the `detect` names of dispatch.json's stacks (and
+	// of the resolvers' stacks for `spec-check`).
+	StackDetectors map[string]stacks.Detector
+	// SetupDetectors are the stacks' setup detectors by the `detect` names of their setup items
+	// (the core items' detectors are built into package setup).
+	SetupDetectors map[string]setup.Detector
+	// PinnedVersions are, by stack, how a project without `ref` in buenzli.toml pins its version.
+	PinnedVersions map[string]func(root string) (string, error)
+	// Inits are the stacks' contributors to `fetch-rules --init`, by stack name.
+	Inits map[string]fetchrules.InitFunc
+	// UmbrellaReader is fetch-rules' mix.exs reader for the umbrella warning.
+	UmbrellaReader fetchrules.UmbrellaReader
+	// Resolvers are the stacks' spec resolvers, each with its stack and detector name.
+	Resolvers []speccheck.StackResolver
+}
+
+// Main runs one invocation under ctx (the binary's signal context) with w's tables and returns the
+// exit code.
+func (w Wiring) Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
 		fmt.Fprint(stdout, usage+"\nbuenzli <subcommand> --help prints the help of explain, setup, fetch-rules, spec-check, docs and rules.\n")
 		return 0
@@ -55,19 +79,19 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, version.String())
 		return 0
 	case "hook":
-		return hook(exeHooksDir, args[1:], stdin, stdout, stderr)
+		return w.hook(ctx, exeHooksDir, args[1:], stdin, stdout, stderr)
 	case "explain":
-		return explainCmd(exeHooksDir, args[1:], stdin, stdout, stderr)
+		return w.explainCmd(ctx, exeHooksDir, args[1:], stdin, stdout, stderr)
 	case "setup":
 		return setupCmd(args[1:], stdout, stderr)
 	case "fetch-rules":
-		return fetchrules.Main(args[1:], stdout, stderr)
+		return fetchrules.Options{Inits: w.Inits, UmbrellaReader: w.UmbrellaReader}.Main(ctx, args[1:], stdout, stderr)
 	case "spec-check":
-		return speccheck.Main(args[1:], stdout, stderr)
+		return speccheck.Options{Stacks: w.StackDetectors, Resolvers: w.Resolvers}.Main(ctx, args[1:], stdout, stderr)
 	case "rules":
-		return rulecompare.Main(args[1:], stdout, stderr)
+		return rulecompare.Main(ctx, args[1:], stdout, stderr)
 	case "docs":
-		return docs.Options{MaxBytes: setup.MaxFileBytes}.Main(args[1:], stdout, stderr)
+		return docs.Options{MaxBytes: setup.MaxFileBytes}.Main(ctx, args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2
@@ -89,7 +113,7 @@ func exeHooksDir() (string, error) {
 // never fails the session: exit 0 on every own error (adapter.Run logs a failure inside the run
 // as stage "adapter"); a failure before the run logs stage "entry"; exit 2 only when a post_edit
 // hook blocks. hooksDir locates the hook files (exeHooksDir in the binary).
-func hook(hooksDir func() (string, error), args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
+func (w Wiring) hook(ctx context.Context, hooksDir func() (string, error), args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	harness, kind := "", ""
 	if len(args) > 0 {
 		harness = args[0]
@@ -99,32 +123,33 @@ func hook(hooksDir func() (string, error), args []string, stdin io.Reader, stdou
 	}
 	defer func() {
 		if r := recover(); r != nil { // the hook entry's crash guard: a hook never fails the session
-			logFailure(harness, kind, string(errkind.Panic))
+			logFailure(ctx, harness, kind, string(errkind.Panic))
 			code = 0
 		}
 	}()
 	h, ok := model.ParseHarness(harness)
 	if !ok {
-		logFailure(harness, kind, "unknown harness")
+		logFailure(ctx, harness, kind, "unknown harness")
 		return 0
 	}
 	dir, err := hooksDir()
 	if err != nil {
-		logFailure(harness, kind, string(errkind.Of(err)))
+		logFailure(ctx, harness, kind, string(errkind.Of(err)))
 		return 0
 	}
-	return adapter.Run(h, kind, stdin, dir, adapter.DataDir(h), stdout, stderr)
+	return adapter.Run(ctx, adapter.Request{Harness: h, Kind: kind, Stdin: stdin, HooksDir: dir, DataDir: adapter.DataDir(h),
+		Stdout: stdout, Stderr: stderr, Handlers: w.Handlers, StackDetectors: w.StackDetectors})
 }
 
 // logFailure logs a failure before the run; what is an error kind or a fixed reason ("unknown harness").
-func logFailure(harness, kind, what string) {
-	hooklog.Event(context.Background(), map[string]any{"outcome": "error", "event": kind, "error": what, "stage": "entry"}, harness+"_entry")
+func logFailure(ctx context.Context, harness, kind, what string) {
+	hooklog.Event(ctx, map[string]any{"outcome": "error", "event": kind, "error": what, "stage": "entry"}, harness+"_entry")
 }
 
 // explainCmd runs `buenzli explain <harness> <event>`: the report of what the hooks would do for the
 // payload on stdin (adapter.Explain, whose run carries a muted logger, so it writes no record).
 // Exit 0 whatever the payload; exit 2 only for a usage error.
-func explainCmd(hooksDir func() (string, error), args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func (w Wiring) explainCmd(ctx context.Context, hooksDir func() (string, error), args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
 		fmt.Fprint(stdout, explainUsage)
 		return 0
@@ -153,7 +178,8 @@ func explainCmd(hooksDir func() (string, error), args []string, stdin io.Reader,
 	if err != nil {
 		dir = ""
 	}
-	adapter.Explain(harness, kind, stdin, dir, adapter.DataDir(harness), stdout)
+	adapter.Explain(ctx, adapter.Request{Harness: harness, Kind: string(kind), Stdin: stdin, HooksDir: dir, DataDir: adapter.DataDir(harness),
+		Stdout: stdout, Handlers: w.Handlers, StackDetectors: w.StackDetectors})
 	return 0
 }
 

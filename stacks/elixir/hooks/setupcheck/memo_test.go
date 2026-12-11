@@ -11,7 +11,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
-// TestOneSetupRunWalksTheRootOnce: the five Elixir detectors of one setup.Handle share one root
+// TestOneSetupRunWalksTheRootOnce: the five Elixir detectors of one setup run share one root
 // walk and one read of each rule file.
 func TestOneSetupRunWalksTheRootOnce(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -23,7 +23,6 @@ func TestOneSetupRunWalksTheRootOnce(t *testing.T) {
 	if out, err := exec.Command("git", "init", "-q", p).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
-	RegisterDetectors()
 	var mu sync.Mutex
 	counts := map[string]int{}
 	ctx := withTracer(context.Background(), func(kind, path string) {
@@ -37,9 +36,9 @@ func TestOneSetupRunWalksTheRootOnce(t *testing.T) {
 			"scope": "project", "optional": false, "requires": []any{}, "message": "m", "fix": "f", "options": versionOptions()})
 	}
 	ev := model.Event{Kind: "session_start", Harness: "claude", Start: p, Cwd: p, Root: p, Source: "startup"}
-	env := model.HookEnv{PluginRoot: "/p/hooks", Options: map[string]any{"setup_items": list},
+	env := model.HookEnv{PluginRoot: "/p/hooks", Options: model.NewOptions(map[string]any{"setup_items": list}),
 		Stacks: []string{"elixir"}, StackRoots: map[string]string{"elixir": p}, Budget: model.Budget{Unit: "utf16", Max: 10000}}
-	setup.Handle(ctx, ev, env)
+	_, _ = setup.Handler(setup.Options{Detectors: Detectors()})(ctx, ev, env)
 	walks, reads := 0, 0
 	for k, n := range counts {
 		switch {

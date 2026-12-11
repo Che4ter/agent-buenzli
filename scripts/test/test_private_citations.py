@@ -7,9 +7,12 @@ text must name the public place that holds the content, or give the reason in pl
 This file is excluded from the scan (it holds the patterns).
 """
 
+import os
 import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SELF = "scripts/test/test_private_citations.py"
@@ -136,3 +139,54 @@ def test_no_bare_repo_path_in_consumer_text():
         for n, path in bare_repo_paths(rel, (ROOT / rel).read_text(encoding="utf-8"))
     ]
     assert not hits, "bare repo path in consumer text (link it on GitHub instead):\n" + "\n".join(hits)
+
+
+# The binary's own text and the embedded templates also reach a consumer: the `--help` output of
+# every subcommand (the built binary, found in BUENZLI_BIN as `scripts/check` exports it) and the
+# docs templates that core/templates/embed.go embeds. Go comments are not consumer text and are
+# not scanned.
+HELP_COMMANDS = (
+    [],
+    ["version"],
+    ["explain"],
+    ["setup"],
+    ["fetch-rules"],
+    ["spec-check"],
+    ["docs"],
+    ["docs", "inventory"],
+    ["docs", "check"],
+    ["docs", "template"],
+    ["rules"],
+    ["rules", "compare"],
+)
+
+
+def embedded_templates():
+    text = (ROOT / "core/templates/embed.go").read_text(encoding="utf-8")
+    return sorted(re.findall(r"^//go:embed (\S+)$", text, re.M))
+
+
+def test_embedded_templates_found():
+    names = embedded_templates()
+    assert "reference-spec.md" in names and len(names) >= 8
+
+
+def test_no_bare_repo_path_in_embedded_templates():
+    hits = [
+        f"core/templates/{name}:{n}: {path}"
+        for name in embedded_templates()
+        for n, path in bare_repo_paths(name, (ROOT / "core/templates" / name).read_text(encoding="utf-8"))
+    ]
+    assert not hits, "bare repo path in an embedded template (link it on GitHub instead):\n" + "\n".join(hits)
+
+
+def test_no_bare_repo_path_in_help_output():
+    binary = os.environ.get("BUENZLI_BIN")
+    if not binary:
+        pytest.skip("BUENZLI_BIN not set (scripts/check builds the binary and exports it)")
+    hits = []
+    for cmd in HELP_COMMANDS:
+        run = subprocess.run([binary, *cmd, "--help"], capture_output=True, text=True, timeout=30)
+        for n, path in bare_repo_paths("help.txt", run.stdout + run.stderr):
+            hits.append(f"buenzli {' '.join(cmd)} --help:{n}: {path}")
+    assert not hits, "bare repo path in --help output (link it on GitHub instead):\n" + "\n".join(hits)

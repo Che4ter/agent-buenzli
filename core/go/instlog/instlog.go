@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
@@ -79,7 +80,7 @@ func Append(ctx context.Context, record map[string]any) {
 				return
 			}
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	} else if !fileio.IsNotExist(err, path) {
 		return
 	}
 	line0 := make(map[string]any, len(record)+1)
@@ -99,7 +100,7 @@ func Append(ctx context.Context, record map[string]any) {
 		return
 	}
 	_, _ = f.Write(line.Bytes()) // one write per line, so concurrent hooks do not interleave
-	_ = f.Close()
+	_ = f.Close()                // best-effort log file; a failed close loses nothing the hook needs
 }
 
 // Handle is the core hook "instlog" (instructions_loaded): it logs the payload record the entry kept.

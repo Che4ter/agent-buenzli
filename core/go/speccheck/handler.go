@@ -32,12 +32,12 @@ const handleTimeout = 8 * time.Second
 // (<data dir>/spec-phase/, keyed by root and session; no data dir or no session id: every time).
 // A clean spec with no notes in a project that has the generated copy produces nothing. One call
 // runs at most handleTimeout (8 s); what is not checked by then is a note.
-func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
-	return handle(ctx, ev, env, handleTimeout)
+func (o Options) Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
+	return o.handle(ctx, ev, env, handleTimeout)
 }
 
 // handle is Handle with the call bounded by timeout.
-func handle(ctx context.Context, ev model.Event, env model.HookEnv, timeout time.Duration) (model.Decision, error) {
+func (o Options) handle(ctx context.Context, ev model.Event, env model.HookEnv, timeout time.Duration) (model.Decision, error) {
 	if ev.Kind != model.PostEdit || len(ev.Edits) == 0 {
 		return model.Decision{}, nil
 	}
@@ -63,7 +63,7 @@ func handle(ctx context.Context, ev model.Event, env model.HookEnv, timeout time
 	st := pathrules.NewState(env.DataDir, "spec-phase", "spec_phase", root, ev.SessionID)
 	already := st.Sent()
 	added := map[string]string{}
-	lines, notes := checkTargets(ctx, env, root, targets, already)
+	lines, notes := o.checkTargets(ctx, env, root, targets, already)
 	lines = append(lines, fittingNotes(env, lines, notes, added)...)
 	var out []string
 	findingsText := strings.Join(lines, "\n")
@@ -130,7 +130,7 @@ type pendingNote struct{ line, key, digest string }
 
 // checkTargets runs the spec or the plan checker on each target and returns the finding lines and
 // the notes not yet sent this session.
-func checkTargets(ctx context.Context, env model.HookEnv, root string, targets []target, already map[string]string) ([]string, []pendingNote) {
+func (o Options) checkTargets(ctx context.Context, env model.HookEnv, root string, targets []target, already map[string]string) ([]string, []pendingNote) {
 	rep := env.Explain
 	var lines []string
 	var notes []pendingNote
@@ -143,7 +143,7 @@ func checkTargets(ctx context.Context, env model.HookEnv, root string, targets [
 			findings, ns, err = CheckPlan(ctx, root, tg.rel)
 		} else {
 			rep.Line(2, "spec: %s", tg.rel)
-			findings, ns, err = CheckSpec(ctx, root, tg.rel, presentStacks(ctx, env, tg.dir, root))
+			findings, ns, err = o.CheckSpec(ctx, root, tg.rel, o.presentStacks(ctx, env, tg.dir, root))
 		}
 		if err != nil { // a cancelled context or deadline: say so, never fail
 			ns = append(ns, Note{Rel: tg.rel, Text: "not checked: " + err.Error(), Transient: true})
@@ -202,16 +202,26 @@ func sum(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// options are the hook's entry options.
+type options struct {
+	file string // options.file: the bundled rule file, a JSON string other than ""; else bundledRules
+}
+
+func readOptions(o model.Options) options {
+	file := o.String("file", "")
+	if file == "" {
+		file = bundledRules
+	}
+	return options{file: file}
+}
+
 // bundledRulesToSend is the bundled rule text and its state key and digest, and whether it goes out
 // now: the project has no generated copy and this session has not had it.
 func bundledRulesToSend(ctx context.Context, env model.HookEnv, root string, already map[string]string) (text, file, digest string, send bool) {
 	if _, err := os.Stat(filepath.Join(root, ".claude", "rules", "core-spec.md")); err == nil {
 		return "", "", "", false
 	}
-	file, _ = env.Options["file"].(string)
-	if file == "" {
-		file = bundledRules
-	}
+	file = readOptions(env.Options).file
 	if filepath.Base(file) != file || env.PluginRoot == "" {
 		return "", "", "", false
 	}
@@ -228,10 +238,10 @@ func bundledRulesToSend(ctx context.Context, env model.HookEnv, root string, alr
 }
 
 // presentStacks are the stacks dispatch detected, each with its root; without a detection result
-// (a dispatch file that declares no stacks) the registered resolvers' detectors run.
-func presentStacks(ctx context.Context, env model.HookEnv, dir, root string) []Stack {
+// (a dispatch file that declares no stacks) the resolvers' detectors run.
+func (o Options) presentStacks(ctx context.Context, env model.HookEnv, dir, root string) []Stack {
 	if env.Stacks == nil {
-		return detectStacks(ctx, []string{dir, root}, root)
+		return o.detectStacks(ctx, []string{dir, root}, root)
 	}
 	var out []Stack
 	for _, name := range env.Stacks {

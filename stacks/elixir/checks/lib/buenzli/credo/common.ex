@@ -4,6 +4,7 @@ defmodule Buenzli.Credo.Common do
   # functions over quoted code; no project modules are loaded.
 
   alias Buenzli.Credo.Baseline
+  alias Credo.Check.ConfigComment
   alias Credo.Check.Params
 
   @doc "Builds one issue for `check`."
@@ -50,6 +51,81 @@ defmodule Buenzli.Credo.Common do
       "#{inspect(check)}: param #{inspect(key)} is still the placeholder #{inspect(value)}; " <>
         "this check reports nothing until you set it to your app's value in " <>
         "config/.credo.exs (see config.credo.exs.example)."
+    end
+  end
+
+  # Credo's config comment grammar (`Credo.Check.ConfigCommentFinder`), applied to the comments
+  # of `Code.string_to_quoted_with_comments/1`: a trailing comment counts, a string or heredoc
+  # line does not.
+  defp config_comment_format, do: ~r/#\s*credo\:([\w\-\:]+)\s*(.*)/i
+
+  @doc """
+  The first of `source_files` whose Credo config comments keep an issue of `check` on line 1 (the
+  line of a config notice), or `nil`. Read as Credo reads them: `credo:disable-for-this-file`
+  without a check list, or with a list naming `check`, drops the issue; one naming only other
+  checks does not.
+  """
+  def first_reportable(source_files, check),
+    do: Enum.find(source_files, &(not drops_notice?(&1, check)))
+
+  defp drops_notice?(source_file, check) do
+    source = Credo.SourceFile.source(source_file)
+    issue = %Credo.Issue{check: check, line_no: 1}
+
+    source =~ config_comment_format() and
+      Enum.any?(config_comments(source), &ConfigComment.ignores_issue?(&1, issue))
+  end
+
+  defp config_comments(source) do
+    case Code.string_to_quoted_with_comments(source) do
+      {:ok, _ast, comments} -> Enum.flat_map(comments, &config_comment/1)
+      {:error, _} -> []
+    end
+  end
+
+  defp config_comment(%{text: text, line: line}) do
+    case Regex.run(config_comment_format(), text) do
+      [_, instruction, params] -> [ConfigComment.new(instruction, params, line)]
+      nil -> []
+    end
+  end
+
+  @doc """
+  A configuration notice is one issue per run, not one per file. Runs `check` on the first
+  reportable file only, so its per-file `run/2` returns the notice once; a run whose `files:`
+  filter passes no file reports nothing. For a check whose config notice is the whole
+  result (the file is not scanned until the config is fixed).
+  """
+  def report_once(exec, source_files, params, check) do
+    source_files
+    |> first_reportable(check)
+    |> List.wrap()
+    |> Enum.each(&check.run_on_source_file(exec, &1, params))
+
+    :ok
+  end
+
+  @doc """
+  Calls `fun.(params)` when `problem` is `nil` (no config notice); else reports the notice once
+  (`report_once/4`). `problem` is a message or `nil`, as `unconfigured/3` returns.
+  """
+  def once_per_run(exec, source_files, params, check, problem, fun) do
+    if problem, do: report_once(exec, source_files, params, check), else: fun.(params)
+  end
+
+  @doc """
+  For a check whose config notice joins its normal findings (the rest of the file is still
+  scanned). Without `notice?` it calls `fun.(source_files, params)`. With it the first reportable
+  file runs with `params` (and so carries the notice), and `fun.(rest, rest_params)` runs on the
+  other files, `rest_params` being the params with that notice off.
+  """
+  def notice_once(exec, source_files, params, check, notice?, rest_params, fun) do
+    with true <- notice?,
+         first when not is_nil(first) <- first_reportable(source_files, check) do
+      check.run_on_source_file(exec, first, params)
+      fun.(List.delete(source_files, first), rest_params)
+    else
+      _ -> fun.(source_files, if(notice?, do: rest_params, else: params))
     end
   end
 

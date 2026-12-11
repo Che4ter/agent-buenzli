@@ -65,5 +65,5 @@ func (l Logger) Event(record map[string]any, hook string) {
 		return
 	}
 	_, _ = f.Write(buf.Bytes()) // one write per line, so concurrent hooks do not interleave
-	_ = f.Close()
+	_ = f.Close()               // best-effort log file; a failed close loses nothing the hook needs
 }

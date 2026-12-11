@@ -21,7 +21,7 @@ const Usage = `usage: buenzli docs inventory [--root <dir>] [--json]
        buenzli docs check [--root <dir>]
        buenzli docs template --list | <name>
 
-inventory  Detects the project's docs against the docs format (core/docs-approach/README.md) and
+inventory  Detects the project's docs against the docs format ([core/docs-approach/README.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/docs-approach/README.md)) and
            prints, without writing anything: the style (none, own, close), the detection result
            per capability (decision_log, decision_index, status_lines, docs_index, product_log,
            specs, guard, architecture) with its counts, every doc with its status and proposed
@@ -30,7 +30,7 @@ inventory  Detects the project's docs against the docs format (core/docs-approac
            valid UTF-8, symlinks: never followed) and what will not be touched.
            --json prints the same as one JSON object.
 
-check      The guard of docs format 1 (core/docs-approach/README.md section 8): status lines
+check      The guard of docs format 1 ([core/docs-approach/README.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/docs-approach/README.md) section 8): status lines
            (history and decision records exempt; specs and plans, by the [spec] globs of
            buenzli.toml, only when it records [spec] choice = "playbook"), docs/README.md lists
            every current doc and no missing path, decision records named NNNN-*.md with unique
@@ -41,7 +41,7 @@ check      The guard of docs format 1 (core/docs-approach/README.md section 8): 
            <path>:<line>: <rule>: <message> (line 0: the whole file). A symlink is never
            followed: one stderr note per symlink, no finding.
 
-template   Prints a template of the docs format embedded in this binary (core/templates/);
+template   Prints a template of the docs format embedded in this binary (listed in [core/templates/embed.go](https://github.com/Che4ter/agent-buenzli/blob/main/core/templates/embed.go));
            --list prints their names.
 
   --root <dir>  the project root; default the Git root of the working folder, else the working
@@ -90,8 +90,8 @@ var (
 	jsonOption = argparse.Option{Names: []string{"--json"}}
 )
 
-// Main runs `buenzli docs` with o and returns the exit code.
-func (o Options) Main(args []string, stdout, stderr io.Writer) int {
+// Main runs `buenzli docs` with o under ctx and returns the exit code.
+func (o Options) Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		return usageError(stderr, "no subcommand")
 	}
@@ -130,9 +130,9 @@ func (o Options) Main(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return usageError(stderr, "cannot read the working folder")
 		}
-		root = project.GitRootOrSelf(context.Background(), cwd)
+		root = project.GitRootOrSelf(ctx, cwd)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), o.timeout())
+	ctx, cancel := context.WithTimeout(ctx, o.timeout())
 	defer cancel()
 	if verb == "check" {
 		return checkMain(ctx, root, o.checkFiles(), stdout, stderr)

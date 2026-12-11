@@ -163,7 +163,7 @@ func TestCheckInvalidSpecChoiceExit2(t *testing.T) {
 	root := formatOK(t)
 	put(t, root, "buenzli.toml", "[spec]\nchoice = \"mine\"\n")
 	var out, errOut bytes.Buffer
-	if code := testOptions.Main([]string{"check", "--root", root}, &out, &errOut); code != 2 {
+	if code := testOptions.Main(t.Context(), []string{"check", "--root", root}, &out, &errOut); code != 2 {
 		t.Fatalf("exit %d, want 2; err %q", code, errOut.String())
 	}
 	if !strings.Contains(errOut.String(), "[spec]") || !strings.Contains(errOut.String(), "choice") {
@@ -178,7 +178,7 @@ func TestCheckFormatWithoutChoiceExit2(t *testing.T) {
 			root := formatOK(t)
 			put(t, root, "buenzli.toml", "["+table+"]\nformat = 1\n")
 			var out, errOut bytes.Buffer
-			if code := testOptions.Main([]string{"check", "--root", root}, &out, &errOut); code != 2 {
+			if code := testOptions.Main(t.Context(), []string{"check", "--root", root}, &out, &errOut); code != 2 {
 				t.Fatalf("[%s]: exit %d, want 2; err %q", table, code, errOut.String())
 			}
 			if !strings.Contains(errOut.String(), "["+table+"] choice") {
@@ -448,13 +448,13 @@ func readFixture(t *testing.T, rel string) string {
 
 func TestCheckCLI(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := testOptions.Main([]string{"check", "--root", "testdata/format-ok"}, &out, &errOut); code != 0 || out.Len() != 0 {
+	if code := testOptions.Main(t.Context(), []string{"check", "--root", "testdata/format-ok"}, &out, &errOut); code != 0 || out.Len() != 0 {
 		t.Fatalf("clean: exit %d, out %q, err %q", code, out.String(), errOut.String())
 	}
 	root := formatOK(t)
 	put(t, root, "docs/notes.md", "# Notes\n")
 	out.Reset()
-	if code := testOptions.Main([]string{"check", "--root=" + root}, &out, &errOut); code != 1 {
+	if code := testOptions.Main(t.Context(), []string{"check", "--root=" + root}, &out, &errOut); code != 1 {
 		t.Fatalf("findings: exit %d", code)
 	}
 	want := "docs/notes.md:1: status_line: "
@@ -465,7 +465,7 @@ func TestCheckCLI(t *testing.T) {
 	for _, args := range [][]string{{"check", "--root"}, {"check", "--bogus"}, {"check", "--root", "testdata/no-such-folder"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			errOut.Reset()
-			if code := testOptions.Main(args, &out, &errOut); code != 2 {
+			if code := testOptions.Main(t.Context(), args, &out, &errOut); code != 2 {
 				t.Errorf("%v: exit %d, want 2", args, code)
 			}
 		})
@@ -486,7 +486,7 @@ func TestTemplateList(t *testing.T) {
 	}
 	slices.Sort(want)
 	var out, errOut bytes.Buffer
-	if code := testOptions.Main([]string{"template", "--list"}, &out, &errOut); code != 0 {
+	if code := testOptions.Main(t.Context(), []string{"template", "--list"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if got := strings.Fields(out.String()); !slices.Equal(got, want) {
@@ -500,7 +500,7 @@ func TestTemplateBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	if code := testOptions.Main([]string{"template", "adr-template.md"}, &out, &errOut); code != 0 {
+	if code := testOptions.Main(t.Context(), []string{"template", "adr-template.md"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if !bytes.Equal(out.Bytes(), want) {
@@ -512,7 +512,7 @@ func TestTemplateUnknown(t *testing.T) {
 	for _, args := range [][]string{{"template", "nope.md"}, {"template"}, {"template", "../VERSION"}, {"template", "a.md", "b.md"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var out, errOut bytes.Buffer
-			if code := testOptions.Main(args, &out, &errOut); code != 2 || out.Len() != 0 {
+			if code := testOptions.Main(t.Context(), args, &out, &errOut); code != 2 || out.Len() != 0 {
 				t.Errorf("%v: exit %d, out %q", args, code, out.String())
 			}
 		})
@@ -655,12 +655,12 @@ func TestCheckCapOverflowExitCode(t *testing.T) {
 		put(t, root, fmt.Sprintf("docs/assets/img-%03d.png", i), "png")
 	}
 	var out, errOut bytes.Buffer
-	if code := o.Main([]string{"check", "--root", root}, &out, &errOut); code != 0 {
+	if code := o.Main(t.Context(), []string{"check", "--root", root}, &out, &errOut); code != 0 {
 		t.Fatalf("assets past the cap: exit %d, %s%s", code, out.String(), errOut.String())
 	}
 	o.checkMaxFiles = mds - 1
 	out.Reset()
-	if code := o.Main([]string{"check", "--root", root}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "docs:0: status_line: 1 more file beyond the cap of") {
+	if code := o.Main(t.Context(), []string{"check", "--root", root}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "docs:0: status_line: 1 more file beyond the cap of") {
 		t.Errorf("a doc past the cap: exit %d, %s", code, out.String())
 	}
 }
@@ -893,7 +893,7 @@ func TestInventoryDocKindFollowsTheGlobs(t *testing.T) {
 	}
 	// the field is in the JSON the skills read
 	var out, errOut bytes.Buffer
-	if code := testOptions.Main([]string{"inventory", "--root", root, "--json"}, &out, &errOut); code != 0 {
+	if code := testOptions.Main(t.Context(), []string{"inventory", "--root", root, "--json"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), `"path": "docs/design/a-spec.md"`) || !strings.Contains(out.String(), `"kind": "spec"`) {
@@ -962,5 +962,25 @@ func TestCountLinesSingular(t *testing.T) {
 	c.skipped()
 	if c.out[0].Message != "1 more file beyond the cap of 7; not checked" {
 		t.Errorf("message %q", c.out[0].Message)
+	}
+}
+
+// TestCheckerReBadPatternIsAnError: a pattern that does not compile is an error the check run
+// returns, never a panic; the matcher it hands back matches nothing, and a good pattern after it
+// still works.
+func TestCheckerReBadPatternIsAnError(t *testing.T) {
+	c := &checker{}
+	if got := c.re(`(unclosed`).MatchString("(unclosed"); got {
+		t.Errorf("re(%q).MatchString = true, want a matcher that matches nothing", `(unclosed`)
+	}
+	if c.err == nil {
+		t.Fatalf("re(%q) left checker.err nil, want the compile error", `(unclosed`)
+	}
+	first := c.err
+	if !c.re(`ok`).MatchString("ok") {
+		t.Errorf("re(%q) after a bad pattern does not match %q", `ok`, "ok")
+	}
+	if c.err != first {
+		t.Errorf("checker.err = %v after a later good pattern, want the first error %v", c.err, first)
 	}
 }

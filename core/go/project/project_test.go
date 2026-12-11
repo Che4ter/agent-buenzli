@@ -227,11 +227,11 @@ func TestHomeDirFallsBackWhenHOMEIsUnset(t *testing.T) {
 	if home == "" {
 		t.Skip("no account database home in this environment")
 	}
-	if exp := ExpandUser("~"); exp != home || strings.HasPrefix(exp, "~") {
-		t.Fatalf("got ExpandUser(~) %q, want HomeDir %q", exp, home)
+	if got := ExpandUser("~"); got != home || strings.HasPrefix(got, "~") {
+		t.Fatalf("ExpandUser(~) = %q, want HomeDir %q", got, home)
 	}
-	if exp, want := ExpandUser("~/x"), filepath.Join(home, "x"); exp != want {
-		t.Fatalf("got ExpandUser(~/x) %q, want %q", exp, want)
+	if got, want := ExpandUser("~/x"), filepath.Join(home, "x"); got != want {
+		t.Fatalf("ExpandUser(~/x) = %q, want %q", got, want)
 	}
 }
 

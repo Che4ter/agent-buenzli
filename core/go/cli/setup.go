@@ -40,6 +40,10 @@ func setupCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, setupUsage)
 		return 2
 	}
+	if args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, setupUsage)
+		return 0
+	}
 	verb := args[0]
 	r, perr := argparse.Parse(setupConfig, args[1:])
 	if perr != nil {
