@@ -5,6 +5,7 @@
 # Builds a throwaway git repo as the playbook fixture (names and rules invented for the test) and
 # runs the program against it: local checkout (BUENZLI_CHECKOUT), local path, file:// URL, --check,
 # overrides, errors. Needs go (GOTOOLCHAIN=local) when FETCH_RULES is unset.
+# The GoTree cases copy this checkout's real core/rules and stacks/go/rules into the fixture.
 # Env: FETCH_RULES (the program), BUENZLI_BIN (a built binary), FETCH_RULES_VERBOSITY (unittest verbosity, default 1;
 # 2 lists every case).
 # Usage: scripts/test/fetch-rules-test.sh   Exit 0 when every case passes.
@@ -23,6 +24,8 @@ if [ -z "${FETCH_RULES:-}" ]; then
   FETCH_RULES="$work/fetch-rules"
 fi
 export FETCH_RULES
+FETCH_RULES_TREE=$(cd "$here/.." && pwd)  # the real core and Go rule files, for the GoTree cases
+export FETCH_RULES_TREE
 python3 -I - <<'PY'
 import json, os, shutil, subprocess, sys, tempfile, unittest
 
@@ -841,6 +844,112 @@ class CoreOnly(Base):
         r = self.fr()
         self.assertEqual(r.returncode, 2)
         self.assertIn("[docs] `choice`", r.stderr)
+
+
+class GoTree(Base):
+    """The real core/rules and stacks/go/rules of this checkout, delivered to a Go project."""
+
+    CODE = ["/*.go", "**/internal/**/*.go", "**/cmd/**/*.go", "**/pkg/**/*.go"]
+
+    @classmethod
+    def files(cls):
+        tree = os.environ["FETCH_RULES_TREE"]
+        files = {}
+        for folder in ("core/rules", "stacks/go/rules"):
+            for name in sorted(os.listdir(os.path.join(tree, folder))):
+                if name.endswith(".md"):
+                    with open(os.path.join(tree, folder, name)) as f:
+                        files[f"{folder}/{name}"] = f.read()
+        return files
+
+    def go_project(self, *paths, root_mod=True):
+        for rel in (("go.mod",) if root_mod else ()) + paths:
+            p = os.path.join(self.proj, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f:
+                f.write("module example.invalid/demo\n" if rel.endswith("go.mod") else "package demo\n")
+
+    def fetch(self, extra=""):
+        self.config(f'repo = "{self.repo}"\nref = "{self.sha}"\nstacks = ["go"]\n{extra}')
+        r = self.fr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.fr("--check").returncode, 0)
+        return json.loads(self.read("glob-table.json"))
+
+    def test_flat_module_table_has_root_globs_for_go_files_and_role_globs_for_core_files(self):
+        self.go_project("main.go", "store.go", "store_test.go")
+        table = self.fetch()
+        self.assertEqual(self.rules(), [
+            "core-input.md", "core-spec.md", "core-time-tests.md", "core-time.md", "core-writes.md",
+            "glob-table.json", "go-api.md", "go-code.md", "go-commands.md", "go-concurrency.md",
+            "go-design.md", "go-digest.md", "go-errors.md", "go-modules.md", "go-security.md",
+            "go-testing.md"])
+        self.assertEqual(table["go-code.md"], ["**/*.go"])
+        for name in ("go-errors.md", "go-concurrency.md", "go-security.md"):
+            self.assertEqual(table[name], self.CODE, name)
+            self.assertTrue(self.read(name).startswith('---\npaths:\n  - "/*.go"\n'), name)
+        self.assertIn("/*.go", table["go-api.md"])
+        self.assertIn("**/main.go", table["go-commands.md"])
+        self.assertIn("**/*_test.go", table["go-testing.md"])
+        self.assertNotIn("go-digest.md", table)  # always loaded: no paths
+        self.assertTrue(self.read("go-digest.md").startswith("<!-- GENERATED v1 by core/scripts/fetch-rules; "))
+        # the core Go row: role paths at any depth, nothing that matches a root file of a flat module
+        self.assertEqual(table["core-writes.md"], ["**/internal/**/*.go", "**/cmd/**/*.go"])
+        self.assertEqual(table["core-time.md"], ["**/internal/**/*.go"])
+        self.assertEqual(table["core-input.md"], ["**/internal/**/*.go"])
+        self.assertEqual(table["core-time-tests.md"], ["**/*_test.go"])
+        for name in ("core-writes.md", "core-time.md", "core-input.md"):
+            self.assertFalse({"/*.go", "**/*.go", "*.go"} & set(table[name]), name)
+
+    def test_init_stack_go_end_to_end_writes_the_binary_ref_and_delivers_the_go_rules(self):
+        # the setup check's path for a Go project: --init --stack go, then a plain run of the written config
+        self.go_project("main.go", "store_test.go")
+        r = self.fr("--init", "--stack", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("(stacks: go)", r.stdout)
+        with open(os.path.join(os.environ["FETCH_RULES_TREE"], "VERSION")) as f:
+            version = f.read().strip()
+        with open(os.path.join(self.proj, "buenzli.toml")) as f:
+            text = f.read()
+        # the Go rules must ship in the tag of the binary: ref is the binary's own version
+        self.assertIn(f'ref    = "v{version}"\n', text)
+        self.assertIn('stacks = ["go"]\n', text)
+        self.assertIn('repo   = "https://github.com/', text)
+        local = {"BUENZLI_CHECKOUT": self.repo}  # stands in for the public repo at that ref
+        r = self.fr(env=local)
+        self.assertEqual(r.returncode, 2, r.stdout)  # a checkout not at the binary's tag is refused
+        self.assertIn(f"ref 'v{version}' does not match HEAD", r.stderr)
+        run(["git", "tag", "-f", f"v{version}"], self.repo)  # the release tags the commit that holds the Go rules
+        r = self.fr(env=local)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.rules(), [
+            "core-input.md", "core-spec.md", "core-time-tests.md", "core-time.md", "core-writes.md",
+            "glob-table.json", "go-api.md", "go-code.md", "go-commands.md", "go-concurrency.md",
+            "go-design.md", "go-digest.md", "go-errors.md", "go-modules.md", "go-security.md",
+            "go-testing.md"])
+        self.assertIn("**GO-01**", self.read("go-code.md") + self.read("go-digest.md") + self.read("go-api.md"))
+        self.assertEqual(self.fr("--check", env=local).returncode, 0)
+
+    def test_flat_module_override_loads_the_core_files_on_root_files(self):
+        self.go_project("main.go")
+        extra = "".join(f'[overrides."{n}"]\npaths = ["/*.go"]\n'
+                        for n in ("core-writes.md", "core-time.md", "core-input.md"))
+        table = self.fetch(extra)
+        for name in ("core-writes.md", "core-time.md", "core-input.md"):
+            self.assertEqual(table[name], ["/*.go"], name)
+            self.assertTrue(self.read(name).startswith('---\npaths:\n  - "/*.go"\n---\n<!-- GENERATED v1'), name)
+
+    def test_nested_only_module_table_has_any_depth_core_globs(self):
+        # no go.mod at the project root: the only module sits in svc/
+        self.go_project("svc/go.mod", "svc/internal/x.go", "svc/cmd/app/main.go", root_mod=False)
+        self.assertFalse(os.path.exists(os.path.join(self.proj, "go.mod")))
+        table = self.fetch()
+        # every core glob starts with `**/`, so svc/internal/x.go and svc/cmd/app/main.go match
+        # (the matching itself is pinned by core/go/globs TestCoreGoRowLoadsOn)
+        self.assertEqual(table["core-writes.md"], ["**/internal/**/*.go", "**/cmd/**/*.go"])
+        self.assertEqual(table["core-time.md"], ["**/internal/**/*.go"])
+        self.assertEqual(table["core-input.md"], ["**/internal/**/*.go"])
+        self.assertEqual(table["go-errors.md"], self.CODE)
 
 
 class Modes(Base):

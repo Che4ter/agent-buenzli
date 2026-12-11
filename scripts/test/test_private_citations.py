@@ -220,8 +220,18 @@ def private_id_lines(rel, text):
     return [n for n, line in enumerate(text.splitlines(), 1) if PRIVATE_ID.search(line)]
 
 
+def _exported_files():
+    """The exported paths: the private repo's export manifest, or, in the public repo (which has no
+    manifest, being the export itself), every tracked file."""
+    manifest = ROOT / "export/manifest.txt"
+    if manifest.is_file():
+        return manifest.read_text(encoding="utf-8").splitlines()
+    out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    return out.splitlines()
+
+
 def _manifest_text_files():
-    for line in (ROOT / "export/manifest.txt").read_text(encoding="utf-8").splitlines():
+    for line in _exported_files():
         if line and not line.startswith("#") and line != "SELF" and line != SELF and not line.endswith(".go"):
             yield line
 

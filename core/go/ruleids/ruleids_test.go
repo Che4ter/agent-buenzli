@@ -75,6 +75,18 @@ func TestRegistered(t *testing.T) {
 	}
 }
 
+// The Go stack's prefixes are registered for stack go; GOMOD (a go env variable) is not one.
+func TestGoPrefixes(t *testing.T) {
+	for _, p := range []string{"GO", "GOERR", "GOCONC", "GOTEST", "GODEP", "GOSEC", "GODESIGN"} {
+		if got := StackOf(p); got != "go" {
+			t.Errorf("StackOf(%q) = %q, want %q", p, got, "go")
+		}
+	}
+	if Registered("GOMOD") {
+		t.Error(`Registered("GOMOD") = true, want false`)
+	}
+}
+
 func TestParseBody(t *testing.T) {
 	tests := []struct {
 		name string

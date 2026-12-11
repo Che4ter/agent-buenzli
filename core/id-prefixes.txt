@@ -43,4 +43,13 @@ ANDARCH  android
 ANDSEC   android
 GRADLE   android
 
-# go and rust: same grammar; the rows are added with the stack folder.
+# go (2026-12-11; GODEP rather than GOMOD, which is a go env variable)
+GO       go
+GOERR    go
+GOCONC   go
+GOTEST   go
+GODEP    go
+GOSEC    go
+GODESIGN go
+
+# rust: same grammar; the rows are added with the stack folder.

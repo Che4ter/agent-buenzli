@@ -1,4 +1,4 @@
-> **Status (2026-12-11):** current: release v0.5.0-rc.5 (2026-12-11). One version for the whole repo: `VERSION`, tag `v<X.Y.Z>`, root `CHANGELOG.md`.
+> **Status (2026-12-11):** current: release v0.5.0-rc.6 (2026-12-11). One version for the whole repo: `VERSION`, tag `v<X.Y.Z>`, root `CHANGELOG.md`.
 
 # agent-buenzli
 
@@ -31,7 +31,8 @@ The first line is a rule as the agent receives it, with its id and the check tha
 |---|---|---|
 | [Elixir / Phoenix / LiveView](stacks/elixir/README.md) | **most mature**: used daily by agents in two actively developed Phoenix apps | rules, opt-in modules, the Credo check package `:buenzli_elixir` (checks, baseline ratchet, generators, test helpers, `mix buenzli.rules_sync`), the Elixir hooks and skills of the plugin |
 | [Android / Kotlin](stacks/android/README.md) | **early**: research-based, from a young project, not yet battle-tested | rules and opt-in modules; checks are stock tools (Android Lint, detekt, ktlint); no stack hooks yet |
-| Go, Rust, PHP | **planned** | each arrives as its own release after 0.5.0 ([roadmap](docs/roadmap.md)) |
+| [Go](stacks/go/README.md) | **early**: research-based, from official sources, not yet battle-tested | rules (code, API, errors, concurrency, security, tests, modules, commands, spec-time design) and opt-in modules (cli, http-service, library); checks are stock tools (`gofmt`, `go vet`, staticcheck, `go test -race`, govulncheck); no stack hooks yet |
+| Rust, PHP | **planned** | each arrives as its own release after 0.5.0 ([roadmap](docs/roadmap.md)) |
 
 ## Install
 

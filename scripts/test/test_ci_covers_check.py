@@ -51,6 +51,7 @@ IN_CI = {
 NOT_IN_CI = {
     "tree: denylist scan": "needs the maintainers' private lists",
     "export: stage scan": "needs the maintainers' private lists",
+    "export: public tests": "runs the public CI's tests on the staged export; needs the maintainers' private lists",
     "claude: plugin validate": "the CLI is not installed in CI; scripts/test/test_manifest_schema.py runs in the pytest job",
     "plugin: install from build-local": "needs the claude CLI, which CI's shell job does not have (the suite skips itself without it)",
     "scripts: release zip and workflow": "the pytest job runs these files with the whole suite",

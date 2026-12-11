@@ -17,5 +17,6 @@
 13. Constructor injection everywhere. (ANDARCH-13) With manual DI: one hand-written container per layer. (ANDARCH-16)
 14. Look up Android and Jetpack APIs with `android docs search` and cite the URL; load the area's official skill before the first edit (table in `android-agent.md`); a rule wins over a conflicting skill. (AND-12, AND-13)
 15. Exempt a site only with `@Suppress("<CheckId>") // reason: <why>` on its own line (planned checks: the id the rule names; non-Kotlin files: the Lint form, reason on the line above); no reason, no exemption. (KT-11)
+16. A spec or plan records the Android design decisions (modules, UI state, offline policy, navigation, background work, DI, permissions, accessibility and locales, tests) of `android-design.md` before code. (ANDARCH-23 to ANDARCH-37, ANDSEC-22, ANDA11Y-10, ANDUI-71, AND-18, KTTEST-27, KTTEST-28)
 
 For X read Y: project conventions, test strategy and decisions in the project's own docs and overlays; DI, navigation or database choice in the stack's `modules/`.

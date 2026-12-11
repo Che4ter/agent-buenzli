@@ -45,4 +45,9 @@ run LONE; rc=$?; if [ "$rc" = 2 ]; then ok "a registry line without a stack regi
 printf -- '- **LV-50** \377 not UTF-8\n' >"$r/stacks/s/rules/bad.md"
 run LV; rc=$?; if [ "$rc" = 2 ] && grep -q 'bad.md: cannot be read' "$tmp/err" && ! grep -q Traceback "$tmp/err"; then ok "a rule file that is not UTF-8 exits 2 naming the file"; else bad "unreadable: $rc $(cat "$tmp/err")"; fi
 rm -f "$r/stacks/s/rules/bad.md"
+# the real registry: every Go prefix answers (the highest id in use plus one, at least 01)
+for p in GO GOERR GOCONC GOTEST GODEP GOSEC GODESIGN; do
+  out=$(python3 "$here/next-rule-id" "$p" 2>"$tmp/err"); rc=$?
+  if [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qE "^$p-[0-9]{2,3}\$"; then ok "repo: $p answers $out"; else bad "repo: $p: $rc $out $(cat "$tmp/err")"; fi
+done
 exit $fail

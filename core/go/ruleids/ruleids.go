@@ -40,6 +40,7 @@ var prefixes = map[string]string{
 	"A11Y": "elixir", "PING": "elixir", "PAY": "elixir", "ELX": "elixir", "AUTHGEN": "elixir",
 	"KT": "android", "KTCORO": "android", "KTTEST": "android", "AND": "android", "ANDUI": "android",
 	"ANDA11Y": "android", "ANDDATA": "android", "ANDARCH": "android", "ANDSEC": "android", "GRADLE": "android",
+	"GO": "go", "GOERR": "go", "GOCONC": "go", "GOTEST": "go", "GODEP": "go", "GOSEC": "go", "GODESIGN": "go",
 }
 
 // Registered reports whether prefix is a registered rule-id prefix.

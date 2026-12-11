@@ -24,9 +24,11 @@ The frontmatter ships the Elixir form with the placeholder `my_app`. When copyin
 |---|---|---|---|---|---|
 | None | — | — | — | — | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
 | Elixir | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/controllers/**` | `lib/my_app/**` | `test/**` | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/components/**`, `test/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
-| Go | `internal/**/*.go`, `cmd/**/*.go` (test files included; Go globs cannot exclude them) | `internal/**/*.go` | `**/*_test.go` | `internal/**/*.go` (test files included) | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
+| Go | `**/internal/**/*.go`, `**/cmd/**/*.go` (test files included; Go globs cannot exclude them) | `**/internal/**/*.go` | `**/*_test.go` | `**/internal/**/*.go` (test files included) | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
 | Rust | `src/**` | `src/**` | `tests/**`, `src/**/tests.rs` | `src/**`, `tests/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
 | Android | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**` | `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/data/**`, `**/src/commonMain/**/data/**` | `**/src/test/**`, `**/src/androidTest/**`, `**/src/*Test/**` | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/ui/**/*.kt`, `**/src/test/**`, `**/src/commonTest/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
+
+Go: the leading `**/` matches `internal/` and `cmd/` at any depth, so a module nested in a repository (`svc/internal/...`) loads the files too. A flat module (every `.go` file at the root) loads `core-writes.md`, `core-time.md` and `core-input.md` only through an override such as `[overrides."core-writes.md"] paths = ["/*.go"]` ([stacks/go/README.md](../../stacks/go/README.md), "Flat modules and the core rules").
 
 ## Getting them into a project
 

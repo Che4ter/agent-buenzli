@@ -2,7 +2,7 @@
 # Runs every "How to test" suite of CLAUDE.md (the public CI jobs plus the local checks) and ends with
 # two fixed lines: "CHECK: <N> passed, <F> failed" and "CHECK finished in <S>s". Exit 0 only if F = 0.
 # Every change that adds, moves or removes a test suite updates SUITES here and CLAUDE.md "How to test".
-# Private-only suites (denylist scan of the tree, export stage scan) run only where evidence/ exists.
+# Private-only suites (denylist scan of the tree, export stage scan, export public tests) run only where evidence/ exists.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 2
@@ -90,6 +90,9 @@ SUITES=(
 # Stages the export into a temp folder (its own log file, never the repo's) and needs exit 0. export-stage
 # refuses selected files that differ from HEAD with exit 2: that refusal fails this suite too (commit first).
 [ -d evidence ] && SUITES+=("export: stage scan|t=\$(mktemp -d) && BUENZLI_EXPORT_LOG=\$t/log scripts/export-stage \$t/pub; rc=\$?; rm -rf \$t; [ \$rc -eq 0 ]")
+# The public CI's pytest, shell-test and go test commands on that staged copy (a git repo of one commit): a test
+# that needs a private file fails here, not first in the public CI (rc.5's Python job did).
+[ -d evidence ] && SUITES+=("export: public tests|scripts/export-public-tests")
 # No existence condition: a missing venv fails the suite instead of dropping it.
 [ "$bootstrap_failed" -eq 1 ] && SUITES+=("python: venv bootstrap|exit 1")
 [ -f requirements-dev.txt ] && SUITES+=("python: pytest|.venv/bin/python -m pytest -q")

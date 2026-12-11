@@ -20,7 +20,9 @@ pytestmark = pytest.mark.skipif(
 
 # Scripts that CI or scripts/check run but the export leaves out on purpose.
 # path -> reason. Keep empty unless the public copy really skips them.
-PRIVATE_OK = {}
+PRIVATE_OK = {
+    "scripts/export-public-tests": "maintainers' gate suite on the staged export; needs the private lists",
+}
 
 # a repo-relative path a step runs or names, under any top folder of the repo: with or without an extension
 # (`harnesses/claude/build`); only paths that are files in the tree count (see named_paths)

@@ -236,6 +236,16 @@ var cases = []triple{
 	{"**/*_test.go", "internal/a/b_test.go", true},
 	{"internal/**/*.go", "internal/a.go", true},
 	{"internal/**/*.go", "cmd/a.go", false},
+	{"/*.go", "main.go", true},
+	{"/*.go", "pkg/a.go", false},
+	{"/*.go", "a/main.go", false}, // anchored at the root: a flat module's main.go, never a nested one
+	{"**/internal/**/*.go", "svc/internal/a/b.go", true},
+	{"**/internal/**/*.go", "internal/a.go", true},
+	{"**/*{handler,server,middleware,client}*.go", "internal/api/user_handler.go", true},
+	{"**/*{handler,server,middleware,client}*.go", "server.go", true},
+	{"**/*{handler,server,middleware,client}*.go", "internal/api/user.go", false},
+	{"**/{http,api,server,web}/**/*.go", "internal/http/routes.go", true},
+	{"**/{http,api,server,web}/**/*.go", "internal/httpx/routes.go", false},
 	{"**/proguard-rules.pro", "app/proguard-rules.pro", true},
 	{"**/keepRules/*.keep", "app/keepRules/a.keep", true},
 }
@@ -383,5 +393,113 @@ func TestEveryTreeGlobShapeHasACase(t *testing.T) {
 	}
 	for m := range missing {
 		t.Errorf("no case for the shape %s", m)
+	}
+}
+
+// loadsOn reports whether the real frontmatter globs of the tree file rel match path.
+func loadsOn(t *testing.T, rel, path string) bool {
+	t.Helper()
+	var globs []string
+	for _, f := range treeGlobs(t) {
+		if f.where == rel {
+			globs = append(globs, f.glob)
+		}
+	}
+	if len(globs) == 0 {
+		t.Fatalf("%s: no paths: globs found", rel)
+	}
+	return slices.ContainsFunc(globs, func(g string) bool { return Matches(g, path) })
+}
+
+func TestTreeFileLoadsOn(t *testing.T) {
+	for _, c := range []struct {
+		rel, path string
+		want      bool
+	}{
+		{"stacks/go/rules/design.md", "docs/specs/x.md", true},                  // go-design.md on a spec
+		{"stacks/go/rules/design.md", "docs/superpowers/plans/x.md", true},      // and on a plan
+		{"stacks/go/rules/design.md", "internal/a/a.go", false},                 // never on code
+		{"stacks/android/rules/design.md", "docs/specs/x.md", true},             // android-design.md on a spec
+		{"stacks/android/rules/design.md", "docs/superpowers/plans/x.md", true}, // and on a plan
+		{"stacks/android/rules/design.md", "app/src/main/java/a/A.kt", false},   // never on code
+		{"stacks/android/rules/design.md", "internal/a/a.go", false},            // nor on Go code
+		{"stacks/go/rules/testing.md", "a_test.go", true},                       // go-testing.md on a root test file
+		{"stacks/go/rules/testing.md", "a.go", false},                           // not on code
+		{"stacks/go/rules/code.md", "main.go", true},                            // flat module: every code file loads
+		{"stacks/go/rules/api.md", "main.go", true},
+		{"stacks/go/rules/errors.md", "main.go", true},
+		{"stacks/go/rules/concurrency.md", "main.go", true},
+		{"stacks/go/rules/security.md", "main.go", true},
+		{"stacks/go/rules/commands.md", "main.go", true},
+		{"stacks/go/rules/errors.md", "a/main.go", false},        // /*.go is anchored: a nested non-code package misses
+		{"stacks/go/rules/errors.md", "svc/internal/x.go", true}, // nested module
+		{"stacks/go/rules/modules.md", "main.go", false},         // go.mod only
+	} {
+		t.Run(c.rel+" "+c.path, func(t *testing.T) {
+			if got := loadsOn(t, c.rel, c.path); got != c.want {
+				t.Errorf("%s loads on %q = %v, want %v", c.rel, c.path, got, c.want)
+			}
+		})
+	}
+}
+
+// coreRow returns the globs of the core file's column in the stack's row of the "Globs per stack"
+// table of core/rules/README.md (what fetch-rules delivers).
+func coreRow(t *testing.T, stack, file string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "core/rules/README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	section := strings.SplitN(strings.ReplaceAll(string(data), "\r\n", "\n"), "## Globs per stack", 2)[1]
+	section = strings.SplitN(section, "\n## ", 2)[0]
+	col := -1
+	for _, row := range strings.Split(section, "\n") {
+		cells := strings.Split(row, "|")
+		if len(cells) < 3 {
+			continue
+		}
+		name := strings.TrimSpace(cells[1])
+		if name == "Stack" {
+			col = slices.Index(cells, " `"+file+"` ")
+		} else if name == stack && col > 0 {
+			var out []string
+			for _, m := range ticked.FindAllStringSubmatch(cells[col], -1) {
+				out = append(out, m[1])
+			}
+			return out
+		}
+	}
+	t.Fatalf("core/rules/README.md: no %s row or no %s column", stack, file)
+	return nil
+}
+
+func TestCoreGoRowLoadsOn(t *testing.T) {
+	for _, c := range []struct {
+		file, path string
+		want       bool
+	}{
+		{"core-writes.md", "internal/a/a.go", true},
+		{"core-writes.md", "cmd/app/main.go", true},
+		{"core-writes.md", "svc/internal/x.go", true}, // a nested module
+		{"core-writes.md", "svc/cmd/app/main.go", true},
+		{"core-writes.md", "main.go", false}, // a flat module needs an override
+		{"core-time.md", "svc/internal/x.go", true},
+		{"core-time.md", "internal/x.go", true},
+		{"core-time.md", "cmd/app/main.go", false},
+		{"core-time.md", "main.go", false},
+		{"core-input.md", "svc/internal/x.go", true},
+		{"core-input.md", "main.go", false},
+		{"core-time-tests.md", "a_test.go", true},
+		{"core-time-tests.md", "svc/internal/x_test.go", true},
+		{"core-time-tests.md", "main.go", false},
+	} {
+		t.Run(c.file+" "+c.path, func(t *testing.T) {
+			globs := coreRow(t, "Go", c.file)
+			got := slices.ContainsFunc(globs, func(g string) bool { return Matches(g, c.path) })
+			if got != c.want {
+				t.Errorf("%s %v on %q = %v, want %v", c.file, globs, c.path, got, c.want)
+			}
+		})
 	}
 }

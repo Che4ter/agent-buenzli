@@ -18,6 +18,7 @@ ORDER = [
     "setup",
     "stacks/elixir",
     "stacks/android",
+    "stacks/go",
     "harnesses",
     "harnesses/claude",
     "harnesses/codex",
