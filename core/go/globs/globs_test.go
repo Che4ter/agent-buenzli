@@ -503,3 +503,226 @@ func TestCoreGoRowLoadsOn(t *testing.T) {
 		})
 	}
 }
+
+// alternatives is "{p0,p1,...,p<n-1>}".
+func alternatives(prefix string, n int) string {
+	alts := make([]string, n)
+	for i := range alts {
+		alts[i] = fmt.Sprintf("%s%d", prefix, i)
+	}
+	return "{" + strings.Join(alts, ",") + "}"
+}
+
+func TestCompileRuleSharesTheExpansionBudget(t *testing.T) {
+	g1 := "lib/" + alternatives("a", 600) + ".ex"
+	g2 := "test/" + alternatives("b", 600) + ".ex"
+	ms := CompileRule([]string{g1, g2})
+	if len(ms) != 2 || !ms[0].Match("lib/a5.ex") {
+		t.Fatalf("the first glob is not expanded: %d matchers", len(ms))
+	}
+	if ms[1].Match("test/b5.ex") || !ms[1].Match(g2) {
+		t.Error("the second glob is expanded past the rule's budget, or not matched with literal braces")
+	}
+	if !Compile(g2).Match("test/b5.ex") {
+		t.Error("Compile of the second glob alone is not expanded")
+	}
+	for _, c := range []struct {
+		name  string
+		globs []string
+		path  string
+	}{
+		{"plain", []string{"lib/**", "*.md", "/mix.exs"}, "lib/a.ex"},
+		{"plain at depth", []string{"lib/**", "*.md", "/mix.exs"}, "docs/x.md"},
+		{"plain anchored", []string{"lib/**", "*.md", "/mix.exs"}, "mix.exs"},
+		{"brace under the budget", []string{"lib/*.{ex,exs}", "test/**"}, "lib/a.exs"},
+		{"no match", []string{"lib/*.{ex,exs}", "test/**"}, "src/a.ex"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ms := CompileRule(c.globs)
+			for i, g := range c.globs {
+				if got, want := ms[i].Match(c.path), Compile(g).Match(c.path); got != want {
+					t.Errorf("%s on %s: CompileRule %v, Compile %v", g, c.path, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestCompileRuleBoundsTheExpansionWork(t *testing.T) {
+	digits := alternatives("", 10)
+	rule := make([]string, 50)
+	for i := range rule {
+		rule[i] = fmt.Sprintf("work%02d/%s%s%s.ex", i, digits, digits, digits) // 1000 patterns each
+	}
+	expandedPatterns.Store(0)
+	ms := CompileRule(rule)
+	if n := expandedPatterns.Load(); n > MaxExpansions {
+		t.Errorf("%d patterns expanded for one rule, budget %d", n, MaxExpansions)
+	}
+	if !ms[0].Match("work00/123.ex") {
+		t.Error("the first glob is not expanded")
+	}
+	for i := 1; i < len(rule); i++ {
+		if !ms[i].Match(rule[i]) || ms[i].Match(fmt.Sprintf("work%02d/123.ex", i)) {
+			t.Errorf("glob %d is not matched with literal braces", i+1)
+		}
+	}
+}
+
+func TestCompileRulePlainGlobsAfterTheBudget(t *testing.T) {
+	ms := CompileRule([]string{"x/" + alternatives("c", MaxExpansions) + ".ex", "README.md", "{d,e}/f.ex"})
+	if !ms[0].Match("x/c7.ex") || !ms[1].Match("README.md") {
+		t.Error("the budget-filling glob or the plain glob after it does not match")
+	}
+	if ms[2].Match("d/f.ex") {
+		t.Error("a brace glob after the budget is expanded")
+	}
+}
+
+func TestCompileRuleSharesTheByteBudget(t *testing.T) {
+	tail := "/" + strings.Repeat("y", 8000) // 600 patterns of ~8 KB are over MaxExpansionBytes, 400 are not
+	big := alternatives("a", 600) + tail
+	if ms := CompileRule([]string{big}); ms[0].Match("a5" + tail) {
+		t.Error("a glob over the byte budget is expanded")
+	}
+	fits := alternatives("b", 400) + tail
+	ms := CompileRule([]string{fits, alternatives("c", 200) + tail})
+	if !ms[0].Match("b5"+tail) || ms[1].Match("c5"+tail) {
+		t.Error("the byte budget is not shared by the rule's globs")
+	}
+}
+
+// closingBraceOracle is the per-brace scan firstGroup replaced: the "}" closing the "{" at start
+// when the group has a top-level comma, else -1.
+func closingBraceOracle(glob []rune, start int) int {
+	depth, comma := 0, false
+	for i := start; i < len(glob); i++ {
+		switch glob[i] {
+		case '\\':
+			i++
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				if comma {
+					return i
+				}
+				return -1
+			}
+		case ',':
+			if depth == 1 {
+				comma = true
+			}
+		}
+	}
+	return -1
+}
+
+// randomGlobs are the globs of length 0 to 13 over the brace syntax, from a fixed seed.
+func randomGlobs(n int) []string {
+	const alphabet = "{},\\ab/é"
+	runes := []rune(alphabet)
+	seed := uint64(1)
+	next := func() int {
+		seed = seed*6364136223846793005 + 1442695040888963407
+		return int(seed >> 33)
+	}
+	out := make([]string, n)
+	for i := range out {
+		b := make([]rune, next()%14)
+		for j := range b {
+			b[j] = runes[next()%len(runes)]
+		}
+		out[i] = string(b)
+	}
+	return out
+}
+
+func TestFirstGroupIsTheFirstBraceThatCloses(t *testing.T) {
+	for _, g := range randomGlobs(20000) {
+		glob := []rune(g)
+		wantOpen, wantClose := -1, -1
+		for i := 0; i < len(glob) && wantOpen < 0; i++ {
+			switch glob[i] {
+			case '\\':
+				i++
+			case '{':
+				if c := closingBraceOracle(glob, i); c >= 0 {
+					wantOpen, wantClose = i, c
+				}
+			}
+		}
+		if open, closeAt := firstGroup(glob); open != wantOpen || closeAt != wantClose {
+			t.Fatalf("firstGroup(%q) = %d, %d, want %d, %d", g, open, closeAt, wantOpen, wantClose)
+		}
+	}
+}
+
+func TestSizeIsWhatTheExpansionBuilds(t *testing.T) {
+	for _, g := range append(randomGlobs(20000), "{a,b}{c,{d,e}}/x{,é}", "lib/*.{ex,exs}") {
+		need, ok := size([]rune(g), 0)
+		if !ok {
+			t.Fatalf("size(%q) failed", g)
+		}
+		out, used, ok := expandN([]rune(g), 0, full)
+		if !ok {
+			t.Fatalf("expandN(%q) failed", g)
+		}
+		bytes := 0
+		for _, p := range out {
+			bytes += len(string(p))
+		}
+		if need != used || need.patterns != len(out) || need.bytes != bytes {
+			t.Fatalf("%q: size %v, expandN used %v, built %d patterns of %d bytes", g, need, used, len(out), bytes)
+		}
+	}
+}
+
+func TestCompileRuleBuildsNothingThatDoesNotFit(t *testing.T) {
+	g := strings.Repeat("{a,b,c}", 7) // 2187 patterns
+	rule := make([]string, 200)
+	for i := range rule {
+		rule[i] = fmt.Sprintf("nofit%03d/%s", i, g)
+	}
+	expandedPatterns.Store(0)
+	ms := CompileRule(rule)
+	if n := expandedPatterns.Load(); n != 0 {
+		t.Errorf("%d patterns built for globs over the budget", n)
+	}
+	if !ms[7].Match(rule[7]) {
+		t.Error("a glob over the budget is not matched with literal braces")
+	}
+	unclosed := "a" + strings.Repeat("{", 60000)
+	if ms := CompileRule([]string{unclosed}); !ms[0].Match(unclosed) {
+		t.Error("a glob of unclosed braces is not matched literally")
+	}
+}
+
+func TestSizeAtItsBounds(t *testing.T) {
+	deep := strings.Repeat("{a,", maxExpandDepth+1) + "b" + strings.Repeat("}", maxExpandDepth+1)
+	if _, ok := size([]rune(deep), 0); ok {
+		t.Error("size of a nesting past maxExpandDepth is ok")
+	}
+	if _, _, ok := expandN([]rune(deep), 0, full); ok {
+		t.Error("expandN of a nesting past maxExpandDepth is ok")
+	}
+	wide := strings.Repeat("{a,b}", 11) // 2048 patterns
+	if need, ok := size([]rune(wide), 0); !ok || need.patterns != over.patterns {
+		t.Errorf("size(%q) = %v, %v, want the patterns saturated at %d", wide, need, ok, over.patterns)
+	}
+	if _, _, ok := expandN([]rune(wide), 0, full); ok {
+		t.Error("expandN of 2048 patterns fits the budget")
+	}
+}
+
+func TestUnexpandedGlobKeepsItsEscapes(t *testing.T) {
+	g := `x\{y\}/` + alternatives("a", MaxExpansions+1)
+	literal := "x{y}/" + alternatives("a", MaxExpansions+1)
+	if !Compile(g).Match(literal) || !CompileRule([]string{g})[0].Match(literal) {
+		t.Errorf("a glob over the budget does not match its literal path")
+	}
+	if Compile(g).Match(`x\{y\}/` + alternatives("a", MaxExpansions+1)) {
+		t.Errorf("an escaped brace matches a backslash")
+	}
+}

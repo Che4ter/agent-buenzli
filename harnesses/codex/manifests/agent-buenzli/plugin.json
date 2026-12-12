@@ -1,6 +1,6 @@
 {
   "name": "agent-buenzli",
-  "version": "0.5.0-rc.6",
+  "version": "0.5.0-rc.7",
   "description": "Bünzli guidance for Codex: the project rule digest for the session and its subagents, the rules the project's glob table matches for a patched file, and for Elixir, Phoenix, LiveView, Ecto and OTP projects the Credo hook and the Elixir skills.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json"

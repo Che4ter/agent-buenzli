@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -279,7 +280,7 @@ func (s *sandbox) handle(kind model.EventKind, edits ...model.EditedFile) model.
 
 // handleErr is Handle on the edits, with its error.
 func (s *sandbox) handleErr(kind model.EventKind, edits ...model.EditedFile) (model.Decision, error) {
-	return s.hook.handle(context.Background(), model.Event{Kind: kind, Edits: edits}, model.HookEnv{})
+	return s.hook.handle(s.t.Context(), model.Event{Kind: kind, Edits: edits}, model.HookEnv{})
 }
 
 // report is a mix script body that prints a Credo report of the issues.
@@ -295,7 +296,7 @@ func report(issues ...credoIssue) string {
 func TestACrashLogsExitAndStderrSize(t *testing.T) {
 	s := newSandbox(t)
 	s.mix("echo \"** (Mix) boom\" >&2\nexit 1")
-	issues, ok, err := runCredo(context.Background(), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
+	issues, ok, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
 	if issues != nil || ok || err != nil {
 		t.Fatalf("%v %v %v", issues, ok, err)
 	}
@@ -313,7 +314,7 @@ func TestErlFlagsKeepTheCallersAndAddNoBusyWait(t *testing.T) {
 	t.Setenv("ERL_FLAGS", "+K true")
 	out := filepath.Join(s.root, "flags")
 	s.mix("echo \"$ERL_FLAGS\" > '" + out + "'\necho '{\"issues\":[]}'")
-	if _, ok, err := runCredo(context.Background(), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}}); !ok || err != nil {
+	if _, ok, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}}); !ok || err != nil {
 		t.Fatalf("%v %v", ok, err)
 	}
 	raw, _ := os.ReadFile(out)
@@ -329,7 +330,7 @@ func (s *sandbox) runnerWith(t *testing.T, mise string) (string, []string, error
 	if mise != "" {
 		script(t, filepath.Join(s.bin, "mise"), mise)
 	}
-	mix, err := mixRunner(context.Background(), s.root, 2*time.Second)
+	mix, err := mixRunner(t.Context(), s.root, 2*time.Second)
 	return mix.runner, mix.prefix, err
 }
 
@@ -400,13 +401,133 @@ func TestSlowMiseSkips(t *testing.T) {
 	s := newSandbox(t)
 	script(t, filepath.Join(s.bin, "mise"), "exec sleep 5")
 	t0 := time.Now()
-	_, err := mixRunner(context.Background(), s.root, 300*time.Millisecond)
+	_, err := mixRunner(t.Context(), s.root, 300*time.Millisecond)
 	var nr *noRunner
 	if !errors.As(err, &nr) || nr.msg != "mise ls: timeout" {
 		t.Fatalf("%v", err)
 	}
 	if time.Since(t0) > 3*time.Second {
 		t.Fatalf("the probe ran %v", time.Since(t0))
+	}
+}
+
+// cancelAfter is t.Context() cancelled 100 ms after the call: a cancel that reaches the binary
+// after the child it ran has exited, as a terminal Ctrl-C's may.
+func cancelAfter(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+	}()
+	return ctx
+}
+
+// cancelOnMarker cancels once the file at marker has content (the fake child is running), polling
+// for at most 5 s, then cancels anyway so the test cannot hang.
+func cancelOnMarker(marker string, cancel context.CancelFunc) {
+	for range 100 {
+		if data, err := os.ReadFile(marker); err == nil && len(data) > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+}
+
+// TestCredoFailedExitWaitsForCancel: a Credo run that exits with a code before the caller's cancel
+// arrives (a child that handles the interrupt itself) is the cancel: errTimeout.
+func TestCredoFailedExitWaitsForCancel(t *testing.T) {
+	s := newSandbox(t)
+	s.mix("exit 3")
+	_, _, err := runCredo(cancelAfter(t), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
+	if !errors.Is(err, errTimeout) {
+		t.Fatalf("runCredo(lib/a.ex) err = %v, want errTimeout", err)
+	}
+}
+
+// TestProbeFailedExitWaitsForCancel: a Mise probe that exits with a code before the caller's
+// cancel arrives is the cancel: context.Canceled.
+func TestProbeFailedExitWaitsForCancel(t *testing.T) {
+	s := newSandbox(t)
+	mise := filepath.Join(s.bin, "fake-mise")
+	script(t, mise, "exit 3")
+	_, _, err := probe(cancelAfter(t), s.root, 20*time.Second, mise, "ls")
+	if !errors.Is(err, context.Canceled) || errkind.Of(err) != errkind.Timeout {
+		t.Fatalf("probe(ls) err = %v (kind %s), want Canceled of kind timeout", err, errkind.Of(err))
+	}
+}
+
+// TestProbeFailedExitNearItsTimeoutIsAFailure: a probe that exits with a code on its own, with less
+// than the grace left on its timeout and no cancel coming, reports its exit code, not a timeout.
+func TestProbeFailedExitNearItsTimeoutIsAFailure(t *testing.T) {
+	s := newSandbox(t)
+	mise := filepath.Join(s.bin, "fake-mise")
+	script(t, mise, "exit 3")
+	_, code, err := probe(t.Context(), s.root, 400*time.Millisecond, mise, "ls")
+	if code != 3 || err != nil {
+		t.Fatalf("probe(ls) = code %d, err %v; want 3, nil", code, err)
+	}
+}
+
+// TestCredoFailedExitNearTheBudgetIsAFailure: a Credo run that exits with a code on its own, with
+// less than the grace left of its budget and no cancel coming, is logged as the failed run it is.
+func TestCredoFailedExitNearTheBudgetIsAFailure(t *testing.T) {
+	s := newSandbox(t)
+	s.mix("sleep 0.6\nexit 3")
+	issues, ok, err := runCredo(t.Context(), s.root, "lib/a.ex", time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
+	if issues != nil || ok || err != nil {
+		t.Fatalf("runCredo(lib/a.ex) = %v, %v, %v; want nil, false, nil", issues, ok, err)
+	}
+	entries := s.logEntries(t)
+	if len(entries) != 1 || entries[0]["error"] != "no credo json" || entries[0]["exit"] != float64(3) {
+		t.Fatalf("log = %v, want one record with error \"no credo json\" and exit 3", entries)
+	}
+}
+
+// TestCredoFailedExitWithoutCancelIsAFailure: with no cancel coming, a run that exits with a code
+// is still logged as the failed run it is, at most the grace (0.5 s) later.
+func TestCredoFailedExitWithoutCancelIsAFailure(t *testing.T) {
+	s := newSandbox(t)
+	s.mix("exit 3")
+	t0 := time.Now()
+	issues, ok, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
+	if elapsed := time.Since(t0); elapsed > 1500*time.Millisecond {
+		t.Errorf("runCredo(lib/a.ex) took %v, want at most 1.5 s", elapsed)
+	}
+	if issues != nil || ok || err != nil {
+		t.Fatalf("runCredo(lib/a.ex) = %v, %v, %v; want nil, false, nil", issues, ok, err)
+	}
+	entries := s.logEntries(t)
+	if len(entries) != 1 || entries[0]["error"] != "no credo json" || entries[0]["exit"] != float64(3) {
+		t.Fatalf("log = %v, want one record with error \"no credo json\" and exit 3", entries)
+	}
+}
+
+// TestCancelledMiseLookupLogsATimeout: a Mise lookup cancelled by the caller is logged as the
+// timeout it is, like a cancelled lock wait (no runner key), not as a Mise that cannot resolve Mix.
+func TestCancelledMiseLookupLogsATimeout(t *testing.T) {
+	s := newSandbox(t)
+	started := filepath.Join(s.root, "mise.started")
+	script(t, filepath.Join(s.bin, "mise"), "echo up > '"+started+"'\nexec sleep 5")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go cancelOnMarker(started, cancel) // cancel once Mise runs, so the cancel lands in the lookup
+	if _, err := s.hook.handle(ctx, model.Event{Kind: model.PostEdit, Edits: []model.EditedFile{whole(s.target)}}, model.HookEnv{}); err != nil {
+		t.Fatal(err)
+	}
+	entries := s.logEntries(t)
+	if len(entries) != 1 || entries[0]["file"] != "lib/a.ex" || entries[0]["outcome"] != "timeout" {
+		t.Fatalf("log = %v, want one timeout record for lib/a.ex", entries)
+	}
+	for _, key := range []string{"reason", "runner"} {
+		if _, has := entries[0][key]; has {
+			t.Errorf("log record %v has the key %q", entries[0], key)
+		}
+	}
+	if s.ranMix() {
+		t.Error("mix ran after a cancelled Mise lookup")
 	}
 }
 
@@ -756,7 +877,7 @@ func TestTheChildsStdoutDoesNotReachOurs(t *testing.T) {
 func TestCredoOutputOverTheCapFailsOpen(t *testing.T) {
 	s := newSandbox(t)
 	s.mix(`echo '{"issues":[]} padding padding padding padding padding padding padding padding'`)
-	issues, ok, err := runCredoCapped(context.Background(), s.root, "lib/a.ex", 10*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}}, 64)
+	issues, ok, err := runCredoCapped(t.Context(), s.root, "lib/a.ex", 10*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}}, 64)
 	if err != nil || ok || issues != nil {
 		t.Fatalf("runCredo = %v, %v, %v", issues, ok, err)
 	}
@@ -909,6 +1030,23 @@ func TestCredoIssueFieldTypes(t *testing.T) {
 				t.Errorf("Handle on issues %s (-want +got):\n%s", c.issues, diff)
 			}
 		})
+	}
+}
+
+// TestOnChangedLinesAllReturnsACopy: for the whole file the result is a new slice; appending to it
+// leaves the caller's issues unchanged.
+func TestOnChangedLinesAllReturnsACopy(t *testing.T) {
+	issues := make([]credoIssue, 2, 4) // spare capacity: an append to the input's own slice would write into it
+	issues[0], issues[1] = issue("A", 2, "a"), issue("B", 5, "b")
+	want := slices.Clone(issues)
+	got := onChangedLines(issues, nil, true)
+	got = append(got, issue("C", 7, "c"))
+	got[0] = issue("D", 9, "d")
+	if diff := cmp.Diff(want, issues); diff != "" || len(issues) != 2 {
+		t.Errorf("issues (len %d) after a change to onChangedLines' result (-want +got):\n%s", len(issues), diff)
+	}
+	if spare := issues[:3][2]; spare.LineNo != nil {
+		t.Errorf("the append to the result wrote into the input's spare capacity: %v", spare)
 	}
 }
 

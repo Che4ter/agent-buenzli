@@ -76,6 +76,7 @@ defmodule Buenzli.Credo.PlaceholderNoticeOnceTest do
   # `Credo.CLI.Task.LoadAndValidateSourceFiles` keeps only the `:valid` ones in the execution
   # (`lib/credo/cli/task/load_and_validate_source_files.ex`), and `Credo.Check.Runner` reads the
   # files of the checks from there (`lib/credo/check/runner.ex`). Re-read them on a Credo bump.
+  # The filter itself, end to end: `credo_unparsable_filter_test.exs`.
   test "Credo never hands a check an unparsable file (first_reportable relies on it)" do
     assert Credo.SourceFile.parse("defmodule A do\n", "a.ex").status == :invalid
     assert Credo.SourceFile.parse("defmodule A do\nend\n", "a.ex").status == :valid

@@ -8,10 +8,16 @@
 // Claude Code reads it (project.go); then the keys of `<root>/.claude/rules/glob-table.json`
 // (core/process/rule-delivery.md section 5), the generated files: key order in the table is not
 // part of the contract (OQ 37). A table key that is a project file is listed once, as a project
-// file. The walk looks at most at MaxProjectFiles `.md` files, the skipped ones included, and
-// reads a file's head first, so a generated file is not read whole; a file it cannot use (a dot or
-// backslash name, a symlink out of the folder, a link that is not walked, not regular, too large,
-// an unusable `paths:` value) is skipped and logged by name; a cancelled context ends the walk.
+// file. The walk lists at most MaxProjectEntries folder entries and looks at most at
+// MaxProjectFiles `.md` files, the skipped ones included, and reads only a file's first headBytes:
+// its `paths:` frontmatter must end there, and a hand-written file no longer than that is kept and
+// sent from that one read (so the kept texts are at most MaxProjectFiles heads of headBytes, up to
+// three times that once decoded, as an invalid byte becomes U+FFFD: 48 MiB);
+// a longer one is read again when it is sent. A file it cannot use (a dot or backslash name, a
+// symlink out of the folder, a link that is not walked, not regular, too large, an unusable
+// `paths:` value, a frontmatter with a `paths:` line that does not end in the head) is skipped and
+// logged by name; a cancelled context ends the walk. The globs of one rule share one
+// brace-expansion budget (globs.CompileRule).
 // The table is project data: a key that is not a plain `*.md` file name (no "/", "\", "..",
 // leading "." or NUL) is skipped and logged, a missing, unreadable or malformed table is no match
 // (logged once per call). The table and every rule are
@@ -184,14 +190,16 @@ func Matched(ctx context.Context, root string, relpaths []string) []string {
 	return matchRules(ctx, root, relpaths).names
 }
 
-// matches is the outcome of one match: the names in order and the globs each matched by.
+// matches is the outcome of one match: the names in order, the globs each matched by, and the
+// texts the walk read whole (hand-written files only; the others are read when sent).
 type matches struct {
 	names    []string
 	patterns map[string][]any
+	texts    map[string]string
 }
 
 func matchRules(ctx context.Context, root string, relpaths []string) matches {
-	m := matches{names: []string{}, patterns: map[string][]any{}}
+	m := matches{names: []string{}, patterns: map[string][]any{}, texts: map[string]string{}}
 	entries, tableOK := readTable(ctx, root)
 	keys := map[string]bool{} // valid key -> its table globs match
 	for _, e := range entries {
@@ -205,6 +213,9 @@ func matchRules(ctx context.Context, root string, relpaths []string) matches {
 	for _, r := range scan.matched {
 		own = append(own, r.name)
 		m.patterns[r.name], listed[r.name] = r.patterns, true
+		if r.text != "" {
+			m.texts[r.name] = r.text
+		}
 	}
 	if tableOK {
 		for _, e := range entries {
@@ -220,6 +231,9 @@ func matchRules(ctx context.Context, root string, relpaths []string) matches {
 				if !listed[e.key] {
 					own = append(own, e.key)
 					m.patterns[e.key], listed[e.key] = list, true
+					if text, kept := scan.texts[e.key]; kept {
+						m.texts[e.key] = text
+					}
 				}
 				continue
 			}
@@ -241,16 +255,19 @@ func matchesAny(patterns []any, relpaths []string) bool {
 	return ok
 }
 
-// firstMatch is the first glob (in table order) and the path it matched.
+// firstMatch is the first glob (in table order) and the path it matched; the globs of one rule
+// share one brace-expansion budget (globs.CompileRule).
 func firstMatch(patterns []any, relpaths []string) (glob, path string, ok bool) {
+	var rule []string
 	for _, p := range patterns {
-		g, isString := p.(string)
-		if !isString {
-			continue
+		if g, isString := p.(string); isString {
+			rule = append(rule, g)
 		}
+	}
+	for i, m := range globs.CompileRule(rule) {
 		for _, path := range relpaths {
-			if globs.Matches(g, path) {
-				return g, path, true
+			if m.Match(path) {
+				return rule[i], path, true
 			}
 		}
 	}
@@ -546,15 +563,17 @@ type selection struct {
 	sentBlocks map[string]string
 }
 
-// selectRules takes the matched rules in order: one already sent this session (same digest) is
-// left out; the others go out as blocks while they fit budgetLeft, and from the first that does
-// not fit on, each is only named.
+// selectRules takes the matched rules in order, each the text the walk kept or else read now: one
+// already sent this session (same digest) is left out; the others go out as blocks while they fit
+// budgetLeft, and from the first that does not fit on, each is only named.
 func selectRules(ctx context.Context, rep *explain.Report, base string, m matches, already map[string]string, budgetLeft *room) selection {
 	sel := selection{blocks: []string{}, rest: []string{}, added: map[string]string{}, sentOrder: []string{}, sentBlocks: map[string]string{}}
 	for _, name := range m.names {
-		text, ok := readRule(ctx, rulesDir(base), name)
+		text, ok := m.texts[name]
 		if !ok {
-			continue
+			if text, ok = readRule(ctx, rulesDir(base), name); !ok {
+				continue
+			}
 		}
 		sum := sha256.Sum256([]byte(text))
 		digest := hex.EncodeToString(sum[:])

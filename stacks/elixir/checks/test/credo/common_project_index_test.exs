@@ -481,4 +481,99 @@ defmodule Buenzli.Credo.CommonProjectIndexTest do
              ]) == ["MyApp.User"]
     end
   end
+
+  describe "build_specs/1 and defdelegate" do
+    defp facade(line) do
+      file("my_app/projects", """
+      defmodule MyApp.Projects do
+        alias MyApp.Projects.Links
+        #{line}
+      end
+      """)
+    end
+
+    @links """
+    defmodule MyApp.Projects.Links do
+      @spec delete_link(map()) :: :ok | {:error, :not_found}
+      def delete_link(_params), do: :ok
+    end
+    """
+
+    test "a facade without a spec takes its target's entry" do
+      specs =
+        ProjectIndex.build_specs([
+          facade("defdelegate delete_link(params), to: Links"),
+          file("my_app/projects/links", @links)
+        ])
+
+      assert specs[{"MyApp.Projects", :delete_link, 1}] == false
+      assert specs[{"MyApp.Projects.Links", :delete_link, 1}] == false
+    end
+
+    test "a facade's own spec keeps its entry" do
+      own = "@spec delete_link(map()) :: :ok | {:error, Ecto.Changeset.t()}"
+
+      specs =
+        ProjectIndex.build_specs([
+          facade(own <> "\n  defdelegate delete_link(params), to: Links"),
+          file("my_app/projects/links", @links)
+        ])
+
+      assert specs[{"MyApp.Projects", :delete_link, 1}] == true
+    end
+
+    test "a facade defined in two files keeps the first file's target (filename order)" do
+      target = fn name, ret ->
+        file("my_app/#{String.downcase(name)}", """
+        defmodule MyApp.#{name} do
+          @spec delete_link(map()) :: :ok | {:error, #{ret}}
+          def delete_link(_params), do: :ok
+        end
+        """)
+      end
+
+      dup = fn path, to ->
+        file(path, """
+        defmodule MyApp.Projects do
+          defdelegate delete_link(params), to: MyApp.#{to}
+        end
+        """)
+      end
+
+      safe = target.("Safe", ":not_found")
+      unsafe = target.("Unsafe", "Ecto.Changeset.t()")
+      key = {"MyApp.Projects", :delete_link, 1}
+
+      assert ProjectIndex.build_specs([dup.("b", "Unsafe"), dup.("a", "Safe"), safe, unsafe])[key] ==
+               false
+
+      assert ProjectIndex.build_specs([dup.("a", "Unsafe"), dup.("b", "Safe"), safe, unsafe])[key] ==
+               true
+    end
+
+    # `MyApp.M0.f/1` delegates to `M1`, ..., `M<hops - 1>` to `MyApp.Target`, whose spec is safe.
+    defp chain(hops) do
+      target =
+        file("my_app/target", """
+        defmodule MyApp.Target do
+          @spec f(map()) :: :ok | {:error, :not_found}
+          def f(_), do: :ok
+        end
+        """)
+
+      links =
+        for i <- 0..(hops - 1) do
+          to = if i == hops - 1, do: "MyApp.Target", else: "MyApp.M#{i + 1}"
+          file("my_app/m#{i}", "defmodule MyApp.M#{i} do\n  defdelegate f(x), to: #{to}\nend\n")
+        end
+
+      ProjectIndex.build_specs([target | links])
+    end
+
+    test "a chain of up to 8 hops is followed, a longer one gives no entry" do
+      assert chain(8)[{"MyApp.M0", :f, 1}] == false
+      assert chain(9)[{"MyApp.M0", :f, 1}] == nil
+      assert chain(9)[{"MyApp.M1", :f, 1}] == false
+    end
+  end
 end

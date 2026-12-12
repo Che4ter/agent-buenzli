@@ -465,11 +465,11 @@ func TestEverySubprocessIsBounded(t *testing.T) {
 		"stacks/elixir/hooks/credochanged/proc_windows.go": "taskkill of a timed-out tree",
 	})
 	only(t, "exec.CommandContext", hits(t, root, files, regexp.MustCompile(`exec\.CommandContext\(`)), map[string]string{
-		"core/go/project/project.go":                       "RunGitEnv: the one Git runner (Unix: the git process killed; Windows: the tree; WaitDelay)",
-		"stacks/elixir/hooks/credochanged/credochanged.go": "the Mise probe and Credo run, both confined (Unix: the process killed; Windows: the tree; WaitDelay)",
-		"harnesses/golden/runner_test.go":                  "the golden runner's steps, through runBounded (process group, WaitDelay)",
-		"harnesses/golden/golden_test.go":                  "the one binary build under a 10-minute context",
-		"harnesses/golden/proc_unix_test.go":               "the test of runBounded's group kill",
+		"core/go/project/project.go":                 "RunGitEnv: the one Git runner (Unix: the git process killed; Windows: the tree; WaitDelay)",
+		"stacks/elixir/hooks/credochanged/runner.go": "the Mise probe and Credo run, both confined (Unix: the process killed; Windows: the tree; WaitDelay)",
+		"harnesses/golden/runner_test.go":            "the golden runner's steps, through runBounded (process group, WaitDelay)",
+		"harnesses/golden/golden_test.go":            "the one binary build under a 10-minute context",
+		"harnesses/golden/proc_unix_test.go":         "the test of runBounded's group kill",
 	})
 }
 

@@ -52,7 +52,9 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
       variable, an unknown local type, or a remote type that no file of the run defines and
       that is not a known safe one (`String.t()`, `DateTime.t()`, ...); any other member that
       could be an error tuple (`term()`, `tuple()`, a variable, an unresolved type) counts
-      too. A callee without a spec is checked. Hook limit: a one-file run (the Credo hook after an edit) sees only
+      too. A callee without a spec is checked. A callee that is a `defdelegate` without its
+      own `@spec` takes the spec of its target (through further `defdelegate`s, up to 8 hops),
+      when the target's file is in the run. Hook limit: a one-file run (the Credo hook after an edit) sees only
       that file's specs, so it can report a site that a full `mix credo` run skips.
       Marker: `# changeset-ok: <reason>` (the write cannot return a changeset),
       directly above the `case`/`with` line that calls the function (the reported line),

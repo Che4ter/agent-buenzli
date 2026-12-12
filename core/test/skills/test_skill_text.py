@@ -245,6 +245,7 @@ RM_COMMANDS = [
     "buenzli fetch-rules --root <root>",
     "mix deps.get",
     "mix buenzli.rules_sync",
+    "buenzli explain codex post_edit",
     "buenzli setup decline core.hand_copy --root <root>",
     "buenzli setup reset core.hand_copy --root <root>",
 ]
@@ -271,6 +272,21 @@ def test_rules_migrate_names_its_commands_and_steps():
         assert command in body, command
     for n in range(6):
         assert re.search(rf"^## {n}\. ", body, re.M), f"step {n}"
+
+
+def test_rules_migrate_previews_before_the_question():
+    step0 = _step(text(RM), 0)
+    for needle in [
+        "### Preview before the question",
+        "**Planned generated files:**",
+        "**Collisions:**",
+        "**Kept ids that also appear upstream:**",
+        "**Delivery for one path:**",
+        "buenzli explain codex post_edit < <payload file>",
+        "The preview writes nothing; steps 3 and 4 check the real files again.",
+    ]:
+        assert needle in step0, needle
+    assert step0.index("### Preview before the question") < step0.index("Ask one question for the whole table")
 
 
 def test_rules_migrate_stops_on_an_existing_branch_and_a_failed_compare():

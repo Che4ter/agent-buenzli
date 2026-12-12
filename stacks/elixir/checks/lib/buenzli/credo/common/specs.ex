@@ -81,6 +81,74 @@ defmodule Buenzli.Credo.Common.Specs do
         do: {key, may_return_changeset?(specs, mod, fun, arity)}
   end
 
+  @typedoc "A function as `{module, name, arity}`."
+  @type mfa_key :: {String.t(), atom(), arity()}
+
+  @doc """
+  Every `defdelegate` of every module in `ast`: `%{{"Facade", name, arity} => {"Target",
+  as, full_arity}}`. `Kernel.defdelegate/2` defines one facade arity per default and calls
+  the target with every argument, so each arity maps to the target at the full arity; of two
+  `defdelegate`s of one function the first wins, as its clause is the one that runs. Module
+  names resolve as in `collect/1`. A `to:` that is not an alias or `__MODULE__` form (an
+  Erlang module, a variable, `unquote`), and a name or `as:` that is not an atom, are left out.
+  """
+  @spec delegates(Macro.t()) :: %{optional(mfa_key()) => mfa_key()}
+  def delegates(ast) do
+    aliases = Aliases.aliases(ast)
+
+    {_ast, {_stack, acc}} =
+      Macro.traverse(ast, {[], %{}}, &delegate_pre(&1, &2, aliases), &post/2)
+
+    acc
+  end
+
+  defp delegate_pre({:defdelegate, _, [funs, opts]} = node, {[mod | _] = stack, acc}, aliases)
+       when is_list(opts) do
+    name = Enum.join(mod, ".")
+
+    acc =
+      if Keyword.keyword?(opts),
+        do: funs |> List.wrap() |> Enum.reduce(acc, &put_delegate(&2, &1, opts, name, aliases)),
+        else: acc
+
+    {node, {stack, acc}}
+  end
+
+  defp delegate_pre({:defmodule, _, _} = node, state, aliases), do: pre(node, state, aliases)
+  defp delegate_pre(node, state, _aliases), do: {node, state}
+
+  defp put_delegate(acc, fun, opts, mod, aliases) do
+    with {name, args} <- delegate_head(fun),
+         target when is_binary(target) <- delegate_target(Keyword.get(opts, :to), mod, aliases),
+         as when is_atom(as) <- Keyword.get(opts, :as, name) do
+      full = length(args)
+      required = Enum.count(args, &(not match?({:\\, _, [_, _]}, &1)))
+
+      Enum.reduce(required..full//1, acc, &Map.put_new(&2, {mod, name, &1}, {target, as, full}))
+    else
+      _ -> acc
+    end
+  end
+
+  defp delegate_head({name, _, args})
+       when is_atom(name) and name not in [:when, :unquote, :unquote_splicing] and is_list(args),
+       do: {name, args}
+
+  defp delegate_head({name, _, ctx}) when is_atom(name) and is_atom(ctx), do: {name, []}
+  defp delegate_head(_fun), do: nil
+
+  defp delegate_target({:__aliases__, meta, [_ | tail] = parts}, mod, aliases) do
+    if Enum.all?(tail, &is_atom/1) do
+      case module(parts, meta, mod, aliases) do
+        "?" -> nil
+        name -> name
+      end
+    end
+  end
+
+  defp delegate_target({:__MODULE__, _, c}, mod, _aliases) when is_atom(c), do: mod
+  defp delegate_target(_to, _mod, _aliases), do: nil
+
   # --- collect ---
 
   defp pre({:defmodule, _, [{:__aliases__, _, parts} | _]} = node, {stack, acc}, _aliases) do

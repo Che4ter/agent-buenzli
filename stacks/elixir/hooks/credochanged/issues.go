@@ -1,0 +1,179 @@
+package credochanged
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+)
+
+// pySpace is the Unicode white-space class of the patterns (see mixscan.PySpace).
+const pySpace = `[\t\n\v\f\r \x{1c}-\x{1f}\x{85}\p{Z}]`
+
+var issuesStart = regexp.MustCompile(`\{` + pySpace + `*"issues"`)
+
+// credoIssue is one issue of a Credo report: the fields the hook reads, each in its raw JSON form
+// (nil when absent). Credo writes `line_no` as an integer and `check` and `message` as strings,
+// but the hook reads every field leniently (lineOf, checkName, credoText), so a field of another
+// type is never a decode error. `filename` is not read: the report is of the one file Credo ran on.
+type credoIssue struct {
+	LineNo  json.RawMessage
+	Check   json.RawMessage
+	Message json.RawMessage
+}
+
+// parseIssues is the `issues` list of the first JSON object in out that starts with an `issues`
+// key and holds a list there, else found false. err is errIssueNotObject when that list holds
+// something other than a JSON object.
+func parseIssues(out string) (issues []credoIssue, found bool, err error) {
+	for _, loc := range issuesStart.FindAllStringIndex(out, -1) {
+		var obj map[string]json.RawMessage
+		if json.NewDecoder(strings.NewReader(out[loc[0]:])).Decode(&obj) != nil {
+			continue
+		}
+		var list []json.RawMessage
+		if raw := obj["issues"]; len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &list) != nil {
+			continue
+		}
+		issues = make([]credoIssue, len(list))
+		for n, raw := range list {
+			if issues[n], err = newIssue(raw); err != nil {
+				return nil, true, err
+			}
+		}
+		return issues, true, nil
+	}
+	return nil, false, nil
+}
+
+// newIssue is the issue of one JSON object (keys match exactly, the last of a repeated key wins), or
+// errIssueNotObject.
+func newIssue(raw json.RawMessage) (credoIssue, error) {
+	var fields map[string]json.RawMessage
+	if raw[0] != '{' || json.Unmarshal(raw, &fields) != nil {
+		return credoIssue{}, errIssueNotObject
+	}
+	return credoIssue{LineNo: fields["line_no"], Check: fields["check"], Message: fields["message"]}, nil
+}
+
+// checkName is the part of an issue's check name after the last dot ("" when absent). A present
+// check that is not a JSON string is errCheckNotString; the hook asks only for the issues it reports.
+func (i credoIssue) checkName() (string, error) {
+	if i.Check == nil {
+		return "", nil
+	}
+	var s string
+	if i.Check[0] != '"' || json.Unmarshal(i.Check, &s) != nil {
+		return "", errCheckNotString
+	}
+	return s[strings.LastIndex(s, ".")+1:], nil
+}
+
+// credoText is the text of a raw JSON value in the report line: a string unquoted, a number as
+// written, null and an absent field as None, booleans as True and False, a list or an object as
+// compact JSON with sorted keys (kept byte-identical with 0.4.0 output, tests pin it).
+func credoText(raw json.RawMessage) string {
+	switch {
+	case raw == nil || string(raw) == "null":
+		return "None"
+	case string(raw) == "true":
+		return "True"
+	case string(raw) == "false":
+		return "False"
+	case raw[0] == '"':
+		var s string
+		_ = json.Unmarshal(raw, &s) // valid: the report decoded
+		return s
+	case raw[0] == '{' || raw[0] == '[':
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var v any
+		_ = dec.Decode(&v) // valid: the report decoded
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	return string(raw) // a number, as written
+}
+
+// reported is an issue on a changed line with its check name.
+type reported struct {
+	credoIssue
+	check string
+}
+
+// render is the text for the issues on changed lines (blocking ones first, then a count of the
+// rest) and whether any is blocking, or errCheckNotString when one of them has a check that is
+// not a string.
+func render(mine []credoIssue, rel string) (text string, isBlocking bool, err error) {
+	var first, rest []reported
+	for _, i := range mine {
+		check, err := i.checkName()
+		if err != nil {
+			return "", false, err
+		}
+		if blocking[check] {
+			first = append(first, reported{i, check})
+		} else {
+			rest = append(rest, reported{i, check})
+		}
+	}
+	ordered := append(first, rest...)
+	var lines []string
+	for _, i := range ordered[:min(len(ordered), maxIssues)] {
+		lines = append(lines, fmt.Sprintf("%s:%s: [%s] %s", rel, credoText(i.LineNo), i.check, credoText(i.Message)))
+	}
+	text = strings.Join(lines, "\n")
+	if len(ordered) > maxIssues {
+		text += fmt.Sprintf("\n(+%d more)", len(ordered)-maxIssues)
+	}
+	return text, len(first) > 0, nil
+}
+
+// lineOf is an issue's line number as the changed-line lookup counts it: an integer, an integral
+// float, or a boolean (true is 1).
+func lineOf(issue credoIssue) (int, bool) {
+	switch raw := string(issue.LineNo); {
+	case raw == "true":
+		return 1, true
+	case raw == "false":
+		return 0, true
+	case raw == "" || raw[0] == '"' || raw[0] == '{' || raw[0] == '[' || raw == "null":
+		return 0, false
+	default: // a number, as written
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			return int(n), true
+		}
+		if f, err := strconv.ParseFloat(raw, 64); err == nil && f == math.Trunc(f) && math.Abs(f) < 1<<31 {
+			return int(f), true
+		}
+	}
+	return 0, false
+}
+
+// onChangedLines is the issues on a changed line (all of them when all is true); an issue with no
+// line number is kept only for the whole file. The result is a new slice; the input is never
+// returned.
+func onChangedLines(issues []credoIssue, lines map[int]bool, all bool) []credoIssue {
+	if all {
+		return slices.Clone(issues)
+	}
+	var out []credoIssue
+	for _, is := range issues {
+		if n, has := lineOf(is); has && lines[n] {
+			out = append(out, is)
+		}
+	}
+	return out
+}
+
+// errIssueNotObject is a Credo report whose issues list holds something other than a JSON object.
+var errIssueNotObject = errkind.New(errkind.Decode, "credo issue is not a JSON object")
+
+// errCheckNotString is a reported Credo issue whose "check" is not a JSON string.
+var errCheckNotString = errkind.New(errkind.Decode, "credo issue check is not a string")

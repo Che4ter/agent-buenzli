@@ -359,7 +359,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
         run_fixtures(remote_depth: 3)
         |> Enum.filter(&(&1.message =~ "get_note"))
 
-      assert issue.message =~ "reaches MyApp.Notes.get_note:"
+      assert issue.message =~ "reaches MyApp.Notes.get_note,"
       refute issue.message =~ "Repo"
     end
 
@@ -561,6 +561,112 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
       text = NoReadInBroadcastHandler.explanations()[:check]
       assert text =~ "naming this check"
       refute text =~ "without a `credo:disable-for-this-file` comment"
+    end
+  end
+
+  describe "allow: and the configured-call message" do
+    # The case's own `forbidden:`/`allow:` come first, so they win over `@params`
+    # (`Params.get` takes the first value of a key).
+    defp check(code, extra),
+      do:
+        code
+        |> to_source_file()
+        |> run_check(NoReadInBroadcastHandler, extra ++ [placeholders: :allow] ++ @params)
+
+    @sessions_handler """
+    defmodule SampleLive do
+      def handle_info({:entry_events, id}, socket),
+        do: {:noreply, assign(socket, state: MyApp.Sessions.get_state(id))}
+    end
+    """
+
+    test "a call a forbidden: pattern matches is reported as configured, not as a database read" do
+      @sessions_handler
+      |> check(forbidden: ["MyApp.*.get_*"])
+      |> assert_issue(fn issue ->
+        assert issue.message =~ "reaches MyApp.Sessions.get_state"
+        assert issue.message =~ "configured as forbidden (`forbidden:`)"
+        assert issue.message =~ "goes into `allow:`"
+        refute issue.message =~ "must not read the database"
+      end)
+    end
+
+    test "a call allow: names is not reported" do
+      @sessions_handler
+      |> check(forbidden: ["MyApp.*.get_*"], allow: ["MyApp.Sessions.get_state"])
+      |> refute_issues()
+    end
+
+    test "a prefix in allow: exempts its calls; another forbidden call is still reported" do
+      """
+      defmodule SampleLive do
+        def handle_info({:entry_events, id}, socket) do
+          state = MyApp.Sessions.get_state(id)
+          rows = MyApp.Repo.all(id)
+          {:noreply, assign(socket, state: state, rows: rows)}
+        end
+      end
+      """
+      |> check(forbidden: ["MyApp.*.get_*", "MyApp.Repo.*"], allow: ["MyApp.Sessions.get_*"])
+      |> assert_issue(fn issue ->
+        assert issue.line_no == 4
+        assert issue.message =~ "reaches MyApp.Repo.all,"
+        refute issue.message =~ "get_state"
+      end)
+    end
+
+    test "without allow:, a broadcast-read-ok marker on the call line exempts the call" do
+      """
+      defmodule SampleLive do
+        def handle_info({:entry_events, id}, socket),
+          do: {:noreply, assign(socket, state: MyApp.Sessions.get_state(id))} # broadcast-read-ok: cached state
+      end
+      """
+      |> check(forbidden: ["MyApp.*.get_*"])
+      |> refute_issues()
+    end
+
+    test "with remote_depth:, an allowed call is followed like any other call" do
+      live =
+        to_source_file(
+          """
+          defmodule SampleLive do
+            def handle_info({:entry_events, id}, socket),
+              do: {:noreply, assign(socket, state: MyApp.Sessions.get_state(id))}
+          end
+          """,
+          "lib/sample_live.ex"
+        )
+
+      sessions =
+        to_source_file(
+          """
+          defmodule MyApp.Sessions do
+            def get_state(id), do: MyApp.Repo.all(id)
+          end
+          """,
+          "lib/sessions.ex"
+        )
+
+      [live, sessions]
+      |> run_check(
+        NoReadInBroadcastHandler,
+        [
+          forbidden: ["MyApp.*.get_*", "MyApp.Repo.*"],
+          allow: ["MyApp.Sessions.get_state"],
+          remote_depth: 1,
+          placeholders: :allow
+        ] ++ @params
+      )
+      |> assert_issue(fn issue ->
+        assert issue.filename == "lib/sample_live.ex"
+        assert issue.message =~ "MyApp.Repo.all"
+      end)
+    end
+
+    test "allow: has a params explanation" do
+      text = NoReadInBroadcastHandler.explanations()[:params][:allow]
+      assert is_binary(text) and text != ""
     end
   end
 end

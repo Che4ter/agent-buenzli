@@ -464,9 +464,13 @@ Grammar:
   file under `.claude/rules/`, subfolders included, without a `GENERATED`
   header) by their `paths:` frontmatter, as Claude Code reads it (a YAML list,
   block or flow, or a comma-separated string), and sends them before the
-  generated ones; at most 256 `.md` files are looked at, the skipped ones
-  included, and a link to a folder is not walked. A generated file is matched
-  only through the table, and the table's schema is unchanged.
+  generated ones; at most 4096 entries (files, folders and links) and 256 `.md`
+  files are looked at, the skipped ones included, and a link to a folder is not
+  walked; a hand-written file is read to its first 64 KiB, where its
+  frontmatter must end; a rule's globs share one brace-expansion budget of 1000
+  patterns and 4 MiB, as in Claude Code (a glob without braces does not count),
+  so a rule never expands more than that. A generated file is matched only
+  through the table, and the table's schema is unchanged.
 - A file whose first comment is not a `GENERATED` header is hand-written; a
   reader treats it as the project's own and does not touch it.
 

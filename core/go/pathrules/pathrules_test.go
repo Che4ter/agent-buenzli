@@ -116,9 +116,11 @@ func TestMatchedSkippedKeysAreLoggedInTableOrder(t *testing.T) {
 		t.Errorf("Matched(skipped keys) mismatch (-want +got):\n%s", diff)
 	}
 	recs := logged(t, logPath)
-	if len(recs) != 1 || recs[0]["outcome"] != "skipped_keys" || recs[0]["hook"] != "path_rules" ||
-		cmp.Diff([]any{"b..md", "list.md", ".md"}, recs[0]["keys"]) != "" {
-		t.Errorf("logged records = %v, want one skipped_keys record of path_rules with keys [b..md list.md .md]", recs)
+	if len(recs) != 1 || recs[0]["outcome"] != "skipped_keys" || recs[0]["hook"] != "path_rules" {
+		t.Fatalf("logged records = %v, want one skipped_keys record of path_rules", recs)
+	}
+	if diff := cmp.Diff([]any{"b..md", "list.md", ".md"}, recs[0]["keys"]); diff != "" {
+		t.Errorf("skipped keys mismatch (-want +got):\n%s", diff)
 	}
 }
 

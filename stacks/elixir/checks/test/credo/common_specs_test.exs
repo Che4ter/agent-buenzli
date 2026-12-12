@@ -142,4 +142,76 @@ defmodule Buenzli.Credo.CommonSpecsTest do
       assert may?("{atom(), term()}")
     end
   end
+
+  describe "delegates/1" do
+    defp delegates(code), do: code |> Code.string_to_quoted!() |> Specs.delegates()
+
+    test "keys each facade by {module, name, arity}, targets resolved through the aliases" do
+      assert delegates("""
+             defmodule MyApp.Projects do
+               alias MyApp.Projects.Links
+               defdelegate delete_link(params), to: Links
+               defdelegate remove(params), to: Links, as: :delete_link
+               defdelegate full(params), to: MyApp.Other
+               defdelegate self_sub(params), to: __MODULE__.Sub
+               defdelegate renamed(params), to: __MODULE__, as: :delete_link
+
+               defmodule Inner do
+                 defdelegate run(), to: Links
+               end
+             end
+             """) == %{
+               {"MyApp.Projects", :delete_link, 1} => {"MyApp.Projects.Links", :delete_link, 1},
+               {"MyApp.Projects", :remove, 1} => {"MyApp.Projects.Links", :delete_link, 1},
+               {"MyApp.Projects", :full, 1} => {"MyApp.Other", :full, 1},
+               {"MyApp.Projects", :self_sub, 1} => {"MyApp.Projects.Sub", :self_sub, 1},
+               {"MyApp.Projects", :renamed, 1} => {"MyApp.Projects", :delete_link, 1},
+               {"MyApp.Projects.Inner", :run, 0} => {"MyApp.Projects.Links", :run, 0}
+             }
+    end
+
+    test "each arity of a default maps to the target at the full arity" do
+      assert delegates("""
+             defmodule MyApp.Projects do
+               defdelegate update(a, b \\\\ 1, c \\\\ 2), to: MyApp.Links
+             end
+             """) == %{
+               {"MyApp.Projects", :update, 1} => {"MyApp.Links", :update, 3},
+               {"MyApp.Projects", :update, 2} => {"MyApp.Links", :update, 3},
+               {"MyApp.Projects", :update, 3} => {"MyApp.Links", :update, 3}
+             }
+    end
+
+    test "the deprecated list form gives one entry per function" do
+      assert delegates("""
+             defmodule MyApp.Projects do
+               defdelegate [first(x), second(x, y)], to: MyApp.Links
+             end
+             """) == %{
+               {"MyApp.Projects", :first, 1} => {"MyApp.Links", :first, 1},
+               {"MyApp.Projects", :second, 2} => {"MyApp.Links", :second, 2}
+             }
+    end
+
+    test "of two defdelegates of one function, the first wins (Elixir runs the first clause)" do
+      assert delegates("""
+             defmodule MyApp.Projects do
+               defdelegate f(x), to: MyApp.First
+               defdelegate f(x), to: MyApp.Second
+             end
+             """) == %{{"MyApp.Projects", :f, 1} => {"MyApp.First", :f, 1}}
+    end
+
+    test "a target that is no alias or __MODULE__ form and a name that is no atom are left out" do
+      assert delegates("""
+             defmodule MyApp.Projects do
+               defdelegate encode(term), to: :erlang, as: :term_to_binary
+               defdelegate run(x), to: mod
+               defdelegate unquote(name)(x), to: MyApp.Links
+               defdelegate other(x), to: unquote(target)
+               defdelegate bad_as(x), to: MyApp.Links, as: "string"
+             end
+             """) == %{}
+    end
+  end
 end

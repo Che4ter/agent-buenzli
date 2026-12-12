@@ -4,6 +4,22 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release lists
 subsection per area (core, elixir, android, go, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.5.0-rc.7 (2026-12-12)
+
+rc.7 is rc.6 plus the Credo hook's classification of a Ctrl-C as a timeout, bounded reads of the Codex path rules, `trust_specs` through `defdelegate`, a preview in the `rules-migrate` skill, and two Credo tuning items (a literal-fragment policy for `UnsafeApi`, an `allow:` option for `NoReadInBroadcastHandler`).
+
+### core
+
+- The `rules-migrate` skill shows a preview before the owner's yes: the generated file names the switch plans, the hand-written files at those names, the kept ids that will also stand in a generated file (an `edited` rule kept as an own rule comes back in the generated file), and, in Codex, the rules the path-rules hook delivers for one path today and what changes.
+- Codex path rules: the walk of `.claude/rules` stops after 4096 entries (files, folders and links; logged once as `too_many_project_entries`), besides the 256 `.md` files; a hand-written rule's `paths:` are read from its first 64 KiB, so a frontmatter that ends later and has a `paths:` line in those 64 KiB is skipped and logged (`frontmatter over 64 KiB`), and a hand-written rule of at most 64 KiB is read once per edit; the brace expansions of all globs of one rule share one budget of 1000 patterns and 4 MiB, as Claude Code documents it (was 1000 patterns per glob; a glob without braces does not count), a glob past it is matched with literal braces (a brace escaped with `\` stays one literal brace, no longer a backslash and a brace), and a glob that does not fit is no longer expanded to find that out. The globs of the spec check and the flow reminder, one glob alone, get the same bound: one whose expansions hold more than 4 MiB is matched with literal braces. A rules folder of ordinary size gives the same output as before.
+
+### elixir
+
+- Credo hook: a terminal or console Ctrl-C that ends Mise or the Credo run before `buenzli` sees it is logged as the timeout it is (`"outcome": "timeout"`, as a cancelled lock wait already is), not as a failed Credo run; a Mise lookup that the caller cancelled is logged as `"outcome": "timeout"` instead of `"outcome": "skipped"` with `mise cannot resolve mix` (also for a signal to `buenzli`; a Mise lookup that runs out of its own 2 s still logs `mise cannot resolve mix`). A Mise lookup or Credo run that fails on its own reaches its log record at most 0.5 s later.
+- `SwallowedChangesetError` with `trust_specs: true`: a callee that is a `defdelegate` without its own `@spec` takes the spec of its target (also through a chain of `defdelegate`s; a facade's own `@spec` still wins), when the target's file is in the run. The default (`trust_specs: false`) is unchanged; baseline effect: none with the default, fewer sites with `trust_specs: true` where a facade delegates to a function whose spec has no changeset.
+- `config.credo.exs.example` shows how a project that allows literal SQL fragments without a marker adapts the `UnsafeApi` table: drop the `fragment` row of UNSAFE-04 (a fragment's SQL text must be a compile-time literal, Ecto enforces it); identifiers, constants and splices inside a fragment and dynamic SQL stay checked.
+- `NoReadInBroadcastHandler` takes `allow:` (default `[]`): calls that a `forbidden:` pattern matches but that read no database, such as a read of cached GenServer state; they are never reported and, with `remote_depth:`, followed like any other call. The message now says the call is configured as forbidden (`forbidden:`) instead of stating a database read, and names `allow:`. Effect on consumers: the message text of every site changes; counts and the baseline are unchanged with the default.
+
 ## v0.5.0-rc.6 (2026-12-11)
 
 rc.6 is rc.5 plus the Go stack (status early): the Go rules, spec-time design rules and modules, delivered by `buenzli fetch-rules` after `buenzli fetch-rules --init --stack go` (the Go rules ship in the tag of the binary, whose version `--init` writes as `ref`), the Go prefixes and core globs row, the Android spec-time design rules, and the fix of rc.5's red public Python job.

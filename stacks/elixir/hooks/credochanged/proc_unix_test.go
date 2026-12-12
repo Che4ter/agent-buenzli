@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -139,14 +140,57 @@ func TestCallerCancelLeavesChildInCallerGroup(t *testing.T) {
 	}
 }
 
-// cancelOnMarker cancels once the file at marker has content (the fake child is running), polling
-// for at most 5 s, then cancels anyway so the test cannot hang.
-func cancelOnMarker(marker string, cancel context.CancelFunc) {
-	for range 100 {
-		if data, err := os.ReadFile(marker); err == nil && len(data) > 0 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
+// skipWhenSIGINTIgnored skips a test whose fake child must end by SIGINT.
+func skipWhenSIGINTIgnored(t *testing.T) {
+	t.Helper()
+	if signal.Ignored(syscall.SIGINT) {
+		t.Skip("SIGINT is ignored in this process (a background job of a shell without job control): the fake child inherits that and cannot end by SIGINT")
 	}
-	cancel()
+}
+
+// TestCredoSignalledWaitsForCancel: a terminal Ctrl-C reaches the Credo run and the binary at once;
+// a run that the signal ended before the binary's cancel arrives is the cancel: errTimeout.
+func TestCredoSignalledWaitsForCancel(t *testing.T) {
+	skipWhenSIGINTIgnored(t)
+	s := newSandbox(t)
+	s.mix("kill -INT $$\nexec sleep 5")
+	_, _, err := runCredo(cancelAfter(t), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
+	if !errors.Is(err, errTimeout) {
+		t.Fatalf("runCredo(lib/a.ex) err = %v, want errTimeout", err)
+	}
+}
+
+// TestProbeSignalledWaitsForCancel: a Mise probe that a terminal Ctrl-C ended before the binary's
+// cancel arrives is the cancel: context.Canceled, of kind timeout.
+func TestProbeSignalledWaitsForCancel(t *testing.T) {
+	skipWhenSIGINTIgnored(t)
+	s := newSandbox(t)
+	mise := filepath.Join(s.bin, "fake-mise")
+	if err := os.WriteFile(mise, []byte("#!/bin/sh\nkill -INT $$\nexec sleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := probe(cancelAfter(t), s.root, 20*time.Second, mise, "ls")
+	if !errors.Is(err, context.Canceled) || errkind.Of(err) != errkind.Timeout {
+		t.Fatalf("probe(ls) err = %v (kind %s), want Canceled of kind timeout", err, errkind.Of(err))
+	}
+}
+
+// TestCredoSignalledWithoutCancelIsAFailure: with no cancel coming, a run ended by SIGINT is a
+// failed run, at most the grace (0.5 s) later.
+func TestCredoSignalledWithoutCancelIsAFailure(t *testing.T) {
+	skipWhenSIGINTIgnored(t)
+	s := newSandbox(t)
+	s.mix("kill -INT $$")
+	t0 := time.Now()
+	_, ok, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
+	if elapsed := time.Since(t0); elapsed > 1500*time.Millisecond {
+		t.Errorf("runCredo(lib/a.ex) took %v, want at most 1.5 s", elapsed)
+	}
+	if ok || err != nil {
+		t.Fatalf("runCredo(lib/a.ex) = ok %v, err %v; want false, nil", ok, err)
+	}
+	entries := s.logEntries(t)
+	if len(entries) != 1 || entries[0]["outcome"] != "error" || entries[0]["error"] != "no credo json" {
+		t.Fatalf("log = %v, want one error record with error \"no credo json\"", entries)
+	}
 }

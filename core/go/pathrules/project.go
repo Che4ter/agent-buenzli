@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,23 +19,38 @@ import (
 // skipped ones included; the rest is not read (logged once).
 const MaxProjectFiles = 256
 
-// headBytes is how much of a file is read first to find a generated header: a generated file is
-// never read whole by the walk.
+// MaxProjectEntries is how many folder entries the walk of .claude/rules lists (a count of
+// entries: files of any name, folders and links, the root's included); a folder that would pass
+// it is not used and the walk ends there (logged once).
+const MaxProjectEntries = 4096
+
+// headBytes is how much of a file the walk reads (a count of bytes): a generated header and the
+// `paths:` frontmatter must lie in it, and a file no longer than it is kept to be sent.
 const headBytes = 64 * 1024
 
+// ruleText is what the walk read of a file: its first headBytes, decoded, and whether that is the
+// whole file.
+type ruleText struct {
+	text  string
+	whole bool
+}
+
 // projectRule is a project-owned rule file whose `paths:` globs matched an edited path: its
-// "/"-separated name under .claude/rules and its globs. Its text is not kept: the files that are
-// sent are read again then, so the walk holds one file at a time.
+// "/"-separated name under .claude/rules, its globs, and its text when the walk read it whole
+// ("" otherwise: it is read again when it is sent).
 type projectRule struct {
 	name     string
 	patterns []any
+	text     string
 }
 
 // projectScan is what the walk of .claude/rules found: the matched project-owned files in walk
-// order, and the project-owned files among the table keys whose table globs matched.
+// order, the project-owned files among the table keys whose table globs matched, and the text of
+// those keys the walk read whole.
 type projectScan struct {
 	matched     []projectRule
 	handWritten map[string]bool
+	texts       map[string]string
 }
 
 func skipProjectRule(ctx context.Context, root, name, reason string) {
@@ -65,28 +80,34 @@ func generated(text string) bool {
 // scanProject walks root/.claude/rules, subfolders included, for the project-owned rule files
 // (regular `*.md` files without a generated header) and keeps those whose `paths:` globs match one
 // of relpaths. keys are the valid table keys, true for those whose table globs matched. Only plain
-// folders are walked (a link or other entry that is not a .md file is logged, not followed); a
-// file is read as readRule reads it (inside the folder, regular, at most MaxRuleBytes), its first
-// headBytes first, so a generated file is not read whole. A skipped file is logged by name, never
+// folders are walked (a link or other entry that is not a .md file is logged, not followed), and
+// at most MaxProjectEntries entries are listed; a file is checked as readRule checks it (inside
+// the folder, regular, at most MaxRuleBytes) and only its first headBytes are read. A skipped
+// file is logged by name, never
 // by content, except a table key that cannot be read: the table's reader logs that one when it is
 // sent. A missing folder is no match; a cancelled ctx ends the walk with what was found.
 func scanProject(ctx context.Context, root string, keys map[string]bool, relpaths []string) projectScan {
-	scan := projectScan{handWritten: map[string]bool{}}
+	scan := projectScan{handWritten: map[string]bool{}, texts: map[string]string{}}
 	dir := rulesDir(root)
 	folder, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return scan
 	}
-	seen := 0
+	seen, listed := 0, 0
 	var walk func(abs, rel string) bool
 	walk = func(abs, rel string) bool {
-		entries, err := os.ReadDir(abs)
+		entries, more, err := fileio.ReadDirN(abs, MaxProjectEntries-listed)
 		if err != nil {
 			if rel != "" {
 				skipProjectRule(ctx, root, rel, errorName(err))
 			}
 			return true
 		}
+		if more {
+			logEvent(ctx, map[string]any{"outcome": "too_many_project_entries", "root": pycompat.Path(root), "max": MaxProjectEntries})
+			return false
+		}
+		listed += len(entries)
 		for _, e := range entries {
 			if ctx.Err() != nil {
 				return false
@@ -130,54 +151,72 @@ func scanProject(ctx context.Context, root string, keys map[string]bool, relpath
 // add reads one candidate file and records it when it is project-owned.
 func (scan *projectScan) add(ctx context.Context, root, folder, name string, keys map[string]bool, relpaths []string) {
 	matchedKey, isKey := keys[name]
-	text, err := readInside(folder, filepath.Join(rulesDir(root), filepath.FromSlash(name)))
+	rule, err := readInside(folder, filepath.Join(rulesDir(root), filepath.FromSlash(name)))
 	if err != nil {
 		if !isKey {
 			skipProjectRule(ctx, root, name, errorName(err))
 		}
 		return
 	}
-	if generated(text) {
+	if generated(rule.text) {
 		return
+	}
+	text := ""
+	if rule.whole {
+		text = rule.text
 	}
 	if matchedKey {
 		scan.handWritten[name] = true
+		if rule.whole {
+			scan.texts[name] = text
+		}
 	}
-	patterns, reason := frontmatterPaths(text)
+	patterns, reason := frontmatterPaths(rule)
 	if reason != "" {
 		skipProjectRule(ctx, root, name, reason)
 		return
 	}
 	if _, _, ok := firstMatch(patterns, relpaths); ok {
-		scan.matched = append(scan.matched, projectRule{name: name, patterns: patterns})
+		scan.matched = append(scan.matched, projectRule{name: name, patterns: patterns, text: text})
 	}
 }
 
-// readInside is the text of path when it resolves to a regular file inside folder (a resolved
-// path) of at most MaxRuleBytes, decoded with replacement. Its first headBytes are read first: a
-// generated file is returned as that head only (generated reports it), never read whole.
-func readInside(folder, path string) (string, error) {
+// readInside is the first headBytes of path, decoded with replacement, when it resolves to a
+// regular file inside folder (a resolved path); the file is opened once. A generated file is
+// returned as that head whatever its size (generated reports it); any other file over
+// MaxRuleBytes is an error. whole is decided by the bytes read, never by the size, so a file that
+// grows meanwhile is never taken whole when it was cut.
+func readInside(folder, path string) (ruleText, error) {
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", err
+		return ruleText{}, err
 	}
 	if _, ok := relative(target, folder); !ok {
-		return "", valueError("outside .claude/rules")
+		return ruleText{}, valueError("outside .claude/rules")
 	}
-	head, err := fileio.Head(target, headBytes)
+	f, err := fileio.Open(target)
 	if errors.Is(err, fileio.ErrNotRegular) {
-		return "", valueError("not a file")
+		return ruleText{}, valueError("not a file")
 	} else if err != nil {
-		return "", err
+		return ruleText{}, err
 	}
-	if text := pycompat.DecodeReplace(head); generated(text) {
-		return text, nil
-	}
-	data, err := readRegular(target)
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
-		return "", err
+		return ruleText{}, err
 	}
-	return pycompat.DecodeReplace(data), nil
+	data, err := io.ReadAll(io.LimitReader(f, headBytes+1))
+	if err != nil {
+		return ruleText{}, err
+	}
+	rule := ruleText{text: pycompat.DecodeReplace(data[:min(len(data), headBytes)]), whole: len(data) <= headBytes}
+	if generated(rule.text) {
+		return rule, nil
+	}
+	if info.Size() > MaxRuleBytes {
+		return ruleText{}, valueError("too large")
+	}
+	return rule, nil
 }
 
 // frontmatterPaths is the `paths:` globs of a rule file's frontmatter as Claude Code reads them
@@ -185,15 +224,25 @@ func readInside(folder, path string) (string, error) {
 // (`- glob`) or flow (`[a, b]`), or one string that is a comma-separated list; items quoted
 // (double or single) or bare. No frontmatter, no `paths:` key, or an empty or null value is no
 // globs and no reason. Anything else (a map, a number, a block scalar, a repeated key, an opener
-// without a closer before a `paths:` line) is a reason to skip the file, never its content.
-func frontmatterPaths(text string) ([]any, string) {
+// without a closer before a `paths:` line) is a reason to skip the file, never its content. Only
+// the head is read: when it is not the whole file its last line is dropped (it may be cut, and a
+// cut "----" would read as the closer), and a frontmatter that does not end in it is skipped
+// when a `paths:` line is in it.
+func frontmatterPaths(rule ruleText) ([]any, string) {
+	text := rule.text
+	if !rule.whole {
+		text = text[:strings.LastIndexByte(text, '\n')+1]
+	}
 	lines, _, ok := mdscan.FrontMatter(text)
 	if !ok {
 		all := strings.Split(text, "\n")
-		if mdscan.IsDelimiter(all[0]) && hasPathsLine(all[1:]) {
-			return nil, "unparsable frontmatter"
+		switch {
+		case !mdscan.IsDelimiter(all[0]) || !hasPathsLine(all[1:]):
+			return nil, ""
+		case !rule.whole:
+			return nil, "frontmatter over 64 KiB"
 		}
-		return nil, ""
+		return nil, "unparsable frontmatter"
 	}
 	value, block, found, reason := pathsEntry(lines)
 	if reason != "" || !found {

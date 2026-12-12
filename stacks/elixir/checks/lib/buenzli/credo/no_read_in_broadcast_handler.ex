@@ -12,6 +12,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
         "MyApp.*.fetch_*",
         "MyApp.*.list_*"
       ],
+      allow: [],
       page_behaviours: [],
       page_callbacks: [derive: 1, tick: 1],
       derive_modules: [],
@@ -28,8 +29,9 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       Flags a `handle_info/2` clause (def or defp, so `attach_hook` handlers count)
       whose message is one of `messages:` (its atom or the tuple's first element) and
       whose body reaches a `forbidden:` call, following local functions up to `depth:`
-      levels. Calls into other modules are not followed by default (`remote_depth: 0`);
-      a reviewer follows them (PAY-04). With `remote_depth:` above 0 it also follows calls
+      levels. A call in `allow:` (the grammar of `forbidden:`) is no read: a read of cached
+      server state that a broad `forbidden:` pattern also matches. Calls into other modules are
+      not followed by default (`remote_depth: 0`); a reviewer follows them (PAY-04). With `remote_depth:` above 0 it also follows calls
       into modules defined in any file of the same Credo run (also files outside its own
       `files:` scope), up to that many hops, with each module's recovery paths pruned, never
       into a call that is already a forbidden read; set it only after measuring its precision
@@ -63,7 +65,9 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
         messages:
           "Message keys (atoms) whose handlers must not read; list only messages that carry data, never `{event, ids}` pings. Defaults to `[]`, which watches no handler and reports one issue per run until set.",
         forbidden:
-          "Calls that read (\"Mod.fun\", \"Mod.prefix*\", \"Mod.*\"; `*` matches any part).",
+          "Calls treated as reads (\"Mod.fun\", \"Mod.prefix*\", \"Mod.*\"; `*` matches any part).",
+        allow:
+          "Calls that forbidden: matches but that read no database (a read of cached GenServer state); never reported.",
         page_behaviours: "Behaviours whose page callbacks run per broadcast and tick.",
         page_callbacks: "Callbacks (name: arity) treated as handlers in such a page.",
         derive_modules: "Modules whose public derive/1,2 run per broadcast.",
@@ -150,6 +154,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
     issue_meta = IssueMeta.for(source_file, params)
     messages = Params.get(params, :messages, __MODULE__)
     forbidden = Params.get(params, :forbidden, __MODULE__)
+    allow = Params.get(params, :allow, __MODULE__)
     depth = Params.get(params, :depth, __MODULE__)
     remote_depth = Params.get(params, :remote_depth, __MODULE__)
     remote_depth = if is_integer(remote_depth), do: remote_depth, else: 0
@@ -169,7 +174,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       module: own_module(ast),
       index: index,
       remote_depth: remote_depth,
-      stop_remote: &Calls.call_matches?(&1, &2, forbidden)
+      stop_remote: &read?(&1, &2, forbidden, allow)
     ]
 
     page_keys = page_keys(ast, aliases, page_behaviours, page_callbacks, derive_modules)
@@ -185,13 +190,14 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       for {label, clause, name, _arity} <- handlers,
           not MapSet.member?(recovery, {name, clause.line}),
           not Common.marked?(lines, clause.line, ["broadcast-read"]),
-          {line, reads} <- reads(clause.body, funs, aliases, depth, walk, forbidden),
+          {line, reads} <- reads(clause.body, funs, aliases, depth, walk, {forbidden, allow}),
           not Common.marked?(lines, line, ["broadcast-read"]) do
         Common.issue(
           issue_meta,
           __MODULE__,
-          "#{label} reaches #{Enum.join(reads, ", ")}: a broadcast handler must not read the database; " <>
-            "derive from the event or keep the data from mount.",
+          "#{label} reaches #{Enum.join(reads, ", ")}, configured as forbidden (`forbidden:`): " <>
+            "a broadcast handler does no database read; derive from the event or keep the data " <>
+            "from mount. A call that reads no database (cached server state) goes into `allow:`.",
           line,
           reads |> hd() |> String.split(".") |> List.last()
         )
@@ -246,12 +252,16 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
     pages ++ derive
   end
 
-  defp reads(body, funs, aliases, depth, walk, forbidden) do
+  # A call is a read when a `forbidden:` pattern matches it and no `allow:` pattern does.
+  defp read?(mod, fun, forbidden, allow),
+    do: Calls.call_matches?(mod, fun, forbidden) and not Calls.call_matches?(mod, fun, allow)
+
+  defp reads(body, funs, aliases, depth, walk, {forbidden, allow}) do
     body
     |> Calls.reached_calls(funs, aliases, depth, walk)
     |> Enum.flat_map(fn
       {:remote, mod, fun, _arity, line} ->
-        if Calls.call_matches?(mod, fun, forbidden), do: [{line, "#{mod}.#{fun}"}], else: []
+        if read?(mod, fun, forbidden, allow), do: [{line, "#{mod}.#{fun}"}], else: []
 
       _local ->
         []

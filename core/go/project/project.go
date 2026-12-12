@@ -17,9 +17,9 @@ import (
 // gitWaitDelay bounds how long Go waits for a killed git's pipes (unit: time.Duration).
 const gitWaitDelay = 500 * time.Millisecond
 
-// signalGrace bounds how long a git that ended by SIGINT or SIGTERM waits for the caller's ctx to be
-// cancelled: a terminal Ctrl-C reaches git and the binary at once, and the binary's cancel may come
-// after git's exit (unit: time.Duration).
+// signalGrace bounds how long AfterExit waits for the caller's ctx to be cancelled after a child
+// ended: a terminal Ctrl-C reaches the child and the binary at once, and the binary's cancel may come
+// after the child's exit (unit: time.Duration).
 const signalGrace = 500 * time.Millisecond
 
 // maxLinks bounds the symlinks Lenient follows (like the kernel's limit).
@@ -149,14 +149,7 @@ func RunGitEnv(ctx context.Context, dir string, env []string, args []string, tim
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = gitWaitDelay
 	runErr := runTree(ctx, cmd)
-	if ctx.Err() == nil && exitedBySignal(runErr) {
-		grace := time.NewTimer(signalGrace)
-		select {
-		case <-ctx.Done():
-		case <-grace.C:
-		}
-		grace.Stop()
-	}
+	AfterExit(ctx, runErr, false) // git re-raises SIGINT; a non-zero git exit is ordinary (git diff exits 1)
 	if err := ctx.Err(); err != nil {
 		return stdout.Bytes(), stderr.Bytes(), -1, err
 	}
@@ -168,6 +161,25 @@ func RunGitEnv(ctx context.Context, dir string, env []string, args []string, tim
 		return nil, nil, -1, runErr
 	}
 	return stdout.Bytes(), stderr.Bytes(), 0, nil
+}
+
+// AfterExit waits up to signalGrace for ctx to end when ctx is still live and runErr is the exit
+// of a child that a terminal or console Ctrl-C may have ended before the caller's ctx was
+// cancelled: a child ended by SIGINT or SIGTERM (Unix; an exit status on Windows carries no
+// signal), and, when anyFailure is true, also one that exited with a non-zero code (a child that
+// handles the interrupt itself and exits, on every OS). The caller reads ctx.Err() after it.
+func AfterExit(ctx context.Context, runErr error, anyFailure bool) {
+	var exit *exec.ExitError
+	failed := anyFailure && errors.As(runErr, &exit) && exit.ExitCode() != 0
+	if ctx.Err() != nil || !(exitedBySignal(runErr) || failed) {
+		return
+	}
+	grace := time.NewTimer(signalGrace)
+	defer grace.Stop()
+	select {
+	case <-ctx.Done():
+	case <-grace.C:
+	}
 }
 
 // runTree is cmd.Run with git killed on a timeout (on Unix the git process, on Windows the tree; see

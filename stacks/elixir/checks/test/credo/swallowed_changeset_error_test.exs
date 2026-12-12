@@ -773,6 +773,103 @@ defmodule Buenzli.Credo.SwallowedChangesetErrorTest do
       assert SwallowedChangesetError.with_spec_index(exec, [live], params, & &1) == params
     end
 
+    defp facade_file(line) do
+      """
+      defmodule MyApp.Projects do
+        alias MyApp.Projects.Links
+        #{line}
+      end
+      """
+      |> to_source_file("lib/my_app/projects.ex")
+    end
+
+    defp links_file(spec, name \\ "delete_link", args \\ "_params") do
+      """
+      defmodule MyApp.Projects.Links do
+        #{spec}
+        def #{name}(#{args}), do: :ok
+      end
+      """
+      |> to_source_file("lib/my_app/projects/links.ex")
+    end
+
+    defp mid_file(line) do
+      """
+      defmodule MyApp.Projects.Mid do
+        #{line}
+      end
+      """
+      |> to_source_file("lib/my_app/projects/mid.ex")
+    end
+
+    @safe "@spec delete_link(map()) :: :ok | {:error, :not_found}"
+    @unsafe "@spec delete_link(map()) :: :ok | {:error, Ecto.Changeset.t()}"
+
+    test "a defdelegate facade takes the safe spec of its target" do
+      live = live_file()
+      facade = facade_file("defdelegate delete_link(params), to: Links")
+      assert run_all([live, facade, links_file(@safe)], live) == []
+    end
+
+    test "a defdelegate facade takes the changeset spec of its target" do
+      live = live_file()
+      facade = facade_file("defdelegate delete_link(params), to: Links")
+      assert run_all([live, facade, links_file(@unsafe)], live) == [6]
+    end
+
+    test "a defdelegate facade whose target has no spec is flagged" do
+      live = live_file()
+      facade = facade_file("defdelegate delete_link(params), to: Links")
+      assert run_all([live, facade, links_file("@doc false")], live) == [6]
+    end
+
+    test "a facade's own spec wins over its target's" do
+      live = live_file()
+      facade = facade_file(@unsafe <> "\n  defdelegate delete_link(params), to: Links")
+      assert run_all([live, facade, links_file(@safe)], live) == [6]
+    end
+
+    test "a defdelegate with `as:` takes the spec of the renamed target" do
+      live = live_file()
+      facade = facade_file("defdelegate delete_link(params), to: Links, as: :remove")
+      links = links_file("@spec remove(map()) :: :ok | {:error, :not_found}", "remove")
+      assert run_all([live, facade, links], live) == []
+    end
+
+    test "a chain of defdelegates is followed to the spec" do
+      live = live_file()
+      facade = facade_file("defdelegate delete_link(params), to: MyApp.Projects.Mid")
+      mid = mid_file("defdelegate delete_link(params), to: MyApp.Projects.Links")
+      assert run_all([live, facade, mid, links_file(@safe)], live) == []
+    end
+
+    test "a cycle of defdelegates gives no spec and is flagged" do
+      live = live_file()
+      facade = facade_file("defdelegate delete_link(params), to: MyApp.Projects.Mid")
+      mid = mid_file("defdelegate delete_link(params), to: MyApp.Projects")
+      assert run_all([live, facade, mid, links_file(@safe)], live) == [6]
+    end
+
+    test "a facade arity made by a default takes the target's spec at the full arity" do
+      live = live_file()
+      facade = facade_file("defdelegate delete_link(params, opts \\\\ []), to: Links")
+      spec = "@spec delete_link(map(), keyword()) :: :ok | {:error, :not_found}"
+      links = links_file(spec, "delete_link", "_params, _opts")
+      assert run_all([live, facade, links], live) == []
+    end
+
+    test "trust_specs off: a defdelegate facade is flagged" do
+      live = live_file()
+      facade = facade_file("defdelegate delete_link(params), to: Links")
+      assert run_all([live, facade, links_file(@safe)], live, []) == [6]
+    end
+
+    test "a defdelegate facade whose target file is not in the run is flagged" do
+      live = live_file()
+      facade = facade_file("defdelegate delete_link(params), to: Links")
+      assert run_all([live, facade], live) == [6]
+    end
+
     test "with trust_specs the per-file params carry only a handle to the index" do
       live = live_file()
       ctx = context_file("@spec delete_link(map()) :: :ok | {:error, :not_found}")

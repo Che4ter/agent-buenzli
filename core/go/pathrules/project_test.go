@@ -183,6 +183,10 @@ func TestFilesWithoutPathsAreNotCandidatesAndNotLogged(t *testing.T) {
 		"nullkw.md":  own("paths: null", "BODY"),
 		"spaced.md":  own("paths:   ", "BODY"),
 		"comment.md": own("paths: # none", "BODY"),
+		"break.md":   "---\n" + strings.Repeat("a thematic break, then text\n", 3000),
+		"cut.md":     cutAtTheHead("---\n"),
+		// a paths: line past the head is not seen: no globs, as for a file without one
+		"late.md": "---\n" + strings.Repeat("description: x\n", 5000) + "paths: lib/**\n---\nBODY\n",
 	})
 	if got := Matched(context.Background(), root, []string{"lib/a.ex"}); len(got) != 0 {
 		t.Errorf("matched %v", got)
@@ -361,5 +365,133 @@ func TestGeneratedFileIsReadOnlyToItsHead(t *testing.T) {
 	}
 	if skipped := skippedProjectRules(t, logPath); len(skipped) != 0 {
 		t.Errorf("a generated file was read whole: %v", skipped)
+	}
+}
+
+// cutAtTheHead is prefix, one filler line, then a "----" line whose first three bytes end the
+// headBytes head, then more frontmatter lines and no closer.
+func cutAtTheHead(prefix string) string {
+	filler := "description: " + strings.Repeat("x", headBytes-3-len(prefix)-len("description: ")-1) + "\n"
+	text := prefix + filler + "----\nmore: y\n" + strings.Repeat("z: 1\n", 100)
+	if text[headBytes-3:headBytes+1] != "----" {
+		panic("cutAtTheHead: the cut is not at the head's end")
+	}
+	return text
+}
+
+func TestProjectRuleWalkStopsAfterMaxProjectEntries(t *testing.T) {
+	if MaxProjectEntries != 4096 {
+		t.Fatalf("MaxProjectEntries = %d", MaxProjectEntries)
+	}
+	root, logPath := newProject(t, map[string]any{}, nil)
+	rule := own("paths: lib/**", "BODY")
+	writeRule(t, root, "a-own.md", rule)
+	writeRule(t, root, "z-late.md", rule)
+	for i := range MaxProjectEntries + 1 {
+		writeRule(t, root, fmt.Sprintf("many/f%04d.txt", i), "")
+	}
+	if diff := cmp.Diff([]string{"a-own.md"}, Matched(t.Context(), root, []string{"lib/a.ex"})); diff != "" {
+		t.Errorf("Matched mismatch (-want +got):\n%s", diff)
+	}
+	recs := logged(t, logPath)
+	if len(recs) != 1 || recs[0]["outcome"] != "too_many_project_entries" || recs[0]["max"] != float64(4096) {
+		t.Errorf("log %v, want one too_many_project_entries record with max 4096", recs)
+	}
+}
+
+func TestFoldersCountAsEntries(t *testing.T) {
+	root, logPath := newProject(t, map[string]any{}, nil)
+	for i := range 4100 {
+		if err := os.MkdirAll(filepath.Join(root, ".claude", "rules", "f", fmt.Sprintf("d%04d", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := Matched(t.Context(), root, []string{"lib/a.ex"}); len(got) != 0 {
+		t.Errorf("matched %v", got)
+	}
+	recs := logged(t, logPath)
+	if len(recs) != 1 || recs[0]["outcome"] != "too_many_project_entries" || recs[0]["max"] != float64(4096) {
+		t.Errorf("log %v, want one too_many_project_entries record with max 4096", recs)
+	}
+}
+
+func TestProjectRuleIsReadOnceWhenSmall(t *testing.T) {
+	t.Run("own paths", func(t *testing.T) {
+		root, _ := newProject(t, map[string]any{}, nil)
+		writeRule(t, root, "own.md", own("paths: lib/**", "FIRST"))
+		m := matchRules(t.Context(), root, []string{"lib/a.ex"})
+		writeRule(t, root, "own.md", own("paths: lib/**", "SECOND"))
+		sel := selectRules(t.Context(), nil, root, m, map[string]string{}, &room{budget: DefaultBudget})
+		if len(sel.blocks) != 1 || !strings.Contains(sel.blocks[0], "FIRST") {
+			t.Errorf("blocks %q, want the text the walk read", sel.blocks)
+		}
+	})
+	t.Run("hand-written table key", func(t *testing.T) {
+		root, _ := newProject(t, map[string]any{"a.md": []string{"lib/**"}, "z.md": []string{"lib/**"}}, map[string]string{
+			"a.md": generatedRule("lib/**", "GEN A"),
+			"z.md": own("description: x", "OWN Z FIRST"),
+		})
+		m := matchRules(t.Context(), root, []string{"lib/x.ex"})
+		if diff := cmp.Diff([]string{"z.md", "a.md"}, m.names); diff != "" {
+			t.Fatalf("names mismatch (-want +got):\n%s", diff)
+		}
+		writeRule(t, root, "z.md", own("description: x", "OWN Z SECOND"))
+		sel := selectRules(t.Context(), nil, root, m, map[string]string{}, &room{budget: DefaultBudget})
+		if len(sel.blocks) != 2 || !strings.Contains(sel.blocks[0], "OWN Z FIRST") || !strings.Contains(sel.blocks[1], "GEN A") {
+			t.Errorf("blocks %q, want the walk's text of z.md, then a.md", sel.blocks)
+		}
+	})
+}
+
+func TestLargeMatchedProjectRuleIsReadWholeAtSend(t *testing.T) {
+	root, logPath := newProject(t, map[string]any{}, nil)
+	front := "---\npaths: lib/**\n---\n"
+	text := front + strings.Repeat("x", headBytes+1000-len(front)-len("\nTAIL\n")) + "\nTAIL\n"
+	writeRule(t, root, "large.md", text)
+	got := handle(t, event(root, "", "lib/a.ex"), env("", map[string]any{"budget_chars": json.Number("5000000")}))
+	if len(got) != 1 || !strings.HasSuffix(got[0], "\nTAIL") {
+		t.Fatalf("got %d blocks, want one ending with TAIL", len(got))
+	}
+	if skipped := skippedProjectRules(t, logPath); len(skipped) != 0 {
+		t.Errorf("logged %v", skipped)
+	}
+}
+
+func TestFrontmatterOverTheHeadIsSkippedAndLogged(t *testing.T) {
+	for _, c := range []struct{ name, text string }{
+		{"long frontmatter", "---\npaths: lib/**\n" + strings.Repeat("description: x\n", 5000) + "---\nBODY\n"},
+		{"closer-like line cut at the head", cutAtTheHead("---\npaths: lib/**\n") + "---\nBODY\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, logPath := newProject(t, map[string]any{}, map[string]string{"long.md": c.text})
+			if got := Matched(t.Context(), root, []string{"lib/a.ex"}); len(got) != 0 {
+				t.Errorf("matched %v", got)
+			}
+			if diff := cmp.Diff(map[string]string{"long.md": "frontmatter over 64 KiB"}, skippedProjectRules(t, logPath)); diff != "" {
+				t.Errorf("skipped mismatch (-want +got):\n%s", diff)
+			}
+			raw, _ := os.ReadFile(logPath)
+			if strings.Contains(string(raw), "BODY") || strings.Contains(string(raw), "lib/**") {
+				t.Errorf("the log holds file content: %s", raw)
+			}
+		})
+	}
+}
+
+func TestRuleExpansionBudgetIsPerRule(t *testing.T) {
+	alts := func(prefix string) string {
+		parts := make([]string, 600)
+		for i := range parts {
+			parts[i] = fmt.Sprintf("%s%d", prefix, i)
+		}
+		return "{" + strings.Join(parts, ",") + "}"
+	}
+	g1, g2 := "lib/"+alts("a")+".ex", "test/"+alts("b")+".ex"
+	root, _ := newProject(t, map[string]any{}, map[string]string{"many.md": own("paths:\n  - \""+g1+"\"\n  - \""+g2+"\"", "BODY")})
+	if diff := cmp.Diff([]string{"many.md"}, Matched(t.Context(), root, []string{"lib/a5.ex"})); diff != "" {
+		t.Errorf("Matched(lib/a5.ex) mismatch (-want +got):\n%s", diff)
+	}
+	if got := Matched(t.Context(), root, []string{"test/b5.ex"}); len(got) != 0 {
+		t.Errorf("the second glob is expanded past the rule's budget: %v", got)
 	}
 }

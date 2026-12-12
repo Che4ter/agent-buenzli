@@ -201,6 +201,11 @@ unsafe_categories = [
     # a SQL string that is not a literal is reported and no marker exempts it
     hard_when: :interpolated
   },
+  # A project whose policy allows compile-time literal fragments without a marker drops the next
+  # row: `fragment`'s SQL text (its first argument) must be a compile-time literal (Ecto enforces
+  # it). The row after it still reports `identifier/1`, `constant/1` and `splice/1` inside a
+  # fragment (values put into the SQL text), and the UNSAFE-03 row above still reports dynamic SQL
+  # (hard when interpolated).
   %{name: "sql", id: "UNSAFE-04", locals: ["fragment"]},
   %{
     name: "sql",
@@ -322,6 +327,9 @@ sobelow_categories = %{
                "MyApp.*.fetch_*",
                "MyApp.*.list_*"
              ],
+             # Calls that a broad pattern above matches but that read no database (a read of cached
+             # GenServer state).
+             allow: [],
              # remote_depth: how many module hops to follow into your own modules (any file of
              # the same Credo run, also outside `files:`). The default 0 follows none (this file
              # only); raise it only after measuring its precision on your project.

@@ -742,6 +742,50 @@ defmodule Buenzli.Credo.UnsafeApiTest do
         assert issue.message =~ "UNSAFE-06" and issue.message =~ "(atom)"
       end
     end
+
+    # The example table without its `fragment` row: a policy that allows compile-time literal
+    # fragments without a marker.
+    defp scan_policy(source) do
+      {config, _} = Code.eval_file("config.credo.exs.example")
+
+      [categories] =
+        for %{checks: %{extra: extra}} <- config.configs,
+            {UnsafeApi, params} <- extra,
+            do: params[:categories]
+
+      source
+      |> to_source_file("lib/x.ex")
+      |> run_check(UnsafeApi,
+        categories: Enum.reject(categories, &(&1[:locals] == ["fragment"])),
+        placeholders: :allow
+      )
+    end
+
+    test "the comment above the fragment row explains the literal-fragment policy" do
+      assert File.read!("config.credo.exs.example") =~
+               "A project whose policy allows compile-time literal fragments without a marker drops the next"
+    end
+
+    test "a literal fragment: one UNSAFE-04 issue with the table, none under the policy" do
+      source = in_fun(~S|    from(r in "rows", where: fragment("lower(?)", r.name) == ^x)|)
+      assert [issue] = scan_example(source)
+      assert issue.message =~ "UNSAFE-04"
+      assert [] == scan_policy(source)
+    end
+
+    test "an identifier inside a fragment is still reported under the policy" do
+      source =
+        in_fun(~S|    from(r in "rows", where: fragment("? = ?", identifier(^x), ^x))|)
+
+      assert [issue] = scan_policy(source)
+      assert issue.message =~ "UNSAFE-04"
+    end
+
+    test "dynamic SQL is still reported under the policy" do
+      source = in_fun(~S|    MyApp.Repo.query!("SELECT * FROM t WHERE id = #{x}")|)
+      assert [issue] = scan_policy(source)
+      assert issue.message =~ "UNSAFE-03"
+    end
   end
 
   describe "detectors" do

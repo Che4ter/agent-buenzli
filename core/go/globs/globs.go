@@ -1,15 +1,17 @@
 // Package globs matches path-scoped rule globs for harnesses without native path rules.
 //
 // Claude Code's own matcher is the reference (https://code.claude.com/docs/en/memory,
-// "Path-specific rules", read 2026-12-05). A glob is matched against a '/'-separated path
+// "Path-specific rules", read 2026-12-12). A glob is matched against a '/'-separated path
 // relative to the project root:
 //   - A glob without "/" matches at any depth (`*.md`, `mix.exs`); a glob with a leading "/" is
 //     anchored at the root (`/*.md`); every other glob is anchored at the root.
 //   - `**` as a whole segment is zero or more segments; `*` and `?` never cross "/"; `[abc]`,
 //     `[a-c]` and `[!abc]` (or `[^abc]`) are bracket expressions that never match "/" (as `*` and
 //     `?`), a `[` that opens none makes the glob match nothing; `{a,b,*c}` expands (several
-//     groups multiply, nesting works) up to MaxExpansions, above that the glob is used
-//     unexpanded with literal braces; a brace without a top-level comma is literal; `\x` is a
+//     groups multiply, nesting works) within one budget (MaxExpansions, MaxExpansionBytes) that
+//     the globs of one rule share under CompileRule, in order (Compile: the glob alone); a glob
+//     without a brace group does not count against it, and a glob that would exceed what is left
+//     is used unexpanded with literal braces; a brace without a top-level comma is literal; `\x` is a
 //     literal x; every other character is literal.
 //   - Dot files and dot folders match like any other name (OQ 55).
 //   - A trailing `/**` also matches the folder path itself (`lib/**` on `lib`; OQ 59).
@@ -26,10 +28,17 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"unicode/utf8"
 )
 
-// MaxExpansions is the most patterns a brace expansion may produce (a count of patterns).
+// MaxExpansions is the most patterns the brace expansions of one rule may produce together (a
+// count of patterns), as Claude Code bounds a rule's `paths` list.
 const MaxExpansions = 1000
+
+// MaxExpansionBytes is the most the patterns of those expansions may hold together (a count of
+// bytes, UTF-8), Claude Code's second bound of the same budget.
+const MaxExpansionBytes = 4 * 1024 * 1024
 
 // maxExpandDepth bounds the expansion: a glob nested deeper is used unexpanded.
 const maxExpandDepth = 900
@@ -48,33 +57,142 @@ func (m Matcher) Match(relpath string) bool {
 	return m.re != nil && validPath(relpath) && m.re.MatchString(relpath)
 }
 
+// budget is what a brace expansion may produce: patterns and their bytes.
+type budget struct{ patterns, bytes int }
+
+var full = budget{MaxExpansions, MaxExpansionBytes}
+
+func (b budget) fits(in budget) bool { return b.patterns <= in.patterns && b.bytes <= in.bytes }
+
+// compiled is a cache entry: the Matcher and what its expansion used (zero for a glob whose
+// expansion does not fit the full budget, cached as its unexpanded form).
+type compiled struct {
+	m    Matcher
+	used budget
+}
+
 var (
 	cacheMu sync.Mutex
-	cache   = map[string]Matcher{}
+	cache   = map[string]compiled{}
 )
 
-// Compile returns the Matcher of glob; a Matcher that never matches for an invalid glob. It never
-// panics.
-func Compile(glob string) (m Matcher) {
+// expandedPatterns counts the patterns expandN produced (a test seam).
+var expandedPatterns atomic.Int64
+
+// literalKey is the cache key of a glob's unexpanded form; NUL is never part of a glob.
+func literalKey(glob string) string { return "\x00literal\x00" + glob }
+
+func lookup(key string) (compiled, bool) {
 	cacheMu.Lock()
-	cached, ok := cache[glob]
-	cacheMu.Unlock()
-	if ok {
-		return cached
+	defer cacheMu.Unlock()
+	c, ok := cache[key]
+	return c, ok
+}
+
+func store(key string, c compiled) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	if len(cache) >= cacheSize {
+		cache = map[string]compiled{}
 	}
+	cache[key] = c
+}
+
+// Compile returns the Matcher of glob, expanded within the whole budget; a Matcher that never
+// matches for an invalid glob. It never panics.
+func Compile(glob string) Matcher {
+	if c, ok := lookup(glob); ok {
+		return c.m
+	}
+	return safely(func() Matcher {
+		if c, ok := expanded(glob, full); ok {
+			return c.m
+		}
+		m := unexpanded(glob)
+		store(glob, compiled{m: m}) // no smaller budget fits it either
+		return m
+	})
+}
+
+// CompileRule returns the Matchers of the globs of one rule, in order, under one shared budget:
+// each glob with a brace group uses what its expansion produced, and one that would exceed what
+// is left is used unexpanded (later ones may still fit); a glob without a brace group does not
+// count. It never expands more than the budget for one glob, and never panics.
+func CompileRule(rule []string) []Matcher {
+	left := full
+	out := make([]Matcher, len(rule))
+	for i, glob := range rule {
+		out[i] = safely(func() Matcher {
+			if !hasGroup([]rune(glob)) {
+				return Compile(glob)
+			}
+			c, ok := lookup(glob)
+			switch {
+			case ok && c.used.patterns > 0 && c.used.fits(left):
+			case ok, left.patterns <= 0: // the expansion does not fit what is left
+				return unexpanded(glob)
+			default:
+				if c, ok = expanded(glob, left); !ok {
+					return unexpanded(glob)
+				}
+			}
+			left.patterns -= c.used.patterns
+			left.bytes -= c.used.bytes
+			return c.m
+		})
+	}
+	return out
+}
+
+// safely runs compile; a broken glob matches nothing, it never breaks a hook.
+func safely(compile func() Matcher) (m Matcher) {
 	defer func() {
-		if r := recover(); r != nil { // a broken glob matches nothing, it never breaks a hook
+		if r := recover(); r != nil {
 			m = Matcher{}
 		}
 	}()
-	m = build(glob)
-	cacheMu.Lock()
-	if len(cache) >= cacheSize {
-		cache = map[string]Matcher{}
+	return compile()
+}
+
+// expanded compiles glob with its brace expansion within room and caches it; false when the
+// expansion does not fit.
+func expanded(glob string, room budget) (compiled, bool) {
+	patterns, used, ok := expandN([]rune(glob), 0, room)
+	if !ok {
+		return compiled{}, false
 	}
-	cache[glob] = m
-	cacheMu.Unlock()
+	c := compiled{m: build(patterns), used: used}
+	store(glob, c)
+	return c, true
+}
+
+// unexpanded is the Matcher of glob with its braces literal.
+func unexpanded(glob string) Matcher {
+	key := literalKey(glob)
+	if c, ok := lookup(key); ok {
+		return c.m
+	}
+	m := build([][]rune{literalBraces([]rune(glob))})
+	store(key, compiled{m: m})
 	return m
+}
+
+// literalBraces is glob with every brace that is not escaped yet escaped; an escape (`\x`) is
+// kept as it is.
+func literalBraces(glob []rune) []rune {
+	out := make([]rune, 0, len(glob))
+	for i := 0; i < len(glob); i++ {
+		switch c := glob[i]; {
+		case c == '\\' && i+1 < len(glob):
+			out = append(out, c, glob[i+1])
+			i++
+		case c == '{' || c == '}':
+			out = append(out, '\\', c)
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Matches reports whether relpath matches glob.
@@ -97,11 +215,7 @@ func validPath(relpath string) bool {
 	return true
 }
 
-func build(glob string) Matcher {
-	patterns, ok := expand([]rune(glob), 0)
-	if !ok {
-		patterns = [][]rune{[]rune(strings.NewReplacer("{", `\{`, "}", `\}`).Replace(glob))}
-	}
+func build(patterns [][]rune) Matcher {
 	var alternatives []string
 	for _, p := range patterns {
 		if t, ok := translate(p); ok {
@@ -118,31 +232,38 @@ func build(glob string) Matcher {
 	return Matcher{re: re}
 }
 
-// closingBrace is the index of the "}" closing the "{" at start, when the group has a top-level
-// comma; -1 otherwise.
-func closingBrace(glob []rune, start int) int {
-	depth, comma := 0, false
-	for i := start; i < len(glob); i++ {
+// firstGroup is the first brace group of glob that expands (a "{" whose group has a top-level
+// comma, and its "}"); -1, -1 when there is none. One pass over glob, so a glob of many unclosed
+// braces costs its length, not its length squared.
+func firstGroup(glob []rune) (open, closeAt int) {
+	type frame struct {
+		at    int
+		comma bool
+	}
+	var stack []frame
+	open, closeAt = -1, -1
+	for i := 0; i < len(glob); i++ {
 		switch glob[i] {
 		case '\\':
 			i++
 		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				if comma {
-					return i
-				}
-				return -1
-			}
+			stack = append(stack, frame{at: i})
 		case ',':
-			if depth == 1 {
-				comma = true
+			if len(stack) > 0 {
+				stack[len(stack)-1].comma = true
+			}
+		case '}':
+			if len(stack) == 0 {
+				continue
+			}
+			top := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if top.comma && (open < 0 || top.at < open) {
+				open, closeAt = top.at, i
 			}
 		}
 	}
-	return -1
+	return open, closeAt
 }
 
 func splitAlternatives(body []rune) [][]rune {
@@ -172,41 +293,100 @@ func splitAlternatives(body []rune) [][]rune {
 	return append(parts, cur)
 }
 
-// expand is the brace expansion; ok is false past MaxExpansions patterns (or a nesting deeper
-// than maxExpandDepth).
-func expand(glob []rune, depth int) (out [][]rune, ok bool) {
-	if depth > maxExpandDepth {
-		return nil, false
+// hasGroup reports whether glob holds a brace group that expands.
+func hasGroup(glob []rune) bool {
+	open, _ := firstGroup(glob)
+	return open >= 0
+}
+
+func runeBytes(runes []rune) int {
+	n := 0
+	for _, r := range runes {
+		n += utf8.RuneLen(r)
 	}
-	for i := 0; i < len(glob); i++ {
-		switch glob[i] {
-		case '\\':
-			i++
-		case '{':
-			closeAt := closingBrace(glob, i)
-			if closeAt < 0 {
-				continue
-			}
-			head, tail := glob[:i], glob[closeAt+1:]
-			var result [][]rune
-			for _, alt := range splitAlternatives(glob[i+1 : closeAt]) {
-				joined := make([]rune, 0, len(head)+len(alt)+len(tail))
-				joined = append(append(append(joined, head...), alt...), tail...)
-				sub, ok := expand(joined, depth+1)
-				if !ok {
-					return nil, false
-				}
-				for _, e := range sub {
-					result = append(result, e)
-					if len(result) > MaxExpansions {
-						return nil, false
-					}
-				}
-			}
-			return result, true
+	return n
+}
+
+// over is just above the whole budget: size saturates there.
+var over = budget{MaxExpansions + 1, MaxExpansionBytes + 1}
+
+func addSat(a, b, limit int) int { return min(a+b, limit) }
+
+func mulSat(a, b, limit int) int {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	if a > limit/b {
+		return limit
+	}
+	return min(a*b, limit)
+}
+
+// size is what the brace expansion of glob produces (its patterns and their bytes together),
+// counted without building it and saturated at over; false for a nesting deeper than
+// maxExpandDepth. Each group multiplies: the patterns of head{alts}tail are those of the alts
+// times those of the tail.
+func size(glob []rune, depth int) (budget, bool) {
+	if depth > maxExpandDepth {
+		return budget{}, false
+	}
+	open, closeAt := firstGroup(glob)
+	if open < 0 {
+		return budget{1, runeBytes(glob)}, true
+	}
+	var group budget
+	for _, alt := range splitAlternatives(glob[open+1 : closeAt]) {
+		a, ok := size(alt, depth+1)
+		if !ok {
+			return budget{}, false
+		}
+		group = budget{addSat(group.patterns, a.patterns, over.patterns), addSat(group.bytes, a.bytes, over.bytes)}
+	}
+	tail, ok := size(glob[closeAt+1:], depth+1)
+	if !ok {
+		return budget{}, false
+	}
+	patterns := mulSat(group.patterns, tail.patterns, over.patterns)
+	head := mulSat(runeBytes(glob[:open]), mulSat(group.patterns, tail.patterns, over.bytes), over.bytes)
+	bytes := addSat(head, addSat(mulSat(group.bytes, tail.patterns, over.bytes), mulSat(tail.bytes, group.patterns, over.bytes), over.bytes), over.bytes)
+	return budget{patterns, bytes}, true
+}
+
+// expandN is the brace expansion within room, and what it used; ok is false when it would exceed
+// room (or nest deeper than maxExpandDepth). size decides that first, so an expansion that does
+// not fit is never built; expandN still stops at room by itself.
+func expandN(glob []rune, depth int, room budget) (out [][]rune, used budget, ok bool) {
+	if depth == 0 {
+		if need, ok := size(glob, 0); !ok || !need.fits(room) {
+			return nil, budget{}, false
 		}
 	}
-	return [][]rune{glob}, true
+	if depth > maxExpandDepth {
+		return nil, budget{}, false
+	}
+	open, closeAt := firstGroup(glob)
+	if open < 0 {
+		n := runeBytes(glob)
+		if room.patterns < 1 || n > room.bytes {
+			return nil, budget{}, false
+		}
+		expandedPatterns.Add(1)
+		return [][]rune{glob}, budget{1, n}, true
+	}
+	head, tail := glob[:open], glob[closeAt+1:]
+	var result [][]rune
+	for _, alt := range splitAlternatives(glob[open+1 : closeAt]) {
+		joined := make([]rune, 0, len(head)+len(alt)+len(tail))
+		joined = append(append(append(joined, head...), alt...), tail...)
+		sub, subUsed, ok := expandN(joined, depth+1, budget{room.patterns - used.patterns, room.bytes - used.bytes})
+		if !ok {
+			return nil, budget{}, false
+		}
+		result = append(result, sub...)
+		used.patterns += subUsed.patterns
+		used.bytes += subUsed.bytes
+	}
+	return result, used, true
 }
 
 type runeRange struct{ lo, hi rune }

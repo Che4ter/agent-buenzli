@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"syscall"
 	"testing"
 )
 
@@ -76,5 +77,41 @@ func TestReadCapsAndRefusesAFolder(t *testing.T) {
 	}
 	if _, err := Read(filepath.Join(dir, "none"), 10); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("Read of a missing file = %v", err)
+	}
+}
+
+func TestReadDirN(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"b", "a", "c"} {
+		write(t, filepath.Join(dir, name), name)
+	}
+	names := func(entries []os.DirEntry) []string {
+		out := []string{}
+		for _, e := range entries {
+			out = append(out, e.Name())
+		}
+		return out
+	}
+	entries, more, err := ReadDirN(dir, 3)
+	if err != nil || more || !slices.Equal(names(entries), []string{"a", "b", "c"}) {
+		t.Fatalf("ReadDirN(3) = %v, %v, %v", names(entries), more, err)
+	}
+	if _, more, err := ReadDirN(dir, 2); err != nil || !more {
+		t.Fatalf("ReadDirN(2): more = %v, err = %v", more, err)
+	}
+	if _, more, err := ReadDirN(dir, 0); err != nil || !more {
+		t.Fatalf("ReadDirN(0) of a full folder: more = %v, err = %v", more, err)
+	}
+	empty := t.TempDir()
+	for _, n := range []int{0, 3} {
+		if entries, more, err := ReadDirN(empty, n); len(entries) != 0 || more || err != nil {
+			t.Fatalf("ReadDirN(empty, %d) = %v, %v, %v", n, entries, more, err)
+		}
+	}
+	if _, _, err := ReadDirN(filepath.Join(dir, "a"), 3); !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("ReadDirN of a file = %v, want ENOTDIR", err)
+	}
+	if _, _, err := ReadDirN(filepath.Join(dir, "none"), 3); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ReadDirN of a missing folder = %v", err)
 	}
 }

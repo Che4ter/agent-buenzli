@@ -46,22 +46,59 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
     end)
   end
 
+  # How far a facade's `defdelegate` is followed to a function with a `@spec`, in hops (one hop
+  # is one `defdelegate`); a longer chain, like a cycle, gives the facade no entry.
+  @max_delegate_hops 8
+
   @doc """
   The spec index of a run: for every `{module, fun, arity}` with a `@spec` in `files` (unique
   by filename, a file that does not parse skipped), whether one of its clauses can return an
   `Ecto.Changeset` (`Specs.may_return_changeset?/4` over the specs and types of all files, so
   a remote type defined in another file of the run is resolved).
+
+  A `defdelegate` without its own `@spec` (`Specs.delegates/1`; a function defined twice keeps
+  the first file's target) takes the entry of its target, following further `defdelegate`s up
+  to #{@max_delegate_hops} hops; a cycle, a longer chain or a target without an entry gives
+  it none. A facade's own `@spec` wins.
   """
   @spec build_specs([Credo.SourceFile.t()]) :: %{
           optional({String.t(), atom(), arity()}) => boolean()
         }
   def build_specs(files) do
-    files
-    |> Enum.uniq_by(& &1.filename)
-    |> Enum.sort_by(& &1.filename)
-    |> Enum.filter(&(&1.status == :valid))
-    |> Enum.reduce(%{}, &Specs.merge(&2, Specs.collect(Credo.SourceFile.ast(&1))))
-    |> Specs.changeset_returns()
+    {specs, delegates} =
+      files
+      |> Enum.uniq_by(& &1.filename)
+      |> Enum.sort_by(& &1.filename)
+      |> Enum.filter(&(&1.status == :valid))
+      |> Enum.reduce({%{}, %{}}, fn file, {specs, delegates} ->
+        ast = Credo.SourceFile.ast(file)
+        {Specs.merge(specs, Specs.collect(ast)), Map.merge(Specs.delegates(ast), delegates)}
+      end)
+
+    returns = Specs.changeset_returns(specs)
+
+    for {facade, target} <- delegates,
+        not Map.has_key?(returns, facade),
+        {:ok, may} <- [delegated(target, delegates, returns, @max_delegate_hops)],
+        into: returns,
+        do: {facade, may}
+  end
+
+  # The entry of `key`, or of the function it delegates to, within `hops` more hops.
+  defp delegated(key, delegates, returns, hops) do
+    case Map.fetch(returns, key) do
+      {:ok, may} ->
+        {:ok, may}
+
+      :error when hops > 1 ->
+        case Map.fetch(delegates, key) do
+          {:ok, next} -> delegated(next, delegates, returns, hops - 1)
+          :error -> :error
+        end
+
+      :error ->
+        :error
+    end
   end
 
   @doc """

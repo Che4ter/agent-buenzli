@@ -38,3 +38,21 @@ func TestReadAndHeadNeverBlockOnAFIFO(t *testing.T) {
 		t.Fatal("a reader blocked on a FIFO")
 	}
 }
+
+func TestReadDirNNeverBlocksOnAFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules")
+	mkfifo(t, path)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := ReadDirN(path, 3)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, syscall.ENOTDIR) {
+			t.Fatalf("err = %v, want ENOTDIR", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReadDirN blocked on a FIFO")
+	}
+}
