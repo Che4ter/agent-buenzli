@@ -128,9 +128,9 @@ func TestDetectorUnclearIsNotNamed(t *testing.T) {
 }
 
 func TestDetectorUnsafeNamesLeftOut(t *testing.T) {
-	_, res, err := detectTree(t, map[string]string{"we\"ird/a.go": pkg("x")}, goConfig, codeRow)
+	_, res, err := detectTree(t, map[string]string{"we#ird/a.go": pkg("x")}, goConfig, codeRow)
 	silent(t, res, err)
-	_, res, err = detectTree(t, map[string]string{"we\"ird/a.go": pkg("x"), "auth/a.go": pkg("auth")}, goConfig, codeRow)
+	_, res, err = detectTree(t, map[string]string{"we#ird/a.go": pkg("x"), "auth/a.go": pkg("auth")}, goConfig, codeRow)
 	if err != nil || !res.Missing || res.Vars["globs"] != `"auth/**/*.go"` || res.Vars["count"] != "1" {
 		t.Fatalf("got %+v err=%v", res, err)
 	}
@@ -195,7 +195,11 @@ func TestModuleRoot(t *testing.T) {
 		}
 	})
 	t.Run("without git stops below home", func(t *testing.T) {
-		home := build(t, map[string]string{"go.mod": "module x\n", "p/a/x.go": pkg("a")})
+		// resolved like the home bound (Windows TEMP may be an 8.3 short path, macOS /var a link)
+		home, err := filepath.EvalSymlinks(build(t, map[string]string{"go.mod": "module x\n", "p/a/x.go": pkg("a")}))
+		if err != nil {
+			t.Fatal(err)
+		}
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)
 		got, err := ModuleRoot(ctx, filepath.Join(home, "p", "a"), "")
