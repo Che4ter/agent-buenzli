@@ -1,0 +1,72 @@
+{
+  "name": "go-repo-team-settings",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/go.mod",
+      "text": "module example.invalid/demo\n"
+    },
+    {
+      "write": "@PROJECT@/main.go",
+      "text": "package main\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "This project uses agent-buenzli but .claude/settings.json does not offer it to the team",
+            "setup decline core.team_settings --root @PROJECT_Q@"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "remove": "@PROJECT@/go.mod"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "core.config --root"
+          ],
+          "not_contains": [
+            "This project uses agent-buenzli but .claude/settings.json does not offer it to the team"
+          ]
+        }
+      }
+    }
+  ]
+}

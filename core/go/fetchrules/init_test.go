@@ -14,7 +14,7 @@ import (
 )
 
 func fakeElixir(present bool, err error) InitFunc {
-	return func(_ context.Context, root string) (InitPart, bool, error) {
+	return func(_ context.Context, root string, _ []string) (InitPart, bool, error) {
 		if err != nil {
 			return InitPart{}, false, err
 		}
@@ -108,7 +108,7 @@ func TestInitOutputParses(t *testing.T) {
 }
 
 func TestInitInvalidComposedTextIsNotWritten(t *testing.T) {
-	inits := map[string]InitFunc{"elixir": func(context.Context, string) (InitPart, bool, error) {
+	inits := map[string]InitFunc{"elixir": func(context.Context, string, []string) (InitPart, bool, error) {
 		return InitPart{Stack: "elixir", Body: "[elixir\n"}, true, nil
 	}}
 	root := t.TempDir()
@@ -215,5 +215,27 @@ func TestInitRepeatedStackOnce(t *testing.T) {
 	}
 	if got := readToml(t, root); !strings.Contains(got, `stacks = ["rust"]`+"\n") {
 		t.Errorf("rust listed more than once: %q", got)
+	}
+}
+
+func TestInitNotesPrintedAndEmptyBodySkipped(t *testing.T) {
+	var got []string
+	inits := map[string]InitFunc{"go": func(_ context.Context, _ string, requested []string) (InitPart, bool, error) {
+		got = requested
+		return InitPart{Stack: "go", Notes: []string{"first note", "second note"}}, true, nil
+	}}
+	root := t.TempDir()
+	code, stdout, stderr := initMain(t, inits, "--init", "--root", root, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if len(got) != 1 || got[0] != "go" {
+		t.Errorf("requested %q", got)
+	}
+	if !strings.HasSuffix(stdout, "(stacks: go)\nfirst note\nsecond note\n") {
+		t.Errorf("stdout %q", stdout)
+	}
+	if strings.HasSuffix(readToml(t, root), "\n\n") || strings.Contains(readToml(t, root), "\n\n\n") {
+		t.Errorf("blank block for an empty body: %q", readToml(t, root))
 	}
 }

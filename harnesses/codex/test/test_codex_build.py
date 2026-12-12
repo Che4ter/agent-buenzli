@@ -73,7 +73,7 @@ def test_the_one_dispatch_runs_core_hooks_then_the_stacks(packages):
     assert [(hook["stack"], hook["name"]) for hook in dispatch["hooks"]] == (
         [("core", name) for name in CORE_HOOKS] + [("elixir", name) for name in ELIXIR_HOOKS]
     )
-    assert [stack["name"] for stack in dispatch["stacks"]] == ["elixir"]
+    assert [stack["name"] for stack in dispatch["stacks"]] == ["elixir", "go"]
 
 
 def test_the_registrations_of_the_merged_plugin(packages):
@@ -336,3 +336,14 @@ def test_fact_row_ids_are_unique_and_in_order():
     fixtures = (REPO / "harnesses" / "test" / "fixtures" / "README.md").read_text(encoding="utf-8")
     for n in re.findall(r"\brow C(\d+)\b", fixtures):
         assert int(n) in ids, f"row C{n}"
+
+
+def test_the_package_holds_the_images_its_manifest_names(packages):
+    root = packages / PLUGIN
+    interface = json.loads((root / ".codex-plugin" / "plugin.json").read_text("utf-8"))["interface"]
+    assert interface["brandColor"] == "#123B36"
+    for field, size in (("composerIcon", 64), ("logo", 256)):
+        name = f"stickler-{size}.png"
+        assert interface[field] == f"./assets/{name}"
+        assert (root / "assets" / name).read_bytes() == (REPO / "docs/assets/stickler" / name).read_bytes()
+    assert sorted(p.name for p in (root / "assets").iterdir()) == ["stickler-256.png", "stickler-64.png"]

@@ -222,12 +222,12 @@ header are ignored.
 
 `buenzli fetch-rules --init [--root ROOT] [--stack NAME]...` writes a first `buenzli.toml` for any project.
 It lists the stacks it finds at the root (each stack registers a contributor; today `elixir`, present at a
-Mix root, `otp_app` from the first `app:` of its `mix.exs`, an umbrella is refused), then each `--stack NAME`
-(`^[a-z0-9_-]+$`; a name already found is listed once). With no Elixir part the file starts with `repo` (the
+Mix root, `otp_app` from the first `app:` of its `mix.exs`, an umbrella is refused), then each other `--stack NAME`
+(`^[a-z0-9_-]+$`; a name already found is listed once, with the found stacks, so `--stack android --stack go` at a Go module lists `go` first). With no Elixir part the file starts with `repo` (the
 public playbook) and `ref = "v<version of the binary>"`, so a project with no stack gets the core-only file
 `stacks = []`. It validates the text with the config parser, creates the file exclusively (never overwrites:
 an existing file, a bad name or an invalid composed file is reported, nothing is written, exit status 2) and
-takes no other option. The setup check tells the agent to run it when a project has no `buenzli.toml`.
+takes no other option. The setup check tells the agent to run it when a project has no `buenzli.toml`. Go is never found on its own: `go` is added only by `--stack go`, after the stacks found at the root. The Go contributor then needs a `go.mod` under the root (at the root or nested): it walks the module and adds `[code] go = [...]` for the package folders the default code globs do not reach, with the unclear folders as `# not added (unclear): <dir>/` comment lines under it and as notes printed after the `wrote` line (`stacks/go/README.md`, "Package folders"); `--stack go` with no `go.mod` under the root lists `go` and writes no `[code]`.
 
 **Elixir how-to.** Create `buenzli.toml` at the project root (a complete example with every rule
 file and module: `stacks/elixir/checks/buenzli.toml.example`):
@@ -298,6 +298,8 @@ stops and names the gap (set `core = false` or add the row). Unknown top-level
 keys and a non-boolean `core` are refused (exit 2), as is an output file that is a
 symlink or a path that resolves outside the root (also with `--check`). A fetched copy in `<cache>/agent-buenzli/<sha>/` is trusted only with its
 stamp in `.stamps/` (the tree sha of the folder, re-checked on every run).
+
+**The `[code]` table.** An optional table in `buenzli.toml` for the code layer of a stack other than Elixir: `[code]` maps a stack listed in `stacks` to a non-empty list of non-empty globs (`[code] go = ["auth/**/*.go"]`). A rule file marks itself as code layer with `code: true` in its source frontmatter (a key beside `paths:`; it is not copied into the output frontmatter, which holds only `paths:`); today eight files carry it: the Go `api`, `errors`, `concurrency` and `security` files, the Go `library` module and `core-writes.md`, `core-time.md`, `core-input.md`. `fetch-rules` appends the listed globs to the `paths` of every marked file of that stack, and of every marked core file when a stack has a `[code]` entry; a glob already in the file is not added twice. `[overrides."<file>"] paths` wins: a file with its own paths keeps exactly them and `fetch-rules` prints `note: [overrides."<file>"] paths replaces the globs; [code] <stack> is not added to it`. Refusals (exit 2): `[code]` that is not a table; an empty `[code]` table (`[code] is empty: add <stack> = [...] or remove the table`); `[code] elixir` (the Elixir files take their globs from `[[elixir.files]]`); a key that is not a stack name or not in `stacks`; an empty list, a non-list or an empty glob; and, after the files are built, `no generated file takes [code] <stack> (the ref predates [code]); raise ref or remove the line`, `[code] <stack> reaches no file: every code-layer file has [overrides] paths or skip` and `[code] <stack> adds nothing: every glob is already in the defaults`. Version skew: a `buenzli` binary before v0.5.0-rc.8 refuses the `[code]` key as unknown; a `ref` before rc.8 has no marked files, so the third refusal names it. In Elixir mode the binary comes from the `:buenzli_elixir` dependency (its version in `mix.lock`), so that package must be rc.8 or newer too. Raise the binary (the plugin and the CI setup version) and `ref` together. `buenzli fetch-rules --init --stack go` writes the table (`stacks/go/README.md`, "Package folders").
 
 **The `[spec]` table (spec phase).** An optional table in the same `buenzli.toml` sets where
 `buenzli spec-check` and the spec hook look. The spec phase reads it with `fetchrules.LoadSpec`: the

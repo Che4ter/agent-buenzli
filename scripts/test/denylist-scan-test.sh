@@ -137,6 +137,18 @@ printf 'name-one\nname-two\nbuenzli-denylist-canary\n' > "$tmp/good.txt"
 export BUENZLI_DENYLIST_LOCAL="$tmp/good.txt"
 scan --export >/dev/null 2>&1; rc=$?
 if [ "$rc" = 0 ]; then ok "--export passes with a full local list on a clean tree"; else bad "export good: $rc"; fi
+asset_stage="$tmp/asset-stage"
+mkdir -p "$asset_stage/docs/assets/stickler"
+printf 'binary\000fixture' > "$asset_stage/docs/assets/stickler/stickler-256.png"
+scan --export "$asset_stage" >/dev/null 2>&1; rc=$?
+if [ "$rc" = 0 ]; then ok "--export permits a reviewed binary at its staged path"; else bad "staged binary: $rc"; fi
+cp "$asset_stage/docs/assets/stickler/stickler-256.png" "$asset_stage/stickler-256.png"
+out=$(scan --export "$asset_stage" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'stickler-256.png: non-text'; then
+  ok "--export refuses an unreviewed path with the same binary name"
+else
+  bad "unreviewed binary: $rc $out"
+fi
 echo 'name-two' > "$repo/stacks/x/leak.md"
 out=$(scan --export 2>&1); rc=$?
 if [ "$rc" = 1 ] && echo "$out" | grep -q 'leak.md:1 (local list)'; then ok "--export hits the local list"; else bad "export local hit: $rc $out"; fi

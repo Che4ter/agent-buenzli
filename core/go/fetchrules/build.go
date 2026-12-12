@@ -1,6 +1,7 @@
 package fetchrules
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -177,23 +178,24 @@ func OutputName(rel string) (name string, ok bool) {
 	return "", false
 }
 
-// build returns the generated files and the glob-table rows in write order.
-func build(root string, cfg *Config, playbook, sha string) ([]outFile, []tableEntry, error) {
+// build returns the generated files and the glob-table rows in write order, and the notes for
+// stderr.
+func build(root string, cfg *Config, playbook, sha string) ([]outFile, []tableEntry, []string, error) {
 	var outputs []output
 	var appScoped map[string]bool
 	if cfg.Core {
 		var err error
 		if outputs, appScoped, err = coreOutputs(cfg, playbook); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	stackOuts, err := stackOutputs(cfg, playbook, sha)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	outputs = append(outputs, stackOuts...)
 	if err := checkOverridesMatch(cfg, outputs); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	return render(root, cfg, playbook, sha, outputs, appScoped)
 }
@@ -316,23 +318,80 @@ func checkOverridesMatch(cfg *Config, outputs []output) error {
 	return nil
 }
 
-// render reads each output's source and returns the files to write (frontmatter, header, body)
-// and the glob-table rows, skipping the outputs an override skips.
-func render(root string, cfg *Config, playbook, sha string, outputs []output, appScoped map[string]bool) ([]outFile, []tableEntry, error) {
+// codeUse tracks, per [code] stack, how far its globs got: the marked files it applies to, those
+// without an override that sets paths, and those that took at least one new glob.
+type codeUse struct{ marked, open, reached int }
+
+// codeStacks is the stacks whose [code] globs a marked output takes, in cfg.Stacks order: for a
+// stack file only its own stack, for a core file every stack with a [code] entry.
+func codeStacks(cfg *Config, o output) (stacks []string) {
+	for _, s := range cfg.Stacks {
+		if _, ok := cfg.Code[s]; !ok {
+			continue
+		}
+		if strings.HasPrefix(o.rel, "stacks/") && !strings.HasPrefix(o.rel, "stacks/"+s+"/") {
+			continue
+		}
+		stacks = append(stacks, s)
+	}
+	return stacks
+}
+
+// noteSkippedCode counts a skipped marked file as marked and not open, so the refusal names the
+// skip and not the ref. A file that cannot be read or parsed is not counted (it is skipped anyway).
+func noteSkippedCode(cfg *Config, playbook string, o output, use map[string]*codeUse) {
+	src, err := readText(filepath.Join(playbook, o.rel))
+	if err != nil {
+		return
+	}
+	if _, code, _, err := splitFrontmatter(src); err != nil || !code {
+		return
+	}
+	for _, s := range codeStacks(cfg, o) {
+		if use[s] == nil {
+			use[s] = &codeUse{}
+		}
+		use[s].marked++
+	}
+}
+
+// checkCodeReached refuses a [code] stack none of whose globs reached a file, one message per cause.
+func checkCodeReached(cfg *Config, use map[string]*codeUse) error {
+	for _, s := range cfg.CodeNames {
+		u := use[s]
+		switch {
+		case u == nil || u.marked == 0:
+			return errf("no generated file takes [code] %s (the ref predates [code]); raise ref or remove the line", s)
+		case u.open == 0:
+			return errf("[code] %s reaches no file: every code-layer file has [overrides] paths or skip", s)
+		case u.reached == 0:
+			return errf("[code] %s adds nothing: every glob is already in the defaults", s)
+		}
+	}
+	return nil
+}
+
+// render reads each output's source and returns the files to write (frontmatter, header, body),
+// the glob-table rows and the notes, skipping the outputs an override skips. A code-layer file
+// (`code: true`) takes the [code] globs after its own.
+func render(root string, cfg *Config, playbook, sha string, outputs []output, appScoped map[string]bool) ([]outFile, []tableEntry, []string, error) {
 	var files []outFile
 	var table []tableEntry
+	var notes []string
+	use := map[string]*codeUse{}
 	for _, o := range outputs {
 		ov := cfg.Overrides[o.name]
 		if Truthy(ov.Skip) {
+			noteSkippedCode(cfg, playbook, o, use)
 			continue
 		}
 		src, err := readText(filepath.Join(playbook, o.rel))
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		srcPaths, body, err := splitFrontmatter(src)
+		srcPaths, code, body, err := splitFrontmatter(src)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		paths := srcPaths // the output frontmatter holds only `paths:`, written as JSON strings
 		if o.corePaths != nil {
@@ -341,17 +400,51 @@ func render(root string, cfg *Config, playbook, sha string, outputs []output, ap
 		if ov.HasPaths {
 			paths = ov.Paths
 		}
+		if code {
+			applies := codeStacks(cfg, o)
+			for _, s := range applies {
+				if use[s] == nil {
+					use[s] = &codeUse{}
+				}
+				use[s].marked++
+				if !ov.HasPaths {
+					use[s].open++
+				}
+			}
+			switch {
+			case len(applies) == 0:
+			case ov.HasPaths:
+				notes = append(notes, fmt.Sprintf("note: [overrides.\"%s\"] paths replaces the globs; [code] %s is not added to it", o.name, strings.Join(applies, ", ")))
+			default:
+				paths = slices.Clone(paths)
+				for _, s := range applies {
+					added := false
+					for _, g := range cfg.Code[s] {
+						if !slices.Contains(paths, g) {
+							paths = append(paths, g)
+							added = true
+						}
+					}
+					if added {
+						use[s].reached++
+					}
+				}
+			}
+		}
 		text := frontmatter(paths) + header(sha, o.rel) + "\n\n" + body
 		if !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
 		if err := inside(filepath.Join(root, outDir), o.name); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		files = append(files, outFile{rel: outDir + "/" + o.name, text: text, appScoped: appScoped[o.name]})
 		if len(paths) > 0 {
 			table = append(table, tableEntry{o.name, paths})
 		}
 	}
-	return files, table, nil
+	if err := checkCodeReached(cfg, use); err != nil {
+		return nil, nil, nil, err
+	}
+	return files, table, notes, nil
 }

@@ -7,6 +7,14 @@
       "markers": [
         "mix.exs"
       ]
+    },
+    {
+      "name": "go",
+      "detect": "go.module_root",
+      "markers": [
+        "go.mod",
+        "go.work"
+      ]
     }
   ],
   "hooks": [
@@ -265,6 +273,23 @@
               ],
               "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
               "update_codex": "Update the plugin: run codex plugin marketplace upgrade, then restart Codex."
+            }
+          },
+          {
+            "id": "go.code_globs",
+            "stack": "go",
+            "detect": "go.code_globs",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md: {count} ({folders}).",
+            "fix": "Ask the user; on a yes add {globs} to [code] go in buenzli.toml (ref v0.5.0-rc.8 or newer; also the plugin and the CI setup version); if buenzli.toml has [overrides.\"go-…md\"] paths for these folders, move the folders to [code] go and drop those overrides; run {buenzli} fetch-rules --root {root}, then propose the commit.",
+            "options": {
+              "vars": [
+                "count",
+                "folders",
+                "globs"
+              ]
             }
           }
         ]

@@ -1,0 +1,3 @@
+# Go hooks
+
+`golayout/` walks a Go project and suggests the `[code]` globs for the package folders the default code globs (`/*.go`, `internal/`, `cmd/`, `pkg/`) do not reach. Two users: `buenzli fetch-rules --init --stack go` writes the suggestion into `buenzli.toml`, and the session-start setup check warns about uncovered folders. Both only read; the walk is bounded, skips hidden, `_`, `testdata`, `vendor` and `node_modules` folders, reads at most the first 4 KiB of each `.go` file, and never runs `go list` or touches the network. Unclear folders (names like `examples`, `tools`, `scripts`; folders holding only `package main`) are listed for the user to decide, never turned into globs.

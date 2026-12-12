@@ -1,4 +1,6 @@
-> **Status (2026-12-12):** current: release v0.5.0-rc.7 (2026-12-12). One version for the whole repo: `VERSION`, tag `v<X.Y.Z>`, root `CHANGELOG.md`.
+> **Status (2026-12-12):** current: release v0.5.0-rc.8 (2026-12-12). One version for the whole repo: `VERSION`, tag `v<X.Y.Z>`, root `CHANGELOG.md`.
+
+<p align="center"><img src="docs/assets/stickler/stickler.svg" alt="Agent Bünzli" width="128"></p>
 
 # agent-buenzli
 

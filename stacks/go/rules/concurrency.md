@@ -4,6 +4,7 @@ paths:
   - "**/internal/**/*.go"
   - "**/cmd/**/*.go"
   - "**/pkg/**/*.go"
+code: true
 ---
 <!-- stacks/go/rules/concurrency.md · loads on the code paths (root package, internal/, cmd/, pkg/) · timing in tests: go-testing.md -->
 

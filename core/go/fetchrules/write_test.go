@@ -3,6 +3,7 @@ package fetchrules
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -94,23 +95,23 @@ func TestHeaderAndFrontmatterBytes(t *testing.T) {
 }
 
 func TestSplitFrontmatter(t *testing.T) {
-	paths, body, err := splitFrontmatter("---\ntags:\n  - not-a-glob\npaths:\n  - \"**/src/test/**\"\n# note\n  - 'x/**'\n  - y/**\n  - \"bad\\q\"\nother:\n  - nope\n---\n# Testing\n")
+	paths, _, body, err := splitFrontmatter("---\ntags:\n  - not-a-glob\npaths:\n  - \"**/src/test/**\"\n# note\n  - 'x/**'\n  - y/**\n  - \"bad\\q\"\nother:\n  - nope\n---\n# Testing\n")
 	if err != nil || body != "# Testing\n" {
 		t.Errorf("splitFrontmatter(...) body %q, error %v, want %q and no error", body, err, "# Testing\n")
 	}
 	if diff := cmp.Diff([]string{"**/src/test/**", "x/**", "y/**", `"bad\q"`}, paths); diff != "" {
 		t.Errorf("splitFrontmatter(...) paths mismatch (-want +got):\n%s", diff)
 	}
-	if paths, body, err := splitFrontmatter("---\npaths: []\n---\nb\n"); err != nil || len(paths) != 0 || body != "b\n" {
+	if paths, _, body, err := splitFrontmatter("---\npaths: []\n---\nb\n"); err != nil || len(paths) != 0 || body != "b\n" {
 		t.Errorf("empty list: %q %q %v", paths, body, err)
 	}
-	if _, _, err := splitFrontmatter("---\npaths: [\"a\"]\n---\nb\n"); err == nil || !strings.Contains(err.Error(), "must be a block list") {
+	if _, _, _, err := splitFrontmatter("---\npaths: [\"a\"]\n---\nb\n"); err == nil || !strings.Contains(err.Error(), "must be a block list") {
 		t.Errorf("flow list: %v", err)
 	}
-	if paths, body, err := splitFrontmatter("no frontmatter\n"); err != nil || paths != nil || body != "no frontmatter\n" {
+	if paths, _, body, err := splitFrontmatter("no frontmatter\n"); err != nil || paths != nil || body != "no frontmatter\n" {
 		t.Errorf("none: %q %q %v", paths, body, err)
 	}
-	if paths, body, _ := splitFrontmatter("---\npaths:\n  - a\n"); paths != nil || !strings.HasPrefix(body, "---\n") {
+	if paths, _, body, _ := splitFrontmatter("---\npaths:\n  - a\n"); paths != nil || !strings.HasPrefix(body, "---\n") {
 		t.Errorf("unclosed: %q %q", paths, body)
 	}
 }
@@ -242,9 +243,15 @@ var playbookFiles = map[string]string{
 // playbook builds a committed playbook fixture and returns its folder and HEAD sha.
 func playbook(t *testing.T) (string, string) {
 	t.Helper()
+	return playbookOf(t, playbookFiles)
+}
+
+// playbookOf is playbook for the given files.
+func playbookOf(t *testing.T, files map[string]string) (string, string) {
+	t.Helper()
 	gitEnvForTest(t)
 	repo := filepath.Join(t.TempDir(), "pb")
-	for rel, text := range playbookFiles {
+	for rel, text := range files {
 		p := filepath.Join(repo, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -515,7 +522,7 @@ func TestWarnUmbrellaSkipsFilesWithoutAppGlobs(t *testing.T) {
 		}
 	}
 	cfg := &Config{Core: true, Stacks: []string{"elixir"}, Elixir: &ElixirTable{}}
-	files, _, err := build(root, cfg, pb, strings.Repeat("a", 40))
+	files, _, _, err := build(root, cfg, pb, strings.Repeat("a", 40))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +569,7 @@ func TestCoreOnlyWritesCoreSpecOnly(t *testing.T) {
 		}
 	}
 	cfg := &Config{Core: true, Stacks: []string{}}
-	files, table, err := build(t.TempDir(), cfg, pb, strings.Repeat("a", 40))
+	files, table, _, err := build(t.TempDir(), cfg, pb, strings.Repeat("a", 40))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +588,7 @@ func TestCoreOnlyWritesCoreSpecOnly(t *testing.T) {
 	}
 	// with a stack nothing changes: the stack row is used and both files are written
 	cfg = &Config{Core: true, Stacks: []string{"go"}}
-	files, _, err = build(t.TempDir(), cfg, pb, strings.Repeat("a", 40))
+	files, _, _, err = build(t.TempDir(), cfg, pb, strings.Repeat("a", 40))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -733,5 +740,202 @@ func TestGenerateNonUTF8HeaderCases(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSplitFrontmatterCode(t *testing.T) {
+	for text, want := range map[string]bool{
+		"---\npaths:\n  - a\ncode: true\n---\nb\n":  true,
+		"---\ncode: true\npaths:\n  - a\n---\nb\n":  true,
+		"---\npaths:\n  - a\ncode: false\n---\nb\n": false,
+		"---\npaths:\n  - a\n---\nb\n":              false,
+		"no frontmatter\n":                          false,
+	} {
+		paths, code, _, err := splitFrontmatter(text)
+		if err != nil || code != want {
+			t.Errorf("splitFrontmatter(%q) code %v, error %v, want %v", text, code, err, want)
+		}
+		if want {
+			if diff := cmp.Diff([]string{"a"}, paths); diff != "" {
+				t.Errorf("splitFrontmatter(%q) paths mismatch (-want +got):\n%s", text, diff)
+			}
+		}
+	}
+	if got := frontmatter([]string{"a"}); strings.Contains(got, "code") {
+		t.Errorf("output frontmatter %q holds code", got)
+	}
+}
+
+// codePlaybook has a marked and an unmarked Go file, a marked core file and a Go column.
+func codePlaybook(t *testing.T, coreMarked, stackMarked bool) (string, string) {
+	t.Helper()
+	mark := func(on bool) string {
+		if on {
+			return "code: true\n"
+		}
+		return ""
+	}
+	return playbookOf(t, map[string]string{
+		"core/rules/README.md":      "## Globs per stack\n\n| Stack | `core-a.md` |\n|---|---|\n| Go | `internal/**/*.go`, `/*.go` |\n",
+		"core/rules/core-a.md":      "---\npaths:\n  - \"x/**\"\n" + mark(coreMarked) + "---\n# A\n",
+		"stacks/go/rules/errors.md": "---\npaths:\n  - \"/*.go\"\n  - \"**/internal/**/*.go\"\n" + mark(stackMarked) + "---\n# E\n",
+		"stacks/go/rules/style.md":  "---\npaths:\n  - \"/*.go\"\n---\n# S\n",
+	})
+}
+
+func codeRun(t *testing.T, repo, sha, extra string, args ...string) (string, int, string, string) {
+	t.Helper()
+	cacheEnv(t)
+	t.Setenv("BUENZLI_CHECKOUT", "")
+	root := t.TempDir()
+	writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n"+extra)
+	code, out, errs := runMain(t, root, args...)
+	return root, code, out, errs
+}
+
+func tableOf(t *testing.T, root string) map[string][]string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, ".claude", "rules", "glob-table.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string][]string
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestCodeAppendsToMarked(t *testing.T) {
+	repo, sha := codePlaybook(t, true, true)
+	root, code, out, errs := codeRun(t, repo, sha, "[code]\ngo = [\"auth/**/*.go\", \"/*.go\"]\n")
+	if code != 0 || errs != "" {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	want := map[string][]string{
+		"go-errors.md": {"/*.go", "**/internal/**/*.go", "auth/**/*.go"},
+		"go-style.md":  {"/*.go"},
+		"core-a.md":    {"internal/**/*.go", "/*.go", "auth/**/*.go"},
+	}
+	if diff := cmp.Diff(want, tableOf(t, root)); diff != "" {
+		t.Errorf("glob-table.json mismatch (-want +got):\n%s", diff)
+	}
+	for name, paths := range want {
+		got, err := os.ReadFile(filepath.Join(root, ".claude", "rules", name))
+		if err != nil || !strings.HasPrefix(string(got), frontmatter(paths)) || strings.Contains(strings.SplitN(string(got), "-->", 2)[0], "code:") {
+			t.Errorf("%s: %q (%v)", name, got, err)
+		}
+	}
+}
+
+func TestCodeOverrideWins(t *testing.T) {
+	repo, sha := codePlaybook(t, true, true)
+	root, code, _, errs := codeRun(t, repo, sha, "[code]\ngo = [\"auth/**/*.go\"]\n[overrides.\"go-errors.md\"]\npaths = [\"x/*.go\"]\n")
+	if code != 0 {
+		t.Fatalf("%d %q", code, errs)
+	}
+	if want := "note: [overrides.\"go-errors.md\"] paths replaces the globs; [code] go is not added to it\n"; errs != want {
+		t.Errorf("stderr %q, want %q", errs, want)
+	}
+	if diff := cmp.Diff([]string{"x/*.go"}, tableOf(t, root)["go-errors.md"]); diff != "" {
+		t.Errorf("go-errors.md globs mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestCodeFileRefusals(t *testing.T) {
+	const cfgCode = "[code]\ngo = [\"auth/**/*.go\"]\n"
+	unmarked, unmarkedSHA := codePlaybook(t, false, false)
+	coreOnly, coreOnlySHA := codePlaybook(t, true, false)
+	marked, markedSHA := codePlaybook(t, true, true)
+	for name, c := range map[string]struct {
+		repo, sha, extra string
+		want             []string
+	}{
+		"no marked file":                    {unmarked, unmarkedSHA, cfgCode, []string{"no generated file takes [code] go", "raise ref"}},
+		"core off, only a marked core file": {coreOnly, coreOnlySHA, "core = false\n" + cfgCode, []string{"no generated file takes [code] go", "raise ref"}},
+		"all overridden":                    {marked, markedSHA, cfgCode + "[overrides.\"go-errors.md\"]\npaths = [\"x/*.go\"]\n[overrides.\"core-a.md\"]\npaths = [\"y/*.go\"]\n", []string{"[code] go reaches no file", "every code-layer file has [overrides] paths or skip"}},
+		"all skipped":                       {marked, markedSHA, cfgCode + "[overrides.\"go-errors.md\"]\nskip = true\n[overrides.\"core-a.md\"]\nskip = true\n", []string{"[code] go reaches no file", "paths or skip"}},
+		"adds nothing":                      {marked, markedSHA, "[code]\ngo = [\"/*.go\"]\n[overrides.\"core-a.md\"]\nskip = true\n", []string{"[code] go adds nothing", "already in the defaults"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, args := range [][]string{nil, {"--check"}} {
+				root, code, out, errs := codeRun(t, c.repo, c.sha, c.extra, args...)
+				if code != 2 || out != "" {
+					t.Fatalf("%v: %d %q %q", args, code, out, errs)
+				}
+				for _, w := range c.want {
+					if !strings.Contains(errs, w) {
+						t.Errorf("%v: stderr %q lacks %q", args, errs, w)
+					}
+				}
+				if _, err := os.Stat(filepath.Join(root, ".claude")); err == nil {
+					t.Errorf("%v: wrote files", args)
+				}
+			}
+		})
+	}
+}
+
+// TestPlaybookMarkedFiles pins the set of code-layer files of the real playbook.
+func TestPlaybookMarkedFiles(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	var got []string
+	for _, glob := range []string{"core/rules/core-*.md", "stacks/*/rules/*.md", "stacks/*/modules/*.md"} {
+		matches, err := filepath.Glob(filepath.Join(root, glob))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range matches {
+			src, err := readText(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, code, _, err := splitFrontmatter(src); err != nil {
+				t.Fatal(err)
+			} else if code {
+				rel, _ := filepath.Rel(root, m)
+				got = append(got, filepath.ToSlash(rel))
+			}
+		}
+	}
+	slices.Sort(got)
+	want := []string{
+		"core/rules/core-input.md", "core/rules/core-time.md", "core/rules/core-writes.md",
+		"stacks/go/modules/library.md", "stacks/go/rules/api.md", "stacks/go/rules/concurrency.md",
+		"stacks/go/rules/errors.md", "stacks/go/rules/security.md",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("code: true files mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestCodeTwoStacksOnACoreFile(t *testing.T) {
+	repo, sha := playbookOf(t, map[string]string{
+		"core/rules/README.md":      "## Globs per stack\n\n| Stack | `core-a.md` |\n|---|---|\n| Go | `internal/**/*.go` |\n| Android | `**/domain/**` |\n",
+		"core/rules/core-a.md":      "---\npaths:\n  - \"x/**\"\ncode: true\n---\n# A\n",
+		"stacks/go/rules/e.md":      "---\npaths:\n  - \"/*.go\"\ncode: true\n---\n# E\n",
+		"stacks/android/rules/e.md": "---\npaths:\n  - \"a/**\"\ncode: true\n---\n# E\n",
+	})
+	run := func(extra string) (string, int, string) {
+		cacheEnv(t)
+		t.Setenv("BUENZLI_CHECKOUT", "")
+		root := t.TempDir()
+		writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\", \"android\"]\n[code]\nandroid = [\"app/**\", \"shared/**\"]\ngo = [\"auth/**/*.go\", \"shared/**\"]\n"+extra)
+		code, _, errs := runMain(t, root)
+		return root, code, errs
+	}
+	root, code, errs := run("")
+	if code != 0 || errs != "" {
+		t.Fatalf("%d %q", code, errs)
+	}
+	// the union of the table row, then go's globs, then android's not yet present, in cfg.Stacks order
+	want := []string{"internal/**/*.go", "**/domain/**", "auth/**/*.go", "shared/**", "app/**"}
+	if diff := cmp.Diff(want, tableOf(t, root)["core-a.md"]); diff != "" {
+		t.Errorf("core-a.md globs mismatch (-want +got):\n%s", diff)
+	}
+	_, code, errs = run("[overrides.\"core-a.md\"]\npaths = [\"x/**\"]\n")
+	wantNote := "note: [overrides.\"core-a.md\"] paths replaces the globs; [code] go, android is not added to it\n"
+	if code != 0 || errs != wantNote {
+		t.Errorf("%d %q, want 0 and %q", code, errs, wantNote)
 	}
 }

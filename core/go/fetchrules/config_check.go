@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	topKeys         = []string{"repo", "ref", "stacks", "core", "otp_app", "modules", "overrides", "elixir", "spec", "docs"}
+	topKeys         = []string{"repo", "ref", "stacks", "core", "otp_app", "modules", "overrides", "code", "elixir", "spec", "docs"}
 	specKeys        = []string{"specs", "plans", "gate_allow", "choice", "format"}
 	docsKeys        = []string{"choice", "format"}
 	elixirKeys      = []string{"house_dir", "edits_file", "files"}
@@ -153,6 +153,9 @@ func validate(cfg map[string]any, keys []toml.Key) error {
 		return err
 	}
 	if err := checkOverrides(cfg, keys); err != nil {
+		return err
+	}
+	if err := checkCode(cfg, keys, stacks); err != nil {
 		return err
 	}
 	if elixir {
@@ -299,6 +302,38 @@ func checkOverrides(cfg map[string]any, keys []toml.Key) error {
 			if _, isList := stringList(p); !isList {
 				return errf("%s: [overrides.\"%s\"] paths must be a list of strings", ConfigName, name)
 			}
+		}
+	}
+	return nil
+}
+
+// checkCode checks [code]: a listed stack (not elixir) to a non-empty list of non-empty globs, the
+// stacks in document order. The globs are checked as the `paths` of an override are: strings.
+func checkCode(cfg map[string]any, keys []toml.Key, stacks []string) error {
+	v, ok := cfg["code"]
+	if !ok {
+		return nil
+	}
+	code, isMap := v.(map[string]any)
+	if !isMap {
+		return errf("%s: [code] maps a listed stack to a list of package-folder globs", ConfigName)
+	}
+	if len(code) == 0 {
+		return errf("%s: [code] is empty: add <stack> = [...] or remove the table", ConfigName)
+	}
+	for _, stack := range order(keys, []string{"code"}, code) {
+		if stack == "elixir" {
+			return errf("%s: [code] elixir is not supported: the Elixir files take their globs from [[elixir.files]]", ConfigName)
+		}
+		if !nameRe.MatchString(stack) {
+			return errf("%s: invalid [code] key %s (a stack name: a-z, 0-9, _ and -)", ConfigName, pyRepr(stack))
+		}
+		if !slices.Contains(stacks, stack) {
+			return errf("%s: [code] names a stack not in stacks: %s", ConfigName, stack)
+		}
+		globs, isList := stringList(code[stack])
+		if !isList || len(globs) == 0 || slices.Contains(globs, "") {
+			return errf("%s: [code] %s must be a non-empty list of non-empty glob strings", ConfigName, stack)
 		}
 	}
 	return nil
@@ -516,4 +551,10 @@ func firstSegmentIsParent(p string) bool {
 		}
 	}
 	return len(stack) > 0 && stack[0] == ".."
+}
+
+// codeTable is the [code] table of a config whose code checkCode accepted (nil when absent).
+func codeTable(cfg map[string]any) map[string]any {
+	m, _ := cfg["code"].(map[string]any)
+	return m
 }

@@ -10,10 +10,11 @@ stack in stack.toml order), and the hand-kept harnesses/codex/manifests/agent-bu
 (plus the Codex-only skill folders below manifests/agent-buenzli/skills/); the file map comes from
 harnesses/build_lib.py (the one builder of both harnesses): .codex-plugin/plugin.json,
 hooks/hooks.json from the hook entries (with statusMessage and additionalContextLimit),
-hooks/dispatch.json, bin/buenzli (the launcher), bundled files, skills and src/ (the Go source of the binary).
+hooks/dispatch.json, assets/ (the images the manifest names, copied from docs/assets/stickler/),
+bin/buenzli (the launcher), bundled files, skills and src/ (the Go source of the binary).
 
 OUT must be new, empty or an earlier build: a rebuild replaces the plugin folder, anything else in
-OUT (or in the plugin folder besides .codex-plugin/, bin/, hooks/, skills/ and src/) is refused with exit 2
+OUT (or in the plugin folder besides .codex-plugin/, assets/, bin/, hooks/, skills/ and src/) is refused with exit 2
 before anything is written or removed. Exit 2 also for a bad stack.toml or a missing manifest (the message
 starts with "build: "). __pycache__/, *.pyc and *.pyo are never copied.
 """

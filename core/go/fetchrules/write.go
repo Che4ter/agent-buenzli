@@ -91,11 +91,12 @@ func frontmatter(paths []string) string {
 }
 
 // splitFrontmatter returns the playbook file's `paths:` globs and its body without the
-// frontmatter. Only the list items under the `paths:` key are globs; other keys are ignored.
-func splitFrontmatter(text string) (paths []string, body string, err error) {
+// frontmatter. Only the list items under the `paths:` key are globs; code is true for a top-level
+// `code: true` (a code-layer file, which takes the `[code]` globs); other keys are ignored.
+func splitFrontmatter(text string) (paths []string, code bool, body string, err error) {
 	end, inner, ok := frontmatterEnd(text)
 	if !ok {
-		return nil, text, nil
+		return nil, false, text, nil
 	}
 	inPaths := false
 	for _, line := range pycompat.SplitLines(inner) {
@@ -106,8 +107,11 @@ func splitFrontmatter(text string) (paths []string, body string, err error) {
 		if first, _ := utf8.DecodeRuneInString(line); !pycompat.IsPySpace(first) { // a top-level key
 			value, isPaths := strings.CutPrefix(line, "paths:")
 			inPaths = isPaths
+			if v, isCode := strings.CutPrefix(line, "code:"); isCode {
+				code = pyStrip(v) == "true"
+			}
 			if isPaths && pyStrip(value) != "" && pyStrip(value) != "[]" {
-				return nil, "", errf("frontmatter `paths:` must be a block list (or []) in the playbook rule")
+				return nil, false, "", errf("frontmatter `paths:` must be a block list (or []) in the playbook rule")
 			}
 			continue
 		}
@@ -115,7 +119,7 @@ func splitFrontmatter(text string) (paths []string, body string, err error) {
 			paths = append(paths, unquote(pyStrip(item)))
 		}
 	}
-	return paths, text[end:], nil
+	return paths, code, text[end:], nil
 }
 
 func unquote(value string) string {
@@ -196,9 +200,12 @@ func plan(ctx context.Context, root string, cfg *Config, mode *[2]string, stderr
 	if err != nil {
 		return nil, err
 	}
-	files, table, err := build(root, cfg, playbook, sha)
+	files, table, notes, err := build(root, cfg, playbook, sha)
 	if err != nil {
 		return nil, err
+	}
+	for _, n := range notes {
+		fmt.Fprintln(stderr, n)
 	}
 	own := map[string]bool{}
 	for _, f := range files {

@@ -50,9 +50,14 @@ func stackFiles(t *testing.T) []stackFile {
 	return out
 }
 
+// resolverStacks are the stacks that must have a spec resolver (speccheck copes without one: the
+// Go stack has none and its spec rows are not resolved).
+var resolverStacks = map[string]bool{"elixir": true}
+
 // TestWireCoversDispatchNames: the binary's wiring holds a handler for every `call` of the
-// stack.toml files, a stack detector and spec resolver for every stack's `detect`, and a setup
-// detector for every setup item of a stack (core's are built into package setup).
+// stack.toml files, a stack detector for every stack's `detect`, a spec resolver for each stack of
+// resolverStacks, and a setup detector for every setup item of a stack (core's are built into
+// package setup).
 func TestWireCoversDispatchNames(t *testing.T) {
 	w := wire()
 	defs := speccheck.Options{Resolvers: w.Resolvers}.Defs()
@@ -74,6 +79,9 @@ func TestWireCoversDispatchNames(t *testing.T) {
 		}
 		if _, ok := w.StackDetectors[f.Detect]; !ok {
 			t.Errorf("wire(): no stack detector %q (stack %s)", f.Detect, f.Name)
+		}
+		if !resolverStacks[f.Name] {
+			continue
 		}
 		if !slices.ContainsFunc(defs, func(d stacks.Def) bool { return d.Name == f.Name && d.Detect == f.Detect }) {
 			t.Errorf("wire(): no resolver for stack %s with detector %q; have %v", f.Name, f.Detect, defs)

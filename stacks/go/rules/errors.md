@@ -4,6 +4,7 @@ paths:
   - "**/internal/**/*.go"
   - "**/cmd/**/*.go"
   - "**/pkg/**/*.go"
+code: true
 ---
 <!-- stacks/go/rules/errors.md · loads on the code paths (root package, internal/, cmd/, pkg/) · test assertions on errors: go-testing.md -->
 

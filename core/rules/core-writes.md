@@ -3,6 +3,7 @@ paths:
   - "lib/my_app/**"
   - "lib/my_app_web/live/**"
   - "lib/my_app_web/controllers/**"
+code: true
 ---
 <!-- core/rules/core-writes.md · loads on the write layer and the code that shows write results -->
 

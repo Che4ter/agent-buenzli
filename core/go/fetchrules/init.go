@@ -22,12 +22,13 @@ type InitPart struct {
 	Stack string
 	Top   []string
 	Body  string
+	Notes []string // printed on stdout after the `wrote` line, one per line
 }
 
 // InitFunc reports whether its stack is present at root and what it adds. An error refuses the
-// whole --init (nothing is written). The core names no language: the binary's wiring hands each
+// whole --init (nothing is written). requested are the stacks named with --stack. The core names no language: the binary's wiring hands each
 // stack's contributor in through Options.Inits.
-type InitFunc func(ctx context.Context, root string) (part InitPart, present bool, err error)
+type InitFunc func(ctx context.Context, root string, requested []string) (part InitPart, present bool, err error)
 
 // runInit is `--init`: compose, validate with the config parser, create the file exclusively
 // (WRITE-01: never overwrite; a re-run reports the file and exits 2).
@@ -45,7 +46,7 @@ func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra 
 	slices.Sort(names)
 	var parts []InitPart
 	for _, name := range names {
-		part, present, err := inits[name](ctx, root)
+		part, present, err := inits[name](ctx, root, extra)
 		if err != nil {
 			return fail(fmt.Sprintf("%s: %v", name, err))
 		}
@@ -86,6 +87,9 @@ func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra 
 		}
 	}
 	for _, p := range parts {
+		if strings.TrimSpace(p.Body) == "" {
+			continue
+		}
 		text.WriteString("\n" + strings.TrimRight(p.Body, "\n") + "\n")
 	}
 	if msg := validateInit(text.String()); msg != "" {
@@ -105,6 +109,11 @@ func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra 
 		return fail(fmt.Sprintf("cannot write %s: %v", path, err))
 	}
 	fmt.Fprintf(stdout, "wrote %s (stacks: %s)\n", path, strings.Join(stacks, ", "))
+	for _, p := range parts {
+		for _, note := range p.Notes {
+			fmt.Fprintln(stdout, note)
+		}
+	}
 	return 0
 }
 

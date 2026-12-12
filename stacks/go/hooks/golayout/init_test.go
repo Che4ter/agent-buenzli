@@ -1,0 +1,222 @@
+package golayout
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+)
+
+// runInitGo runs `fetch-rules --init <args>` at a tree built from files, with the Go contributor
+// and a mix.exs stand-in for the Elixir one only when the tree has a mix.exs.
+func runInitGo(t *testing.T, files map[string]string, args ...string) (code int, stdout, stderr, cfg string) {
+	t.Helper()
+	root := build(t, files)
+	var out, errb bytes.Buffer
+	inits := map[string]fetchrules.InitFunc{"go": InitPart}
+	if _, err := os.Stat(filepath.Join(root, "mix.exs")); err == nil {
+		inits["elixir"] = func(context.Context, string, []string) (fetchrules.InitPart, bool, error) {
+			return fetchrules.InitPart{Stack: "elixir", Top: []string{`otp_app = "demo"`}, Body: "[elixir]\n"}, true, nil
+		}
+	}
+	code = fetchrules.Options{Inits: inits}.Main(t.Context(), append([]string{"--init", "--root", root}, args...), &out, &errb)
+	b, _ := os.ReadFile(filepath.Join(root, "buenzli.toml"))
+	return code, out.String(), errb.String(), string(b)
+}
+
+// rc7Form is the config rc.7 wrote for these stacks: the ref line is the binary's own, taken as is.
+func rc7Form(t *testing.T, cfg, stacks string) string {
+	t.Helper()
+	lines := strings.Split(cfg, "\n")
+	if len(lines) < 3 || !strings.HasPrefix(lines[1], "ref    = ") {
+		t.Fatalf("unexpected config %q", cfg)
+	}
+	return "repo   = \"" + fetchrules.DefaultRepo + "\"\n" + lines[1] + "\nstacks = " + stacks + "\n"
+}
+
+var libraryTree = map[string]string{
+	"go.mod": "module x\n", "auth/a.go": pkg("auth"), "hash/h.go": pkg("hash"), "examples/e.go": pkg("main"),
+}
+
+func TestInitGoLibrary(t *testing.T) {
+	code, stdout, stderr, cfg := runInitGo(t, libraryTree, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	want := rc7Form(t, cfg, `["go"]`) + "\n[code]\ngo = [\"auth/**/*.go\", \"hash/**/*.go\"]\n# not added (unclear): examples/\n"
+	if cfg != want {
+		t.Errorf("config:\n%s\nwant:\n%s", cfg, want)
+	}
+	note := `not added (unclear): examples/ — add "examples/**/*.go" to [code] go if it is project code`
+	if !strings.Contains(stdout, note+"\n") {
+		t.Errorf("stdout lacks the note: %q", stdout)
+	}
+}
+
+func TestInitGoNothingToAdd(t *testing.T) {
+	code, stdout, stderr, cfg := runInitGo(t, map[string]string{"go.mod": "module x\n", "main.go": pkg("main")}, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if strings.Contains(cfg, "[code]") || strings.Contains(stdout, "not added") {
+		t.Errorf("unexpected [code]: %q / %q", cfg, stdout)
+	}
+	if want := rc7Form(t, cfg, `["go"]`); cfg != want {
+		t.Errorf("not the rc.7 form: %q", cfg)
+	}
+}
+
+func TestInitGoOnlyUnclear(t *testing.T) {
+	code, stdout, stderr, cfg := runInitGo(t, map[string]string{
+		"go.mod": "module x\n", "cmd/a/main.go": pkg("main"), "tools/gen/main.go": pkg("main"), "hack/main.go": pkg("main"),
+	}, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if want := rc7Form(t, cfg, `["go"]`); cfg != want {
+		t.Errorf("not the rc.7 form: %q", cfg)
+	}
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	wantLines := []string{
+		`not added (unclear): hack/ — add "hack/**/*.go" to [code] go if it is project code`,
+		`not added (unclear): tools/gen/ — add "tools/gen/**/*.go" to [code] go if it is project code`,
+	}
+	if len(lines) != 1+len(wantLines) || !reflect.DeepEqual(lines[1:], wantLines) {
+		t.Errorf("stdout %q", stdout)
+	}
+}
+
+func TestInitGoTruncated(t *testing.T) {
+	old := maxEntries
+	maxEntries = 3
+	defer func() { maxEntries = old }()
+	files := map[string]string{"go.mod": "module x\n"}
+	for _, d := range []string{"a", "b", "c", "d"} {
+		files[d+"/x.go"] = pkg(d)
+	}
+	code, stdout, stderr, cfg := runInitGo(t, files, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if strings.Contains(cfg, "[code]") {
+		t.Errorf("[code] written: %q", cfg)
+	}
+	if !strings.Contains(stdout, "go: more than 3 entries; [code] not written, add the package folders by hand\n") {
+		t.Errorf("stdout %q", stdout)
+	}
+}
+
+func TestInitGoElixirRoot(t *testing.T) {
+	files := map[string]string{"mix.exs": "x", "go.mod": "module x\n", "auth/a.go": pkg("auth")}
+	code, _, stderr, cfg := runInitGo(t, files, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if want := "stacks  = [\"elixir\", \"go\"]\notp_app = \"demo\"\n\n[elixir]\n\n[code]\ngo = [\"auth/**/*.go\"]\n"; cfg != want {
+		t.Errorf("config %q, want %q", cfg, want)
+	}
+}
+
+func TestInitGoWithoutStackFlag(t *testing.T) {
+	code, _, stderr, cfg := runInitGo(t, libraryTree)
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if strings.Contains(cfg, "[code]") || strings.Contains(cfg, `"go"`) {
+		t.Errorf("config %q", cfg)
+	}
+}
+
+func TestInitGoNoModule(t *testing.T) {
+	_, _, _, cfg := runInitGo(t, map[string]string{"auth/a.go": pkg("auth")}, "--stack", "go")
+	if strings.Contains(cfg, "[code]") {
+		t.Errorf("config %q", cfg)
+	}
+}
+
+func TestWalkSeesModule(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"root": {"go.mod": "m"}, "nested": {"sub/go.mod": "m"},
+	} {
+		l, err := Walk(context.Background(), build(t, files), MaxEntries)
+		if err != nil || !l.HasModule {
+			t.Errorf("%s: HasModule false, err %v", name, err)
+		}
+	}
+	if l, _ := Walk(context.Background(), build(t, map[string]string{"a/x.go": pkg("a")}), MaxEntries); l.HasModule {
+		t.Error("HasModule without a go.mod")
+	}
+}
+
+func TestInitGoDeadline(t *testing.T) {
+	old := initDeadline
+	initDeadline = time.Nanosecond
+	defer func() { initDeadline = old }()
+	code, stdout, stderr, cfg := runInitGo(t, libraryTree, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if strings.Contains(cfg, "[code]") || !strings.Contains(stdout, "go: the folder walk took more than 1ns; [code] not written") {
+		t.Errorf("cfg %q stdout %q", cfg, stdout)
+	}
+}
+
+func TestInitGoOddFolderNameIsOnlyNoted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("control bytes are not allowed in Windows file names")
+	}
+	files := map[string]string{"go.mod": "module x\n", "auth/a.go": pkg("auth"), "we\x07ird/w.go": pkg("w")}
+	code, stdout, stderr, cfg := runInitGo(t, files, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if want := rc7Form(t, cfg, `["go"]`) + "\n[code]\ngo = [\"auth/**/*.go\"]\n"; cfg != want {
+		t.Errorf("config %q, want %q", cfg, want)
+	}
+	if !strings.Contains(stdout, `not added (unusual folder name): "we\aird/"`) {
+		t.Errorf("stdout %q", stdout)
+	}
+}
+
+func TestInitGoOddFolderWithUnclearSibling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("control bytes are not allowed in Windows file names")
+	}
+	files := map[string]string{"go.mod": "module x\n", "x/ab\x07/a.go": pkg("a"), "x/tools/main.go": pkg("main")}
+	code, stdout, stderr, cfg := runInitGo(t, files, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if strings.Contains(cfg, "\x07") || !strings.Contains(stdout, `not added (unusual folder name): "x/ab\a/"`) {
+		t.Errorf("cfg %q stdout %q", cfg, stdout)
+	}
+}
+
+func TestInitGoNonASCIIFolderIsWritten(t *testing.T) {
+	files := map[string]string{"go.mod": "module x\n", "café/a.go": pkg("cafe")}
+	code, _, stderr, cfg := runInitGo(t, files, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if want := rc7Form(t, cfg, `["go"]`) + "\n[code]\ngo = [\"café/**/*.go\"]\n"; cfg != want {
+		t.Errorf("config %q, want %q", cfg, want)
+	}
+}
+
+func TestInitGoListedBeforeOtherRequestedStacks(t *testing.T) {
+	code, _, stderr, cfg := runInitGo(t, libraryTree, "--stack", "android", "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	// a found stack comes first, then the other --stack names in the order given
+	if !strings.Contains(cfg, "stacks = [\"go\", \"android\"]\n") {
+		t.Errorf("config %q", cfg)
+	}
+}

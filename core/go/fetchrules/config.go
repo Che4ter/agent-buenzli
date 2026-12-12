@@ -85,8 +85,12 @@ type Config struct {
 	// OverrideNames is the document order of the override tables.
 	OverrideNames []string
 	Overrides     map[string]Override
-	Elixir        *ElixirTable // set only when "elixir" is listed
-	Spec          *SpecTable   // set only when the [spec] table is present
+	// Code maps a stack to the package-folder globs of [code] (nil when the table is absent);
+	// CodeNames is the document order of its keys.
+	Code      map[string][]string
+	CodeNames []string
+	Elixir    *ElixirTable // set only when "elixir" is listed
+	Spec      *SpecTable   // set only when the [spec] table is present
 }
 
 // Load reads and validates <root>/buenzli.toml. Every refusal is an *Error; a file that cannot be

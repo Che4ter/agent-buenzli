@@ -254,3 +254,13 @@ def test_no_generated_file_is_tracked():
         and p not in ("harnesses/claude/build", "harnesses/claude/README.md")
     ]
     assert tracked and stray == []
+
+
+def test_the_built_tree_holds_the_icon_its_manifest_names(tmp_path):
+    out = tmp_path / "out"
+    assert build(REPO, out).returncode == 0
+    root = out / PLUGIN
+    icon = json.loads((root / ".claude-plugin" / "plugin.json").read_text("utf-8"))["icon"]
+    assert icon == "./assets/stickler-256.png"
+    assert (root / icon).read_bytes() == (REPO / "docs/assets/stickler/stickler-256.png").read_bytes()
+    assert sorted(p.name for p in (root / "assets").iterdir()) == ["stickler-256.png"]

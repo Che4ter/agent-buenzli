@@ -1,0 +1,20 @@
+# The stack "go" of the plugin agent-buenzli. Read by harnesses/build_lib.py, the one input list of the harness
+# builds. Paths are relative to this folder; keys and their meaning: harnesses/build_lib.py (module doc).
+# No hooks and no skills yet: the stack carries one setup item.
+name = "go"
+# The Go detector (registered in core/go/cmd/buenzli/main.go) that tells at run time whether the
+# project is a Go project: the nearest go.mod or go.work. markers are the files it looks for
+# (documentation and `buenzli explain`; the detector decides).
+detect = "go.module_root"
+markers = ["go.mod", "go.work"]
+
+# Package folders the go-errors.md row of .claude/rules/glob-table.json does not reach (the [code]
+# globs of buenzli.toml are missing). Silent without buenzli.toml listing go or without that row;
+# warns only on the globs the --init walk would write, never on unclear folders.
+[[setup]]
+id = "code_globs"
+detect = "go.code_globs"
+scope = "project"
+message = "Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md: {count} ({folders})."
+fix = "Ask the user; on a yes add {globs} to [code] go in buenzli.toml (ref v0.5.0-rc.8 or newer; also the plugin and the CI setup version); if buenzli.toml has [overrides.\"go-…md\"] paths for these folders, move the folders to [code] go and drop those overrides; run {buenzli} fetch-rules --root {root}, then propose the commit."
+options = { vars = ["count", "folders", "globs"] }

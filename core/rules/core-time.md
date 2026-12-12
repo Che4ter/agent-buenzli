@@ -1,6 +1,7 @@
 ---
 paths:
   - "lib/my_app/**"
+code: true
 ---
 <!-- core/rules/core-time.md · loads on domain code -->
 

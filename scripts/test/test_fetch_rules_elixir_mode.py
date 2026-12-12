@@ -101,6 +101,18 @@ def test_elixir_mode_writes_other_listed_stack(tmp_path):
     assert '  - "**/src/main/**/domain/**"' in read(root, "core-time.md")
 
 
+def test_elixir_mode_code_globs_reach_a_marked_core_file(tmp_path):
+    pb, sha = playbook(tmp_path)
+    root = project(tmp_path, stacks='["elixir", "go"]', extra='[code]\ngo = ["auth/**/*.go"]\n')
+    ok(root, pb, sha)
+    text = read(root, "core-writes.md")
+    assert text.startswith("---\npaths:\n") and text.split("---\n")[1].rstrip().endswith('- "auth/**/*.go"')
+    assert "code:" not in text.split("-->")[0]
+    assert "auth/**/*.go" not in read(root, "core-time.md")
+    assert json.loads(read(root, "glob-table.json"))["core-writes.md"][-1] == "auth/**/*.go"
+    assert "up to date" in ok(root, pb, sha, "--check").stdout
+
+
 def test_elixir_mode_keeps_mix_files(tmp_path):
     pb, sha = playbook(tmp_path)
     root = project(tmp_path)

@@ -272,7 +272,7 @@ func TestElixirConfigNeedsElixir(t *testing.T) {
 // The repr quoting in the messages and sorted unknown keys (the 0.4.0 answers).
 func TestUnknownKeysSortedWithPythonRepr(t *testing.T) {
 	got := refused(t, "stacks = [\"a\"]\nrepo = \"x\"\nref = \"v\"\nzz = 1\nAa = 2\n\"ü\" = 3\n\"a\\u00a0b\" = 1\n")
-	want := "buenzli.toml: unknown key(s) 'Aa', 'a\\xa0b', 'zz', 'ü'; allowed: core, docs, elixir, modules, otp_app, overrides, ref, repo, spec, stacks"
+	want := "buenzli.toml: unknown key(s) 'Aa', 'a\\xa0b', 'zz', 'ü'; allowed: code, core, docs, elixir, modules, otp_app, overrides, ref, repo, spec, stacks"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -950,5 +950,53 @@ func TestDecodeAfterTheChecksReportsADisagreement(t *testing.T) {
 				t.Errorf("%s on a text the checks did not see: error %v, want a wrapped error starting %q", name, err, prefix)
 			}
 		})
+	}
+}
+
+const goCfg = "repo = \"/nowhere\"\nref = \"v1\"\nstacks = [\"go\"]\n"
+
+func TestCodeAccepted(t *testing.T) {
+	cfg := accepted(t, goCfg+"[code]\ngo = [\"auth/**/*.go\", \"hash/*.go\"]\n")
+	if diff := cmp.Diff(map[string][]string{"go": {"auth/**/*.go", "hash/*.go"}}, cfg.Code); diff != "" {
+		t.Errorf("cfg.Code mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"go"}, cfg.CodeNames); diff != "" {
+		t.Errorf("cfg.CodeNames mismatch (-want +got):\n%s", diff)
+	}
+	if cfg := accepted(t, goCfg); cfg.Code != nil || cfg.CodeNames != nil {
+		t.Errorf("absent [code]: %+v %+v", cfg.Code, cfg.CodeNames)
+	}
+}
+
+func TestCodeRefusals(t *testing.T) {
+	cases := []struct{ name, text, want string }{
+		{"stack not listed", goCfg + "[code]\nandroid = [\"a/*.kt\"]\n", "[code] names a stack not in stacks: android"},
+		{"elixir", elixirCfg + "[code]\nelixir = [\"lib/**\"]\n", "[code] elixir is not supported: the Elixir files take their globs from [[elixir.files]]"},
+		{"empty table", goCfg + "[code]\n", "[code] is empty: add <stack> = [...] or remove the table"},
+		{"empty list", goCfg + "[code]\ngo = []\n", "[code] go"},
+		{"non-string item", goCfg + "[code]\ngo = [1]\n", "[code] go"},
+		{"empty string", goCfg + "[code]\ngo = [\"\"]\n", "[code] go"},
+		{"non-table", goCfg + "code = 1\n", "[code]"},
+		{"bad key name", goCfg + "[code]\n\"Go\" = [\"a/*.go\"]\n", "[code]"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			refused(t, c.text, c.want)
+		})
+	}
+}
+
+func TestCodeElixirMode(t *testing.T) {
+	cfg := accepted(t, "stacks = [\"elixir\", \"go\"]\notp_app = \"demo_app\"\n[code]\ngo = [\"auth/*.go\"]\n"+liveviewT)
+	if diff := cmp.Diff(map[string][]string{"go": {"auth/*.go"}}, cfg.Code); diff != "" {
+		t.Errorf("cfg.Code mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoadSpecAcceptsCode(t *testing.T) {
+	root := t.TempDir()
+	writeCfg(t, root, goCfg+"[code]\ngo = [\"auth/*.go\"]\n")
+	if _, err := LoadSpec(root); err != nil {
+		t.Fatal(err)
 	}
 }

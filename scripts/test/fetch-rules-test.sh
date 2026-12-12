@@ -930,6 +930,17 @@ class GoTree(Base):
         self.assertIn("**GO-01**", self.read("go-code.md") + self.read("go-digest.md") + self.read("go-api.md"))
         self.assertEqual(self.fr("--check", env=local).returncode, 0)
 
+    def test_init_stack_go_on_a_library_writes_the_code_table(self):
+        self.go_project("auth/a.go", "hash/h.go", "examples/e.go")
+        with open(os.path.join(self.proj, "examples", "e.go"), "w") as f:
+            f.write("package main\n")
+        r = self.fr("--init", "--stack", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('not added (unclear): examples/ \u2014 add "examples/**/*.go" to [code] go if it is project code', r.stdout)
+        with open(os.path.join(self.proj, "buenzli.toml")) as f:
+            text = f.read()
+        self.assertIn('[code]\ngo = ["auth/**/*.go", "hash/**/*.go"]\n# not added (unclear): examples/\n', text)
+
     def test_flat_module_override_loads_the_core_files_on_root_files(self):
         self.go_project("main.go")
         extra = "".join(f'[overrides."{n}"]\npaths = ["/*.go"]\n'

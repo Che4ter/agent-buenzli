@@ -515,6 +515,83 @@ def test_missing_manifest_refused(tmp_path):
     assert build(root, tmp_path / "out").returncode == 2
 
 
+def put_manifest(root, harness, doc):
+    path = root / "harnesses" / harness / "manifests" / PLUGIN / "plugin.json"
+    path.write_text(doc if isinstance(doc, str) else json.dumps(doc), encoding="utf-8")
+
+
+def put_art(root, name="a.png", data=b"\x89PNG-art"):
+    (root / "docs/assets/stickler").mkdir(parents=True, exist_ok=True)
+    (root / "docs/assets/stickler" / name).write_bytes(data)
+
+
+def test_manifest_images_are_copied_under_assets(tmp_path):
+    root = make_repo(tmp_path)
+    put_art(root, "a.png", b"one")
+    put_art(root, "b.png", b"two")
+    put_manifest(root, "claude", {"name": PLUGIN, "icon": "./assets/a.png"})
+    put_manifest(
+        root, "codex", {"name": PLUGIN, "interface": {"composerIcon": "./assets/a.png", "logo": "./assets/b.png"}}
+    )
+    plugin = build_lib.read_plugin(root)
+    claude, codex = build_lib.claude_tree(plugin, root), build_lib.codex_tree(plugin, root)
+    assert claude["assets/a.png"].data == b"one" and "assets/b.png" not in claude
+    assert codex["assets/a.png"].data == b"one" and codex["assets/b.png"].data == b"two"
+
+
+def test_a_manifest_without_images_adds_no_assets(tmp_path):
+    root = make_repo(tmp_path)
+    plugin = build_lib.read_plugin(root)
+    for files in (build_lib.claude_tree(plugin, root), build_lib.codex_tree(plugin, root)):
+        assert not [rel for rel in files if rel.startswith("assets/")]
+
+
+@pytest.mark.parametrize(
+    "harness, doc, message",
+    [
+        ("claude", {"name": PLUGIN, "icon": 5}, "icon must be an image path under ./assets/"),
+        ("claude", {"name": PLUGIN, "icon": "assets/a.png"}, "icon must be an image path under ./assets/"),
+        ("claude", {"name": PLUGIN, "icon": "../a.png"}, "icon must be an image path under ./assets/"),
+        ("claude", {"name": PLUGIN, "icon": "./a.png"}, "icon must be an image path under ./assets/"),
+        ("claude", {"name": PLUGIN, "icon": "./assets/sub/a.png"}, "icon must name a file directly under ./assets/"),
+        ("claude", {"name": PLUGIN, "icon": "./assets/../a.png"}, "icon must name a file directly under ./assets/"),
+        ("claude", {"name": PLUGIN, "icon": "./assets/missing.png"}, "missing file 'docs/assets/stickler/missing.png'"),
+        ("claude", [], "expected a JSON object"),
+        ("claude", "{not json", "invalid JSON"),
+        ("codex", {"name": PLUGIN, "interface": []}, "interface must be an object"),
+        (
+            "codex",
+            {"name": PLUGIN, "interface": {"logo": ["./assets/a.png"]}},
+            "logo must be an image path under ./assets/",
+        ),
+        ("codex", {"name": PLUGIN, "interface": {"composerIcon": "/abs/a.png"}}, "composerIcon must be an image path"),
+        ("codex", {"name": PLUGIN, "interface": {"logo": "./assets/x/a.png"}}, "logo must name a file directly under"),
+        ("codex", {"name": PLUGIN, "interface": {"logo": "./assets/missing.png"}}, "missing file"),
+    ],
+)
+def test_manifest_image_refusals_name_the_manifest(tmp_path, harness, doc, message):
+    root = make_repo(tmp_path)
+    put_art(root)
+    put_manifest(root, harness, doc)
+    tree = build_lib.claude_tree if harness == "claude" else build_lib.codex_tree
+    with pytest.raises(build_lib.BuildError, match=re.escape(message)) as raised:
+        tree(build_lib.read_plugin(root), root)
+    assert f"harnesses/{harness}/manifests/{PLUGIN}/plugin.json" in str(raised.value)
+
+
+def test_a_symlinked_image_is_refused(tmp_path):
+    root = make_repo(tmp_path)
+    put_art(root, "real.png")
+    (root / "docs/assets/stickler/link.png").symlink_to("real.png")
+    put_manifest(root, "claude", {"name": PLUGIN, "icon": "./assets/link.png"})
+    with pytest.raises(build_lib.BuildError, match="symlink"):
+        build_lib.claude_tree(build_lib.read_plugin(root), root)
+
+
+def test_both_package_folder_lists_hold_assets():
+    assert "assets" in build_lib.CODEX_PACKAGE_DIRS and "assets" in build_lib.CLAUDE_PACKAGE_DIRS
+
+
 def test_documented_guard_matches_the_generated_command():
     """The READMEs quote the hook command; its guard test is the builder's (-x, not -f)."""
     guard = re.search(r'\[ (-\w) "\$f" \]', build_lib.GUARD)[1]
@@ -752,12 +829,14 @@ def test_setup_registration_pin_ignores_other_registries():
 
 
 def test_every_repo_setup_detector_is_registered():
-    # the core detectors are the built-in table coreDetectors (detectors.go), the Elixir ones the
-    # table of setupcheck.Detectors (wired by main.go; TestWireCoversDispatchNames checks the wiring)
+    # the core detectors are the built-in table coreDetectors (detectors.go), the stacks' the tables
+    # of setupcheck.Detectors and golayout.Detectors (wired by main.go; TestWireCoversDispatchNames
+    # checks the wiring)
     registered = set()
     for rel in (
         "core/go/setup/detectors.go",
         "stacks/elixir/hooks/setupcheck/detectors.go",
+        "stacks/go/hooks/golayout/detect.go",
     ):
         registered |= setup_registrations((REPO / rel).read_text("utf-8"))
     detects = {item.detect for stack in build_lib.read_all(REPO) for item in stack.setup}

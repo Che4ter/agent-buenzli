@@ -171,8 +171,8 @@ WINDOWS_GUARD = (
 CLAUDE_ROOT = "${CLAUDE_PLUGIN_ROOT}"
 CODEX_ROOT = "${PLUGIN_ROOT}"
 SNIPPET_ROOT = "<plugin folder>"  # hand registration points at a scripts/build-local output
-CODEX_PACKAGE_DIRS = (".codex-plugin", "bin", "hooks", "skills", "src")  # the folders a Codex package holds
-CLAUDE_PACKAGE_DIRS = (".claude-plugin", "bin", "hooks", "skills", "src")  # the folders a Claude tree holds
+CODEX_PACKAGE_DIRS = (".codex-plugin", "assets", "bin", "hooks", "skills", "src")  # the folders a Codex package holds
+CLAUDE_PACKAGE_DIRS = (".claude-plugin", "assets", "bin", "hooks", "skills", "src")  # the folders a Claude tree holds
 # src/ of a tree (ADR 0007): what the binary is built from, so anyone can rebuild and compare it.
 SRC_FIXED = (
     "go.mod",
@@ -963,11 +963,40 @@ def _hook_files(stack: Stack, repo: Path, harness: str) -> dict[str, TreeFile]:
     return files
 
 
-def _manifest(repo: Path, harness: str, plugin: str, dest: str) -> tuple[str, TreeFile]:
+def _manifest_files(repo: Path, harness: str, plugin: str) -> dict[str, TreeFile]:
+    """The manifest and the images it names under ./assets/ (Claude: `icon`; Codex:
+    `interface.composerIcon` and `interface.logo`), each copied from docs/assets/stickler/<name>
+    into assets/<name> of the tree. A non-string, a path outside ./assets/, a nested path or a
+    missing source is refused with a message naming the manifest."""
     path = repo / "harnesses" / harness / "manifests" / plugin / "plugin.json"
     if path.is_symlink() or not path.is_file():
         raise BuildError(f"missing manifest {path}")
-    return dest, _file(path)
+    manifest = _file(path)
+    try:
+        doc = json.loads(manifest.data)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        _fail(path, f"invalid JSON: {error}")
+    if not isinstance(doc, dict):
+        _fail(path, "expected a JSON object")
+    if harness == "claude":
+        holder, keys = doc, ("icon",)
+    else:
+        holder, keys = doc.get("interface", {}), ("composerIcon", "logo")
+        if not isinstance(holder, dict):
+            _fail(path, "interface must be an object")
+    files = {f".{harness}-plugin/plugin.json": manifest}
+    prefix = "./assets/"
+    for key in keys:
+        if key not in holder:
+            continue
+        value = holder[key]
+        if not isinstance(value, str) or not value.startswith(prefix):
+            _fail(path, f"{key} must be an image path under {prefix}")
+        name = value.removeprefix(prefix)
+        if not FILE_RE.fullmatch(name):
+            _fail(path, f"{key} must name a file directly under {prefix}")
+        files[f"assets/{name}"] = _file(_source(repo, f"docs/assets/stickler/{name}", str(path)))
+    return files
 
 
 def _skills(stack: Stack) -> dict[str, TreeFile]:
@@ -980,9 +1009,9 @@ def _skills(stack: Stack) -> dict[str, TreeFile]:
 
 def claude_tree(stack: Stack, repo: Path) -> dict[str, TreeFile]:
     """relpath -> file of the Claude Code plugin tree (built into OUT/agent-buenzli/), from the merged
-    plugin of `read_plugin`."""
+    plugin of `read_plugin`: the manifest, assets/ (the image its `icon` names), bin/, hooks/, skills/ and src/."""
     repo = Path(repo)
-    files = dict([_manifest(repo, "claude", PLUGIN, ".claude-plugin/plugin.json")])
+    files = _manifest_files(repo, "claude", PLUGIN)
     hook_files = _hook_files(stack, repo, "claude")
     if hook_files:
         hook_files["hooks/hooks.json"] = _json(claude_hooks_json(stack))
@@ -994,10 +1023,10 @@ def claude_tree(stack: Stack, repo: Path) -> dict[str, TreeFile]:
 
 
 def codex_tree(stack: Stack, repo: Path) -> dict[str, TreeFile]:
-    """relpath -> file of the Codex package of `stack`: .codex-plugin/plugin.json, bin/buenzli,
-    hooks/ (hooks.json, dispatch.json, bundled files) and skills/ (the stack's, and the Codex-only folders of harnesses/codex/manifests/<plugin>/skills/)."""
+    """relpath -> file of the Codex package of `stack`: .codex-plugin/plugin.json, assets/ (the
+    images the manifest names), bin/buenzli, hooks/ (hooks.json, dispatch.json, bundled files) and skills/ (the stack's, and the Codex-only folders of harnesses/codex/manifests/<plugin>/skills/)."""
     repo = Path(repo)
-    files = dict([_manifest(repo, "codex", PLUGIN, ".codex-plugin/plugin.json")])
+    files = _manifest_files(repo, "codex", PLUGIN)
     hook_files = _hook_files(stack, repo, "codex")
     if hook_files:
         hook_files["hooks/hooks.json"] = _json(codex_hooks_json(stack))

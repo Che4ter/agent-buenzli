@@ -4,6 +4,7 @@ paths:
   - "lib/my_app_web/live/**"
   - "lib/my_app_web/components/**"
   - "test/**"
+code: true
 ---
 <!-- core/rules/core-input.md · loads on domain code, forms and their tests -->
 

@@ -1,0 +1,239 @@
+// Package golayout walks a Go project and suggests the [code] globs for the folders the default
+// Code globs do not reach. It only reads: no prompt, no `go list`, no network.
+package golayout
+
+import (
+	"bytes"
+	"context"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/globs"
+)
+
+// Code is the default code-layer row; stacks/go/rules/errors.md carries the same paths.
+var Code = []string{"/*.go", "**/internal/**/*.go", "**/cmd/**/*.go", "**/pkg/**/*.go"}
+
+// MaxEntries bounds the directory entries (files and folders) one walk visits.
+const MaxEntries = 20000
+
+const headBytes = 4096
+
+// Layout is what Walk found. Folders are slash paths relative to the root ("." is the root).
+type Layout struct {
+	Folders   []string // package folders, sorted
+	MainOnly  []string // package folders whose non-test files all declare package main and include main.go
+	Truncated bool     // the walk stopped at the entry bound
+	HasModule bool     // a go.mod file was visited (the root's counts even past the bound)
+	files     map[string][]string
+}
+
+// Suggestion is the globs to add and the folders left for the user to decide (trailing "/").
+type Suggestion struct {
+	Globs   []string
+	Unclear []string
+}
+
+var skipped = map[string]bool{"testdata": true, "vendor": true, "node_modules": true}
+
+var generated = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
+
+type fileInfo struct {
+	pkg  string
+	skip bool // generated or build-ignored
+}
+
+func inspect(p string) fileInfo {
+	buf, err := fileio.Head(p, headBytes)
+	if err != nil {
+		return fileInfo{skip: true}
+	}
+	var fi fileInfo
+	inBlock := false
+	for _, line := range bytes.Split(buf, []byte("\n")) {
+		s := strings.TrimSpace(string(line))
+		if inBlock {
+			inBlock = !strings.Contains(s, "*/")
+			continue
+		}
+		if strings.HasPrefix(s, "/*") {
+			inBlock = !strings.Contains(s[2:], "*/")
+			continue
+		}
+		switch {
+		case s == "//go:build ignore", s == "// +build ignore", generated.MatchString(s):
+			fi.skip = true
+		case strings.HasPrefix(s, "package "):
+			fields := strings.Fields(strings.TrimPrefix(s, "package "))
+			if len(fields) > 0 {
+				fi.pkg = fields[0]
+			}
+			return fi
+		}
+	}
+	return fi
+}
+
+// Walk lists the package folders under root. A folder is a package folder when one of its .go
+// files is not a test, not generated and not build-ignored. It never enters hidden or "_" folders,
+// testdata, vendor or node_modules. After maxEntries entries it stops with Truncated set.
+func Walk(ctx context.Context, root string, maxEntries int) (Layout, error) {
+	l := Layout{files: map[string][]string{}}
+	// WalkDir does not enter a root that is itself a symlink, while Lstat(root/go.mod) resolves it.
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	if fi, err := os.Lstat(filepath.Join(root, "go.mod")); err == nil && fi.Mode().IsRegular() {
+		l.HasModule = true
+	}
+	count := 0
+	mains := map[string]bool{}
+	hasMain := map[string]bool{}
+	notMain := map[string]bool{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		if err != nil {
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if p == root {
+			return nil
+		}
+		count++
+		if count > maxEntries {
+			l.Truncated = true
+			return fs.SkipAll
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || skipped[name] {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if name == "go.mod" && d.Type().IsRegular() {
+			l.HasModule = true
+		}
+		if !d.Type().IsRegular() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		fi := inspect(p)
+		if fi.skip {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
+		dir := path.Dir(rel)
+		l.files[dir] = append(l.files[dir], rel)
+		mains[dir] = true
+		if fi.pkg == "main" {
+			if name == "main.go" {
+				hasMain[dir] = true
+			}
+		} else {
+			notMain[dir] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return Layout{}, err
+	}
+	for dir := range mains {
+		l.Folders = append(l.Folders, dir)
+		if hasMain[dir] && !notMain[dir] {
+			l.MainOnly = append(l.MainOnly, dir)
+		}
+	}
+	sort.Strings(l.Folders)
+	sort.Strings(l.MainOnly)
+	return l, nil
+}
+
+var unclearNames = map[string]bool{"example": true, "examples": true, "tools": true, "hack": true, "scripts": true}
+
+func isCovered(dir string, files []string, covered []string) bool {
+	if len(files) == 0 {
+		files = []string{path.Join(dir, "x.go")}
+	}
+	for _, f := range files {
+		for _, g := range covered {
+			if globs.Matches(g, f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isUnclear(dir string, mainOnly map[string]bool) bool {
+	if mainOnly[dir] {
+		return true
+	}
+	for _, seg := range strings.Split(dir, "/") {
+		if unclearNames[seg] || strings.HasPrefix(seg, "bench") {
+			return true
+		}
+	}
+	return false
+}
+
+// Suggest returns the globs that cover the package folders the covered globs miss. A top-level
+// folder with an uncovered package folder collapses to <top>/**/*.go unless an uncovered folder
+// under it is unclear; then each clear one gets <dir>/*.go. Unclear folders (unclear names,
+// main-only folders) are only listed. It never emits **/*.go.
+func Suggest(l Layout, covered []string) Suggestion {
+	mainOnly := map[string]bool{}
+	for _, d := range l.MainOnly {
+		mainOnly[d] = true
+	}
+	type item struct {
+		dir     string
+		unclear bool
+	}
+	byTop := map[string][]item{}
+	for _, dir := range l.Folders {
+		if isCovered(dir, l.files[dir], covered) {
+			continue
+		}
+		top := dir
+		if i := strings.IndexByte(dir, '/'); i >= 0 {
+			top = dir[:i]
+		}
+		byTop[top] = append(byTop[top], item{dir, isUnclear(dir, mainOnly)})
+	}
+	var s Suggestion
+	for top, items := range byTop {
+		anyUnclear := false
+		for _, it := range items {
+			anyUnclear = anyUnclear || it.unclear
+		}
+		for _, it := range items {
+			switch {
+			case it.unclear:
+				s.Unclear = append(s.Unclear, it.dir+"/")
+			case !anyUnclear && top != ".":
+				// collapsed below
+			case it.dir == ".":
+				s.Globs = append(s.Globs, "/*.go")
+			default:
+				s.Globs = append(s.Globs, it.dir+"/*.go")
+			}
+		}
+		if !anyUnclear && top != "." {
+			s.Globs = append(s.Globs, top+"/**/*.go")
+		}
+	}
+	sort.Strings(s.Globs)
+	sort.Strings(s.Unclear)
+	return s
+}

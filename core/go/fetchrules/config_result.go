@@ -21,6 +21,7 @@ type configFile struct {
 	OTPApp    *string                 `toml:"otp_app"`
 	Modules   map[string][]string     `toml:"modules"`
 	Overrides map[string]overrideFile `toml:"overrides"`
+	Code      map[string][]string     `toml:"code"`
 	Elixir    elixirFile              `toml:"elixir"`
 	Spec      *specFile               `toml:"spec"`
 }
@@ -94,6 +95,10 @@ func (pc *ParsedConfig) decodeConfig() (*Config, error) {
 			ov.Paths, ov.HasPaths = *o.Paths, true
 		}
 		out.Overrides[name] = ov
+	}
+	if len(f.Code) > 0 {
+		out.Code = f.Code
+		out.CodeNames = order(pc.keys, []string{"code"}, codeTable(pc.raw))
 	}
 	if slices.Contains(f.Stacks, "elixir") {
 		out.Elixir = elixirResult(f.Elixir)

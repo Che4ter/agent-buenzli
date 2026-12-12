@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title>Agent Bünzli</title>
+  <rect width="512" height="512" rx="72" fill="#123B36"/>
+  <g fill="#FFF1DC">
+    <path id="glasses-rim" fill-rule="evenodd" d="M88 190h130l24 24v98l-24 24H88l-24-24v-98z M98 216h110l8 8v78l-8 8H98l-8-8v-78z"/>
+    <use href="#glasses-rim" x="206"/>
+    <rect x="237" y="242" width="38" height="28"/>
+    <path id="eye" d="M124 242h68a34 34 0 0 1-68 0z"/>
+    <use href="#eye" x="206"/>
+    <rect x="201" y="370" width="110" height="31" rx="2"/>
+    <path d="m112 161 177-87 48 7-29 38-175 87z"/>
+  </g>
+  <path fill="#FF574D" d="m112 161 177-87 19 45-175 87z"/>
+</svg>

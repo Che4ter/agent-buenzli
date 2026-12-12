@@ -4,6 +4,7 @@ paths:
   - "**/internal/**/*.go"
   - "**/cmd/**/*.go"
   - "**/pkg/**/*.go"
+code: true
 ---
 <!-- stacks/go/rules/security.md · loads on the code paths (root package, internal/, cmd/, pkg/) · the race detector and govulncheck in CI: GOCONC-14, GODEP-08 -->
 

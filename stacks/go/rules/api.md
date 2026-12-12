@@ -5,6 +5,7 @@ paths:
   - "**/cmd/**/*.go"
   - "**/pkg/**/*.go"
   - "**/doc.go"
+code: true
 ---
 <!-- stacks/go/rules/api.md · loads on the code paths (root package, internal/, cmd/, pkg/) and every doc.go · names every file needs: go-code.md -->
 

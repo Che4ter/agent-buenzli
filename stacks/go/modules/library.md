@@ -3,6 +3,7 @@ paths:
   - "/*.go"
   - "**/pkg/**/*.go"
   - "**/go.mod"
+code: true
 ---
 <!-- stacks/go/modules/library.md · root package, pkg/ and go.mod (opt-in) · generics and interfaces: go-api.md -->
 

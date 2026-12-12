@@ -2,7 +2,7 @@
 
 Project-neutral rule texts, one file per area, each with `paths:` frontmatter (only `digest.md` has none and is always loaded). The file table with every file's globs is in [../README.md](../README.md), "Layer globs". House rules live in the project (overlays that append to the copied file, with their own ids); never edit the copy.
 
-**Getting them into a project.** Use `buenzli fetch-rules` (config and how-to: `core/process/rule-delivery.md`, section 5; it also adjusts the globs per file with `[overrides]`). Without it, copy by hand from the pinned SHA:
+**Getting them into a project.** Use `buenzli fetch-rules` (config and how-to: `core/process/rule-delivery.md`, section 5; it adjusts the globs per file with `[overrides]` and adds the globs of your package folders to the code-layer files with `[code] go`; `--init --stack go` writes that list: [../README.md](../README.md), "Package folders"). Without it, copy by hand from the pinned SHA:
 
 1. Copy every `stacks/go/rules/*.md` **except `README.md`** (this guide: it has no `paths:`, so a copy would load in every session) and the chosen `stacks/go/modules/*.md` (see `../modules/README.md`; never its `README.md`) into the project's `.claude/rules/`, each renamed to `go-<file>.md` (root `CLAUDE.md`, "Rule output names").
 2. Adjust the `paths:` globs to the project's layout where its packages sit outside the code paths of `../README.md` (a library package outside `internal/` and `pkg/`, for example); never edit rule text.

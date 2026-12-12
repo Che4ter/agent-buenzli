@@ -1,0 +1,121 @@
+{
+  "name": "go-nested-module-roots",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0-rc.8\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/go-a.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: buenzli fetch-rules --check\n"
+    },
+    {
+      "write": "@PROJECT@/svc/go.mod",
+      "text": "module example.invalid/svc\n"
+    },
+    {
+      "write": "@PROJECT@/svc/internal/a/a.go",
+      "text": "package a\n"
+    },
+    {
+      "write": "@PROJECT@/svc/.claude/rules/go-a.md",
+      "text": "<!-- GENERATED v9 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/svc/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.3.1\"\nstacks = [\"go\"]\n"
+    },
+    {
+      "write": "@PROJECT@/tool/go.mod",
+      "text": "module example.invalid/tool\n"
+    },
+    {
+      "write": "@PROJECT@/tool/internal/b/b.go",
+      "text": "package b\n"
+    },
+    {
+      "write": "@PROJECT@/tool/.claude/rules/core-write.md",
+      "text": "- **WRITE-01** Stub rule.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup",
+        "cwd": "@PROJECT@/svc/internal/a"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "setup check for @PROJECT@: 2 missing.",
+            "setup decline core.rule_header --root '@PROJECT@/svc'",
+            "buenzli.toml pins v0.3.1; this plugin supports 0.4 to 0.5.",
+            "setup decline core.rules_ref --root '@PROJECT@/svc'"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup",
+        "cwd": "@PROJECT@/tool"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "setup check for @PROJECT@: 1 missing.",
+            ".claude/rules in '@PROJECT@/tool' holds playbook rules copied by hand (core-write.md).",
+            "setup decline core.hand_copy --root '@PROJECT@/tool'"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

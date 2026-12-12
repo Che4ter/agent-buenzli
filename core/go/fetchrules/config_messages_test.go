@@ -83,7 +83,7 @@ func TestValidateMessagesPinned(t *testing.T) {
 // validator's, not the struct decoder's).
 func TestValidateTwoFaultsReportTheFirstCheck(t *testing.T) {
 	cases := []struct{ name, text, want string }{
-		{"top keys before stacks", "stacks = 3\nzz = 1\n", "buenzli.toml: unknown key(s) 'zz'; allowed: core, docs, elixir, modules, otp_app, overrides, ref, repo, spec, stacks"},
+		{"top keys before stacks", "stacks = 3\nzz = 1\n", "buenzli.toml: unknown key(s) 'zz'; allowed: code, core, docs, elixir, modules, otp_app, overrides, ref, repo, spec, stacks"},
 		{"stacks before core", "core = 1\nstacks = [\"A\"]\n", "buenzli.toml: invalid stack name 'A'"},
 		{"core before repo", "repo = \"x\"\ncore = 1\nstacks = [\"elixir\"]\n", "buenzli.toml: `core` must be true or false"},
 		{"repo before otp_app", "otp_app = \"Bad\"\nref = \"x\"\nrepo = \"x\"\nstacks = [\"elixir\"]\n", "buenzli.toml: `repo` is refused when \"elixir\" is listed: mix.lock pins the playbook sha (the dependency checkout); remove it"},
