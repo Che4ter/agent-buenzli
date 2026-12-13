@@ -1,4 +1,4 @@
-> **Status (2026-12-13):** current: release v0.5.0 (2026-12-13). One version for the whole repo: `VERSION`, tag `v<X.Y.Z>`, root `CHANGELOG.md`.
+> **Status (2026-12-13):** current — release v0.5.0.
 
 <p align="center"><img src="docs/assets/buenzli/buenzli.svg" alt="Agent Bünzli" width="128"></p>
 
@@ -6,7 +6,7 @@
 
 *The stickler for your coding agents.* ("Bünzli" is Swiss German for a rule-loving stickler.)
 
-> **Work in progress.** agent-buenzli is not yet stable: rules, checks, commands and formats may still change between releases, and 0.5.0 is a release candidate. Testing and feedback are welcome: open an issue ([CONTRIBUTING.md](CONTRIBUTING.md)).
+> **Work in progress.** agent-buenzli is not yet stable: rules, checks, commands and formats may still change between releases. Testing and feedback are welcome: open an issue ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 Coding agents write a lot of code quickly, and most of it looks right. agent-buenzli keeps it right, for teams and solo developers who let Claude Code or Codex write most of a codebase:
 
