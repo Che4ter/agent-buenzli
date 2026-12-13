@@ -38,8 +38,6 @@ The first line is a rule as the agent receives it, with its id and the check tha
 
 ## Install
 
-> **agent-buenzli is not installable yet.** The catalogue of this repository still lists the two 0.4 plugins; the commands below work once the 0.5.0 release is published and the catalogue is updated. This notice goes away with that update.
-
 One plugin, `agent-buenzli`, installed once per machine. It carries one binary, `buenzli`, the hooks and the skills, and switches on the parts for the stacks it finds in each project. It is built at release time and installed from the release's install source, not from a checkout of this repository:
 
 ```text

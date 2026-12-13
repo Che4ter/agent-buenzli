@@ -1,19 +1,26 @@
 {
   "name": "agent-buenzli",
-  "owner": { "name": "Che4ter" },
+  "owner": {
+    "name": "Che4ter"
+  },
   "metadata": {
-    "description": "agent-buenzli: the stickler for your coding agents. One plugin per stack plus a language-free core."
+    "description": "agent-buenzli: the stickler for your coding agents. One plugin, a language-free core plus a hook set per detected stack."
+  },
+  "renames": {
+    "buenzli-core": "agent-buenzli",
+    "buenzli-elixir": "agent-buenzli"
   },
   "plugins": [
     {
-      "name": "buenzli-core",
-      "source": "./core/plugin",
-      "description": "Language-free hooks: rule-delivery log and rule digest injection for subagents."
-    },
-    {
-      "name": "buenzli-elixir",
-      "source": "./stacks/elixir/plugin",
-      "description": "Elixir/Phoenix/LiveView: Credo on changed lines, session-start setup check, adopt and LiveView data-flow skills."
+      "name": "agent-buenzli",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/Che4ter/agent-buenzli-marketplace.git",
+        "path": "claude/agent-buenzli",
+        "ref": "main",
+        "sha": "11bda9a58a2e8abc8f4bb83bbdc7b523bb7972d5"
+      },
+      "description": "Language-free rule delivery and the hooks of each detected stack (Elixir: Credo on changed lines, setup check, skills)."
     }
   ]
 }

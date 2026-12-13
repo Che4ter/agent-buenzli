@@ -4,6 +4,7 @@ harnesses/ on the path): a throwaway repo with the real launcher (harnesses/laun
 the stack `demo` and a core stack.toml written for the test (both merge into the plugin
 agent-buenzli)."""
 
+import json
 import shutil
 import subprocess
 import sys
@@ -114,7 +115,10 @@ def make_repo(tmp_path, demo=DEMO_TOML, core=CORE_TOML):
     (entry / "main_goldentest.go").write_text("//go:build goldentest\n\npackage main\n", encoding="utf-8")
     (util / "util.go").write_text("package util\n\nfunc Run() {}\n", encoding="utf-8")
     (util / "util_test.go").write_text("package util\n", encoding="utf-8")
-    shutil.copy2(REPO / "harnesses" / "install-source.json", root / "harnesses" / "install-source.json")
+    # the repo's file with the placeholder pin, whatever the repo pins now
+    pin = json.loads((REPO / "harnesses" / "install-source.json").read_text(encoding="utf-8"))
+    pin["sha"] = "0" * 40
+    (root / "harnesses" / "install-source.json").write_text(json.dumps(pin, indent=2) + "\n", encoding="utf-8")
     stack = root / "stacks" / "demo"
     (stack / "rules").mkdir(parents=True)
     (stack / "skills" / "one").mkdir(parents=True)
