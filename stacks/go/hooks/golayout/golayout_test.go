@@ -212,3 +212,52 @@ func TestWalkSymlinkedRoot(t *testing.T) {
 	}
 	eq(t, l.Folders, []string{"auth"})
 }
+
+func TestBuildIgnoredExpressions(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		want bool
+	}{
+		{"//go:build ignore", true},
+		{"//go:build ignore && x", true},
+		{"//go:build !linux", false},
+		{"//go:build linux && amd64", false},
+		{"//go:build ignore || tools", false},
+		{"//go:build !ignore", false},
+		{"//go:build ignore && !ignore", true},
+		{"//go:build (", false},
+		{"//go:build a && b && c && d && e && f && g && h && i && ignore", false},
+		{"// +build ignore", false},
+	} {
+		if got := buildIgnored(c.line); got != c.want {
+			t.Errorf("buildIgnored(%q) = %v, want %v", c.line, got, c.want)
+		}
+	}
+}
+
+func TestBlockCommentBeforePackage(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{"/* c */ package x\n", "x"},
+		{"/* a */ /* b */ package y\n", "y"},
+		{"/* open\nmore\n*/ package z\n", "z"},
+		{"/* open\n*/\npackage w\n", "w"},
+	} {
+		p := filepath.Join(t.TempDir(), "a.go")
+		if err := os.WriteFile(p, []byte(c.src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := inspect(p).pkg; got != c.want {
+			t.Errorf("inspect(%q).pkg = %q, want %q", c.src, got, c.want)
+		}
+	}
+}
+
+func TestWalkSkipsBuildIgnoredExpr(t *testing.T) {
+	l, err := Walk(context.Background(), build(t, map[string]string{
+		"tool/a.go": "//go:build ignore && x\n\n" + pkg("main"),
+	}), MaxEntries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, l.Folders, nil)
+}

@@ -1071,3 +1071,20 @@ func TestOnChangedLines(t *testing.T) {
 		})
 	}
 }
+
+// TestAnEditThroughALinkedRootIsChecked: an edit path spelled through a link to the project root is
+// inside the root.
+func TestAnEditThroughALinkedRootIsChecked(t *testing.T) {
+	s := newSandbox(t)
+	link := filepath.Join(filepath.Dir(s.root), "link")
+	if err := os.Symlink(s.root, link); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+	ev := model.Event{Kind: "post_edit", Root: s.root, Edits: []model.EditedFile{whole(filepath.Join(link, "lib", "a.ex"))}}
+	if _, err := s.hook.handle(t.Context(), ev, model.HookEnv{}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ranMix() {
+		t.Fatalf("mix did not run; log=%v", s.logEntries(t))
+	}
+}

@@ -4,6 +4,29 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release lists
 subsection per area (core, elixir, android, go, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.5.0-rc.9 (2026-12-13)
+
+Note: rc.8 was published without its files (binaries, `SHA256SUMS`, zip) and, being immutable, cannot be repaired; its tag cannot be reused. Use rc.9 (rc.7 is the last earlier rc with files).
+
+rc.9 is rc.8 plus root walks that compare folders by identity, a layout scan that reads build constraints, the artwork renamed, and `scripts/publish-release`.
+
+### core
+
+- The project-root walks stop at `$HOME` and the Git toplevel by folder identity (`project.SameDir`, `os.SameFile`), whatever the spelling of the path; without Git a walk never checks the file-system root. The digest's parent rules folders and the Credo hook's edit-inside-root test compare paths the same way (`project.Inside`). Effect on consumers: a start or edit path in another spelling (a link, an 8.3 short name, other case) no longer climbs above `$HOME` or the repository, and no longer skips the parents' rules folders or the Credo check. On Windows, without Git, a `go.mod` or `mix.exs` in the drive root (`C:\`) is no longer found, as on Linux and macOS.
+- `scripts/publish-release <version>` publishes the draft of `release.yml` only after checking it: draft, title equal to the tag, notes, prerelease flag, and exactly the 8 assets, each uploaded and larger than 0 bytes. It reads the release again after publishing (immutable, complete) and, on any failure, reports the release state with advice to recover. `core/process/public-release.md` section 5 names it and orders the release: public `main` and its CI (including `go-windows`) green before the tag is pushed.
+
+### elixir
+
+- The Mix-root walk of the setup check and the Credo hook's edit-inside-root test use the same folder-identity compare (see core). Effect on consumers: as in core; a `mix.exs` in the drive root is no longer found on Windows without Git.
+
+### go
+
+- The layout scan of `buenzli fetch-rules --init --stack go` and the `go.code_globs` item treat a `//go:build` expression as ignored only when it is false whenever the `ignore` tag is false (`go/build/constraint`), and read `/* c */ package x` on one line. Effect on consumers: a folder whose only files are `//go:build ignore && ...` is no longer suggested.
+
+### harnesses
+
+- The artwork moved from `docs/assets/stickler/` to `docs/assets/buenzli/` (`buenzli-*` file names) and the social preview is `docs/assets/buenzli/social-preview.png`; the tagline is unchanged. Effect on consumers: none; the icon file names in the built packages change.
+
 ## v0.5.0-rc.8 (2026-12-12)
 
 rc.8 is rc.7 plus the `[code]` table of `buenzli.toml` (one list of package-folder globs for the Go code layer), `buenzli fetch-rules --init --stack go` writing it, a Go stack that the setup check detects, and the Stickler plugin icon.

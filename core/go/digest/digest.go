@@ -87,26 +87,24 @@ func digestsIn(rules string) []string {
 	return out
 }
 
-// under is Path.is_relative_to, by segments and without touching the filesystem.
-func under(path, base string) bool {
-	rel, err := filepath.Rel(base, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
 // walk is start, then its parents up to root; start only outside Git (root "") or outside root.
+// root is matched as the same folder (os.SameFile), whatever the spelling of start (a link, an 8.3
+// short name, another letter case).
 func walk(start, root string) []string {
 	out := []string{start}
-	if root == "" || !under(start, root) {
+	if root == "" || !project.Inside(root, start) {
 		return out
 	}
-	for cur := start; ; {
+	isRoot := project.SameDir(root)
+	for cur := start; !isRoot(cur); {
 		parent := filepath.Dir(cur)
-		if parent == cur || !under(parent, root) {
+		if parent == cur {
 			return out
 		}
 		out = append(out, parent)
 		cur = parent
 	}
+	return out
 }
 
 func worktreeRules(start string) []string {

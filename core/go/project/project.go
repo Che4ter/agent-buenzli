@@ -90,6 +90,45 @@ func splitPath(p string) []string {
 	return strings.Split(p, string(filepath.Separator))
 }
 
+// SameDir returns a test for "dir is the same folder as path" (os.SameFile), whatever the
+// spelling of either: a symlink, a Windows 8.3 short name or another letter case. path is stat'ed
+// once here (os.Stat, links followed), each dir once per call. When path is "" or cannot be
+// stat'ed, the test is always false; a dir that cannot be stat'ed is not the same folder (rule
+// INPUT-01: the caller's walk goes on). The returned func holds only immutable state and is safe
+// for concurrent use.
+func SameDir(path string) func(dir string) bool {
+	if path == "" {
+		return func(string) bool { return false }
+	}
+	want, err := os.Stat(path)
+	if err != nil {
+		return func(string) bool { return false }
+	}
+	return func(dir string) bool {
+		if dir == "" {
+			return false
+		}
+		got, err := os.Stat(dir)
+		return err == nil && os.SameFile(want, got)
+	}
+}
+
+// Inside reports whether p or one of its ancestors is the same folder (os.SameFile) as root,
+// whatever its spelling: the spelling-proof form of fileio.Within, one stat per ancestor (p itself
+// need not exist). fileio.Within stays for lexical uses (globs, relative paths). False when root
+// is "" or cannot be stat'ed.
+func Inside(root, p string) bool {
+	isRoot := SameDir(root)
+	for dir := filepath.Clean(p); ; dir = filepath.Dir(dir) {
+		if isRoot(dir) {
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
+}
+
 // HomeDir is the current user's home: $HOME, else
 // os.UserHomeDir (USERPROFILE on Windows), else the account database. "" when none is known.
 func HomeDir() string {

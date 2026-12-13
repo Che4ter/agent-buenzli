@@ -215,3 +215,56 @@ func TestModuleRoot(t *testing.T) {
 		}
 	})
 }
+
+// symlink links name to target, or skips the test where the OS refuses (Windows without the
+// privilege).
+func symlink(t *testing.T, target, name string) {
+	t.Helper()
+	if err := os.Symlink(target, name); err != nil {
+		t.Skipf("no symlink: %v", err)
+	}
+}
+
+func setHome(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
+// TestModuleRootHomeOtherSpelling: without Git the walk stops below $HOME however the start or
+// $HOME is spelled (here through a link).
+func TestModuleRootHomeOtherSpelling(t *testing.T) {
+	ctx := context.Background()
+	base := build(t, map[string]string{"home/go.mod": "module x\n", "home/p/a/x.go": pkg("a")})
+	home, link := filepath.Join(base, "home"), filepath.Join(base, "link")
+	symlink(t, home, link)
+	setHome(t, home)
+	if got, err := ModuleRoot(ctx, filepath.Join(link, "p", "a"), ""); err != nil || got != "" {
+		t.Errorf("HOME=home, start through the link: got %q err=%v", got, err)
+	}
+	setHome(t, link)
+	if got, err := ModuleRoot(ctx, filepath.Join(home, "p", "a"), ""); err != nil || got != "" {
+		t.Errorf("HOME=link, start under home: got %q err=%v", got, err)
+	}
+}
+
+// TestModuleRootTopOtherSpelling: the walk stops at the Git top however the start spells it; the
+// link sits beside repo inside outer, so a string compare climbs on to outer/go.mod.
+func TestModuleRootTopOtherSpelling(t *testing.T) {
+	base := build(t, map[string]string{"outer/go.mod": "module x\n", "outer/repo/a/x.go": pkg("a")})
+	outer := filepath.Join(base, "outer")
+	repo, link := filepath.Join(outer, "repo"), filepath.Join(outer, "link")
+	symlink(t, repo, link)
+	if got, err := ModuleRoot(context.Background(), filepath.Join(link, "a"), repo); err != nil || got != "" {
+		t.Errorf("got %q err=%v; want the walk to stop at the top", got, err)
+	}
+}
+
+// TestModuleRootHomeMissing: a $HOME that does not exist bounds nothing; the walk finds the root.
+func TestModuleRootHomeMissing(t *testing.T) {
+	base := build(t, map[string]string{"go.mod": "module x\n", "p/a/x.go": pkg("a")})
+	setHome(t, filepath.Join(base, "missing"))
+	if got, err := ModuleRoot(context.Background(), filepath.Join(base, "p", "a"), ""); err != nil || got != base {
+		t.Errorf("got %q err=%v; want %q", got, err, base)
+	}
+}

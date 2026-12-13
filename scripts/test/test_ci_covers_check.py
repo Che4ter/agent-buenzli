@@ -56,6 +56,7 @@ NOT_IN_CI = {
     "plugin: install from build-local": "needs the claude CLI, which CI's shell job does not have (the suite skips itself without it)",
     "scripts: release zip and workflow": "the pytest job runs these files with the whole suite",
     "scripts: publish-install-source": "the pytest job runs this file with the whole suite",
+    "scripts: publish-release": "the pytest job runs this file with the whole suite",
     "ci: actionlint": "lints the workflow file itself; runs in the local gate",
     "go: build": "the CI go jobs build through go vet and go test; the binary build is the local prelude of scripts/check",
     "python: venv bootstrap": "exists only when the local bootstrap failed",

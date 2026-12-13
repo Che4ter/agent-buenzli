@@ -306,3 +306,83 @@ func TestGitRootOrSelfIsBoundedAndResolved(t *testing.T) {
 		t.Fatalf("took %v", d)
 	}
 }
+
+// symlink links name to target, or skips the test where the OS refuses (Windows without the
+// privilege).
+func symlink(t *testing.T, target, name string) {
+	t.Helper()
+	if err := os.Symlink(target, name); err != nil {
+		t.Skipf("no symlink: %v", err)
+	}
+}
+
+func TestSameDir(t *testing.T) {
+	base := realTemp(t)
+	dir, sib := filepath.Join(base, "dir"), filepath.Join(base, "sib")
+	for _, d := range []string{dir, sib} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	isDir := SameDir(dir)
+	if !isDir(dir) {
+		t.Error("SameDir(dir)(dir) = false")
+	}
+	if isDir(sib) {
+		t.Error("SameDir(dir)(sibling) = true")
+	}
+	link := filepath.Join(base, "link")
+	symlink(t, dir, link)
+	if !isDir(link) {
+		t.Error("SameDir(dir)(link to dir) = false")
+	}
+	if !SameDir(link)(dir) {
+		t.Error("SameDir(link to dir)(dir) = false")
+	}
+}
+
+func TestSameDirMissing(t *testing.T) {
+	base := realTemp(t)
+	missing := filepath.Join(base, "missing")
+	for _, path := range []string{"", missing} {
+		is := SameDir(path)
+		for _, dir := range []string{"", base, missing, string(filepath.Separator)} {
+			if is(dir) {
+				t.Errorf("SameDir(%q)(%q) = true", path, dir)
+			}
+		}
+	}
+}
+
+func TestInside(t *testing.T) {
+	base := realTemp(t)
+	root, sib := filepath.Join(base, "root"), filepath.Join(base, "sib")
+	for _, d := range []string{filepath.Join(root, "a", "b"), sib} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, want := range map[string]bool{
+		root:                             true,
+		filepath.Join(root, "a", "b"):    true,
+		filepath.Join(root, "a", "x.ex"): true, // a file that does not exist yet
+		sib:                              false,
+		filepath.Join(sib, "x.ex"):       false,
+		base:                             false,
+	} {
+		if got := Inside(root, p); got != want {
+			t.Errorf("Inside(root, %s) = %v, want %v", p, got, want)
+		}
+	}
+	if Inside("", root) {
+		t.Error(`Inside("", root) = true`)
+	}
+	link := filepath.Join(base, "link")
+	symlink(t, root, link)
+	if !Inside(root, filepath.Join(link, "a", "b")) {
+		t.Error("Inside(root, path through a link to root) = false")
+	}
+	if !Inside(link, filepath.Join(root, "a")) {
+		t.Error("Inside(link to root, path under root) = false")
+	}
+}

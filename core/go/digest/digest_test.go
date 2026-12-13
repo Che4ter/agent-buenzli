@@ -585,3 +585,25 @@ func handled(t *testing.T) func(model.Decision, error) model.Decision {
 		return d
 	}
 }
+
+// TestWalkThroughALinkReachesTheRoot: a start spelled through a link to the root still walks up to
+// the root and collects its rules folder.
+func TestWalkThroughALinkReachesTheRoot(t *testing.T) {
+	base := sandbox(t)
+	repo := filepath.Join(base, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, "sub", "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(repo, ".claude", "rules", "digest.md"), "TOPLEVEL\n")
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skipf("no symlink: %v", err)
+	}
+	start := filepath.Join(link, "sub", "dir")
+	if diff := cmp.Diff([]string{start, filepath.Join(link, "sub"), link}, walk(start, repo)); diff != "" {
+		t.Errorf("walk(start through the link, repo) mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{filepath.Join(link, ".claude", "rules", "digest.md")}, Select(start, repo)); diff != "" {
+		t.Errorf("Select(start through the link, repo) mismatch (-want +got):\n%s", diff)
+	}
+}

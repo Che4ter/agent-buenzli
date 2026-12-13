@@ -10,7 +10,7 @@ stack in stack.toml order), and the hand-kept harnesses/codex/manifests/agent-bu
 (plus the Codex-only skill folders below manifests/agent-buenzli/skills/); the file map comes from
 harnesses/build_lib.py (the one builder of both harnesses): .codex-plugin/plugin.json,
 hooks/hooks.json from the hook entries (with statusMessage and additionalContextLimit),
-hooks/dispatch.json, assets/ (the images the manifest names, copied from docs/assets/stickler/),
+hooks/dispatch.json, assets/ (the images the manifest names, copied from docs/assets/buenzli/),
 bin/buenzli (the launcher), bundled files, skills and src/ (the Go source of the binary).
 
 OUT must be new, empty or an earlier build: a rebuild replaces the plugin folder, anything else in

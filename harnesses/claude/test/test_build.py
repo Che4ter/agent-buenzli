@@ -261,6 +261,6 @@ def test_the_built_tree_holds_the_icon_its_manifest_names(tmp_path):
     assert build(REPO, out).returncode == 0
     root = out / PLUGIN
     icon = json.loads((root / ".claude-plugin" / "plugin.json").read_text("utf-8"))["icon"]
-    assert icon == "./assets/stickler-256.png"
-    assert (root / icon).read_bytes() == (REPO / "docs/assets/stickler/stickler-256.png").read_bytes()
-    assert sorted(p.name for p in (root / "assets").iterdir()) == ["stickler-256.png"]
+    assert icon == "./assets/buenzli-256.png"
+    assert (root / icon).read_bytes() == (REPO / "docs/assets/buenzli/buenzli-256.png").read_bytes()
+    assert sorted(p.name for p in (root / "assets").iterdir()) == ["buenzli-256.png"]

@@ -14,7 +14,7 @@
 Inputs: core/stack.toml and stacks/*/stack.toml, merged into one plugin by harnesses/build_lib.py
 (core hooks first, then each stack in stack.toml order), and the hand-kept
 harnesses/claude/manifests/agent-buenzli/plugin.json. The tree holds .claude-plugin/plugin.json,
-assets/ (the image its icon names, copied from docs/assets/stickler/), hooks/hooks.json, hooks/settings.snippet.json, hooks/dispatch.json, bin/buenzli (the launcher),
+assets/ (the image its icon names, copied from docs/assets/buenzli/), hooks/hooks.json, hooks/settings.snippet.json, hooks/dispatch.json, bin/buenzli (the launcher),
 bundled files, the skills and src/ (the Go source of the binary).
 
 OUT must be new, empty or an earlier build: a rebuild replaces the plugin folder, anything else in OUT

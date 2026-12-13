@@ -973,16 +973,23 @@ func TestCodeRefusals(t *testing.T) {
 		{"stack not listed", goCfg + "[code]\nandroid = [\"a/*.kt\"]\n", "[code] names a stack not in stacks: android"},
 		{"elixir", elixirCfg + "[code]\nelixir = [\"lib/**\"]\n", "[code] elixir is not supported: the Elixir files take their globs from [[elixir.files]]"},
 		{"empty table", goCfg + "[code]\n", "[code] is empty: add <stack> = [...] or remove the table"},
-		{"empty list", goCfg + "[code]\ngo = []\n", "[code] go"},
-		{"non-string item", goCfg + "[code]\ngo = [1]\n", "[code] go"},
-		{"empty string", goCfg + "[code]\ngo = [\"\"]\n", "[code] go"},
-		{"non-table", goCfg + "code = 1\n", "[code]"},
-		{"bad key name", goCfg + "[code]\n\"Go\" = [\"a/*.go\"]\n", "[code]"},
+		{"empty list", goCfg + "[code]\ngo = []\n", "buenzli.toml: [code] go must be a non-empty list of non-empty glob strings"},
+		{"non-string item", goCfg + "[code]\ngo = [1]\n", "buenzli.toml: [code] go must be a non-empty list of non-empty glob strings"},
+		{"empty string", goCfg + "[code]\ngo = [\"\"]\n", "buenzli.toml: [code] go must be a non-empty list of non-empty glob strings"},
+		{"non-table", goCfg + "code = 1\n", "buenzli.toml: [code] maps a listed stack to a list of package-folder globs"},
+		{"bad key name", goCfg + "[code]\n\"Go\" = [\"a/*.go\"]\n", "buenzli.toml: invalid [code] key 'Go' (a stack name: a-z, 0-9, _ and -)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			refused(t, c.text, c.want)
 		})
+	}
+}
+
+func TestCodeNamesOrder(t *testing.T) {
+	cfg := accepted(t, "repo = \"/nowhere\"\nref = \"v1\"\nstacks = [\"android\", \"go\"]\n[code]\ngo = [\"auth/*.go\"]\nandroid = [\"app/*.kt\"]\n")
+	if diff := cmp.Diff([]string{"go", "android"}, cfg.CodeNames); diff != "" {
+		t.Errorf("cfg.CodeNames mismatch (-want +got):\n%s", diff)
 	}
 }
 

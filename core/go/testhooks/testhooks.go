@@ -20,6 +20,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/changes"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
@@ -42,13 +43,15 @@ func Detectors() map[string]stacks.Detector {
 }
 
 // markerRoot is the detector of a second stack in the golden cases: the nearest folder from start
-// up to top (start only without a top) holding a file named STACK_B.
+// up to top (start only without a top; top matched as the same folder, os.SameFile) holding a
+// file named STACK_B.
 func markerRoot(_ context.Context, start, top string) (string, error) {
+	isTop := project.SameDir(top)
 	for dir := start; ; dir = filepath.Dir(dir) {
 		if _, err := os.Stat(filepath.Join(dir, "STACK_B")); err == nil {
 			return dir, nil
 		}
-		if top == "" || dir == top || filepath.Dir(dir) == dir {
+		if top == "" || isTop(dir) || filepath.Dir(dir) == dir {
 			return "", nil
 		}
 	}

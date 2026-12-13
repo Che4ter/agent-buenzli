@@ -5,6 +5,7 @@ package golayout
 import (
 	"bytes"
 	"context"
+	"go/build/constraint"
 	"io/fs"
 	"os"
 	"path"
@@ -58,26 +59,85 @@ func inspect(p string) fileInfo {
 	inBlock := false
 	for _, line := range bytes.Split(buf, []byte("\n")) {
 		s := strings.TrimSpace(string(line))
-		if inBlock {
-			inBlock = !strings.Contains(s, "*/")
-			continue
-		}
-		if strings.HasPrefix(s, "/*") {
-			inBlock = !strings.Contains(s[2:], "*/")
-			continue
-		}
-		switch {
-		case s == "//go:build ignore", s == "// +build ignore", generated.MatchString(s):
-			fi.skip = true
-		case strings.HasPrefix(s, "package "):
-			fields := strings.Fields(strings.TrimPrefix(s, "package "))
-			if len(fields) > 0 {
-				fi.pkg = fields[0]
+		for s != "" {
+			if inBlock {
+				i := strings.Index(s, "*/")
+				if i < 0 {
+					break
+				}
+				inBlock = false
+				s = strings.TrimSpace(s[i+2:])
+				continue
 			}
-			return fi
+			if strings.HasPrefix(s, "/*") {
+				inBlock = true
+				s = s[2:]
+				continue
+			}
+			switch {
+			case s == "// +build ignore", buildIgnored(s), generated.MatchString(s):
+				fi.skip = true
+			case strings.HasPrefix(s, "package "):
+				fields := strings.Fields(strings.TrimPrefix(s, "package "))
+				if len(fields) > 0 {
+					fi.pkg = fields[0]
+				}
+				return fi
+			}
+			break
 		}
 	}
 	return fi
+}
+
+// maxBuildTags bounds the brute force of buildIgnored (2^8 assignments).
+const maxBuildTags = 8
+
+// buildIgnored reports whether a //go:build line is false for every assignment of its tags with
+// "ignore" false. Anything it cannot judge (a parse error, too many tags) is not ignored: the
+// file counts.
+func buildIgnored(line string) bool {
+	if !constraint.IsGoBuild(line) {
+		return false
+	}
+	expr, err := constraint.Parse(line)
+	if err != nil {
+		return false
+	}
+	seen := map[string]bool{}
+	var tags []string
+	var collect func(constraint.Expr)
+	collect = func(e constraint.Expr) {
+		switch x := e.(type) {
+		case *constraint.TagExpr:
+			if x.Tag != "ignore" && !seen[x.Tag] {
+				seen[x.Tag] = true
+				tags = append(tags, x.Tag)
+			}
+		case *constraint.NotExpr:
+			collect(x.X)
+		case *constraint.AndExpr:
+			collect(x.X)
+			collect(x.Y)
+		case *constraint.OrExpr:
+			collect(x.X)
+			collect(x.Y)
+		}
+	}
+	collect(expr)
+	if len(tags) > maxBuildTags {
+		return false
+	}
+	for mask := 0; mask < 1<<len(tags); mask++ {
+		on := map[string]bool{}
+		for i, t := range tags {
+			on[t] = mask&(1<<i) != 0
+		}
+		if expr.Eval(func(tag string) bool { return on[tag] }) {
+			return false
+		}
+	}
+	return true
 }
 
 // Walk lists the package folders under root. A folder is a package folder when one of its .go

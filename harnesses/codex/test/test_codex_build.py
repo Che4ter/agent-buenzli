@@ -343,7 +343,7 @@ def test_the_package_holds_the_images_its_manifest_names(packages):
     interface = json.loads((root / ".codex-plugin" / "plugin.json").read_text("utf-8"))["interface"]
     assert interface["brandColor"] == "#123B36"
     for field, size in (("composerIcon", 64), ("logo", 256)):
-        name = f"stickler-{size}.png"
+        name = f"buenzli-{size}.png"
         assert interface[field] == f"./assets/{name}"
-        assert (root / "assets" / name).read_bytes() == (REPO / "docs/assets/stickler" / name).read_bytes()
-    assert sorted(p.name for p in (root / "assets").iterdir()) == ["stickler-256.png", "stickler-64.png"]
+        assert (root / "assets" / name).read_bytes() == (REPO / "docs/assets/buenzli" / name).read_bytes()
+    assert sorted(p.name for p in (root / "assets").iterdir()) == ["buenzli-256.png", "buenzli-64.png"]

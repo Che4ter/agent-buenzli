@@ -138,13 +138,13 @@ export BUENZLI_DENYLIST_LOCAL="$tmp/good.txt"
 scan --export >/dev/null 2>&1; rc=$?
 if [ "$rc" = 0 ]; then ok "--export passes with a full local list on a clean tree"; else bad "export good: $rc"; fi
 asset_stage="$tmp/asset-stage"
-mkdir -p "$asset_stage/docs/assets/stickler"
-printf 'binary\000fixture' > "$asset_stage/docs/assets/stickler/stickler-256.png"
+mkdir -p "$asset_stage/docs/assets/buenzli"
+printf 'binary\000fixture' > "$asset_stage/docs/assets/buenzli/buenzli-256.png"
 scan --export "$asset_stage" >/dev/null 2>&1; rc=$?
 if [ "$rc" = 0 ]; then ok "--export permits a reviewed binary at its staged path"; else bad "staged binary: $rc"; fi
-cp "$asset_stage/docs/assets/stickler/stickler-256.png" "$asset_stage/stickler-256.png"
+cp "$asset_stage/docs/assets/buenzli/buenzli-256.png" "$asset_stage/buenzli-256.png"
 out=$(scan --export "$asset_stage" 2>&1); rc=$?
-if [ "$rc" = 1 ] && echo "$out" | grep -q 'stickler-256.png: non-text'; then
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'buenzli-256.png: non-text'; then
   ok "--export refuses an unreviewed path with the same binary name"
 else
   bad "unreviewed binary: $rc $out"

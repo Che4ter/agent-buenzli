@@ -965,7 +965,7 @@ def _hook_files(stack: Stack, repo: Path, harness: str) -> dict[str, TreeFile]:
 
 def _manifest_files(repo: Path, harness: str, plugin: str) -> dict[str, TreeFile]:
     """The manifest and the images it names under ./assets/ (Claude: `icon`; Codex:
-    `interface.composerIcon` and `interface.logo`), each copied from docs/assets/stickler/<name>
+    `interface.composerIcon` and `interface.logo`), each copied from docs/assets/buenzli/<name>
     into assets/<name> of the tree. A non-string, a path outside ./assets/, a nested path or a
     missing source is refused with a message naming the manifest."""
     path = repo / "harnesses" / harness / "manifests" / plugin / "plugin.json"
@@ -995,7 +995,7 @@ def _manifest_files(repo: Path, harness: str, plugin: str) -> dict[str, TreeFile
         name = value.removeprefix(prefix)
         if not FILE_RE.fullmatch(name):
             _fail(path, f"{key} must name a file directly under {prefix}")
-        files[f"assets/{name}"] = _file(_source(repo, f"docs/assets/stickler/{name}", str(path)))
+        files[f"assets/{name}"] = _file(_source(repo, f"docs/assets/buenzli/{name}", str(path)))
     return files
 
 

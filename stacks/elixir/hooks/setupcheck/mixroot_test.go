@@ -129,3 +129,109 @@ func TestWalkStopsBelowTheHomeOfProjectHomeDir(t *testing.T) {
 		t.Fatalf("MixRoot = %q, %v: the home folder is never a Mix root", root, err)
 	}
 }
+
+// symlink links name to target, or skips the test where the OS refuses (Windows without the
+// privilege).
+func symlink(t *testing.T, target, name string) {
+	t.Helper()
+	if err := os.Symlink(target, name); err != nil {
+		t.Skipf("no symlink: %v", err)
+	}
+}
+
+func setHome(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
+const umbrellaMix = "defmodule U.MixProject do\n  def project, do: [apps_path: \"apps\"]\nend\n"
+
+// TestWalkStopsBelowHomeOtherSpelling: without Git the walk, the umbrella climb included, stops
+// below $HOME however the start or $HOME is spelled (here through a link).
+func TestWalkStopsBelowHomeOtherSpelling(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, link := filepath.Join(base, "home"), filepath.Join(base, "link")
+	writeFile(t, filepath.Join(home, "mix.exs"), umbrellaMix)
+	writeFile(t, filepath.Join(home, "apps", "web", "mix.exs"), "")
+	for _, d := range []string{filepath.Join(home, "notes", "x"), filepath.Join(home, "apps", "web", "lib")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symlink(t, home, link)
+	for _, c := range []struct{ name, home, start, want string }{
+		{"HOME=home, start through the link", home, filepath.Join(link, "notes", "x"), ""},
+		{"HOME=link, start under home", link, filepath.Join(home, "notes", "x"), ""},
+		{"umbrella in HOME not taken", home, filepath.Join(link, "apps", "web", "lib"), filepath.Join(link, "apps", "web")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			setHome(t, c.home)
+			if root, err := MixRoot(context.Background(), c.start, ""); root != c.want || err != nil {
+				t.Errorf("MixRoot(%s) = %q, %v; want %q", c.start, root, err, c.want)
+			}
+		})
+	}
+}
+
+// TestWalkStopsAtTopOtherSpelling: the walk stops at the Git top however the start spells it; the
+// link sits beside repo inside outer, so a string compare climbs on to outer/mix.exs.
+func TestWalkStopsAtTopOtherSpelling(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := filepath.Join(base, "outer")
+	repo, link := filepath.Join(outer, "repo"), filepath.Join(outer, "link")
+	writeFile(t, filepath.Join(outer, "mix.exs"), "")
+	if err := os.MkdirAll(filepath.Join(repo, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, repo, link)
+	if root, err := MixRoot(context.Background(), filepath.Join(link, "a"), repo); root != "" || err != nil {
+		t.Errorf("MixRoot = %q, %v; want the walk to stop at the top", root, err)
+	}
+}
+
+// TestWalkHomeMissing: a $HOME that does not exist bounds nothing; the walk finds the root.
+func TestWalkHomeMissing(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(base, "mix.exs"), "")
+	start := filepath.Join(base, "a", "b")
+	if err := os.MkdirAll(start, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setHome(t, filepath.Join(base, "missing"))
+	if root, err := MixRoot(context.Background(), start, ""); root != base || err != nil {
+		t.Errorf("MixRoot = %q, %v; want %q", root, err, base)
+	}
+}
+
+// TestWalkNeverProbesFSRoot: without Git a start outside $HOME climbs to, but never probes, the
+// file-system root.
+func TestWalkNeverProbesFSRoot(t *testing.T) {
+	setHome(t, t.TempDir())
+	start := filepath.Join(t.TempDir(), "a", "b")
+	if err := os.MkdirAll(start, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var probed []string
+	walkRoot(context.Background(), start, "", func(p string) bool {
+		probed = append(probed, p)
+		return false
+	})
+	if len(probed) == 0 {
+		t.Fatal("nothing probed")
+	}
+	for _, p := range probed {
+		if d := filepath.Dir(p); filepath.Dir(d) == d {
+			t.Errorf("probed %s in the file-system root", p)
+		}
+	}
+}

@@ -134,6 +134,34 @@ func TestInitGoWithoutStackFlag(t *testing.T) {
 	}
 }
 
+func TestInitWithoutGoUnchanged(t *testing.T) {
+	withMod := map[string]string{}
+	withoutMod := map[string]string{}
+	for k, v := range libraryTree {
+		withMod[k] = v
+		if k != "go.mod" {
+			withoutMod[k] = v
+		}
+	}
+	codeA, outA, errA, cfgA := runInitGo(t, withMod)
+	codeB, outB, errB, cfgB := runInitGo(t, withoutMod)
+	if codeA != 0 || codeB != 0 {
+		t.Fatalf("codes %d, %d: %s / %s", codeA, codeB, errA, errB)
+	}
+	// stdout names the temp root, which differs per run; compare it with the root cut out.
+	ia, ib := strings.Index(outA, "buenzli.toml"), strings.Index(outB, "buenzli.toml")
+	if ia < 0 || ib < 0 {
+		t.Fatalf("stdout names no buenzli.toml: %q / %q", outA, outB)
+	}
+	outA, outB = outA[ia:], outB[ib:]
+	if cfgA != cfgB || outA != outB || errA != errB {
+		t.Errorf("go.mod changed the result:\n%q\n%q\nstdout %q / %q\nstderr %q / %q", cfgA, cfgB, outA, outB, errA, errB)
+	}
+	if strings.Contains(cfgA, "[code]") {
+		t.Errorf("config %q", cfgA)
+	}
+}
+
 func TestInitGoNoModule(t *testing.T) {
 	_, _, _, cfg := runInitGo(t, map[string]string{"auth/a.go": pkg("auth")}, "--stack", "go")
 	if strings.Contains(cfg, "[code]") {

@@ -521,8 +521,8 @@ def put_manifest(root, harness, doc):
 
 
 def put_art(root, name="a.png", data=b"\x89PNG-art"):
-    (root / "docs/assets/stickler").mkdir(parents=True, exist_ok=True)
-    (root / "docs/assets/stickler" / name).write_bytes(data)
+    (root / "docs/assets/buenzli").mkdir(parents=True, exist_ok=True)
+    (root / "docs/assets/buenzli" / name).write_bytes(data)
 
 
 def test_manifest_images_are_copied_under_assets(tmp_path):
@@ -555,7 +555,7 @@ def test_a_manifest_without_images_adds_no_assets(tmp_path):
         ("claude", {"name": PLUGIN, "icon": "./a.png"}, "icon must be an image path under ./assets/"),
         ("claude", {"name": PLUGIN, "icon": "./assets/sub/a.png"}, "icon must name a file directly under ./assets/"),
         ("claude", {"name": PLUGIN, "icon": "./assets/../a.png"}, "icon must name a file directly under ./assets/"),
-        ("claude", {"name": PLUGIN, "icon": "./assets/missing.png"}, "missing file 'docs/assets/stickler/missing.png'"),
+        ("claude", {"name": PLUGIN, "icon": "./assets/missing.png"}, "missing file 'docs/assets/buenzli/missing.png'"),
         ("claude", [], "expected a JSON object"),
         ("claude", "{not json", "invalid JSON"),
         ("codex", {"name": PLUGIN, "interface": []}, "interface must be an object"),
@@ -582,7 +582,7 @@ def test_manifest_image_refusals_name_the_manifest(tmp_path, harness, doc, messa
 def test_a_symlinked_image_is_refused(tmp_path):
     root = make_repo(tmp_path)
     put_art(root, "real.png")
-    (root / "docs/assets/stickler/link.png").symlink_to("real.png")
+    (root / "docs/assets/buenzli/link.png").symlink_to("real.png")
     put_manifest(root, "claude", {"name": PLUGIN, "icon": "./assets/link.png"})
     with pytest.raises(build_lib.BuildError, match="symlink"):
         build_lib.claude_tree(build_lib.read_plugin(root), root)

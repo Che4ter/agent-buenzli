@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Publish the GitHub release draft that release.yml made, after checking it (core/process/public-release.md,
+section 5, release order step 4):
+
+  publish-release <version> [--repo OWNER/NAME]
+
+The rc.8 release was published without its files: the draft held all of them, but the release that got
+published was another one. Immutable releases are on, so a published release can never get files and its tag can
+never be reused. This script is the only way the owner publishes; never create or publish a release in the
+GitHub UI.
+
+Steps, each checked; the first failure stops before anything changes:
+  1. `gh release view v<version> --json isDraft,isPrerelease,name,assets,body`: a draft, named exactly the tag,
+     a body that is not empty, isPrerelease equal to ("-" in version);
+  2. the asset names are exactly the six binaries (build_lib.RELEASE_ASSETS, the one list), SHA256SUMS and
+     agent-buenzli-<version>.zip: none missing, none extra;
+  3. it prints what will be published, then `gh release edit v<version> --draft=false`;
+  4. it reads the release again: not a draft, isImmutable true, the same asset names, each asset state "uploaded"
+     with size > 0. Still a draft: exit 2 "still a draft, nothing was published". Published otherwise wrong: exit 1
+     "published but incomplete"; that cannot be undone, so delete the release, burn the version and stamp the next rc.
+Needs gh 2.76.0 or newer (`release view --json isImmutable`; 2.106.1 tested). Environment: BUENZLI_RELEASE_REPO
+(default Che4ter/agent-buenzli; --repo wins).
+Exit 0 published, 1 a check failed (also after the publish), 2 usage, no `gh`, a `gh` error, a release still a
+draft after the edit, or "the release may be published" after a failed re-read.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "harnesses"))
+
+import build_lib  # noqa: E402  # reason: the sibling module, found through the path set above
+
+SIX = build_lib.RELEASE_ASSETS  # the six binaries, one list in harnesses/build_lib.py
+VERSION_RE = build_lib.VERSION_RE
+DEFAULT_REPO = "Che4ter/agent-buenzli"
+USAGE = "usage: publish-release <version> [--repo OWNER/NAME]"
+
+
+class Refusal(Exception):
+    def __init__(self, msg, code=2):
+        super().__init__(msg)
+        self.code = code
+
+
+def run(cmd):
+    r = subprocess.run(cmd, capture_output=True)
+    if r.returncode != 0:
+        raise Refusal(f"{' '.join(map(str, cmd[:4]))}: {r.stderr.decode(errors='replace').strip() or 'failed'}")
+    return r
+
+
+def view(tag, repo, fields):
+    r = run(["gh", "release", "view", tag, "--repo", repo, "--json", fields])
+    try:
+        meta = json.loads(r.stdout)
+    except ValueError:
+        raise Refusal(f"gh release view {tag}: the answer is not JSON") from None
+    if not isinstance(meta, dict):
+        raise Refusal(f"gh release view {tag}: the answer is not a JSON object")
+    return meta
+
+
+def asset_list(meta, tag):
+    assets = meta.get("assets")
+    if not isinstance(assets, list) or not all(isinstance(a, dict) and isinstance(a.get("name"), str) for a in assets):
+        raise Refusal(f"gh release view {tag}: assets is not a list of named assets")
+    return assets
+
+
+def asset_problems(meta, tag, version):
+    """What is wrong with the assets: the name set, and every asset uploaded with a size above 0."""
+    assets = asset_list(meta, tag)
+    names = sorted(a["name"] for a in assets)
+    want = sorted([*SIX, "SHA256SUMS", f"agent-buenzli-{version}.zip"])
+    out = []
+    if names != want:
+        out.append(f"unexpected: {sorted(set(names) - set(want))}, missing: {sorted(set(want) - set(names))}")
+    for a in assets:
+        size = a.get("size")
+        if a.get("state") != "uploaded" or not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            out.append(f"{a['name']}: state {a.get('state')!r}, size {size!r} (must be uploaded, size above 0)")
+    return out
+
+
+def state_problems(meta, tag, version):
+    found = []
+    if meta.get("isDraft") is not False:
+        found.append("still a draft")
+    if meta.get("isImmutable") is not True:
+        found.append("not immutable (switch immutable releases on in the repo settings)")
+    return found + asset_problems(meta, tag, version)
+
+
+UNDO = "This cannot be undone: delete the release, burn the version (its tag is not reusable) and stamp the next rc"
+
+
+def publish(version, repo):
+    tag = f"v{version}"
+    if not shutil.which("gh"):
+        raise Refusal("gh is not on PATH")
+    meta = view(tag, repo, "isDraft,isPrerelease,name,assets,body,isImmutable")
+    if meta.get("isDraft") is not True:
+        found = state_problems(meta, tag, version)
+        if found:
+            raise Refusal(
+                f"release {tag} is already published but incomplete: {'; '.join(found)}. {UNDO}",
+                code=1,
+            )
+        raise Refusal(
+            f"release {tag} is already published, immutable and complete (all assets uploaded); nothing to do", code=1
+        )
+    if meta.get("name") != tag:
+        raise Refusal(f"release {tag}: its name is {meta.get('name')!r}, not {tag!r}", code=1)
+    body = meta.get("body")
+    if not isinstance(body, str) or not body.strip():
+        raise Refusal(f"release {tag}: the body (the release notes) is empty", code=1)
+    want_pre = "-" in version
+    if meta.get("isPrerelease") is not want_pre:
+        raise Refusal(
+            f"release {tag}: isPrerelease is {meta.get('isPrerelease')!r}, a prerelease must be exactly "
+            f"the versions with a '-' (here {want_pre})",
+            code=1,
+        )
+    problems = asset_problems(meta, tag, version)
+    if problems:
+        raise Refusal(f"release {tag}: the assets are not right; {'; '.join(problems)}", code=1)
+    names = sorted(a["name"] for a in asset_list(meta, tag))
+
+    print(f"publish-release: publishing {tag} in {repo} ({'prerelease' if want_pre else 'release'}); assets:")
+    for n in names:
+        print(f"  {n}")
+    # From here on the state may have changed whatever happens: a failure still tries one re-read and says what it found.
+    edit_err = None
+    try:
+        run(["gh", "release", "edit", tag, "--draft=false", "--repo", repo])
+    except Exception as e:
+        edit_err = e
+    try:
+        after = view(tag, repo, "isDraft,isImmutable,assets")
+        found = state_problems(after, tag, version)
+    except Exception as e:
+        raise Refusal(
+            f"the release may be published (edit: {edit_err or 'ok'}; re-read: {e}); check `gh release view {tag}` "
+            f"and, if it is published incomplete, delete it, burn the version and stamp the next rc"
+        ) from None
+    if not found:
+        if edit_err:
+            print(
+                f"publish-release: warning: gh release edit reported {edit_err}, yet the release is published",
+                file=sys.stderr,
+            )
+        print(f"publish-release: {tag} is published, immutable, with all {len(names)} assets")
+        return 0
+    if after.get("isDraft") is True:
+        why = f"gh release edit failed ({edit_err}); " if edit_err else ""
+        raise Refusal(f"{why}{tag} is still a draft, nothing was published; check `gh release view {tag}` and re-run")
+    raise Refusal(f"{tag} is published but incomplete: {'; '.join(found)}. {UNDO}", code=1)
+
+
+def main(argv):
+    repo = os.environ.get("BUENZLI_RELEASE_REPO") or DEFAULT_REPO
+    args = list(argv)
+    if "--repo" in args:
+        i = args.index("--repo")
+        if i + 1 >= len(args):
+            print(f"publish-release: {USAGE}", file=sys.stderr)
+            return 2
+        repo = args[i + 1]
+        del args[i : i + 2]
+    if len(args) != 1 or args[0].startswith("-"):
+        print(f"publish-release: {USAGE}", file=sys.stderr)
+        return 2
+    version = args[0]
+    try:
+        if not VERSION_RE.match(version):
+            raise Refusal(f"version {version!r} is not X.Y.Z[-pre]")
+        return publish(version, repo)
+    except Refusal as e:
+        print(f"publish-release: {e}", file=sys.stderr)
+        return e.code
+    except Exception as e:
+        print(f"publish-release: unexpected {type(e).__name__}; run stopped", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

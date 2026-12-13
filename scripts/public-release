@@ -473,7 +473,8 @@ if [ -n "$remote" ]; then
     refs=""
     for t in $push_tags; do refs="$refs refs/tags/$t"; done
     push_lines="$push_lines${push_lines:+
-}  git -C $qp push $remote$refs"
+}  # push the tag only after public CI on main, go-windows included, is green
+  git -C $qp push $remote$refs"
   fi
 fi
 

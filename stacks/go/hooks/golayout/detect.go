@@ -28,21 +28,24 @@ const codeRowName = "go-errors.md"
 const maxNamed = 5
 
 // ModuleRoot is the stack detector `go.module_root`: the nearest folder holding a regular go.mod
-// or go.work file, from start up to top (without Git: up to, not including, $HOME, as the Elixir
-// walk). A stat error other than "not there" is returned when no root was found (the caller counts
-// the stack as absent and logs it, rule INPUT-01).
+// or go.work file, from start up to top (without Git: up to, not including, $HOME, and never the
+// file-system root, as the Elixir walk). top and $HOME are matched as the same folder
+// (os.SameFile), whatever their spelling. A stat error other than "not there" is returned when no
+// root was found (the caller counts the stack as absent and logs it, rule INPUT-01).
 func ModuleRoot(ctx context.Context, start, top string) (string, error) {
 	nogit := top == ""
-	bound := top
+	var isBound func(string) bool
 	if nogit {
-		bound = homeBound(start)
+		isBound = project.SameDir(project.HomeDir())
+	} else {
+		isBound = project.SameDir(top)
 	}
 	var firstErr error
 	for dir := start; ; dir = filepath.Dir(dir) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if nogit && dir == bound {
+		if nogit && (isBound(dir) || filepath.Dir(dir) == dir) {
 			break
 		}
 		for _, name := range []string{"go.mod", "go.work"} {
@@ -54,27 +57,11 @@ func ModuleRoot(ctx context.Context, start, top string) (string, error) {
 				firstErr = err
 			}
 		}
-		if dir == bound || filepath.Dir(dir) == dir {
+		if (!nogit && isBound(dir)) || filepath.Dir(dir) == dir {
 			break
 		}
 	}
 	return "", firstErr
-}
-
-// homeBound is where a walk without Git stops: $HOME (resolved) when start is under it, else the
-// file system root.
-func homeBound(start string) string {
-	bound := string(filepath.Separator)
-	home := project.HomeDir()
-	if home == "" {
-		return bound
-	}
-	if abs, err := filepath.Abs(home); err == nil {
-		if resolved, err := filepath.EvalSymlinks(abs); err == nil && fileio.Within(resolved, start) {
-			return resolved
-		}
-	}
-	return bound
 }
 
 // Detectors are the Go stack's setup detectors by their `detect` names (setup.Options.Detectors).

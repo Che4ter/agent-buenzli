@@ -156,38 +156,32 @@ func MixRoot(ctx context.Context, start, top string) (string, error) {
 }
 
 // walkRoot is the root walk with the file test injected (MixRoot records stat errors through it).
+// With Git it checks top and stops there; without Git it stops before $HOME and never checks the
+// file-system root. top and $HOME are matched as the same folder (os.SameFile), whatever their
+// spelling.
 func walkRoot(ctx context.Context, start, top string, isFile func(string) bool) string {
 	nogit := top == ""
-	var bound string
+	var isBound func(string) bool
 	if nogit {
-		bound = string(filepath.Separator)
-		home := project.HomeDir() // $HOME, else USERPROFILE on Windows
-		if home == "" {
-			home = "/"
-		}
-		if abs, err := filepath.Abs(home); err == nil {
-			if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-				bound = resolved
-			}
-		}
-		if !fileio.Within(bound, start) {
-			bound = string(filepath.Separator)
-		}
+		isBound = project.SameDir(project.HomeDir()) // $HOME, else USERPROFILE on Windows
 	} else {
-		bound = top
+		isBound = project.SameDir(top)
 	}
+	// stopBefore: without git $HOME and the file-system root are never checked
+	stopBefore := func(dir string) bool { return nogit && (isBound(dir) || filepath.Dir(dir) == dir) }
+	// stopAfter: with git the walk ends at top (checked); every walk ends at the file-system root
+	stopAfter := func(dir string) bool { return (!nogit && isBound(dir)) || filepath.Dir(dir) == dir }
 	near := ""
 	directory := start
 	for {
-		// without git the walk stops below $HOME: $HOME itself is never a Mix root
-		if nogit && directory == bound {
+		if stopBefore(directory) {
 			break
 		}
 		if isFile(filepath.Join(directory, "mix.exs")) {
 			near = directory
 			break
 		}
-		if directory == bound || filepath.Dir(directory) == directory {
+		if stopAfter(directory) {
 			break
 		}
 		directory = filepath.Dir(directory)
@@ -196,14 +190,9 @@ func walkRoot(ctx context.Context, start, top string, isFile func(string) bool) 
 		return ""
 	}
 	root := near
-	directory = near
-	for directory != bound {
-		parent := filepath.Dir(directory)
-		if parent == directory {
-			break
-		}
-		directory = parent
-		if nogit && directory == bound {
+	for directory = near; !stopAfter(directory); {
+		directory = filepath.Dir(directory)
+		if stopBefore(directory) {
 			break
 		}
 		mix := filepath.Join(directory, "mix.exs")

@@ -29,6 +29,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
 // Limits, kept as in 0.4.0.
@@ -308,7 +309,7 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 			rep.Line(2, "file: %s: skipped, generated or vendored code", path)
 			continue
 		}
-		if ev.Root != "" && !fileio.Within(ev.Root, path) {
+		if ev.Root != "" && !project.Inside(ev.Root, path) {
 			rep.Line(2, "file: %s: skipped, outside the project root %s", path, ev.Root)
 			if rep.Enabled() {
 				continue
