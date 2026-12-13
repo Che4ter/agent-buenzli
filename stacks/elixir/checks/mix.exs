@@ -1,7 +1,7 @@
 defmodule Buenzli.MixProject do
   use Mix.Project
 
-  @version "0.5.0-rc.9"
+  @version "0.5.0"
 
   def project do
     [

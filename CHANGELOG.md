@@ -4,6 +4,12 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release lists
 subsection per area (core, elixir, android, go, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.5.0 (2026-12-13)
+
+v0.5.0 is v0.5.0-rc.9 without changes to the shipped code. Every change since 0.4.0, the table of contract changes and the migration steps are in the release-candidate sections below (the contract table and the migration from 0.4.0 in rc.2, the later candidates' changes on top of it). rc.8 was published without its files; skip it.
+
+Tested in use: Claude Code on Linux, with an Elixir project (rules sync, binary download and check, spec check) and a Go module (`fetch-rules --init --stack go`, the code-layer globs, the `go.code_globs` item). Tested by automated tests only: the Codex package (build, dispatch and hook conformance with a stand-in payload, no real Codex session yet) and Windows (the GitHub `windows-latest` runners, no real Windows machine yet). Feedback on both is welcome as an issue.
+
 ## v0.5.0-rc.9 (2026-12-13)
 
 Note: rc.8 was published without its files (binaries, `SHA256SUMS`, zip) and, being immutable, cannot be repaired; its tag cannot be reused. Use rc.9 (rc.7 is the last earlier rc with files).
