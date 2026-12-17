@@ -221,7 +221,7 @@ func TestCharacterizeSetup(t *testing.T) {
 		{name: "repeated --root, the last wins", args: []string{"setup", "decline", "core.a", "--root", "<T>/x", "--root", "<T>/y", "--data-dir", "<T>"}, code: 0, stdout: "declined core.a for <T>/y\n"},
 		{name: "single-dash option", args: []string{"setup", "decline", "-root", "/x", "--data-dir", "<T>"}, code: 2, stderr: "decline takes exactly one item\n<SETUP_USAGE>\n"},
 		{name: "interspersed positional", args: []string{"setup", "decline", "--data-dir", "<T>", "core.a"}, code: 0, stdout: "declined core.a on this machine\n"},
-		{name: "no data folder", args: []string{"setup", "decline", "core.a"}, code: 0, stdout: "declined core.a on this machine (kept in <T>/.claude/buenzli-setup-declines; add it to .gitignore)\n"},
+		{name: "no data folder", args: []string{"setup", "decline", "core.a"}, code: 0, stdout: "declined core.a on this machine (kept in " + filepath.Join("<T>", ".claude", "buenzli-setup-declines") + "; add it to .gitignore)\n"},
 		{name: "-h", args: []string{"setup", "decline", "-h"}, code: 0, stdout: "<SETUP_USAGE>"},
 		{name: "-h as the verb", args: []string{"setup", "-h"}, code: 0, stdout: "<SETUP_USAGE>"},
 		{name: "--help as the verb", args: []string{"setup", "--help"}, code: 0, stdout: "<SETUP_USAGE>"},

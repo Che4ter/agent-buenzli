@@ -24,6 +24,13 @@ func tryLock(path string) (release func(), got bool, err error) {
 				// a folder at the lock path: the error Linux's open gives, never a held (or stale) lock
 				return nil, &fs.PathError{Op: "open", Path: path, Err: syscall.EISDIR}
 			}
+			if errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
+				// The holder's release removed the lock file while another hook's Stat still had it open:
+				// Windows keeps it delete-pending and refuses a new create with access denied until that
+				// handle closes. That is busy, as if the file still existed (a lock folder without write
+				// permission is busy too, until the caller's wait ends).
+				return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrExist}
+			}
 			if err != nil {
 				return nil, err
 			}

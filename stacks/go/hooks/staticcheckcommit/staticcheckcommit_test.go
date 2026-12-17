@@ -253,13 +253,17 @@ func TestChangedPackages(t *testing.T) {
 }
 
 func TestCommitDirs(t *testing.T) {
+	abs := "/x" // absolute on this host: Windows needs a volume
+	if runtime.GOOS == "windows" {
+		abs = "C:/x"
+	}
 	cases := []struct {
 		name, command string
 		want          []string
 	}{
 		{"plain", "git commit -m x", []string{"/w"}},
 		{"relative -C", "git -C sub commit", []string{filepath.Join("/w", "sub")}},
-		{"absolute -C", "git -C /x commit", []string{filepath.Clean("/x")}},
+		{"absolute -C", "git -C " + abs + " commit", []string{filepath.Clean(abs)}},
 		{"twice", "git commit && git commit --amend", []string{"/w"}},
 		{"no commit", "git status", nil},
 	}

@@ -538,7 +538,7 @@ func TestModulesMissingWithGofmtFinding(t *testing.T) {
 	ev.Root = root
 	d := mustHandle(t, h, ev, model.HookEnv{DataDir: t.TempDir()})
 	want := "Go checks skipped in the module at sub: its dependencies are not in the module cache (the hooks never download). Run go mod download there, then the checks resume.\n" +
-		header + "\nsub/b.go is not gofmt-formatted; run gofmt -w sub/b.go"
+		header + "\n" + filepath.Join("sub", "b.go") + " is not gofmt-formatted; run gofmt -w " + filepath.Join("sub", "b.go")
 	if len(d.Context) != 1 || d.Context[0] != want {
 		t.Errorf("handle(modules missing in sub, unformatted) = %q, want [%q]", d.Context, want)
 	}

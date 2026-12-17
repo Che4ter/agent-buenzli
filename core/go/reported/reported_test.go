@@ -3,6 +3,7 @@ package reported
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -232,6 +233,13 @@ func TestPruneKeepsLockFiles(t *testing.T) {
 		t.Errorf("old lock file without a state file: Stat err = %v, want removed", err)
 	}
 	info, err := os.Stat(s.path + ".lock")
+	if runtime.GOOS == "windows" {
+		// the Windows lock is the file itself, removed on release
+		if !os.IsNotExist(err) {
+			t.Errorf("own lock file after Record: Stat err = %v, want removed on release", err)
+		}
+		return
+	}
 	if err != nil || time.Since(info.ModTime()) > time.Hour {
 		t.Errorf("own lock file after Record: %v, %v; want it refreshed", info, err)
 	}
