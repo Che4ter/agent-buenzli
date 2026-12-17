@@ -194,11 +194,12 @@ func TestWalkSeesModule(t *testing.T) {
 }
 
 func TestInitGoDeadline(t *testing.T) {
-	code, stdout, stderr, cfg := runInitGoWithin(t, MaxEntries, time.Nanosecond, libraryTree, "--stack", "go")
+	// An expired deadline, not time.Nanosecond: a 1 ns timer can fire after a short walk on a coarse clock (Windows).
+	code, stdout, stderr, cfg := runInitGoWithin(t, MaxEntries, -time.Second, libraryTree, "--stack", "go")
 	if code != 0 {
 		t.Fatalf("code %d: %s", code, stderr)
 	}
-	if strings.Contains(cfg, "[code]") || !strings.Contains(stdout, "go: the folder walk took more than 1ns; [code] not written") {
+	if strings.Contains(cfg, "[code]") || !strings.Contains(stdout, "go: the folder walk took more than -1s; [code] not written") {
 		t.Errorf("cfg %q stdout %q", cfg, stdout)
 	}
 }
