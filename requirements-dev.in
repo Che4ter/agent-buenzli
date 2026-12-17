@@ -1,6 +1,6 @@
 # Direct Python dependencies of the repo's tools (repo-local .venv, git-ignored). requirements-dev.txt is generated from
 # this file with hashes; regenerate with
-#   uv pip compile --generate-hashes --no-header --universal --no-annotate -c <the previous requirements-dev.txt> requirements-dev.in -o requirements-dev.txt
+#   uv pip compile --generate-hashes --no-header --universal --python-version 3.12 --no-annotate -c <the previous requirements-dev.txt> requirements-dev.in -o requirements-dev.txt
 # Versions verified at https://pypi.org/project/pytest/ on 2026-12-05 (latest stable: pytest 9.2.0) and the pypi.org
 # pages of each dependency.
 pytest==9.2.0

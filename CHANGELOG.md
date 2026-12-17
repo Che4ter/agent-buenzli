@@ -38,7 +38,7 @@ subsection per area (core, elixir, android, go, harnesses). Newest first. The pe
 
 - Codex `path_rules`: `core-structure.md` is sent before every other rule file, so a cut never drops it.
 - The Codex side of 0.7.0 (the `path_rules` order above, and the finding hooks that record only what fits the Codex budget) is proven by Go tests and golden cases only; it has not been run in a real Codex session.
-- the repo's Python tools are installed with hash checking: `requirements-dev.in` holds the direct pins, `requirements-dev.txt` is generated from it with hashes, and `scripts/check` and CI install with `--require-hashes` (SUPPLY-01).
+- the repo's Python tools are installed with hash checking: `requirements-dev.in` holds the direct pins, `requirements-dev.txt` is generated from it with hashes (resolved for Python 3.12 and newer, the oldest Python CI runs), and `scripts/check` and CI install with `--require-hashes` (SUPPLY-01).
 
 ## v0.6.1 (2026-12-17)
 
