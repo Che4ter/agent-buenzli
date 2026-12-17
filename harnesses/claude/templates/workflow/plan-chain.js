@@ -98,7 +98,7 @@ const QUALITY = (A.quality || '<the project rubric: boundaries, reuse, size outl
 // Definition of done (working-with-agents section 4), for every implementer and fix agent.
 const DOD = ` Definition of done: the touched area's tests green (for a bug fix, the test shown red first); ${STATIC_CHECK} run once after your last edit; both result lines (test summary and static check) quoted verbatim in your summary; every new test fails with the change reverted (a revert check), or one line why it cannot.`
 // Rule delivery: never assume an instruction file reaches an agent; every prompt starts with explicit Reads.
-const READS = (wt) => `Before anything else, Read with the Read tool: ${wt}/CLAUDE.md and every ${wt}/.claude/rules/*.md whose paths: frontmatter matches a file you will change. Skip a file that does not exist.`
+const READS = (wt) => `Before anything else, Read with the Read tool: ${wt}/CLAUDE.md and every ${wt}/.claude/rules/*.md whose paths: frontmatter matches a file you will change, and the stack's review file (go-review.md, review.md), even if no path you change matches it. Skip a file that does not exist.`
 
 // ---------- startup check: refuse unfilled placeholders ----------
 const unfilled = Object.entries({

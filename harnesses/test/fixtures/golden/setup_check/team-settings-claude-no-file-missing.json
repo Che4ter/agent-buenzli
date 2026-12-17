@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0-rc.1\"\nstacks = [\"go\"]\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0-rc.1\"\nstacks = [\"go\"]\n"
     },
     {
       "write": "@PROJECT@/.claude/rules/go-a.md",

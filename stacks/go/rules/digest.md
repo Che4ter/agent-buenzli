@@ -16,3 +16,4 @@
 12. Untrusted input: SQL placeholders, `html/template`, exec without a shell, `os.Root` for names that must stay below a directory (Go 1.24), bounded reads, `crypto/rand` for secrets. (GOSEC-02, GOSEC-03, GOSEC-04, GOSEC-06, GOSEC-07, GOSEC-01)
 13. Commands: flags only in `main` or a command's entry function, a thin `main`, one flag set per subcommand. (GO-43, GO-44, GO-48)
 14. A spec or plan records the Go design decisions (packages, API, errors, ctx, goroutines, config, test seams, CLI) of `go-design.md` before code. (GODESIGN-01 to GODESIGN-20)
+15. Before a review, read `go-review.md`: the rules `go vet`, staticcheck and `go test -race` report and the ones agents keep without a reminder; some lines above cite their ids too.

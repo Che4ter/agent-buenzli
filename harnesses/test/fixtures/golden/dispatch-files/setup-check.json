@@ -242,6 +242,19 @@
             "options": {}
           },
           {
+            "id": "elixir.review_file",
+            "stack": "elixir",
+            "detect": "elixir.review_file",
+            "scope": "project",
+            "optional": false,
+            "requires": [
+              "elixir.rules"
+            ],
+            "message": "buenzli.toml has no [[elixir.files]] entry named review.md, so the review entry file (loaded on specs and plans) is not generated.",
+            "fix": "Add the [[elixir.files]] entry named review.md of https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/buenzli.toml.example to buenzli.toml (the rules-migrate skill, agent-buenzli:rules-migrate, adds it too), then run mix buenzli.rules_sync.",
+            "options": {}
+          },
+          {
             "id": "elixir.ci",
             "stack": "elixir",
             "detect": "elixir.ci",
@@ -287,7 +300,7 @@
             "scope": "project",
             "optional": false,
             "requires": [],
-            "message": "Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md: {count} ({folders}).",
+            "message": "Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md, core-fs.md, core-structure.md: {count} ({folders}).",
             "fix": "Ask the user; on a yes add {globs} to [code] go in buenzli.toml (ref v0.5.0-rc.8 or newer; also the plugin and the CI setup version); if buenzli.toml has [overrides.\"go-…md\"] paths for these folders, move the folders to [code] go and drop those overrides; run {buenzli} fetch-rules --root {root}, then propose the commit.",
             "options": {
               "vars": [

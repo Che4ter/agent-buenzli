@@ -2,6 +2,7 @@ package credochanged
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,11 +23,11 @@ func statePaths(root string) (lock, queue string) {
 
 // lock takes the project's lock for the file at path, waiting at most until stop (and lockWait).
 // ok is false when the run of this file ends here: the lock stayed busy or ctx ended the wait (the
-// file is queued for the lock holder, logged as queued or timeout), or the queue could not be
-// written (logged). self is true when the file was queued and the lock was then free after all:
-// the queue holds the file, which this run checks itself. err is a _build folder or lock file
-// that cannot be made or opened.
-func (h hook) lock(ctx context.Context, root, rel, path string, stop, t0 time.Time) (release func(), self, ok bool, err error) {
+// file is queued for the lock holder through pb, the call's one put-back bound, logged as queued
+// or timeout), or the queue could not be written (logged). self is true when the file was queued
+// and the lock was then free after all: the queue holds the file, which this run checks itself.
+// err is a _build folder or lock file that cannot be made or opened.
+func (h hook) lock(ctx context.Context, pb *projlock.PutBack, root, rel, path string, stop, t0 time.Time) (release func(), self, ok bool, err error) {
 	lockPath, queue := statePaths(root)
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o777); err != nil {
 		return nil, false, false, err
@@ -37,9 +38,8 @@ func (h hook) lock(ctx context.Context, root, rel, path string, stop, t0 time.Ti
 	if err != nil || got {
 		return release, false, got, err
 	}
-	qctx, cancelQueue := putBackContext(ctx) // ctx may have ended the wait
-	defer cancelQueue()
-	if err := projlock.Enqueue(qctx, queue, path); err != nil {
+	put := func(qctx context.Context) error { return projlock.Enqueue(qctx, queue, path) }
+	if err := pb.Run(ctx, putBackWait, put); err != nil { // ctx may have ended the wait
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "error", "step": "queue", "error": string(errkind.Of(err))})
 		return nil, false, false, nil
 	}
@@ -68,7 +68,7 @@ func (h hook) drainQueue(ctx context.Context, p projectRun, skip []string) ([]fi
 	_, queue := statePaths(root)
 	var out []fileResult
 	var failed []string // drained files whose change lookup failed: queued again when the drain ends
-	defer func() { requeue(ctx, root, queue, failed, "change lookup failed") }()
+	defer func() { requeue(ctx, p.putBack, root, queue, failed, "change lookup failed") }()
 	for stop.Sub(h.now()) >= time.Second && ctx.Err() == nil {
 		paths := drain(ctx, root, queue, append(slices.Clone(skip), failed...))
 		if len(paths) == 0 {
@@ -76,12 +76,12 @@ func (h hook) drainQueue(ctx context.Context, p projectRun, skip []string) ([]fi
 		}
 		for i, path := range paths {
 			if stop.Sub(h.now()) < time.Second || ctx.Err() != nil {
-				requeue(ctx, root, queue, paths[i:], budgetReason)
+				requeue(ctx, p.putBack, root, queue, paths[i:], budgetReason)
 				return out, nil
 			}
 			res, retry, err := h.checkQueued(ctx, p, path)
 			if err != nil {
-				requeue(ctx, root, queue, paths[i+1:], budgetReason)
+				requeue(ctx, p.putBack, root, queue, paths[i+1:], budgetReason)
 				return out, err
 			}
 			if retry {
@@ -113,7 +113,7 @@ func (h hook) checkQueued(ctx context.Context, p projectRun, path string) (res *
 	budget := h.runBudget(p.budget, p.stop)
 	if budget < time.Second { // the lookup used the time left: the file waits for the next run
 		_, queue := statePaths(p.root)
-		requeue(ctx, p.root, queue, []string{path}, budgetReason)
+		requeue(ctx, p.putBack, p.root, queue, []string{path}, budgetReason)
 		return nil, false, nil
 	}
 	res, err = h.run(ctx, p, fileRun{rel: rel, path: path, lines: lines, all: all, t0: t0}, budget)
@@ -136,30 +136,35 @@ func drain(ctx context.Context, root, queue string, skip []string) []string {
 	return out
 }
 
-// putBackContext is the ctx of a queue write that must outlive ctx's end (a file drained or edited
-// that would otherwise be lost): ctx's values without its cancel, bounded by putBackWait.
-func putBackContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), putBackWait)
-}
-
 // budgetReason is the log reason of a file queued again for want of time.
 const budgetReason = "hook time budget"
 
 // requeue puts drained files the run could not check back into the queue, each logged as queued
-// with reason. It runs after the deadline or a cancel too, so the queue write uses putBackContext.
-func requeue(ctx context.Context, root, queue string, paths []string, reason string) {
+// with reason, or as a queue error (a put-back skipped by pb as a timeout). It runs after the
+// deadline or a cancel too, so the queue write goes through pb, the run's one put-back bound.
+func requeue(ctx context.Context, pb *projlock.PutBack, root, queue string, paths []string, reason string) {
 	if len(paths) == 0 {
 		return
 	}
-	qctx, cancel := putBackContext(ctx)
-	defer cancel()
-	for _, p := range paths {
-		rel := relTo(root, p)
-		if err := projlock.Enqueue(qctx, queue, p); err != nil {
-			logEvent(ctx, map[string]any{"file": rel, "outcome": "error", "step": "queue", "error": string(errkind.Of(err))})
-			continue
+	queueError := func(p string, err error) {
+		logEvent(ctx, map[string]any{"file": relTo(root, p), "outcome": "error", "step": "queue", "error": string(errkind.Of(err))})
+	}
+	err := pb.Run(ctx, putBackWait, func(qctx context.Context) error {
+		var errs []error
+		for _, p := range paths {
+			if err := projlock.Enqueue(qctx, queue, p); err != nil {
+				queueError(p, err)
+				errs = append(errs, err)
+				continue
+			}
+			logEvent(ctx, map[string]any{"file": relTo(root, p), "outcome": "queued", "reason": reason})
 		}
-		logEvent(ctx, map[string]any{"file": rel, "outcome": "queued", "reason": reason})
+		return errors.Join(errs...)
+	})
+	if errors.Is(err, projlock.ErrPutBackSkipped) {
+		for _, p := range paths {
+			queueError(p, err)
+		}
 	}
 }
 

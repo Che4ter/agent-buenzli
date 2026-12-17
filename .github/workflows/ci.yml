@@ -235,7 +235,7 @@ jobs:
         with:
           go-version: "1.27.5"
           cache: false
-      - run: python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest -q
+      - run: python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.txt && .venv/bin/python -m pytest -q
       - run: files=$(scripts/lint-files python) && [ -n "$files" ] && printf '%s\n' "$files" | xargs -d '\n' .venv/bin/ruff check && printf '%s\n' "$files" | xargs -d '\n' .venv/bin/ruff format --check
       - run: .venv/bin/pip-audit -r requirements-dev.txt --strict
 

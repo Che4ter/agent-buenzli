@@ -20,8 +20,8 @@ type V struct {
 // minor. Newest follows VERSION: the release commit of a minor version raises both by hand
 // (core/process/public-release.md, section 5).
 var (
-	Oldest = V{Major: 0, Minor: 5}
-	Newest = V{Major: 0, Minor: 6}
+	Oldest = V{Major: 0, Minor: 6}
+	Newest = V{Major: 0, Minor: 7}
 )
 
 // headers lists the generated-rule-header versions this plugin reads.

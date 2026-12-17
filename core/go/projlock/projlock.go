@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 )
 
 const (
@@ -30,9 +32,27 @@ const (
 	guardWait = 5 * time.Second
 )
 
-// ErrGuardBusy is returned by Enqueue and Drain when the queue's guard stayed busy for guardWait
-// while their ctx was still live.
+// ErrGuardBusy is returned by Enqueue and Drain when the queue's guard stayed busy for the guard
+// wait (5 s unless WithGuardWait sets another) while their ctx was still live.
 var ErrGuardBusy = errors.New("queue guard busy")
+
+type options struct{ guardWait time.Duration }
+
+// Option changes how Enqueue and Drain behave.
+type Option func(*options)
+
+// WithGuardWait sets how long Enqueue and Drain wait for the queue's guard before ErrGuardBusy;
+// the default is 5 s. A d of zero or below makes one attempt on the guard and does not wait: a
+// held guard is ErrGuardBusy at once.
+func WithGuardWait(d time.Duration) Option { return func(o *options) { o.guardWait = d } }
+
+func newOptions(opts []Option) options {
+	o := options{guardWait: guardWait}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
 
 // Acquire takes the lock at lockPath, waiting for a busy one until ctx is done: one attempt is
 // always made, then one every 200 ms. Callers bound the wait with context.WithTimeout. got is
@@ -56,12 +76,12 @@ func Acquire(ctx context.Context, lockPath string) (release func(), got bool, er
 
 // Enqueue appends file (an absolute path, no line break in it) to the queue file, one path per
 // line, under the queue's own short guard. The guard wait ends when ctx is done (ctx.Err is
-// returned) or after guardWait (ErrGuardBusy).
-func Enqueue(ctx context.Context, queuePath, file string) (err error) {
+// returned) or after the guard wait (ErrGuardBusy).
+func Enqueue(ctx context.Context, queuePath, file string, opts ...Option) (err error) {
 	if file == "" || strings.ContainsAny(file, "\r\n") {
 		return fmt.Errorf("enqueue %q: not a one-line path", file)
 	}
-	release, err := guard(ctx, queuePath)
+	release, err := guard(ctx, queuePath, newOptions(opts).guardWait)
 	if err != nil {
 		return err
 	}
@@ -79,11 +99,38 @@ func Enqueue(ctx context.Context, queuePath, file string) (err error) {
 	return err
 }
 
+// ErrPutBackSkipped is returned by PutBack.Run when an earlier put-back of the same run timed
+// out. Its errkind is timeout.
+var ErrPutBackSkipped = errkind.New(errkind.Timeout, "put-back skipped: an earlier one timed out")
+
+// PutBack bounds the queue writes of one hook run that must outlive the run's ctx (files a
+// deadline or cancel left unchecked, files queued behind a busy lock). The zero value is ready.
+// Use one per hook run; it is not safe for concurrent use.
+type PutBack struct{ timedOut bool }
+
+// Run calls put with a ctx of its own: ctx's values without its cancel, bounded by wait. Once a
+// put-back of this PutBack has timed out (put returned context.DeadlineExceeded at the end of its
+// wait), every later Run returns ErrPutBackSkipped without calling put, so a run spends at most
+// one wait on a busy queue guard. A put-back that succeeds or fails otherwise does not use up the
+// bound. Run returns put's error.
+func (p *PutBack) Run(ctx context.Context, wait time.Duration, put func(qctx context.Context) error) error {
+	if p.timedOut {
+		return ErrPutBackSkipped
+	}
+	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait)
+	defer cancel()
+	err := put(qctx)
+	if errors.Is(err, context.DeadlineExceeded) && qctx.Err() == context.DeadlineExceeded {
+		p.timedOut = true
+	}
+	return err
+}
+
 // Drain returns the queued paths, duplicates removed and the order of first appearance kept, and
 // empties the queue. A missing queue is empty, not an error. The guard wait ends when ctx is done
-// (ctx.Err is returned) or after guardWait (ErrGuardBusy).
-func Drain(ctx context.Context, queuePath string) ([]string, error) {
-	release, err := guard(ctx, queuePath)
+// (ctx.Err is returned) or after the guard wait (ErrGuardBusy).
+func Drain(ctx context.Context, queuePath string, opts ...Option) ([]string, error) {
+	release, err := guard(ctx, queuePath, newOptions(opts).guardWait)
 	if err != nil {
 		return nil, err
 	}
@@ -116,9 +163,9 @@ func Drain(ctx context.Context, queuePath string) ([]string, error) {
 // they read or write it.
 func GuardPath(queuePath string) string { return queuePath + ".guard" }
 
-// guard takes the short lock next to the queue file, waiting at most guardWait and never past ctx.
-func guard(ctx context.Context, queuePath string) (release func(), err error) {
-	gctx, cancel := context.WithTimeout(ctx, guardWait)
+// guard takes the short lock next to the queue file, waiting at most wait and never past ctx.
+func guard(ctx context.Context, queuePath string, wait time.Duration) (release func(), err error) {
+	gctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	release, got, err := Acquire(gctx, GuardPath(queuePath))
 	switch {

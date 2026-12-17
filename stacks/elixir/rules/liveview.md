@@ -77,44 +77,8 @@ paths:
 - **LV-44** A form's `id` stays the same while the user edits it: never build it from a count, a list length or another value that changes during editing. *prevents* lost input after a reconnect: form recovery finds the form by its `id` and replays it through `phx-change`.
 - **LV-45** A form or input the user may be typing in is never removed, moved to another branch of the template or re-keyed by a re-render that another user's event triggers: a screen mode that holds inputs changes only on this user's own actions. *prevents* lost focus and a dropped Enter: LiveView keeps a focused input's value only while the element survives the patch. *(test: suspend the view, queue another user's broadcast before this user's focus or change event, resume, and assert focus and draft stay, in a real browser; TEST-20, TEST-26)*
 
-## Self-review checklist
-
-Walk it before every commit for each changed LiveView, LiveComponent or component module, and as the reviewer's worksheet. A line naming a check is enforced; the others are review-only.
-
-Mount and params
-- [ ] Every assign the template reads is set in `mount/3` or `handle_params/3`; URL state lives in `handle_params/3` (LV-01, LV-26).
-- [ ] Subscriptions and timers run only when connected. Subscribe once per topic in mount or behind a guard in `handle_params/3` when the topic depends on the URL (PUB-02).
-- [ ] Slow or optional data uses `assign_async`/`start_async`/`stream_async`, capturing plain values, never the socket (LV-03).
-- [ ] A LiveComponent's `update/2` only assigns; loads go to `assign_new` or the parent. *(check: NoContextReadInUpdate)*
-
-Data flow
-- [ ] Live data arrives by broadcast; no timer re-reads the server or the database (PUB-01). *(checks: NoPollingTick, UnmarkedSelfTimer)*
-- [ ] Every self-timer line says why: `# tick-ok:`, `# debounce-ok:` or `# expiry-ok: <reason>`.
-- [ ] A broadcast handler does bounded work per burst and coalesces bursts (PUB-06); whether it may read follows the project's pubsub module: `pubsub-payload` = no read (PAY-04), `pubsub-ping-reread` = re-read through the context (PING-01). *(a query-count test)*
-- [ ] The view keeps derived values, never the event log or a payload copy (LV-32).
-
-Streams
-- [ ] Growing lists are streams; the container has `phx-update="stream"` and an id; each child `id={id}` (LV-13, LV-33).
-- [ ] No rows, or a copy of them, in another assign (LV-11). *(check: StreamRowsInAssigns)*
-- [ ] A broadcast or toggle re-inserts or deletes the one changed row; `reset: true` only on filter, screen or selection change (LV-12). *(check: StreamResetPlacement)*
-- [ ] Never `Enum`/`length` over `@streams`.
-
-Templates
-- [ ] `render/1` and function components only format assigns: no context calls, folds or clock reads (LV-06). *(checks: NoWorkInRender, NoContextCallInComponent)*
-- [ ] Function components declare attrs and slots, with defaults on optional component attrs (LV-19). Changing tag and component comprehensions have `:key`; the key must be unique within the list (a duplicate raises at render): use a row id, never a label or content; when no unique id exists, mark the site (`for-key-ok`) instead of inventing a key. Slot comprehensions have no `:key` support (LV-18).
-- [ ] Named attrs only: no `{assigns}`, `streams={@streams}`, closures or template locals (LV-07, LV-09). *(check: NoFunctionInAssigns)*
-- [ ] Shared house components are reused; no copied markup.
-
-Events and writes
-- [ ] One write call per user action, in one transaction (LV-31, FP-10). *(check: OneWritePerEvent)*
-- [ ] Forms follow LV-20 (new ones from the generator, LV-34); changeset errors go back to the form (LV-21).
-- [ ] `with` covers the happy path only; each step returns a named reason; no catch-all `else` on a write (FP-03). *(checks: NoCatchAllWithElse, CatchAllElse)*
-- [ ] Expected failures (invalid, not allowed, stale, outage, timeout) get a message, never a crash (FP-08).
-- [ ] Low-trust views re-check the actor on every write; ids parse through one bounded helper (WEB-01, SEC-10). *(checks: LowTrustEventGate, HelperWriteRecheck, UnboundedIdParse (advisory))*
-
-Failure paths
-- [ ] For each multi-step change: what is committed when step N fails, which side effect already ran, and what a retry after `{:error, :timeout}` does (FP-10, FP-11).
+Self-review checklist: `review.md` (read it before claiming a LiveView change done) and the `phoenix-liveview-dataflow` skill.
 
 ## Attribution
 
-Some wording is adapted from community rule sets under the MIT licence (full notices: [THIRD-PARTY-NOTICES.md](https://github.com/Che4ter/agent-buenzli/blob/main/THIRD-PARTY-NOTICES.md)): the `elixir-phoenix-guide` skills by j-morgan6 (Copyright (c) 2026 Joseph Morgan; function-component attrs, HEEx syntax, stream and changeset-normalisation rules, the LiveView checklist) and `claude-elixir-phoenix` by oliver-kriska (Copyright (c) 2025-2026 Oliver Kriska; the explicit changeset-error match).
+Some wording is adapted from community rule sets under the MIT licence (full notices: [THIRD-PARTY-NOTICES.md](https://github.com/Che4ter/agent-buenzli/blob/main/THIRD-PARTY-NOTICES.md)): the `elixir-phoenix-guide` skills by j-morgan6 (Copyright (c) 2026 Joseph Morgan; function-component attrs, HEEx syntax, stream and changeset-normalisation rules) and `claude-elixir-phoenix` by oliver-kriska (Copyright (c) 2025-2026 Oliver Kriska; the explicit changeset-error match).

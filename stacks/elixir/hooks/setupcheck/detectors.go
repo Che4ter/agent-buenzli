@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
@@ -19,15 +21,16 @@ import (
 // logs it and skips the item). Sizes (rule INPUT-03): mix.lock and the checkout's mix.exs are read up to
 // setup.MaxFileBytes.
 
-// Detectors are the five detectors by their `detect` names, for the binary's wiring
+// Detectors are the six detectors by their `detect` names, for the binary's wiring
 // (setup.Options.Detectors).
 func Detectors() map[string]setup.Detector {
 	return map[string]setup.Detector{
-		"elixir.package": detectPackage,
-		"elixir.config":  detectConfig,
-		"elixir.rules":   detectRules,
-		"elixir.version": detectVersion,
-		"elixir.ci":      detectCI,
+		"elixir.package":     detectPackage,
+		"elixir.config":      detectConfig,
+		"elixir.rules":       detectRules,
+		"elixir.review_file": detectReviewFile,
+		"elixir.version":     detectVersion,
+		"elixir.ci":          detectCI,
 	}
 }
 
@@ -103,6 +106,60 @@ func detectRules(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	}
 	missing := !generated(ctx, p, root) || !fileio.IsFile(filepath.Join(root, ".claude", "rules", "glob-table.json"))
 	return setup.Result{Missing: missing, Root: root}, nil
+}
+
+// reviewConfig is the part of buenzli.toml detectReviewFile reads.
+type reviewConfig struct {
+	Elixir struct {
+		Files []struct {
+			Name string `toml:"name"`
+		} `toml:"files"`
+	} `toml:"elixir"`
+}
+
+// reviewFileMajor and reviewFileMinor name the first :buenzli_elixir minor whose checkout holds
+// stacks/elixir/rules/review.md.
+const reviewFileMajor, reviewFileMinor = 0, 7
+
+// detectReviewFile: buenzli.toml lists at least one [[elixir.files]] entry and none named review.md
+// (a 0.6 config), and the pinned :buenzli_elixir is 0.7.0 or newer (an older checkout has no
+// review.md, and mix buenzli.rules_sync refuses a missing source). Silent without a config
+// (elixir.config covers that), without entries, in a hand-copy project, and while the pin is older,
+// not a version or unreadable (elixir.version speaks for the pin).
+func detectReviewFile(ctx context.Context, p setup.Probe) (setup.Result, error) {
+	root, err := applies(ctx, p)
+	if root == "" {
+		return setup.Result{}, err
+	}
+	cfg := filepath.Join(root, "buenzli.toml")
+	data, err := mixscan.ReadCapped(cfg)
+	if fileio.IsNotExist(err, cfg) {
+		return setup.Result{Root: root}, nil
+	}
+	if err != nil {
+		return setup.Result{}, err
+	}
+	var c reviewConfig
+	if _, err := toml.Decode(string(data), &c); err != nil {
+		return setup.Result{}, fmt.Errorf("read buenzli.toml: %v", err)
+	}
+	if len(c.Elixir.Files) == 0 {
+		return setup.Result{Root: root}, nil
+	}
+	for _, f := range c.Elixir.Files {
+		if f.Name == "review.md" {
+			return setup.Result{Root: root}, nil
+		}
+	}
+	pin, err := PinnedVersion(root)
+	if err != nil || pin == "" {
+		return setup.Result{}, err
+	}
+	v, err := versions.Parse(pin)
+	if err != nil || v.Major < reviewFileMajor || v.Major == reviewFileMajor && v.Minor < reviewFileMinor {
+		return setup.Result{Root: root}, nil
+	}
+	return setup.Result{Missing: true, Root: root}, nil
 }
 
 var (

@@ -346,6 +346,33 @@ exit 1
 	}
 }
 
+// TestRecordsOnlyShown: with room for the header, the "more" line and one of three findings, the
+// message shows one and records one; a commit with ample room shows the other two.
+func TestRecordsOnlyShown(t *testing.T) {
+	unixOnly(t)
+	bin(t, map[string]string{"staticcheck": `d=$(pwd -P)
+for i in 2 3 4; do
+  echo "{\"code\":\"SA4006\",\"severity\":\"error\",\"location\":{\"file\":\"$d/a.go\",\"line\":$i,\"column\":1},\"message\":\"m$i\"}"
+done
+exit 1
+`})
+	root := repo(t, map[string]string{"go.mod": goMod, "a.go": "package m\n"})
+	writeIn(t, root, map[string]string{"a.go": "package m\n" + strings.Repeat("var _ = 1\n", 4)})
+	b := model.Budget{Unit: model.Bytes, Max: 10000}
+	line := "\na.go:2: m2 (SA4006)"
+	room := b.Len(header) + b.Len(line) + b.Len("\n(NN more not shown)")
+	dataDir := t.TempDir()
+	first, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: dataDir, Budget: b, Room: room})
+	if want := header + line + "\n(2 more not shown)"; err != nil || len(first.Context) != 1 || first.Context[0] != want {
+		t.Fatalf("Handle(room for 1 of 3) = %q, %v, want %q", first.Context, err, want)
+	}
+	rest, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: dataDir, Budget: b, Room: 10000})
+	if err != nil || len(rest.Context) != 1 || strings.Count(rest.Context[0], "\na.go:") != 2 ||
+		strings.Contains(rest.Context[0], "\na.go:2:") || strings.Contains(rest.Context[0], "more not shown") {
+		t.Errorf("Handle(ample room) = %q, %v, want the 2 findings cut before", rest.Context, err)
+	}
+}
+
 func TestHandleNotACommit(t *testing.T) {
 	unixOnly(t)
 	dir := bin(t, map[string]string{"staticcheck": "touch \"$MARK\"\nexit 0\n"})
@@ -457,7 +484,7 @@ func TestRenderCapsAtTwelve(t *testing.T) {
 	for i := 1; i <= 13; i++ {
 		fresh = append(fresh, reported.Key{File: "/w/a.go", Line: i, Message: "m"})
 	}
-	got := render(nil, fresh, nil, "/w", "/w")
+	got := render(nil, fresh, 12, nil, "/w", "/w")
 	if n := strings.Count(got, "\na.go:"); n != 12 || !strings.HasSuffix(got, "\n(1 more not shown)") {
 		t.Errorf("render(13 findings) = %q, want 12 findings and %q", got, "(1 more not shown)")
 	}

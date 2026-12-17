@@ -160,8 +160,12 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	if base == "" {
 		base = ev.Cwd
 	}
-	text := render(notices, fresh, notChecked, base, ev.Cwd)
-	set.Record(ctx, append(notices, fresh[:min(len(fresh), maxFindings)]...)) // the ones past the cap are told by a later run
+	shown := fit(env, notices, fresh, notChecked, base, ev.Cwd)
+	if shown == 0 && len(notices) == 0 && len(notChecked) == 0 {
+		return model.Decision{}, nil // no room for a finding: told by a later run
+	}
+	text := render(notices, fresh, shown, notChecked, base, ev.Cwd)
+	set.Record(ctx, append(notices, fresh[:shown]...)) // the ones not shown are told by a later run
 	return model.Decision{Context: []string{text}}, nil
 }
 
@@ -324,11 +328,40 @@ func keys(fs []finding) []reported.Key {
 	return out
 }
 
+// moreLine stands for the closing line of the message in its two-digit form: room is kept for it
+// when not every finding fits.
+const moreLine = "\n(NN more not shown)"
+
+// fit is how many of fresh the message shows: at most maxFindings, and as many as fit in the
+// room env left for it after the notices, the header, the line of unchecked packages and the line
+// counting the rest.
+func fit(env model.HookEnv, notices, fresh []reported.Key, notChecked []string, base, cwd string) int {
+	n := min(len(fresh), maxFindings)
+	b := env.Budget
+	fixed := b.Len(render(notices, nil, 0, notChecked, base, cwd))
+	if len(notChecked) == 0 && len(fresh) > 0 { // render prints the header only when it has something under it
+		fixed += b.Len(header)
+		if len(notices) > 0 {
+			fixed++ // the line break before the header
+		}
+	}
+	lines := make([]string, n)
+	for i, k := range fresh[:n] {
+		lines[i] = findingLine(k, cwd)
+	}
+	room := env.Room - fixed
+	got := b.Fit(lines, "", room)
+	if got < len(fresh) { // the "more" line is printed
+		got = b.Fit(lines, "", room-b.Len(moreLine))
+	}
+	return got
+}
+
 // render is the message: one line per notice (modules missing from the module cache, the module
 // relative to the project root base), then, when there are findings or unchecked packages, the
-// header, at most maxFindings findings with paths relative to the session's folder cwd, how many
+// header, the first shown findings with paths relative to the session's folder cwd, how many
 // more were left out, and the packages the budget left unchecked.
-func render(notices, fresh []reported.Key, notChecked []string, base, cwd string) string {
+func render(notices, fresh []reported.Key, shown int, notChecked []string, base, cwd string) string {
 	var b strings.Builder
 	for i, k := range notices {
 		if i > 0 {
@@ -343,15 +376,19 @@ func render(notices, fresh []reported.Key, notChecked []string, base, cwd string
 		b.WriteString("\n")
 	}
 	b.WriteString(header)
-	for i, k := range fresh {
-		if i == maxFindings {
-			fmt.Fprintf(&b, "\n(%d more not shown)", len(fresh)-maxFindings)
-			break
-		}
-		fmt.Fprintf(&b, "\n%s:%d: %s", relTo(cwd, k.File), k.Line, k.Message)
+	for _, k := range fresh[:shown] {
+		b.WriteString(findingLine(k, cwd))
+	}
+	if len(fresh) > shown {
+		fmt.Fprintf(&b, "\n(%d more not shown)", len(fresh)-shown)
 	}
 	if len(notChecked) > 0 {
 		fmt.Fprintf(&b, "\nNot checked (time): %s", strings.Join(notChecked, ", "))
 	}
 	return b.String()
+}
+
+// findingLine is one finding of the message, with its line break, the path relative to cwd.
+func findingLine(k reported.Key, cwd string) string {
+	return fmt.Sprintf("\n%s:%d: %s", relTo(cwd, k.File), k.Line, k.Message)
 }

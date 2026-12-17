@@ -1,7 +1,8 @@
 // Package pathrules is the path-matched rules hook for harnesses without native path rules
 // (Codex; Claude Code loads `.claude/rules/` itself).
 //
-// Matched returns the rule files whose globs match an edited path, in two parts, each sorted
+// Matched returns the rule files whose globs match an edited path: the structure rule file
+// (`core-structure.md`) first when it matches, own or generated, then two parts, each sorted
 // bytewise by name: first the project's own rule files (every regular `*.md` file under
 // `<root>/.claude/rules/`, subfolders included, named by its "/"-separated path there, without a
 // generated header at byte 0 or after its frontmatter), matched by their `paths:` frontmatter as
@@ -39,6 +40,7 @@ package pathrules
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -184,8 +186,9 @@ func readTable(ctx context.Context, root string) ([]entry, bool) {
 	return entries, true
 }
 
-// Matched is the rule files whose globs match any of relpaths: the project's own files first
-// (matched by their `paths:` frontmatter), then the glob table's keys, each part sorted bytewise.
+// Matched is the rule files whose globs match any of relpaths: `core-structure.md` first when it
+// matches, then the project's own files (matched by their `paths:` frontmatter), then the glob
+// table's keys, each part sorted bytewise.
 func Matched(ctx context.Context, root string, relpaths []string) []string {
 	return matchRules(ctx, root, relpaths).names
 }
@@ -244,10 +247,30 @@ func matchRules(ctx context.Context, root string, relpaths []string) matches {
 	if len(skipped) > 0 {
 		logEvent(ctx, map[string]any{"outcome": "skipped_keys", "root": pycompat.Path(root), "keys": skipped})
 	}
-	slices.Sort(own) // bytewise: Go compares strings by bytes
-	slices.Sort(found)
+	rank := map[string]int{}
+	for _, name := range found {
+		rank[name] = 2
+	}
+	for _, name := range own {
+		rank[name] = 1
+	}
 	m.names = append(own, found...)
+	slices.SortFunc(m.names, func(a, b string) int { // bytewise inside a rank: Go compares strings by bytes
+		return cmp.Or(cmp.Compare(rankOf(a, rank), rankOf(b, rank)), strings.Compare(a, b))
+	})
 	return m
+}
+
+// structureRule is the rule file that is sent before every other matched one, so a cut never drops it.
+const structureRule = "core-structure.md"
+
+// rankOf is the send rank of a matched rule: structureRule first, then the project's own files,
+// then the generated ones.
+func rankOf(name string, rank map[string]int) int {
+	if name == structureRule {
+		return 0
+	}
+	return rank[name]
 }
 
 func matchesAny(patterns []any, relpaths []string) bool {

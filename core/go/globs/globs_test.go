@@ -183,7 +183,16 @@ var cases = []triple{
 	// every glob shape found in the tree
 	{"lib/**", "lib/demo_app/a.ex", true},
 	{"lib/**", "test/a.exs", false},
-	{"lib/**", "lib", true}, // OQ 59: a trailing "/**" also matches the folder itself
+	{"requirements*.txt", "requirements-dev.txt", true},
+	{"requirements*.txt", "requirements.txt", true},
+	{"requirements*.txt", "requirements.lock", false},
+	{"**/build.gradle*", "app/build.gradle.kts", true},
+	{"**/build.gradle*", "build.gradle", true},
+	{"**/build.gradle*", "app/settings.gradle", false},
+	{"lib/**", "lib", true},                            // OQ 59: a trailing "/**" also matches the folder itself
+	{"apps/*/lib/**", "apps/shop/lib/shop/a.ex", true}, // an Elixir umbrella app (core-structure.md)
+	{"apps/*/lib/**", "apps/shop/test/a_test.exs", false},
+	{"apps/*/lib/**", "apps/a/b/lib/c.ex", false}, // * is one segment
 	{"lib/my_app/**", "lib/my_app/accounts/user.ex", true},
 	{"lib/my_app/**", "lib/my_app_web/router.ex", false},
 	{"**/*.kt", "app/src/main/A.kt", true},
@@ -474,6 +483,36 @@ func coreRow(t *testing.T, stack, file string) []string {
 	return nil
 }
 
+func TestCoreSupplyGlobs(t *testing.T) {
+	for _, stack := range []string{"None", "Elixir", "Go", "Rust", "Android"} {
+		t.Run(stack, func(t *testing.T) {
+			globs := coreRow(t, stack, "core-supply.md")
+			for _, c := range []struct {
+				path string
+				want bool
+			}{
+				{".github/workflows/ci.yml", true},
+				{"requirements-dev.txt", true},
+				{"Cargo.lock", true},
+				{"go.mod", true},
+				{"mix.lock", true},
+				{"svc/go.mod", true},
+				{"app/gradle/libs.versions.toml", true},
+				{"backend/requirements.txt", true},
+				{"web/app/package.json", true},
+				{"svc/internal/x/y.go", false},
+				{"internal/x/y.go", false},
+				{"lib/my_app/a.ex", false},
+			} {
+				got := slices.ContainsFunc(globs, func(g string) bool { return Matches(g, c.path) })
+				if got != c.want {
+					t.Errorf("core-supply.md %s: %s loads = %v, want %v", stack, c.path, got, c.want)
+				}
+			}
+		})
+	}
+}
+
 func TestCoreGoRowLoadsOn(t *testing.T) {
 	for _, c := range []struct {
 		file, path string
@@ -488,8 +527,19 @@ func TestCoreGoRowLoadsOn(t *testing.T) {
 		{"core-time.md", "internal/x.go", true},
 		{"core-time.md", "cmd/app/main.go", false},
 		{"core-time.md", "main.go", false},
+		{"core-fs.md", "svc/internal/x.go", true},
+		{"core-fs.md", "svc/cmd/app/main.go", true},
+		{"core-fs.md", "main.go", false},
 		{"core-input.md", "svc/internal/x.go", true},
 		{"core-input.md", "main.go", false},
+		{"core-structure.md", "main.go", true}, // a flat module loads it without an override
+		{"core-structure.md", "internal/a/b.go", true},
+		{"core-structure.md", "cmd/x/main.go", true},
+		{"core-structure.md", "svc/pkg/x/y.go", true},
+		{"core-structure.md", "auth/x.go", false}, // reached through [code] go
+		{"core-supply.md", "go.mod", true},
+		{"core-supply.md", "svc/go.mod", true},
+		{"core-supply.md", "internal/a/b.go", false},
 		{"core-time-tests.md", "a_test.go", true},
 		{"core-time-tests.md", "svc/internal/x_test.go", true},
 		{"core-time-tests.md", "main.go", false},
@@ -499,6 +549,32 @@ func TestCoreGoRowLoadsOn(t *testing.T) {
 			got := slices.ContainsFunc(globs, func(g string) bool { return Matches(g, c.path) })
 			if got != c.want {
 				t.Errorf("%s %v on %q = %v, want %v", c.file, globs, c.path, got, c.want)
+			}
+		})
+	}
+}
+
+// TestCoreStructureElixir: core-structure.md names no app, so an Elixir umbrella loads it on
+// apps/*/lib/** through both the delivered row and the playbook frontmatter, with no override.
+func TestCoreStructureElixir(t *testing.T) {
+	for _, c := range []struct {
+		path string
+		want bool
+	}{
+		{"lib/my_app/accounts.ex", true},
+		{"lib/my_app_web/live/page_live.ex", true},
+		{"apps/shop/lib/shop/orders.ex", true}, // an umbrella app
+		{"apps/shop_web/lib/shop_web/live/page_live.ex", true},
+		{"apps/shop/test/shop/orders_test.exs", false},
+		{"test/my_app/accounts_test.exs", false},
+	} {
+		t.Run(c.path, func(t *testing.T) {
+			globs := coreRow(t, "Elixir", "core-structure.md")
+			if got := slices.ContainsFunc(globs, func(g string) bool { return Matches(g, c.path) }); got != c.want {
+				t.Errorf("README Elixir row %v on %q = %v, want %v", globs, c.path, got, c.want)
+			}
+			if got := loadsOn(t, "core/rules/core-structure.md", c.path); got != c.want {
+				t.Errorf("core-structure.md frontmatter on %q = %v, want %v", c.path, got, c.want)
 			}
 		})
 	}

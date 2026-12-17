@@ -58,7 +58,9 @@ const (
 	// putBackWait bounds queueing a file once the run's ctx may be done (unit: time.Duration). The
 	// queue guard's holders only read or write one small file, so this is ten guard attempts, and a
 	// put-back after a cancel or signal still ends within a few seconds. It also bounds queueing
-	// behind a busy lock while ctx is live (a guard still busy then is logged as a timeout).
+	// behind a busy lock while ctx is live (a guard still busy then is logged as a timeout). It is
+	// one bound per call (projlock.PutBack): after the first put-back that times out, the later
+	// ones are skipped and logged as a timeout.
 	putBackWait = 2 * time.Second
 )
 
@@ -154,6 +156,37 @@ type callShared struct {
 	budget   time.Duration
 	deadline time.Time
 	set      *reported.Set
+	putBack  *projlock.PutBack // the one put-back bound of the call
+	out      model.Budget      // the harness output budget of the call
+	room     *roomLeft         // what is left of it for the texts of the call's files
+}
+
+// pieceSeparator is what the dispatcher and the adapter put between the texts of one output.
+const pieceSeparator = "\n\n"
+
+// roomLeft is the room of one hook call, shared by its files: each file's text uses some of it.
+// The zero value has none; with an out budget of Max 0 its value is ignored.
+type roomLeft struct {
+	n    int
+	used bool // a text is already there: the next one costs the separator between them
+}
+
+// spend takes the length of a file's text, and the separator before it when it is not the first,
+// from the room.
+func (r *roomLeft) spend(b model.Budget, text string) {
+	if r.used {
+		r.n -= b.Len(pieceSeparator)
+	}
+	r.n -= b.Len(text)
+	r.used = true
+}
+
+// left is the room for the next file's text (the separator before it taken off).
+func (r *roomLeft) left(b model.Budget) int {
+	if r.used {
+		return r.n - b.Len(pieceSeparator)
+	}
+	return r.n
 }
 
 // projectRun is what the checks of one Mix project share while this run holds its lock: the
@@ -199,7 +232,7 @@ func (h hook) checkFile(ctx context.Context, c callShared, root string, edited m
 	if status != lookupFound {
 		return nil, nil
 	}
-	release, self, ok, err := h.lock(ctx, root, rel, edited.Path, stop, t0)
+	release, self, ok, err := h.lock(ctx, c.putBack, root, rel, edited.Path, stop, t0)
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -271,15 +304,20 @@ func (h hook) run(ctx context.Context, p projectRun, f fileRun, budget time.Dura
 	if len(news) == 0 {
 		return nil, nil
 	}
-	text, isBlocking, shown, err := render(news, rel)
+	text, isBlocking, shown, err := render(news, rel, p.out, p.room.left(p.out))
 	if err != nil {
 		return nil, err
+	}
+	if len(shown) == 0 {
+		return nil, nil // no room for an issue: they come with a later call
 	}
 	told := make([]reported.Key, len(shown))
 	for n, i := range shown {
 		told[n] = keyOf(f.path, i)
 	}
-	return &fileResult{text, isBlocking, told}, nil
+	res := &fileResult{text, isBlocking, told}
+	p.room.spend(p.out, res.message())
+	return res, nil
 }
 
 // lookupStatus is how a change lookup ended.
@@ -342,6 +380,8 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	total, free := h.budgets()
 	deadline := h.now().Add(total)
 	set := reported.Open(env.DataDir, ev.SessionID, ev.AgentID)
+	var putBack projlock.PutBack // one put-back bound for the whole call
+	room := roomLeft{n: env.Room}
 	var told []reported.Key
 	for n, edited := range ev.Edits {
 		path := edited.Path
@@ -392,7 +432,7 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 		for _, e := range ev.Edits[n+1:] {
 			later = append(later, e.Path)
 		}
-		results, err := h.checkFile(ctx, callShared{budget: budget, deadline: deadline, set: set}, root, edited, later)
+		results, err := h.checkFile(ctx, callShared{budget: budget, deadline: deadline, set: set, putBack: &putBack, out: env.Budget, room: &room}, root, edited, later)
 		if err != nil {
 			return model.Decision{}, err
 		}
@@ -405,14 +445,20 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	return d, nil
 }
 
+// message is the text a file's result sends: its first line and the issues.
+func (r fileResult) message() string {
+	if r.blocking {
+		return blockingPrefix + r.text
+	}
+	return advisoryPrefix + r.text
+}
+
 // add is d with one file's result: a block when it holds a blocking issue, else context.
 func add(d model.Decision, res fileResult) model.Decision {
 	if res.blocking {
-		d.Block = append(d.Block, "Credo (blocking checks) on the lines you just changed; fix before "+
-			"continuing:\n"+res.text)
+		d.Block = append(d.Block, res.message())
 	} else {
-		d.Context = append(d.Context, "Credo on the lines you just changed (advisory; `mix credo --strict` "+
-			"is the gate, see .claude/rules/digest.md):\n"+res.text)
+		d.Context = append(d.Context, res.message())
 	}
 	return d
 }

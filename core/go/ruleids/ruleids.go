@@ -33,7 +33,7 @@ func (l Line) Item() string {
 // prefixes maps each registered rule-id prefix to its stack ("core" for core prefixes). It is
 // hand-kept and equals the second column of core/id-prefixes.txt (a test pins that).
 var prefixes = map[string]string{
-	"WRITE": "core", "TIME": "core", "INPUT": "core", "SPEC": "core",
+	"WRITE": "core", "TIME": "core", "INPUT": "core", "SPEC": "core", "FS": "core", "SUPPLY": "core", "STRUCT": "core",
 	"LV": "elixir", "ECTO": "elixir", "FP": "elixir", "OTP": "elixir", "UNSAFE": "elixir",
 	"TEST": "elixir", "CFG": "elixir", "WEB": "elixir", "SEC": "elixir", "OBAN": "elixir",
 	"PUB": "elixir", "MIG": "elixir", "TOOL": "elixir", "I18N": "elixir", "JS": "elixir",

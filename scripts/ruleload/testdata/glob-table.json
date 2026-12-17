@@ -1,0 +1,5 @@
+{
+  "go-all.md": ["**/*.go"],
+  "go-internal.md": ["**/internal/**/*.go"],
+  "go-test.md": ["**/*_test.go"]
+}

@@ -16,7 +16,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
     },
     {
       "write": "@PROJECT@/.claude/rules/core-writes.md",
@@ -50,7 +50,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n\n[docs]\nchoice = \"playbook\"\nformat = 1\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n\n[docs]\nchoice = \"playbook\"\nformat = 1\n"
         }
       ],
       "expect": {
@@ -68,7 +68,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0\"\nstacks = []\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n"
         }
       ],
       "expect": {

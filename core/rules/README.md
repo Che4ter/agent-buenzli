@@ -15,20 +15,23 @@ Output names carry the `core-` prefix, so a copy never collides with a stack's f
 | `core-time-tests.md` | domain time in tests | `TIME` |
 | `core-input.md` | lenient decoders, identifier validators, length units, prefilters | `INPUT` |
 | `core-spec.md` | specs and plans for changes across screens or roles | `SPEC` |
+| `core-fs.md` | replacing a file atomically without overwriting a newcomer | `FS` |
+| `core-supply.md` | pins, minimum age and the security-fix exception for tools and dependencies | `SUPPLY` |
+| `core-structure.md` | package boundaries, dependency direction and code that earns its place, while code is written | `STRUCT` |
 
 ## Globs per stack
 
 The frontmatter ships the Elixir form with the placeholder `my_app`. When copying, set each file's `paths:` from this table; never edit the rule text. The files count against the stack's per-edit rule budget: the rules that load on every source file of a stack stay within about 40 lines with the digest. So they are scoped to the write layer, the domain code and the tests, not to every source file.
 
-| Stack | `core-writes.md` | `core-time.md` | `core-time-tests.md` | `core-input.md` | `core-spec.md` |
-|---|---|---|---|---|---|
-| None | — | — | — | — | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
-| Elixir | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/controllers/**` | `lib/my_app/**` | `test/**` | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/components/**`, `test/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
-| Go | `**/internal/**/*.go`, `**/cmd/**/*.go` (test files included; Go globs cannot exclude them) | `**/internal/**/*.go` | `**/*_test.go` | `**/internal/**/*.go` (test files included) | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
-| Rust | `src/**` | `src/**` | `tests/**`, `src/**/tests.rs` | `src/**`, `tests/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
-| Android | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**` | `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/data/**`, `**/src/commonMain/**/data/**` | `**/src/test/**`, `**/src/androidTest/**`, `**/src/*Test/**` | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/ui/**/*.kt`, `**/src/test/**`, `**/src/commonTest/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` |
+| Stack | `core-writes.md` | `core-time.md` | `core-time-tests.md` | `core-input.md` | `core-spec.md` | `core-fs.md` | `core-supply.md` | `core-structure.md` |
+|---|---|---|---|---|---|---|---|---|
+| None | — | — | — | — | `docs/**/specs/*.md`, `docs/**/plans/*.md` | — | `.github/workflows/**`, `requirements*.txt`, `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock`, `go.mod`, `go.sum`, `mix.exs`, `mix.lock`, `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `**/build.gradle*`, `libs.versions.toml` | — |
+| Elixir | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/controllers/**` | `lib/my_app/**` | `test/**` | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/components/**`, `test/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` | `lib/my_app/**`, `lib/my_app_web/live/**`, `lib/my_app_web/controllers/**` | `.github/workflows/**`, `requirements*.txt`, `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock`, `go.mod`, `go.sum`, `mix.exs`, `mix.lock`, `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `**/build.gradle*`, `libs.versions.toml` | `lib/**`, `apps/*/lib/**` |
+| Go | `**/internal/**/*.go`, `**/cmd/**/*.go` (test files included; Go globs cannot exclude them) | `**/internal/**/*.go` | `**/*_test.go` | `**/internal/**/*.go` (test files included) | `docs/**/specs/*.md`, `docs/**/plans/*.md` | `**/internal/**/*.go`, `**/cmd/**/*.go` (test files included; Go globs cannot exclude them) | `.github/workflows/**`, `requirements*.txt`, `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock`, `go.mod`, `go.sum`, `mix.exs`, `mix.lock`, `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `**/build.gradle*`, `libs.versions.toml` | `/*.go`, `**/internal/**/*.go`, `**/cmd/**/*.go`, `**/pkg/**/*.go` |
+| Rust | `src/**` | `src/**` | `tests/**`, `src/**/tests.rs` | `src/**`, `tests/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` | `src/**` | `.github/workflows/**`, `requirements*.txt`, `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock`, `go.mod`, `go.sum`, `mix.exs`, `mix.lock`, `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `**/build.gradle*`, `libs.versions.toml` | `src/**` |
+| Android | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**` | `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/data/**`, `**/src/commonMain/**/data/**` | `**/src/test/**`, `**/src/androidTest/**`, `**/src/*Test/**` | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/ui/**/*.kt`, `**/src/test/**`, `**/src/commonTest/**` | `docs/**/specs/*.md`, `docs/**/plans/*.md` | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**` | `.github/workflows/**`, `requirements*.txt`, `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock`, `go.mod`, `go.sum`, `mix.exs`, `mix.lock`, `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `**/build.gradle*`, `libs.versions.toml` | `**/src/main/**/data/**`, `**/src/commonMain/**/data/**`, `**/src/main/**/domain/**`, `**/src/commonMain/**/domain/**`, `**/src/main/**/ui/**/*.kt`, `**/src/test/**`, `**/src/commonTest/**` |
 
-Go: the leading `**/` matches `internal/` and `cmd/` at any depth, so a module nested in a repository (`svc/internal/...`) loads the files too. Package folders elsewhere (`auth/`, `store/`) are added once with `[code] go = [...]` in `buenzli.toml`, which `buenzli fetch-rules --init --stack go` writes ([stacks/go/README.md](../../stacks/go/README.md), "Package folders"). A flat module (every `.go` file at the root) loads `core-writes.md`, `core-time.md` and `core-input.md` only through an override such as `[overrides."core-writes.md"] paths = ["/*.go"]` ([stacks/go/README.md](../../stacks/go/README.md), "Flat modules and the core rules").
+Go: the leading `**/` matches `internal/` and `cmd/` at any depth, so a module nested in a repository (`svc/internal/...`) loads the files too. Package folders elsewhere (`auth/`, `store/`) are added once with `[code] go = [...]` in `buenzli.toml`, which `buenzli fetch-rules --init --stack go` writes ([stacks/go/README.md](../../stacks/go/README.md), "Package folders"). `core-structure.md` loads on the Go stack's code globs, `/*.go` included, so a flat module gets it without an override; it is not loaded on every `.go` file, so it stays outside the 40-line budget. A flat module (every `.go` file at the root) loads `core-writes.md`, `core-time.md`, `core-input.md` and `core-fs.md` only through an override such as `[overrides."core-writes.md"] paths = ["/*.go"]` ([stacks/go/README.md](../../stacks/go/README.md), "Flat modules and the core rules").
 
 ## Getting them into a project
 
@@ -49,10 +52,12 @@ Other stacks replace the whole `paths:` block with the row of the table above. T
 
 ### Elixir umbrellas
 
-`core-spec.md` loads on `docs/**`: it names no app, so the umbrella warning skips it and it needs no override. The Elixir row names `lib/<otp_app>/**` of one app. An umbrella sets the globs per file, for **every** `core-*.md` (`core-writes.md`, `core-time.md`, `core-time-tests.md`, `core-input.md`), with a `paths` override; a file left out keeps globs that match nothing in an umbrella and loads nowhere (use `skip = true` to drop one). The script warns on stderr, naming each such file, when `mix.exs` has `apps_path:` as code (not in a comment, string, heredoc or sigil):
+`core-spec.md` loads on `docs/**`, `core-supply.md` on workflow, manifest and lock files and `core-structure.md` on `lib/**` and `apps/*/lib/**`: they name no app, so the umbrella warning skips them and they need no override. The Elixir row names `lib/<otp_app>/**` of one app. An umbrella sets the globs per file, for **every** other `core-*.md` (`core-writes.md`, `core-time.md`, `core-time-tests.md`, `core-input.md`, `core-fs.md`), with a `paths` override; a file left out keeps globs that match nothing in an umbrella and loads nowhere (use `skip = true` to drop one). The script warns on stderr, naming each such file, when `mix.exs` has `apps_path:` as code (not in a comment, string, heredoc or sigil):
 
 ```toml
 [overrides."core-writes.md"]
+paths = ["apps/shop/lib/shop/**", "apps/shop_web/lib/shop_web/live/**", "apps/shop_web/lib/shop_web/controllers/**"]
+[overrides."core-fs.md"]
 paths = ["apps/shop/lib/shop/**", "apps/shop_web/lib/shop_web/live/**", "apps/shop_web/lib/shop_web/controllers/**"]
 [overrides."core-time.md"]
 paths = ["apps/shop/lib/shop/**"]
@@ -61,6 +66,10 @@ paths = ["apps/*/test/**"]
 [overrides."core-input.md"]
 paths = ["apps/shop/lib/shop/**", "apps/shop_web/lib/shop_web/live/**", "apps/shop_web/lib/shop_web/components/**", "apps/*/test/**"]
 ```
+
+## Sources of `core-structure.md`
+
+STRUCT-01 and STRUCT-02 rest on each stack's official style guidance, cited per stack in the stack's README (Go: [stacks/go/README.md](../../stacks/go/README.md), "Sources per rule"); STRUCT-03 to STRUCT-06 are `(policy)`. Read 2026-12-17.
 
 ## Forms in the stacks
 

@@ -1,6 +1,6 @@
 // Package setupcheck holds the Elixir part of the session-start setup check (zero setup, design
-// 7.3): the Mix root walk (stack detector `elixir.mix_root`) and the five setup detectors
-// `elixir.package`, `elixir.config`, `elixir.rules`, `elixir.ci` and `elixir.version` behind the `[[setup]]`
+// 7.3): the Mix root walk (stack detector `elixir.mix_root`) and the six setup detectors
+// `elixir.package`, `elixir.config`, `elixir.rules`, `elixir.review_file`, `elixir.ci` and `elixir.version` behind the `[[setup]]`
 // items of stacks/elixir/stack.toml. The check itself (opt-outs, declines, the text) is
 // core/go/setup.
 //

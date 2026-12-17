@@ -16,7 +16,7 @@
     },
     {
       "write": "buenzli.toml",
-      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.5.0-rc.8\"\nstacks = [\"go\"]\n"
+      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.6.0-rc.8\"\nstacks = [\"go\"]\n"
     },
     {
       "write": "svc/go.mod",

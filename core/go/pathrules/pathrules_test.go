@@ -461,3 +461,34 @@ func handled(t *testing.T) func(model.Decision, error) model.Decision {
 		return d
 	}
 }
+
+// TestStructureFirst: a matched core-structure.md goes out before every other rule file, the
+// project's own included; the rest keep their order (own files, then generated, each bytewise).
+func TestStructureFirst(t *testing.T) {
+	root, _ := newProject(t, map[string]any{
+		"go-api.md": []string{"**/*.go"}, "core-structure.md": []string{"**"}, "go-errors.md": []string{"**/*.go"},
+	}, map[string]string{
+		"go-api.md":         generatedRule("**/*.go", strings.Repeat("a", 20000)),
+		"core-structure.md": generatedRule("**", "# Structure\n\n- STRUCT-01 one folder per concern."),
+		"go-errors.md":      generatedRule("**/*.go", strings.Repeat("e", 4000)),
+	})
+	writeRule(t, root, "mine.md", own("paths: lib/**", "Own rule."))
+	rel := "lib/x.go"
+	want := []string{"core-structure.md", "mine.md", "go-api.md", "go-errors.md"}
+	if diff := cmp.Diff(want, Matched(context.Background(), root, []string{rel})); diff != "" {
+		t.Errorf("Matched(%s) mismatch (-want +got):\n%s", rel, diff)
+	}
+	blocks := handle(t, event(root, "", rel), env("", nil))
+	var sent []string
+	for _, b := range blocks {
+		if name, _, ok := strings.Cut(strings.TrimPrefix(b, "Path-scoped rule (.claude/rules/"), ")"); ok && strings.HasPrefix(b, "Path-scoped rule") {
+			sent = append(sent, name)
+		}
+	}
+	if diff := cmp.Diff([]string{"core-structure.md", "mine.md", "go-api.md"}, sent); diff != "" {
+		t.Errorf("Handle(%s) sent mismatch (-want +got):\n%s", rel, diff)
+	}
+	if last := blocks[len(blocks)-1]; last != "Read .claude/rules/go-errors.md before the next edit." {
+		t.Errorf("Handle(%s) last block = %.80q, want the line naming go-errors.md", rel, last)
+	}
+}

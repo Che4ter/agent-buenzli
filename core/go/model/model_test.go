@@ -196,3 +196,31 @@ func TestParseHarnessEvent(t *testing.T) {
 		t.Errorf("HarnessEventKinds(claude, PostToolUse) = %v, want %v", got, want)
 	}
 }
+
+func TestBudgetFit(t *testing.T) {
+	tests := []struct {
+		name   string
+		b      Budget
+		pieces []string
+		sep    string
+		room   int
+		want   int
+	}{
+		{"no cap keeps all", Budget{Unit: Bytes}, []string{"aaaa", "bbbb", "cccc"}, "\n", 0, 3},
+		{"room for two of three", Budget{Unit: Bytes, Max: 100}, []string{"aaaa", "bbbb", "cccc"}, "\n", 9, 2},
+		{"room smaller than the first", Budget{Unit: Bytes, Max: 100}, []string{"aaaa", "bbbb"}, "\n", 3, 0},
+		{"separator counted between pieces", Budget{Unit: Bytes, Max: 100}, []string{"aaaa", "bbbb"}, "\n", 8, 1},
+		{"separator not counted before the first", Budget{Unit: Bytes, Max: 100}, []string{"aaaa", "bbbb"}, "\n", 9, 2},
+		{"negative room", Budget{Unit: Bytes, Max: 100}, []string{"a"}, "", -5, 0},
+		{"utf16 surrogate pair counts 2", Budget{Unit: UTF16, Max: 100}, []string{"\U0001F600", "a"}, "", 2, 1},
+		{"utf16 surrogate pair does not fit in 1", Budget{Unit: UTF16, Max: 100}, []string{"\U0001F600"}, "", 1, 0},
+		{"bytes count the pair as 4", Budget{Unit: Bytes, Max: 100}, []string{"\U0001F600", "a"}, "", 4, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.b.Fit(tc.pieces, tc.sep, tc.room); got != tc.want {
+				t.Errorf("Fit(%q, %q, %d) = %d, want %d", tc.pieces, tc.sep, tc.room, got, tc.want)
+			}
+		})
+	}
+}

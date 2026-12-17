@@ -113,6 +113,14 @@ paths   = [
 ]
 
 [[elixir.files]]
+name    = "review.md"
+sources = ["stacks/elixir/rules/review.md"]
+paths   = [
+  "docs/**/specs/*.md",
+  "docs/**/plans/*.md",
+]
+
+[[elixir.files]]
 name    = "security-config.md"
 sources = ["stacks/elixir/rules/security-config.md"]
 paths   = [

@@ -169,11 +169,11 @@ func TestRulesRef(t *testing.T) {
 		missing bool
 		problem string
 	}{
-		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.5 to 0.6"},
-		{"v0.6.0-rc.2", false, ""},
-		{"v0.5.0", false, ""},
-		{"v0.4.0", true, "pins v0.4.0; this plugin supports 0.5 to 0.6"},
-		{"v0.7.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.6 to 0.7"},
+		{"v0.7.0-rc.2", false, ""},
+		{"v0.6.0", false, ""},
+		{"v0.5.0", true, "pins v0.5.0; this plugin supports 0.6 to 0.7"},
+		{"v0.8.0", true, "newer than this plugin supports"},
 		{"0123456789abcdef0123456789abcdef01234567", false, ""},
 		{"main", false, ""},
 	}

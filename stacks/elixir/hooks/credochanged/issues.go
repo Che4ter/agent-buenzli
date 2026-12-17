@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
 // pySpace is the Unicode white-space class of the patterns (see mixscan.PySpace).
@@ -107,10 +108,19 @@ type named struct {
 	check string
 }
 
-// render is the text for the issues on changed lines (blocking ones first, at most maxIssues,
-// then a count of the rest), whether any is blocking and the issues the text names, or
-// errCheckNotString when one of them has a check that is not a string.
-func render(mine []credoIssue, rel string) (text string, isBlocking bool, shown []credoIssue, err error) {
+// The first line of each file's message: blocking and advisory.
+const (
+	blockingPrefix = "Credo (blocking checks) on the lines you just changed; fix before continuing:\n"
+	advisoryPrefix = "Credo on the lines you just changed (advisory; `mix credo --strict` is the gate, see .claude/rules/digest.md):\n"
+	moreLine       = "\n(+NN more)" // the closing line in its two-digit form, kept free when not every issue fits
+)
+
+// render is the text for the issues on changed lines (blocking ones first, at most maxIssues, as
+// many as fit in room units of b after the message's first line and the closing count, then a
+// count of the rest), whether any is blocking and the issues the text names, or errCheckNotString
+// when one of them has a check that is not a string. A blocking issue is named whatever the room
+// (b.Max 0 = no cap, room is ignored). The text is empty when no issue is named.
+func render(mine []credoIssue, rel string, b model.Budget, room int) (text string, isBlocking bool, shown []credoIssue, err error) {
 	var first, rest []named
 	for _, i := range mine {
 		check, err := i.checkName()
@@ -124,14 +134,30 @@ func render(mine []credoIssue, rel string) (text string, isBlocking bool, shown 
 		}
 	}
 	ordered := append(first, rest...)
-	var lines []string
-	for _, i := range ordered[:min(len(ordered), maxIssues)] {
-		lines = append(lines, fmt.Sprintf("%s:%s: [%s] %s", rel, credoText(i.LineNo), i.check, credoText(i.Message)))
+	capped := ordered[:min(len(ordered), maxIssues)]
+	lines := make([]string, len(capped))
+	for n, i := range capped {
+		lines[n] = fmt.Sprintf("%s:%s: [%s] %s", rel, credoText(i.LineNo), i.check, credoText(i.Message))
+	}
+	prefix := advisoryPrefix
+	if len(first) > 0 {
+		prefix = blockingPrefix
+	}
+	room -= b.Len(prefix)
+	n := b.Fit(lines, "\n", room)
+	if n < len(ordered) { // the "more" line is printed
+		n = b.Fit(lines, "\n", room-b.Len(moreLine))
+	}
+	n = max(n, min(len(first), len(capped)))
+	if n == 0 {
+		return "", false, nil, nil
+	}
+	for _, i := range capped[:n] {
 		shown = append(shown, i.credoIssue)
 	}
-	text = strings.Join(lines, "\n")
-	if len(ordered) > maxIssues {
-		text += fmt.Sprintf("\n(+%d more)", len(ordered)-maxIssues)
+	text = strings.Join(lines[:n], "\n")
+	if len(ordered) > n {
+		text += fmt.Sprintf("\n(+%d more)", len(ordered)-n)
 	}
 	return text, len(first) > 0, shown, nil
 }

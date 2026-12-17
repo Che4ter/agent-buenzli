@@ -23,6 +23,11 @@ sources = ["stacks/elixir/rules/digest.md"]
 name    = "elixir.md"
 sources = ["stacks/elixir/rules/elixir.md"]
 paths   = ["lib/**", "test/**", "config/**"]
+
+[[elixir.files]]
+name    = "review.md"
+sources = ["stacks/elixir/rules/review.md"]
+paths   = ["docs/**/specs/*.md", "docs/**/plans/*.md"]
 `
 
 // InitPart is the Elixir contributor of `buenzli fetch-rules --init`: present when root is a Mix

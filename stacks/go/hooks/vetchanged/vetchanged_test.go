@@ -193,6 +193,40 @@ func TestCutFindingsComeLater(t *testing.T) {
 	}
 }
 
+// TestRecordsOnlyShown: with room for the header, the "more" line and one of three findings, the
+// message shows one and records one; a call with ample room shows the other two.
+func TestRecordsOnlyShown(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	h := hook{tools: stubTools{vetOut: vetJSON("a.go:1:1", "a.go:2:1", "a.go:3:1")}}
+	b := model.Budget{Unit: model.Bytes, Max: 10000}
+	line := "\na.go:1: fmt.Printf format %d has arg \"x\" of wrong type string"
+	room := b.Len(header) + b.Len(line) + b.Len("\n(NN more not shown)")
+	dataDir := t.TempDir()
+	first := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: dataDir, Budget: b, Room: room})
+	if want := header + line + "\n(2 more not shown)"; len(first.Context) != 1 || first.Context[0] != want {
+		t.Fatalf("first handle(room for 1 of 3) = %q, want %q", first.Context, want)
+	}
+	rest := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: dataDir, Budget: b, Room: 10000})
+	if len(rest.Context) != 1 || strings.Count(rest.Context[0], "\na.go:") != 2 ||
+		strings.Contains(rest.Context[0], "\na.go:1:") || strings.Contains(rest.Context[0], "more not shown") {
+		t.Errorf("second handle(ample room) = %q, want the 2 findings cut before", rest.Context)
+	}
+}
+
+// TestMoreLineKeepsItsRoom: the room holds two of three findings but not the closing count after
+// them, so one finding is shown and the count says two more.
+func TestMoreLineKeepsItsRoom(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	h := hook{tools: stubTools{vetOut: vetJSON("a.go:1:1", "a.go:2:1", "a.go:3:1")}}
+	b := model.Budget{Unit: model.Bytes, Max: 10000}
+	line := "\na.go:1: fmt.Printf format %d has arg \"x\" of wrong type string"
+	room := b.Len(header) + 2*b.Len(line) + b.Len("\n(NN more not shown)") - 1
+	got := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: room})
+	if want := header + line + "\n(2 more not shown)"; len(got.Context) != 1 || got.Context[0] != want {
+		t.Errorf("handle(room for 2 of 3 without the count) = %q, want %q", got.Context, want)
+	}
+}
+
 func TestToolchainAndMissingGoAreLoggedSkips(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -316,7 +350,7 @@ func TestRenderCapsAtTwelve(t *testing.T) {
 	for i := 1; i <= 14; i++ {
 		ks = append(ks, reported.Key{File: "/p/a.go", Line: i, Message: "m"})
 	}
-	got := render(nil, ks, "/p", "/p")
+	got := render(nil, ks, 12, "/p", "/p")
 	lines := strings.Split(got, "\n")
 	if len(lines) != 1+maxFindings+1 || lines[0] != header || lines[1] != "a.go:1: m" || lines[len(lines)-1] != "(2 more not shown)" {
 		t.Errorf("render(14 findings) = %q, want the header, 12 lines and (2 more not shown)", got)
@@ -593,7 +627,7 @@ func TestPutBackAfterTheDeadlineWaitsForABusyGuard(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // the hook's deadline has passed
 	files := []string{"/m/a.go", "/m/b.go"}
-	if !enqueue(ctx, "/m", queue, files) {
+	if !enqueue(ctx, &projlock.PutBack{}, "/m", queue, files) {
 		t.Errorf("enqueue(done ctx, busy guard) = false, want true")
 	}
 	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, files) {
@@ -612,10 +646,47 @@ func TestModuleReachedAfterTheDeadlineQueuesItsFiles(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // the run's deadline has passed
 	files := []string{filepath.Join(root, "a.go"), filepath.Join(root, "b.go")}
-	if out := h.checkModule(ctx, data, root, files); len(out) != 0 {
+	if out := h.checkModule(ctx, &projlock.PutBack{}, data, root, files); len(out) != 0 {
 		t.Errorf("checkModule(done ctx) = %v, want no findings", out)
 	}
 	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, files) {
 		t.Errorf("queue = %v, %v; want %v", left, err, files)
+	}
+}
+
+// TestPutBackBoundPerRun: the deadline has passed and ten modules each have files to put back,
+// each behind its queue's held guard. Only the first put-back waits (putBackWait); the other nine
+// are skipped at once, so the run ends within putBackWait and a second, not ten times it. Each
+// module logs its failed queue write as a timeout.
+func TestPutBackBoundPerRun(t *testing.T) {
+	logs := logLines(t)
+	data := t.TempDir()
+	h := hook{tools: stubTools{rootErr: errTimeout}, total: time.Nanosecond}
+	var roots []string
+	ev := model.Event{Kind: model.PostEdit, SessionID: "s1"}
+	for range 10 {
+		root := module(t, map[string]string{"a.go": "package m\n"})
+		roots = append(roots, root)
+		ev.Edits = append(ev.Edits, model.EditedFile{Path: filepath.Join(root, "a.go"), ByDiff: true})
+		_, queue := h.statePaths(data, root)
+		if err := os.MkdirAll(filepath.Dir(queue), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		holdGuard(t, queue, time.Minute)
+	}
+	ev.Cwd = roots[0]
+	t0 := time.Now()
+	if d := mustHandle(t, h, ev, model.HookEnv{DataDir: data}); len(d.Context) != 0 {
+		t.Errorf("handle(ten modules past the deadline) = %q, want silence", d.Context)
+	}
+	if el := time.Since(t0); el > putBackWait+time.Second {
+		t.Errorf("handle(ten modules, held guards) took %v; want under %v", el, putBackWait+time.Second)
+	}
+	recs := logs()
+	for _, root := range roots {
+		want := map[string]any{"module": root, "outcome": "error", "step": "queue", "error": "timeout"}
+		if !hasRecord(recs, want) {
+			t.Errorf("log = %v, want a record %v", recs, want)
+		}
 	}
 }

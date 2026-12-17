@@ -880,9 +880,10 @@ class GoTree(Base):
         self.go_project("main.go", "store.go", "store_test.go")
         table = self.fetch()
         self.assertEqual(self.rules(), [
-            "core-input.md", "core-spec.md", "core-time-tests.md", "core-time.md", "core-writes.md",
+            "core-fs.md", "core-input.md", "core-spec.md", "core-structure.md", "core-supply.md", "core-time-tests.md",
+            "core-time.md", "core-writes.md",
             "glob-table.json", "go-api.md", "go-code.md", "go-commands.md", "go-concurrency.md",
-            "go-design.md", "go-digest.md", "go-errors.md", "go-modules.md", "go-security.md",
+            "go-design.md", "go-digest.md", "go-errors.md", "go-modules.md", "go-review.md", "go-security.md",
             "go-testing.md"])
         self.assertEqual(table["go-code.md"], ["**/*.go"])
         for name in ("go-errors.md", "go-concurrency.md", "go-security.md"):
@@ -897,8 +898,12 @@ class GoTree(Base):
         self.assertEqual(table["core-writes.md"], ["**/internal/**/*.go", "**/cmd/**/*.go"])
         self.assertEqual(table["core-time.md"], ["**/internal/**/*.go"])
         self.assertEqual(table["core-input.md"], ["**/internal/**/*.go"])
+        self.assertEqual(table["core-fs.md"], ["**/internal/**/*.go", "**/cmd/**/*.go"])
         self.assertEqual(table["core-time-tests.md"], ["**/*_test.go"])
-        for name in ("core-writes.md", "core-time.md", "core-input.md"):
+        # core-structure.md loads on the Go code globs, the root of a flat module included
+        self.assertEqual(table["core-structure.md"], self.CODE)
+        self.assertEqual(table["go-review.md"], ["docs/**/specs/*.md", "docs/**/plans/*.md"])
+        for name in ("core-writes.md", "core-time.md", "core-input.md", "core-fs.md"):
             self.assertFalse({"/*.go", "**/*.go", "*.go"} & set(table[name]), name)
 
     def test_init_stack_go_end_to_end_writes_the_binary_ref_and_delivers_the_go_rules(self):
@@ -923,9 +928,10 @@ class GoTree(Base):
         r = self.fr(env=local)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.rules(), [
-            "core-input.md", "core-spec.md", "core-time-tests.md", "core-time.md", "core-writes.md",
+            "core-fs.md", "core-input.md", "core-spec.md", "core-structure.md", "core-supply.md", "core-time-tests.md",
+            "core-time.md", "core-writes.md",
             "glob-table.json", "go-api.md", "go-code.md", "go-commands.md", "go-concurrency.md",
-            "go-design.md", "go-digest.md", "go-errors.md", "go-modules.md", "go-security.md",
+            "go-design.md", "go-digest.md", "go-errors.md", "go-modules.md", "go-review.md", "go-security.md",
             "go-testing.md"])
         self.assertIn("**GO-01**", self.read("go-code.md") + self.read("go-digest.md") + self.read("go-api.md"))
         self.assertEqual(self.fr("--check", env=local).returncode, 0)
@@ -957,9 +963,9 @@ class GoTree(Base):
     def test_flat_module_override_loads_the_core_files_on_root_files(self):
         self.go_project("main.go")
         extra = "".join(f'[overrides."{n}"]\npaths = ["/*.go"]\n'
-                        for n in ("core-writes.md", "core-time.md", "core-input.md"))
+                        for n in ("core-writes.md", "core-time.md", "core-input.md", "core-fs.md"))
         table = self.fetch(extra)
-        for name in ("core-writes.md", "core-time.md", "core-input.md"):
+        for name in ("core-writes.md", "core-time.md", "core-input.md", "core-fs.md"):
             self.assertEqual(table[name], ["/*.go"], name)
             self.assertTrue(self.read(name).startswith('---\npaths:\n  - "/*.go"\n---\n<!-- GENERATED v1'), name)
 

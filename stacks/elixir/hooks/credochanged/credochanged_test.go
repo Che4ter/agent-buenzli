@@ -73,7 +73,7 @@ func TestANonObjectIssueIsADecodeError(t *testing.T) {
 // rendered is render's text and blocking flag, failing the test on its error.
 func rendered(t *testing.T, mine []credoIssue, rel string) (string, bool) {
 	t.Helper()
-	text, isBlocking, _, err := render(mine, rel)
+	text, isBlocking, _, err := render(mine, rel, model.Budget{}, 0)
 	if err != nil {
 		t.Fatalf("render(%v) error: %v", mine, err)
 	}
@@ -113,7 +113,7 @@ func TestRenderPrintsMissingValuesAsNone(t *testing.T) {
 
 func TestRenderRefusesANonStringCheck(t *testing.T) {
 	for _, check := range []string{"7", "null", "true", `["X"]`} {
-		if _, _, _, err := render([]credoIssue{{Check: raw(check)}}, "x.ex"); !errors.Is(err, errCheckNotString) {
+		if _, _, _, err := render([]credoIssue{{Check: raw(check)}}, "x.ex", model.Budget{}, 0); !errors.Is(err, errCheckNotString) {
 			t.Errorf("render(check %s) error = %v, want errCheckNotString", check, err)
 		}
 	}

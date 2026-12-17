@@ -40,7 +40,7 @@ func (h hook) statePaths(dataDir, mod string) (lock, queue string) {
 // is no lock and every run checks, logged). ok is false when the run must stop: the lock stayed
 // busy or the deadline ended the wait (both queue files for the next run), or a lock file that
 // cannot be made.
-func (h hook) lock(ctx context.Context, dataDir, mod string, files []string) (release func(), queue string, ok bool) {
+func (h hook) lock(ctx context.Context, pb *projlock.PutBack, dataDir, mod string, files []string) (release func(), queue string, ok bool) {
 	lockPath, queuePath := h.statePaths(dataDir, mod)
 	if lockPath == "" {
 		logEvent(ctx, map[string]any{"module": mod, "outcome": "unlocked", "reason": "no data or cache folder"})
@@ -67,7 +67,7 @@ func (h hook) lock(ctx context.Context, dataDir, mod string, files []string) (re
 	case err != nil:
 		return fail("lock", err)
 	case !got:
-		if !enqueue(ctx, mod, queuePath, files) {
+		if !enqueue(ctx, pb, mod, queuePath, files) {
 			return nil, "", false
 		}
 		if ctx.Err() != nil {
@@ -80,17 +80,23 @@ func (h hook) lock(ctx context.Context, dataDir, mod string, files []string) (re
 	return release, queuePath, true
 }
 
-// enqueue adds files to the module's queue for the next run; false when that failed (logged). It
-// runs after the run's deadline too (files the deadline left unchecked), so the queue write
-// ignores ctx's end and waits at most putBackWait for the queue's guard.
-func enqueue(ctx context.Context, mod, queuePath string, files []string) bool {
-	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackWait)
-	defer cancel()
-	for _, f := range files {
-		if err := projlock.Enqueue(qctx, queuePath, f); err != nil {
-			logEvent(ctx, map[string]any{"module": mod, "outcome": "error", "step": "queue", "error": string(errkind.Of(err))})
-			return false
+// enqueue adds files to the module's queue for the next run; false when that failed (logged, a
+// skipped put-back as a timeout). It runs after the run's deadline too (files the deadline left
+// unchecked), so the queue write goes through pb, the run's one put-back bound: it ignores ctx's
+// end and waits at most putBackWait for the queue's guard, and once a put-back of the run has
+// timed out, later ones are skipped.
+func enqueue(ctx context.Context, pb *projlock.PutBack, mod, queuePath string, files []string) bool {
+	err := pb.Run(ctx, putBackWait, func(qctx context.Context) error {
+		for _, f := range files {
+			if err := projlock.Enqueue(qctx, queuePath, f); err != nil {
+				return err
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		logEvent(ctx, map[string]any{"module": mod, "outcome": "error", "step": "queue", "error": string(errkind.Of(err))})
+		return false
 	}
 	return true
 }

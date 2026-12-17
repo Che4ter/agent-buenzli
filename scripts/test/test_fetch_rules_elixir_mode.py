@@ -81,12 +81,27 @@ def test_elixir_mode_writes_core_with_otp_app_globs(tmp_path):
     pb, sha = playbook(tmp_path)
     root = project(tmp_path)
     ok(root, pb, sha)
-    assert rules(root) == ["core-time.md", "core-writes.md", "glob-table.json"]
+    assert rules(root) == ["core-structure.md", "core-time.md", "core-writes.md", "glob-table.json"]
     text = read(root, "core-writes.md")
     assert f"  agent-buenzli {sha} core/rules/core-writes.md\n" in text
     assert '  - "lib/demo_app/**"' in text and '  - "lib/demo_app_web/controllers/**"' in text
     assert "my_app" not in text
     assert json.loads(read(root, "glob-table.json"))["core-time.md"] == ["lib/demo_app/**"]
+
+
+def test_core_structure_written_with_06_config(tmp_path):
+    # a 0.6-shaped config: [[elixir.files]] entries without review.md; the core files do not depend on it
+    pb, sha = playbook(tmp_path)
+    extra = (
+        '[elixir]\n\n[[elixir.files]]\nname = "digest.md"\nsources = ["stacks/elixir/rules/digest.md"]\n\n'
+        '[[elixir.files]]\nname = "liveview.md"\nsources = ["stacks/elixir/rules/liveview.md"]\npaths = ["lib/**"]\n'
+    )
+    root = project(tmp_path, extra=extra)
+    r = ok(root, pb, sha)
+    assert "core-structure.md" in rules(root)
+    assert '  - "lib/**"' in read(root, "core-structure.md")
+    assert "up to date" in ok(root, pb, sha, "--check").stdout
+    assert r.returncode == 0
 
 
 def test_elixir_mode_writes_other_listed_stack(tmp_path):

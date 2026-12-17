@@ -210,12 +210,95 @@ func TestRulesDetector(t *testing.T) {
 	}
 }
 
+func TestDetectReviewFile(t *testing.T) {
+	entry := func(name string) string {
+		return "[[elixir.files]]\nname = \"" + name + "\"\nsources = [\"stacks/elixir/rules/" + name + "\"]\n\n"
+	}
+	old := ptr("stacks = [\"elixir\"]\n\n[elixir]\n\n" + entry("digest.md") + entry("liveview.md"))
+	tests := []struct {
+		name     string
+		config   *string
+		lock     string // mix.lock text; "" writes none
+		want     bool
+		handCopy bool
+	}{
+		{name: "no config", config: nil, lock: lockWithTag("v0.7.0"), want: false},
+		{name: "0.6 entries without review.md", config: old, lock: lockWithTag("v0.7.0"), want: true},
+		{name: "0.6 entries, pin 0.8.0", config: old, lock: lockWithTag("v0.8.0"), want: true},
+		{name: "0.6 entries, pin 0.7.0-rc.1", config: old, lock: lockWithTag("v0.7.0-rc.1"), want: true},
+		{name: "0.6 entries, pin 0.6.1", config: old, lock: lockWithTag("v0.6.1"), want: false},
+		{name: "0.6 entries, pin not a version", config: old, lock: lockWithTag("nightly"), want: false},
+		{name: "0.6 entries, no pin readable", config: old, lock: "", want: false},
+		{name: "with review.md", config: ptr("stacks = [\"elixir\"]\n\n[elixir]\n\n" + entry("digest.md") + entry("review.md")), lock: lockWithTag("v0.7.0"), want: false},
+		{name: "no entries", config: ptr("stacks = [\"elixir\"]\n"), lock: lockWithTag("v0.7.0"), want: false},
+		{name: "hand copy", config: ptr("[[elixir.files]]\nname = \"digest.md\"\n"), lock: lockWithTag("v0.7.0"), want: false, handCopy: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, p := home(t)
+			write(t, filepath.Join(p, "mix.exs"), dep)
+			if tt.config != nil {
+				write(t, filepath.Join(p, "buenzli.toml"), *tt.config)
+			}
+			if tt.lock != "" {
+				write(t, filepath.Join(p, "mix.lock"), tt.lock)
+			}
+			if tt.handCopy {
+				write(t, filepath.Join(p, ".claude", "rules", "playbook", "security.md"), "- **SEC-01** Web code.\n")
+			}
+			if got := detect(t, detectReviewFile, probeAt(p, nil)).Missing; got != tt.want {
+				t.Errorf("detectReviewFile = missing %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+// A sha pin reads the checkout's @version, as elixir.version does.
+func TestReviewFileShaPinFromCheckout(t *testing.T) {
+	_, p := home(t)
+	write(t, filepath.Join(p, "mix.exs"), dep)
+	write(t, filepath.Join(p, "buenzli.toml"), "[[elixir.files]]\nname = \"digest.md\"\nsources = [\"stacks/elixir/rules/digest.md\"]\n")
+	write(t, filepath.Join(p, "mix.lock"), "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [depth: 1]},\n}\n")
+	checkout := filepath.Join(p, "deps", "buenzli_elixir", "stacks", "elixir", "checks", "mix.exs")
+	for _, c := range []struct {
+		version string
+		want    bool
+	}{{"0.6.1", false}, {"0.7.0", true}} {
+		write(t, checkout, "defmodule B.MixProject do\n  @version \""+c.version+"\"\nend\n")
+		if got := detect(t, detectReviewFile, probeAt(p, nil)).Missing; got != c.want {
+			t.Errorf("checkout %s: missing %v, want %v", c.version, got, c.want)
+		}
+	}
+}
+
+// An unreadable pin (a lock over the cap) is an error: the hook logs it and skips the item.
+func TestReviewFileLockOverCapIsAnError(t *testing.T) {
+	_, p := home(t)
+	write(t, filepath.Join(p, "mix.exs"), dep)
+	write(t, filepath.Join(p, "buenzli.toml"), "[[elixir.files]]\nname = \"digest.md\"\nsources = [\"stacks/elixir/rules/digest.md\"]\n")
+	write(t, filepath.Join(p, "mix.lock"), strings.Repeat("x", 1<<20+1))
+	if _, err := detectReviewFile(t.Context(), probeAt(p, nil)); err == nil {
+		t.Error("a lock over the cap: want an error")
+	}
+}
+
+func TestReviewFileBadConfigIsAnError(t *testing.T) {
+	_, p := home(t)
+	write(t, filepath.Join(p, "mix.exs"), dep)
+	write(t, filepath.Join(p, "buenzli.toml"), "[[elixir.files\n")
+	if _, err := detectReviewFile(t.Context(), probeAt(p, nil)); err == nil {
+		t.Error("detectReviewFile on invalid TOML: want an error")
+	}
+}
+
 // A hand-copied project silences every Elixir item (core items are not its business).
 func TestHandCopySilencesAll(t *testing.T) {
 	_, p := home(t)
 	write(t, filepath.Join(p, "mix.exs"), plain)
 	write(t, filepath.Join(p, ".claude", "rules", "playbook", "security.md"), "- **SEC-01** Web code.\n")
-	for name, d := range map[string]setup.Detector{"package": detectPackage, "config": detectConfig, "rules": detectRules, "version": detectVersion} {
+	for name, d := range map[string]setup.Detector{"package": detectPackage, "config": detectConfig, "rules": detectRules, "review_file": detectReviewFile, "version": detectVersion} {
 		t.Run(name, func(t *testing.T) {
 			if detect(t, d, probeAt(p, versionOptions())).Missing {
 				t.Errorf("%s: a hand-copy project is silent", name)
@@ -300,11 +383,11 @@ func TestVersionFromLockTag(t *testing.T) {
 		missing bool
 		contain string
 	}{
-		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.5 to 0.6"},
-		{"v0.4.0", true, "buenzli_elixir is pinned to v0.4.0; this plugin supports 0.5 to 0.6"},
-		{"v0.5.0", false, ""},
-		{"v0.6.0-rc.2", false, ""},
-		{"v0.7.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.6 to 0.7"},
+		{"v0.5.0", true, "buenzli_elixir is pinned to v0.5.0; this plugin supports 0.6 to 0.7"},
+		{"v0.6.0", false, ""},
+		{"v0.7.0-rc.2", false, ""},
+		{"v0.8.0", true, "newer than this plugin supports"},
 		{"nightly", false, ""},
 	}
 	for _, c := range cases {
@@ -324,7 +407,7 @@ func TestVersionFromLockTag(t *testing.T) {
 	if !strings.Contains(older.Vars["fix"], "adopt skill, step 1") || !strings.Contains(older.Vars["fix"], "mix deps.get") || !strings.Contains(older.Vars["fix"], "mix buenzli.rules_sync") {
 		t.Errorf("older fix: %q", older.Vars["fix"])
 	}
-	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.7.0"))
+	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.8.0"))
 	if got := detect(t, detectVersion, probeAt(p, versionOptions())).Vars["fix"]; got != "Update the plugin (claude)." {
 		t.Errorf("newer fix: %q", got)
 	}
@@ -344,9 +427,9 @@ func TestVersionShaPinFromCheckout(t *testing.T) {
 	if !res.Missing || res.Root != p || !strings.Contains(res.Vars["problem"], "0.3.2") {
 		t.Fatalf("sha pin with checkout 0.3.2: got %+v, want older", res)
 	}
-	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.5.1\"\nend\n")
+	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.6.1\"\nend\n")
 	if detect(t, detectVersion, probeAt(p, versionOptions())).Missing {
-		t.Fatal("0.5.1 is in range")
+		t.Fatal("0.6.1 is in range")
 	}
 	// MIX_DEPS_PATH moves the deps folder
 	moved := filepath.Join(p, "elsewhere")

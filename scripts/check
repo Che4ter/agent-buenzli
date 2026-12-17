@@ -22,7 +22,7 @@ if [ -f requirements-dev.txt ]; then
     req_sha=${req_sha%% *}
     if [ ! -x .venv/bin/python ] || [ "$(cat "$stamp" 2>/dev/null)" != "$req_sha" ]; then
       rm -f "$stamp"
-      if { [ -x .venv/bin/python ] || python3 -m venv .venv; } && .venv/bin/pip install -q -r requirements-dev.txt; then
+      if { [ -x .venv/bin/python ] || python3 -m venv .venv; } && .venv/bin/pip install -q --require-hashes -r requirements-dev.txt; then
         printf '%s\n' "$req_sha" >"$stamp" || bootstrap_failed=1
       else
         bootstrap_failed=1

@@ -26,7 +26,7 @@ reasoning below.
 
 **Controller, per task** (§4, §5):
 
-- [ ] a fresh implementer; the brief names paths, symbols, the rule files to Read and the 8-line report
+- [ ] a fresh implementer; the brief names paths, symbols, the rule files to Read (the stack's review file among them) and the 8-line report
 - [ ] the ledger has the task, BASE sha and agent before dispatch
 - [ ] the report has both result lines quoted and the revert check, and the review ran a mutation pass per fix hunk
 - [ ] (once per restart) after a context clear: running agents found in the session's agent list before any restart
@@ -88,6 +88,7 @@ reasoning below.
 | **Review focus per task**: what the reviewer must check (locking, failure paths, a named rule); a task that makes a view or consumer react to fewer messages asks "which data on this screen comes from the messages now ignored?" and names the per-source live test (TEST-30) | reviewers otherwise check what is easy to see; in one project a relevance filter judged by event names stopped a screen's live updates and passed task and final review |
 | **Anchor on names**, not line numbers | lines move between tasks |
 | **Ratchets by direction**: a plan states which way each ratchet count moves (falls, stays), not its end value | tasks move sites between related ratchets: converting a site in one task moved it from one counted pattern to another and broke a plan's expected end count |
+| **Counts a plan cites are re-measured at task start** (sites, findings, signatures), and the task records the measured number next to the planned one | plans written from earlier measurements drift: in one run four of four cited counts were off at task start (13 vs 11, 29 vs 17, 4 vs 2, 153 vs 154), and a tool that counts one finding per group, not per site, halved another |
 | **Each test the plan writes says what it fails on** with the change reverted; plan review and task review apply the revert rule to plan-written tests too | in one run four plan-written tests passed before the change (an attribute-presence check, refutes of text that never existed) |
 | **Batch table**: which tasks share a gate, model, lane (one lane by default) | |
 | **Changes from the mockups** table, signed off before task 1 ([mockups-and-parity](mockups-and-parity.md)) | open design questions go to the owner in one batch before the run, not mid-run |
@@ -107,13 +108,15 @@ and answers in at most 8 lines.
 **Controller** (one session per plan, or a script: [overnight-workflow](overnight-workflow.md)):
 
 - **Fresh implementer per task.** The brief names exact paths, symbols, the
-  rule files to Read ([rule-delivery](rule-delivery.md)), the environment line,
-  and ends with: "Report in at most 8 lines: status, commit SHAs, the two
+  rule files to Read ([rule-delivery](rule-delivery.md); the stack's review
+  file is one of them), the environment line, and ends with: "Report in at most 8 lines: status, commit SHAs, the two
   result lines, the path of your report file."
 - **Never assume an instruction file reaches a subagent.** Subagents may load
   only the main checkout's copy, cached at launch; an edit fixes nothing for a
   running run. Verify in a transcript and make every prompt start with explicit
   reads ([rule-delivery](rule-delivery.md)).
+- **Quote ledger lines.** Backticks inside `echo "..."` run as commands; write
+  ledger lines with a quoted heredoc (`<<'EOF'`) or single quotes.
 - **After a context clear, find running agents before restarting any.**
   Background subagents outlive the clear; they are not separate OS processes and
   their result files appear late, so `ps` and a missing output file prove
@@ -127,7 +130,9 @@ and answers in at most 8 lines.
   let the second one change the instructions (worktree names included) under
   the first one's agents, which then work in the wrong tree.
 - **Task review**: spec compliance and code quality, against the task's review
-  focus and the decision logs. Reviewer verdicts end with a fixed line, e.g.
+  focus and the decision logs. The review brief names the stack's review file
+  among the rule files to Read; a reviewer reads it even when no edited path
+  matches its globs. Reviewer verdicts end with a fixed line, e.g.
   `VERDICT: pass|fail; critical=N important=N minor=N`.
 - **Mutation proof per test case.** "Red first" for the task is not enough: a
   test file can fail on one case and leave the others unproven. The revert
@@ -178,6 +183,12 @@ and answers in at most 8 lines.
   index that holds only the files the fix touched (`GIT_INDEX_FILE=<tmp> git
   read-tree HEAD`, `git add <files>`, `git write-tree`, `git commit-tree`). The
   result is an unreferenced commit, so keep its SHA, or a ref, for the reviewer.
+- **Stack branches that share files.** Tasks or themes that all edit the same
+  shared files (a lint config, a suppression budget, a decision log) go on one
+  linear stack of branches, each cut from the previous one, not on parallel
+  branches off the integration branch; parallel branches conflicted on exactly
+  those files. A commit cannot name its own SHA, so the next task backfills it
+  where a log cites commits.
 - **Formatters run on the touched files only** in a brief for parallel agents;
   a project-wide format by one agent rewrites files another agent is editing.
 - **Final whole-branch review on the strongest model** (≤3 rounds), then a

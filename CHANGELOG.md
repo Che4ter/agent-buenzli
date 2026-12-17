@@ -4,6 +4,42 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release lists
 subsection per area (core, elixir, android, go, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.7.0 (2026-12-17)
+
+### core
+
+- `projlock`: the guard wait is an option; tests no longer wait 5 s.
+- `working-with-agents.md`: counts a plan cites are re-measured at task start; branches that share files are stacked.
+- New neutral rule file `core-fs.md` (prefix `FS`, `code: true`, loads like `core-writes.md`): FS-01, when an atomic rename replaces a create that refused an existing target, re-check the target immediately before the rename and create the temp file in the destination directory. A consumer's `buenzli fetch-rules` run writes it; an umbrella needs a `core-fs.md` paths override.
+- `working-with-agents.md`: ledger lines are written with a quoted heredoc.
+- New neutral rule file `core-supply.md` (prefix `SUPPLY`, not a code-layer file; loads on workflow files, dependency manifests and lock files): SUPPLY-01 pins by hash or checked integrity record in CI and release jobs, SUPPLY-02 a 3-day minimum age for new versions, SUPPLY-03 the security-fix exception with its conditions. A consumer's `buenzli fetch-rules` run writes it; an umbrella needs no override. The Go rule-id prefix table now lists `FS` and `SUPPLY`.
+- Supported range: 0.6 to 0.7 (package pins and generated-header version 1); outside it the setup check names the fix.
+- New neutral rule file `core-structure.md` (prefix `STRUCT`, `code: true`): STRUCT-01 a package has one responsibility its name can prefix, STRUCT-02 a new concern gets its own package (planned check: a complexity signal per stack), STRUCT-03 a view never owns another feature's queries, STRUCT-04 dependencies point one way (policy), STRUCT-05 code only tests reach is wired in or not merged, STRUCT-06 a cap states its measurement. It loads on the stack's code (Go: `/*.go`, `**/internal/**/*.go`, `**/cmd/**/*.go`, `**/pkg/**/*.go`, so a flat module gets it too; Elixir `lib/**` and `apps/*/lib/**`, so an umbrella needs no override; Rust `src/**`; Android the `core-input.md` globs). Consumers: `buenzli fetch-rules` writes it, no config change.
+- `working-with-agents.md` and the overnight workflow template: implementer and reviewer briefs name the stack's review file among the rule files to Read; a reviewer reads it even when no edited path matches.
+
+### elixir
+
+- put-backs after a cancel or the deadline share one 2 s bound per run.
+- an issue cut by the harness budget is told again on the next call: `credo_changed` records only the issues its text shows, fitted to the room its output has (blocking issues are always shown).
+- `elixir.md` gets the stack form of `core-structure.md`: ELX-07 (policy) each concern is its own Phoenix context whose name prefixes its schemas, only that context calls `Repo` for them, the web layer calls context functions; ELX-08 a function Credo's `Refactor.CyclomaticComplexity` reports (on in Credo's default config, `max_complexity: 9`) is read for a concern to move, never split only to get under the number.
+- New rule file `review.md` (loads on specs and plans, `docs/**/specs/*.md` and `docs/**/plans/*.md`) as the review entry point: no rule lines, it says what a review reads and holds the LiveView self-review checklist (moved verbatim from `liveview.md`, which keeps one pointer line; the `phoenix-liveview-dataflow` skill carries it too); the digest's "For X read Y" names it and folds the migrations and Oban pointers into the first line so the digest keeps its line count. No Elixir rule moved off the per-edit load: a Credo check is chosen per project (Adopt step 2), so it does not stand in for the rule text. Consumers: add the `review.md` entry of `checks/buenzli.toml.example` to `buenzli.toml` and run `mix buenzli.rules_sync`; a 0.6 config keeps working unchanged and only lacks the entry file.
+- Rule load (generated files, core files included, every rule file of the example config, no module): a LiveView edit 64579 bytes before 0.7.0, 66381 after; a context edit 49518 before, 54678 after; a spec or plan 22533 before, 27048 after (the self-review checklist moved there). The planned target of 30 % less was dropped for 0.7.0 by the owner: no Elixir rule moved, and 0.7.0 adds `core-structure.md`, `core-fs.md`, ELX-07 and ELX-08; a real reduction is 0.8 work. On Codex a spec or plan edit is not cut: `path_rules` sends `choosing-the-tool.md`, `core-spec.md` and `review.md` (21011 code points of rule text, under the 24,000 cap), and the digest, whose "For X read Y" tells a reviewer to Read `review.md`, arrives at session start.
+- New setup item `elixir.review_file` (listed after `elixir.rules`): `buenzli.toml` has `[[elixir.files]]` entries and none named `review.md`, so the generated rules lack the review file; silent without a config, without entries, in a hand-copy project and while `:buenzli_elixir` is pinned below v0.7.0 (that checkout has no `review.md`; bump the dependency first), or its pin cannot be read. Migration for a 0.6 config, once the dependency is at v0.7.0: add `[[elixir.files]] name = "review.md"` with `sources = ["stacks/elixir/rules/review.md"]` and the two spec and plan globs of `checks/buenzli.toml.example` (the setup check offers it; `rules-migrate` adds it at v0.7.0 or newer); every 0.6 entry stays valid. `buenzli fetch-rules --init` writes the entry for new configs, and the README's Adopt step 5 shows it.
+
+### go
+
+- put-backs after a cancel or the deadline share one 2 s bound per run.
+- a finding cut by the harness budget is told again on the next call: `vet_changed` and `staticcheck_commit` record only the findings their message shows, fitted to the room their output has.
+- `code.md` gets the stack form of `core-structure.md`: GO-60 one package per concern under `internal/`, named so the name prefixes its contents; GO-61 a function `gocyclo -over 15` reports is read for a boundary to move (planned check, not a cap). The 40-line budget: 38 lines with the digest.
+- New review file `go-review.md` (loads on specs and plans; digest line 15 says to read it before a review). Moved there off the per-edit load, ids and text unchanged, because `go vet`, staticcheck or `go test -race` reports them: GO-28, GO-29, GO-38, GO-42, GOERR-01, GOERR-09, GOERR-12, GOERR-14, GOCONC-06, GOCONC-07, GOCONC-08, GOCONC-13, GOCONC-15, GOCONC-21, GOSEC-05; because two reviews show agents keep them: GO-17, GO-18, GO-30, GOERR-05. Every other rule of `go-api.md`, `go-errors.md`, `go-concurrency.md` and `go-security.md` stays, among them GO-19 and GO-31, whose staticcheck checks run only when the `go.staticcheck_conf` setup item turns them on, and GOCONC-14, whose only tool, `go test -race`, sees a data race only on a path a test runs. Consumers: `buenzli fetch-rules` writes `go-review.md`, no config change.
+- Rule load of a non-test edit under `internal/` (generated files, core files included): 34135 bytes before 0.7.0, 36220 after (with `core-fs.md` and `core-structure.md`); a spec or plan 17207 before, 21334 after. The planned target of 30 % less was dropped for 0.7.0 by the owner: a rule moves only when a tool reports it or reviews show agents keep it, and the others stay on the code load; a real reduction is 0.8 work.
+
+### harnesses
+
+- Codex `path_rules`: `core-structure.md` is sent before every other rule file, so a cut never drops it.
+- The Codex side of 0.7.0 (the `path_rules` order above, and the finding hooks that record only what fits the Codex budget) is proven by Go tests and golden cases only; it has not been run in a real Codex session.
+- the repo's Python tools are installed with hash checking: `requirements-dev.in` holds the direct pins, `requirements-dev.txt` is generated from it with hashes, and `scripts/check` and CI install with `--require-hashes` (SUPPLY-01).
+
 ## v0.6.1 (2026-12-17)
 
 ### elixir

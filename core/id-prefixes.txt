@@ -8,6 +8,9 @@ WRITE    core
 TIME     core
 INPUT    core
 SPEC     core
+FS       core
+SUPPLY   core
+STRUCT   core
 
 # elixir (existing prefixes, kept as they are, gaps included)
 LV       elixir

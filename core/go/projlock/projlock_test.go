@@ -193,11 +193,144 @@ func TestGuardWaitEndsAtCancel(t *testing.T) {
 	}
 }
 
-// TestGuardBusy: a guard held past guardWait with a live ctx is ErrGuardBusy.
+// TestGuardBusy: a guard held past the guard wait with a live ctx is ErrGuardBusy, for both calls.
 func TestGuardBusy(t *testing.T) {
+	calls := map[string]func(ctx context.Context, q string) error{
+		"Enqueue": func(ctx context.Context, q string) error {
+			return Enqueue(ctx, q, "/p/a.ex", WithGuardWait(50*time.Millisecond))
+		},
+		"Drain": func(ctx context.Context, q string) error {
+			_, err := Drain(ctx, q, WithGuardWait(50*time.Millisecond))
+			return err
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			q := filepath.Join(t.TempDir(), "q.pending")
+			holdGuard(t, q)
+			t0 := time.Now()
+			if err := call(t.Context(), q); !errors.Is(err, ErrGuardBusy) {
+				t.Errorf("%s(held guard) = %v, want ErrGuardBusy", name, err)
+			}
+			if d := time.Since(t0); d > time.Second {
+				t.Errorf("%s(held guard) took %v; want under 1 s", name, d)
+			}
+		})
+	}
+}
+
+// TestGuardWaitNotPositiveIsOneAttempt: WithGuardWait(0) or below makes one attempt on the guard
+// and does not wait: a free guard is taken, a held one is ErrGuardBusy at once.
+func TestGuardWaitNotPositiveIsOneAttempt(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second} {
+		t.Run(d.String(), func(t *testing.T) {
+			q := filepath.Join(t.TempDir(), "q.pending")
+			if err := Enqueue(t.Context(), q, "/p/a.ex", WithGuardWait(d)); err != nil {
+				t.Errorf("Enqueue(free guard, WithGuardWait(%v)) = %v, want nil", d, err)
+			}
+			holdGuard(t, q)
+			t0 := time.Now()
+			if _, err := Drain(t.Context(), q, WithGuardWait(d)); !errors.Is(err, ErrGuardBusy) {
+				t.Errorf("Drain(held guard, WithGuardWait(%v)) = %v, want ErrGuardBusy", d, err)
+			}
+			if el := time.Since(t0); el > 150*time.Millisecond {
+				t.Errorf("Drain(held guard, WithGuardWait(%v)) took %v; want one attempt, no wait", d, el)
+			}
+		})
+	}
+}
+
+// enqueueLive is a put-back that refuses a ctx already done, as a queue write would that has to
+// wait for the guard, then appends file to the queue at q.
+func enqueueLive(q, file string) func(qctx context.Context) error {
+	return func(qctx context.Context) error {
+		if err := qctx.Err(); err != nil {
+			return err
+		}
+		return Enqueue(qctx, q, file)
+	}
+}
+
+// TestPutBackLaterCallAfterSuccess: a put-back that succeeded does not use up the bound; a later
+// one, past the first one's wait, gets a live ctx of its own.
+func TestPutBackLaterCallAfterSuccess(t *testing.T) {
+	const wait = 100 * time.Millisecond
+	q := filepath.Join(t.TempDir(), "q.pending")
+	var p PutBack
+	if err := p.Run(t.Context(), wait, enqueueLive(q, "/p/a.ex")); err != nil {
+		t.Fatalf("first Run(free guard) = %v, want nil", err)
+	}
+	time.Sleep(wait * 5 / 2)
+	if err := p.Run(t.Context(), wait, enqueueLive(q, "/p/b.ex")); err != nil {
+		t.Errorf("second Run(free guard, after %v) = %v, want nil", wait*5/2, err)
+	}
+	got, err := Drain(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"/p/a.ex", "/p/b.ex"}, got); diff != "" {
+		t.Errorf("queue after two Run mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestPutBackSkipsAfterTimeout: a put-back that ran out of its wait behind a held guard makes
+// every later Run of the same PutBack return ErrPutBackSkipped at once, without calling put.
+func TestPutBackSkipsAfterTimeout(t *testing.T) {
+	const wait = 100 * time.Millisecond
 	q := filepath.Join(t.TempDir(), "q.pending")
 	holdGuard(t, q)
-	if err := Enqueue(t.Context(), q, "/p/a.ex"); !errors.Is(err, ErrGuardBusy) {
-		t.Errorf("Enqueue(held guard) = %v, want ErrGuardBusy", err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // the run's ctx is done: put-backs ignore its end
+	var p PutBack
+	t0 := time.Now()
+	err := p.Run(ctx, wait, func(qctx context.Context) error { return Enqueue(qctx, q, "/p/a.ex") })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("first Run(held guard) = %v, want context.DeadlineExceeded", err)
+	}
+	if el := time.Since(t0); el < wait*9/10 || el > time.Second {
+		t.Errorf("first Run(held guard) took %v; want about %v", el, wait)
+	}
+	called := false
+	t0 = time.Now()
+	err = p.Run(ctx, wait, func(context.Context) error { called = true; return nil })
+	if !errors.Is(err, ErrPutBackSkipped) || called {
+		t.Errorf("second Run = %v, put called %v; want ErrPutBackSkipped, not called", err, called)
+	}
+	if el := time.Since(t0); el > 50*time.Millisecond {
+		t.Errorf("second Run took %v; want it to return at once", el)
+	}
+	if k := errkind.Of(ErrPutBackSkipped); k != errkind.Timeout {
+		t.Errorf("errkind.Of(ErrPutBackSkipped) = %q, want %q", k, errkind.Timeout)
+	}
+}
+
+// TestPutBackNonTimeoutErrorKeepsTheBound: a put-back that fails for a reason other than the end of
+// its own wait does not use up the bound; a later Run still calls put.
+func TestPutBackNonTimeoutErrorKeepsTheBound(t *testing.T) {
+	tests := []struct {
+		name string
+		err  func() error
+	}{
+		{"plain error", func() error { return errors.New("disk") }},
+		{"deadline of a ctx put made itself", func() error {
+			inner, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+			defer cancel()
+			<-inner.Done()
+			return inner.Err()
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var p PutBack
+			want := tc.err()
+			if err := p.Run(t.Context(), time.Minute, func(context.Context) error { return want }); !errors.Is(err, want) {
+				t.Errorf("first Run = %v, want %v", err, want)
+			}
+			called := false
+			err := p.Run(t.Context(), time.Minute, func(context.Context) error { called = true; return nil })
+			if err != nil || !called {
+				t.Errorf("second Run = %v, put called %v; want nil, called", err, called)
+			}
+		})
 	}
 }

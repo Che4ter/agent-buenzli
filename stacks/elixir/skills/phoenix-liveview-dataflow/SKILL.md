@@ -26,7 +26,7 @@ Each rule names the check that enforces it, where one exists in the `:buenzli_el
 - Type warnings are bugs: fix the code; never silence them with `_ =` or a guard (ELX-01; `mix compile --warnings-as-errors`).
 - Failure paths: for each multi-step change ask what is committed when step N fails, and what a retry after `{:error, :timeout}` does (FP-10, FP-11). Review-only.
 - Start from the generator and the reference modules your plan names (`mix buenzli.gen.live_list`, `mix buenzli.gen.form`, `mix buenzli.gen.context_write`; LV-34); copy the shape of the reference module, not of nearby code.
-- Before commit: `mix credo --strict <changed files>` is clean, and for every changed LiveView or component the checklist below (and in `.claude/rules/liveview.md`) holds.
+- Before commit: `mix credo --strict <changed files>` is clean, and for every changed LiveView or component the checklist below (and in `.claude/rules/review.md`) holds.
 - A marker (`# <kind>-ok: <reason>`) needs a real reason; a bare marker does not exempt. Existing sites sit in the baseline `config/buenzli_baseline.exs`; a count there only falls (`mix buenzli.credo_baseline`).
 
 ## Plan pre-flight for changes across screens or roles

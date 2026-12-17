@@ -102,12 +102,13 @@ def test_every_setup_go_version_is_the_go_pin():
     assert seen >= 7
 
 
-def requirement_pins():
+def requirement_pins(filename="requirements-dev.txt"):
+    """name -> version of every `name==version` requirement; `--hash` continuation lines are skipped."""
     out = {}
-    for line in (ROOT / "requirements-dev.txt").read_text().splitlines():
-        if line.strip() and not line.startswith("#"):
-            name, version = line.split("==")
-            out[name.lower()] = version
+    for line in (ROOT / filename).read_text().splitlines():
+        m = re.match(r"^([A-Za-z0-9._-]+)==(\S+?)(?:\s*;[^\\]*)?\s*\\?$", line)
+        if m:
+            out[m.group(1).lower()] = m.group(2)
     return out
 
 
@@ -178,3 +179,27 @@ def test_staticcheck_setup_version_is_the_gate_pin():
     for rel in ("scripts/check", ".github/workflows/ci.yml"):
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert set(re.findall(r"honnef\.co/go/tools/cmd/staticcheck@(v[\w.-]+)", text)) == {version}, rel
+
+
+def test_every_locked_requirement_has_a_hash():
+    blocks = re.split(r"\n(?=[A-Za-z0-9._-]+==)", (ROOT / "requirements-dev.txt").read_text())
+    reqs = [b for b in blocks if re.match(r"[A-Za-z0-9._-]+==", b)]
+    assert len(reqs) == len(requirement_pins())
+    for block in reqs:
+        assert re.search(r"--hash=sha256:[0-9a-f]{64}", block), block.splitlines()[0]
+
+
+def test_direct_pins_of_the_in_file_equal_the_lock():
+    direct = requirement_pins("requirements-dev.in")
+    assert {"pytest", "ruff", "pip-audit"} <= set(direct)
+    lock = requirement_pins()
+    for name, version in direct.items():
+        assert lock[name] == version, name
+
+
+def test_installs_require_hashes():
+    for path in ("scripts/check", ".github/workflows/ci.yml"):
+        lines = [x for x in (ROOT / path).read_text().splitlines() if "pip install" in x and "requirements-dev" in x]
+        assert lines, path
+        for line in lines:
+            assert "--require-hashes" in line, line

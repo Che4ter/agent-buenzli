@@ -202,6 +202,26 @@ func (b Budget) Len(s string) int {
 	return n
 }
 
+// Fit is how many leading pieces, joined by sep, fit in room units of the budget (all of them when
+// Max is 0; none when room is smaller than the first piece).
+func (b Budget) Fit(pieces []string, sep string, room int) int {
+	if b.Max == 0 {
+		return len(pieces)
+	}
+	used := 0
+	for i, p := range pieces {
+		cost := b.Len(p)
+		if i > 0 {
+			cost += b.Len(sep)
+		}
+		if used+cost > room {
+			return i
+		}
+		used += cost
+	}
+	return len(pieces)
+}
+
 // UnitName is the budget's unit in words: "characters" (UTF-16 code units) or "bytes".
 func (b Budget) UnitName() string {
 	if b.Unit == UTF16 {

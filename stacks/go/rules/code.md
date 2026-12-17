@@ -23,3 +23,5 @@ paths:
 - **GO-14** Never shadow a package the file imports (`strings`, `errors`, `context`) beyond a few lines; name the variable for what it holds.
 - **GO-15** Delete unused code instead of keeping it for later. *(check: staticcheck U1000)*
 - **GO-16** Exempt a staticcheck finding only with `//lint:ignore <ID> <reason>` on the line above (`//lint:file-ignore <ID> <reason>` for a file); `go vet` and govulncheck findings have no exemption, so fix the code; no `//nolint`, no `-ok:` markers.
+- **GO-60** Give each concern its own package under `internal/` (commands as GO-45 places them), one whose short name prefixes everything in it (STRUCT-01: `internal/store`, `internal/render`), never one root package holding them all; only a package other modules must import sits outside `internal/`. *(review: could each package's name prefix everything in it?)*
+- **GO-61** Read a function that `gocyclo -over 15` reports (cyclomatic complexity over 15, the Go Report Card threshold) for a concern to move into its own function or package (STRUCT-02); never split it only to get under the number. *(planned check: gocyclo -over 15)*

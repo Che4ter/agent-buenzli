@@ -72,6 +72,14 @@ message = "The generated Elixir rules or .claude/rules/glob-table.json are missi
 fix = "Run mix buenzli.rules_sync."
 
 [[setup]]
+id = "review_file"
+detect = "elixir.review_file"
+scope = "project"
+requires = ["rules"]
+message = "buenzli.toml has no [[elixir.files]] entry named review.md, so the review entry file (loaded on specs and plans) is not generated."
+fix = "Add the [[elixir.files]] entry named review.md of https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/buenzli.toml.example to buenzli.toml (the rules-migrate skill, agent-buenzli:rules-migrate, adds it too), then run mix buenzli.rules_sync."
+
+[[setup]]
 id = "ci"
 detect = "elixir.ci"
 scope = "project"

@@ -37,6 +37,11 @@ In this order, in the project:
    name    = "elixir.md"
    sources = ["stacks/elixir/rules/elixir.md"]
    paths   = ["lib/**", "test/**", "config/**"]
+
+   [[elixir.files]]
+   name    = "review.md"
+   sources = ["stacks/elixir/rules/review.md"]
+   paths   = ["docs/**/specs/*.md", "docs/**/plans/*.md"]
    ```
 
    The full list of rule files and modules with their globs is [checks/buenzli.toml.example](checks/buenzli.toml.example) (contract: [core/process/rule-delivery.md](../../core/process/rule-delivery.md), section 5). Run `mix buenzli.rules_sync`. It writes `.claude/rules/*.md` and `glob-table.json` from the dependency, the upstream usage rules and your `rules/house/` overlays, and the core rules (`core-*.md`) from the same checkout; add `mix buenzli.rules_sync --check` to CI (both run from the project root). A write also deletes generated files the config no longer produces. The paths come from your config, so no `my_app` rewrite is needed. A `rules:` key left in `mix.exs` makes the task exit 2 (follow the "Migration (old -> new)" table in the 0.4.0 entry of [CHANGELOG.md](../../CHANGELOG.md)). Fallback without the task: the hand copy in [rules/README.md](rules/README.md); a project with hand-copied playbook rule files in `.claude/rules/` (names as in `rules/` and `modules/`, e.g. `digest.md`, each holding a playbook rule id; with or without the dependency) and no `glob-table.json` gets no setup-check message, other `.md` files there do not count.
@@ -47,6 +52,8 @@ In this order, in the project:
 New rule files follow [core/templates/rule-file-template.md](../../core/templates/rule-file-template.md).
 
 **Entry rule for checks:** a check in `checks/` fails a run only at ≥80% measured precision in every consuming project (recorded privately per project) and cites an official source.
+
+**Rule load per edit** (2026-12-17, 0.7.0): the bytes of the generated files whose globs match the edited path, core files and headers included, with every rule file of `checks/buenzli.toml.example` and no opt-in module (measured with the repo's `scripts/ruleload`; a real `mix buenzli.rules_sync` writes the same bytes). A LiveView edit (`lib/my_app_web/live/*.ex`) loads 64579 bytes before 0.7.0 and 66381 after; a context edit (`lib/my_app/*.ex`) 49518 and 54678; a spec or plan 22533 and 27048. 0.7.0 adds `core-structure.md`, `core-fs.md`, ELX-07 and ELX-08 and the review entry file `review.md`, and moves the id-less LiveView self-review checklist from `liveview.md` to `review.md` (off the LiveView edit, onto specs and plans); no Elixir rule moved, because a Credo check is chosen per project (Adopt step 2) and does not stand in for the rule text. The aim of 30 % less was dropped for 0.7.0 by the owner; a real reduction is planned for 0.8. On Codex a spec or plan edit is not cut: `path_rules` sends `choosing-the-tool.md`, `core-spec.md` and `review.md` (about 21,000 code points, under its cap of 24,000), and the digest (about 6,000 code points) arrives at session start; the 27048 bytes (27014 code points) count both.
 
 **Rule ids and markers:** ids (`LV-`, `ECTO-`, `FP-`, `OTP-`, ...; `core/id-prefixes.txt`) are permanent and never renumbered. Markers have three forms: `# <kind>-ok: <reason>`, `# unsafe-ok: <category>: <reason>` and `# rescue-ok: <boundary>: <reason>` (HEEx: `<%!-- <kind>-ok: <reason> --%>`), read only through `Common.marked?/3`; a check's legacy spellings are its `marker_aliases:` param.
 

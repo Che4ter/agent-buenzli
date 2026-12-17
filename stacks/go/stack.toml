@@ -38,7 +38,7 @@ status = "Running staticcheck on the changed Go packages"
 id = "code_globs"
 detect = "go.code_globs"
 scope = "project"
-message = "Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md: {count} ({folders})."
+message = "Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md, core-fs.md, core-structure.md: {count} ({folders})."
 fix = "Ask the user; on a yes add {globs} to [code] go in buenzli.toml (ref v0.5.0-rc.8 or newer; also the plugin and the CI setup version); if buenzli.toml has [overrides.\"go-…md\"] paths for these folders, move the folders to [code] go and drop those overrides; run {buenzli} fetch-rules --root {root}, then propose the commit."
 options = { vars = ["count", "folders", "globs"] }
 

@@ -289,6 +289,99 @@ func TestCutIssuesComeLater(t *testing.T) {
 	}
 }
 
+// TestRecordsOnlyShown: with room for the prefix, the "more" line and one of three issues, the text
+// names one and the set records one; a call with ample room names the other two.
+func TestRecordsOnlyShown(t *testing.T) {
+	s := newSandbox(t)
+	s.mix(report(many("Other", 1, 4)...))
+	b := model.Budget{Unit: model.Bytes, Max: 10000}
+	line := "lib/a.ex:1: [Other] m"
+	room := b.Len(advisoryPrefix) + b.Len(line) + b.Len("\n(+NN more)")
+	env := model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: room}
+	first := handleIn(s, env)
+	if want := advisoryPrefix + line + "\n(+2 more)"; len(first.Context) != 1 || first.Context[0] != want {
+		t.Fatalf("first handle(room for 1 of 3) = %q, want %q", first.Context, want)
+	}
+	env.Room = 10000
+	rest := handleIn(s, env)
+	if len(rest.Context) != 1 || strings.Count(rest.Context[0], "lib/a.ex:") != 2 ||
+		strings.Contains(rest.Context[0], "lib/a.ex:1:") || strings.Contains(rest.Context[0], "more)") {
+		t.Errorf("second handle(ample room) = %q, want the 2 issues cut before", rest.Context)
+	}
+}
+
+// TestRoomSharedAcrossFiles: the room is one for the whole call, and the second file's text costs
+// the separator the dispatcher joins texts with (two units) besides its own length. With exactly
+// that much both are shown; one unit less, the second is neither shown nor recorded and comes on
+// the next call.
+func TestRoomSharedAcrossFiles(t *testing.T) {
+	b := model.Budget{Unit: model.Bytes, Max: 10000}
+	one := b.Len(advisoryPrefix + "lib/a.ex:1: [Other] in lib/a.ex")
+	for _, tc := range []struct {
+		name       string
+		room       int
+		wantSecond bool
+	}{
+		{"room for both texts and the separator", 2*one + b.Len("\n\n"), true},
+		{"one unit less", 2*one + b.Len("\n\n") - 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			first, second := twoFiles(t, s)
+			stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
+				return []credoIssue{{Check: raw(`"X.Other"`), LineNo: raw("1"), Message: raw(`"in ` + rel + `"`)}}, true, nil
+			})
+			env := model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: tc.room}
+			ev := model.Event{Kind: "post_edit", SessionID: "s1", Edits: []model.EditedFile{first, second}}
+			d := handled(t)(s.hook.handle(t.Context(), ev, env))
+			if got := len(d.Context) == 2 && strings.Contains(d.Context[1], "lib/b.ex:1:"); got != tc.wantSecond ||
+				len(d.Context) == 0 || !strings.Contains(d.Context[0], "lib/a.ex:1:") {
+				t.Fatalf("handle(room %d) = %v, want the first file's issue and the second's = %v", tc.room, d.Context, tc.wantSecond)
+			}
+			if tc.wantSecond {
+				return
+			}
+			env.Room = 10000
+			d = handled(t)(s.hook.handle(t.Context(), ev, env))
+			if len(d.Context) != 1 || strings.Contains(d.Context[0], "lib/a.ex") || !strings.Contains(d.Context[0], "lib/b.ex:1:") {
+				t.Errorf("handle(ample room) = %v, want only the second file's issue, told now", d.Context)
+			}
+		})
+	}
+}
+
+// TestMoreLineKeepsItsRoom: the room holds two of three issues but not the closing count after
+// them, so one issue is shown and the count says two more.
+func TestMoreLineKeepsItsRoom(t *testing.T) {
+	s := newSandbox(t)
+	s.mix(report(many("Other", 1, 4)...))
+	b := model.Budget{Unit: model.Bytes, Max: 10000}
+	line := "lib/a.ex:1: [Other] m"
+	room := b.Len(advisoryPrefix) + b.Len(line+"\n"+line) + b.Len("\n(+NN more)") - 1
+	d := handleIn(s, model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: room})
+	if want := advisoryPrefix + line + "\n(+2 more)"; len(d.Context) != 1 || d.Context[0] != want {
+		t.Errorf("handle(room for 2 of 3 without the count) = %q, want %q", d.Context, want)
+	}
+}
+
+// TestBlockingKeptBeyondRoom: a blocking issue is shown and recorded though the room is spent; the
+// advisory one is cut and comes later.
+func TestBlockingKeptBeyondRoom(t *testing.T) {
+	s := newSandbox(t)
+	s.mix(report(issue("Other", 1, "m"), issue("NoSystemClock", 2, "clock")))
+	env := model.HookEnv{DataDir: t.TempDir(), Budget: model.Budget{Unit: model.Bytes, Max: 10000}, Room: 1}
+	first := handleIn(s, env)
+	if len(first.Block) != 1 || !strings.Contains(first.Block[0], "[NoSystemClock]") ||
+		strings.Contains(first.Block[0], "[Other]") || !strings.HasSuffix(first.Block[0], "\n(+1 more)") {
+		t.Fatalf("first handle(no room) = %v, want the blocking issue and (+1 more)", first)
+	}
+	env.Room = 10000
+	rest := handleIn(s, env)
+	if len(rest.Block) != 0 || len(rest.Context) != 1 || !strings.Contains(rest.Context[0], "[Other]") || strings.Contains(rest.Context[0], "clock") {
+		t.Errorf("second handle(ample room) = %v, want only the advisory issue", rest)
+	}
+}
+
 // TestDroppedDecisionRecordsNothing: when a later file's error drops the decision, the issues of
 // the earlier file were not told and come again.
 func TestDroppedDecisionRecordsNothing(t *testing.T) {
@@ -333,7 +426,7 @@ func TestRequeueAfterTheDeadlineWaitsForABusyGuard(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // the hook's deadline has passed
 	paths := []string{filepath.Join(dir, "lib", "a.ex"), filepath.Join(dir, "lib", "b.ex")}
-	requeue(ctx, dir, queue, paths, budgetReason)
+	requeue(ctx, &projlock.PutBack{}, dir, queue, paths, budgetReason)
 	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, paths) {
 		t.Errorf("queue = %v, %v; want %v", left, err, paths)
 	}
@@ -357,10 +450,75 @@ func TestLockWaitEndedByCancelQueuesBehindABusyGuard(t *testing.T) {
 	cancel() // the run was cancelled
 	path := filepath.Join(root, "lib", "a.ex")
 	now := time.Now()
-	if _, self, ok, err := (hook{}).lock(ctx, root, "lib/a.ex", path, now.Add(time.Minute), now); ok || self || err != nil {
+	if _, self, ok, err := (hook{}).lock(ctx, &projlock.PutBack{}, root, "lib/a.ex", path, now.Add(time.Minute), now); ok || self || err != nil {
 		t.Errorf("lock(cancelled, busy) = self %v, ok %v, %v; want false, false, nil", self, ok, err)
 	}
 	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, []string{path}) {
 		t.Errorf("queue = %v, %v; want [%s]", left, err, path)
+	}
+}
+
+// TestRequeueBoundPerRun: three put-backs of one run behind a held guard after a cancel share one
+// putBackWait: the first waits it out, the other two are skipped at once, and each file is logged
+// as a queue write that timed out.
+func TestRequeueBoundPerRun(t *testing.T) {
+	s := newSandbox(t)
+	queue := queueOf(s)
+	if err := os.MkdirAll(filepath.Dir(queue), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	holdGuard(t, queue, time.Minute)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // the run was cancelled
+	var pb projlock.PutBack
+	names := []string{"a.ex", "b.ex", "c.ex"}
+	t0 := time.Now()
+	for _, n := range names {
+		requeue(ctx, &pb, s.root, queue, []string{filepath.Join(s.root, "lib", n)}, budgetReason)
+	}
+	if el := time.Since(t0); el > putBackWait+time.Second {
+		t.Errorf("three requeue(held guard) took %v; want under %v", el, putBackWait+time.Second)
+	}
+	logs := s.logEntries(t)
+	for _, n := range names {
+		want := map[string]any{"file": filepath.Join("lib", n), "outcome": "error", "step": "queue", "error": "timeout"}
+		has := slices.ContainsFunc(logs, func(r map[string]any) bool {
+			for k, v := range want {
+				if r[k] != v {
+					return false
+				}
+			}
+			return true
+		})
+		if !has {
+			t.Errorf("log = %v, want a record %v", logs, want)
+		}
+	}
+}
+
+// TestLockAndRequeueShareOnePutBack: a lock that timed out writing the file to a busy queue guard
+// uses up the call's one put-back bound, so a requeue with the same PutBack is skipped at once.
+func TestLockAndRequeueShareOnePutBack(t *testing.T) {
+	s := newSandbox(t)
+	lockPath, queue := statePaths(s.root)
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	release, got, err := projlock.Acquire(t.Context(), lockPath) // another run holds the project
+	if err != nil || !got {
+		t.Fatalf("Acquire(%s) = %v, %v", lockPath, got, err)
+	}
+	t.Cleanup(release)
+	holdGuard(t, queue, time.Minute)
+	var pb projlock.PutBack
+	path := filepath.Join(s.root, "lib", "a.ex")
+	now := time.Now()
+	if _, self, ok, err := (hook{}).lock(t.Context(), &pb, s.root, "lib/a.ex", path, now.Add(50*time.Millisecond), now); ok || self || err != nil {
+		t.Fatalf("lock(busy lock, busy guard) = self %v, ok %v, %v; want false, false, nil", self, ok, err)
+	}
+	t0 := time.Now()
+	requeue(t.Context(), &pb, s.root, queue, []string{filepath.Join(s.root, "lib", "b.ex")}, budgetReason)
+	if el := time.Since(t0); el > putBackWait/2 {
+		t.Errorf("requeue after a timed-out lock put-back took %v; want it skipped at once", el)
 	}
 }

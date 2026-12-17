@@ -900,7 +900,7 @@ func TestPlaybookMarkedFiles(t *testing.T) {
 	}
 	slices.Sort(got)
 	want := []string{
-		"core/rules/core-input.md", "core/rules/core-time.md", "core/rules/core-writes.md",
+		"core/rules/core-fs.md", "core/rules/core-input.md", "core/rules/core-structure.md", "core/rules/core-time.md", "core/rules/core-writes.md",
 		"stacks/go/modules/library.md", "stacks/go/rules/api.md", "stacks/go/rules/concurrency.md",
 		"stacks/go/rules/errors.md", "stacks/go/rules/security.md",
 	}

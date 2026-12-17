@@ -44,11 +44,14 @@ done
 | `security.md` | `lib/my_app/**` |
 | `security-web.md` | `lib/my_app_web/**` |
 | `security-config.md` | `config/**`, `rel/**`, `mix.exs`, endpoint, router |
-| `liveview.md` | `lib/my_app_web/**` (includes the form rules and a self-review checklist) |
+| `liveview.md` | `lib/my_app_web/**` (includes the form rules) |
 | `testing.md` | `test/**`, `config/test.exs` (Oban worker tests: module `oban.md`) |
 | `assets-js.md` | `assets/js/**` (colocated hooks: LV-29 points here) |
 | `choosing-the-tool.md` | `docs/**/specs/**`, `docs/**/plans/**`, application module, supervisors (design time) |
+| `review.md` | `docs/**/specs/*.md`, `docs/**/plans/*.md` (the review entry point and the LiveView self-review checklist: the digest's "For X read Y" names it; it holds no rule lines) |
 | `writing-better-phoenix-code.md` | `lib/my_app_web/live/**`; an explanation, not rules: each item cites the id'd rules, which win on any difference |
+
+**Load per edit:** a LiveView edit loads about 66 KB of generated rules (every file above, core files included), a context edit about 55 KB, a spec or plan about 27 KB (0.7.0; the numbers and how they are measured: [README.md](../README.md)). No rule moved off the edit load: Credo checks are chosen per project (Adopt step 2), so a check does not stand in for the rule text.
 
 Rule ids (`ECTO-06`, `LV-20`, ...) are stable; a project overlay cites them and never reuses one. `(policy)` marks a rule that rests on a project decision rather than a doc.
 

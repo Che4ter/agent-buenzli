@@ -1,4 +1,4 @@
-> **Status (2026-12-10):** current — the decision log index (MADR, https://adr.github.io/madr/).
+> **Status (2026-12-17):** current — the decision log index (MADR, https://adr.github.io/madr/).
 
 # Decisions
 
@@ -15,5 +15,6 @@ One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.m
 | ADR-0007 | [The release builds the binaries once; a separate repo is the install source](0007-release-pipeline-and-install-source.md) | process | accepted | 2026-12-09 |
 | ADR-0008 | [Hooks run the plugin's binary; every gate runs the binary the project pins](0008-gates-run-the-project-pinned-binary.md) | architecture | accepted | 2026-12-10 |
 | ADR-0009 | [The binary supports the last two minor releases and names the fix outside them](0009-supported-version-range.md) | architecture | accepted | 2026-12-10 |
+| ADR-0010 | [Structure rules at code time; review-time rules leave the edit load only on evidence](0010-structure-at-code-time.md) | architecture | accepted | 2026-12-17 |
 
 **Category legend** (every category a record uses is listed here; extend as needed): `architecture`, `process`.

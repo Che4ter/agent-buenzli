@@ -32,6 +32,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/golayout"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/modcache"
@@ -53,7 +54,8 @@ const (
 	// time.Duration). The queue guard's holders only read or write one small file, so this is ten
 	// guard attempts, and it fits in the 15 s between totalBudget and the harness timeout. It also
 	// bounds queueing behind a busy lock while ctx is live (a guard still busy then is logged as a
-	// timeout).
+	// timeout). It is one bound per run (projlock.PutBack): after the first put-back that times
+	// out, the later ones are skipped and logged as a timeout.
 	putBackWait = 2 * time.Second
 	// logVariable names the log file of this hook.
 	logVariable = "BUENZLI_GO_LOG"
@@ -139,8 +141,9 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 		return model.Decision{}, nil
 	}
 	var found []finding
+	var putBack projlock.PutBack // one put-back bound for the whole run
 	for _, mod := range order {
-		found = append(found, h.checkModule(ctx, env.DataDir, mod, byModule[mod])...)
+		found = append(found, h.checkModule(ctx, &putBack, env.DataDir, mod, byModule[mod])...)
 	}
 	if len(found) == 0 {
 		return model.Decision{}, nil
@@ -156,8 +159,12 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	if base == "" {
 		base = ev.Cwd
 	}
-	text := render(notices, fresh, base, ev.Cwd)
-	set.Record(ctx, append(notices, fresh[:min(len(fresh), maxFindings)]...)) // the ones past the cap are told by a later run
+	shown := fit(env, notices, fresh, base, ev.Cwd)
+	if shown == 0 && len(notices) == 0 {
+		return model.Decision{}, nil // no room for a finding: told by a later run
+	}
+	text := render(notices, fresh, shown, base, ev.Cwd)
+	set.Record(ctx, append(notices, fresh[:shown]...)) // the ones not shown are told by a later run
 	return model.Decision{Context: []string{text}}, nil
 }
 
@@ -211,8 +218,8 @@ func toolSkip(ctx context.Context, mod, tool, file string, err error) {
 // files, until the queue is empty or the deadline is less than the drain margin away. Files still
 // queued then stay queued for the next run; drained files whose round the deadline cut off are
 // queued again, and so are the edited files when the deadline ends the run before any check.
-func (h hook) checkModule(ctx context.Context, dataDir, mod string, files []string) []finding {
-	release, queue, ok := h.lock(ctx, dataDir, mod, files)
+func (h hook) checkModule(ctx context.Context, pb *projlock.PutBack, dataDir, mod string, files []string) []finding {
+	release, queue, ok := h.lock(ctx, pb, dataDir, mod, files)
 	if !ok {
 		return nil
 	}
@@ -222,7 +229,7 @@ func (h hook) checkModule(ctx context.Context, dataDir, mod string, files []stri
 	if err != nil {
 		toolSkip(ctx, mod, "go", "", err)
 		if ctx.Err() != nil && queue != "" {
-			enqueue(ctx, mod, queue, files) // the deadline, not the module, stopped the run: check them next run
+			enqueue(ctx, pb, mod, queue, files) // the deadline, not the module, stopped the run: check them next run
 		}
 		return nil
 	}
@@ -237,7 +244,7 @@ func (h hook) checkModule(ctx context.Context, dataDir, mod string, files []stri
 	for {
 		out = append(out, h.checkFiles(ctx, tc, goroot, mod, batch)...)
 		if ctx.Err() != nil {
-			if len(queued) > 0 && enqueue(ctx, mod, queue, queued) {
+			if len(queued) > 0 && enqueue(ctx, pb, mod, queue, queued) {
 				logEvent(ctx, map[string]any{"module": mod, "outcome": "timeout", "step": "drain", "requeued": len(queued)})
 			}
 			return out
@@ -402,36 +409,65 @@ func keys(fs []finding) []reported.Key {
 	return out
 }
 
+// moreLine stands for the closing line of the message in its two-digit form: room is kept for it
+// when not every finding fits.
+const moreLine = "\n(NN more not shown)"
+
+// fit is how many of fresh the message shows: at most maxFindings, and as many as fit in the
+// room env left for it after the notices, the header and the line counting the rest.
+func fit(env model.HookEnv, notices, fresh []reported.Key, base, cwd string) int {
+	n := min(len(fresh), maxFindings)
+	b := env.Budget
+	fixed := b.Len(render(notices, nil, 0, base, cwd))
+	if len(notices) > 0 {
+		fixed++ // the line break before the header
+	}
+	fixed += b.Len(header)
+	lines := make([]string, n)
+	for i, k := range fresh[:n] {
+		lines[i] = findingLine(k, cwd)
+	}
+	room := env.Room - fixed
+	got := b.Fit(lines, "", room)
+	if got < len(fresh) { // the "more" line is printed
+		got = b.Fit(lines, "", room-b.Len(moreLine))
+	}
+	return got
+}
+
 // render is the message: one line per notice (modules missing from the module cache, the module
-// relative to the project root base), then, when there are findings, the header, at most
-// maxFindings lines with the paths relative to the session's folder cwd, and how many more were
+// relative to the project root base), then, when there are findings, the header, the first
+// shown findings with the paths relative to the session's folder cwd, and how many more were
 // left out.
-func render(notices, fresh []reported.Key, base, cwd string) string {
+func render(notices, fresh []reported.Key, shown int, base, cwd string) string {
 	var lines []string
 	for _, k := range notices {
 		lines = append(lines, modcache.Notice(relTo(modcache.Resolve(base), k.File)))
 	}
 	if len(fresh) > 0 {
-		lines = append(lines, renderFindings(fresh, cwd))
+		lines = append(lines, renderFindings(fresh, shown, cwd))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// renderFindings is the header and the findings of render.
-func renderFindings(fresh []reported.Key, cwd string) string {
+// renderFindings is the header and the first shown findings of render, and the count of the rest.
+func renderFindings(fresh []reported.Key, shown int, cwd string) string {
 	var b strings.Builder
 	b.WriteString(header)
-	for i, k := range fresh {
-		if i == maxFindings {
-			fmt.Fprintf(&b, "\n(%d more not shown)", len(fresh)-maxFindings)
-			break
-		}
-		p := relTo(cwd, k.File)
-		if k.Line == 0 {
-			fmt.Fprintf(&b, "\n%s is not gofmt-formatted; run gofmt -w %s", p, p)
-			continue
-		}
-		fmt.Fprintf(&b, "\n%s:%d: %s", p, k.Line, k.Message)
+	for _, k := range fresh[:shown] {
+		b.WriteString(findingLine(k, cwd))
+	}
+	if len(fresh) > shown {
+		fmt.Fprintf(&b, "\n(%d more not shown)", len(fresh)-shown)
 	}
 	return b.String()
+}
+
+// findingLine is one finding of the message, with its line break, the path relative to cwd.
+func findingLine(k reported.Key, cwd string) string {
+	p := relTo(cwd, k.File)
+	if k.Line == 0 {
+		return fmt.Sprintf("\n%s is not gofmt-formatted; run gofmt -w %s", p, p)
+	}
+	return fmt.Sprintf("\n%s:%d: %s", p, k.Line, k.Message)
 }

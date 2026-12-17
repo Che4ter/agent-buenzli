@@ -1,4 +1,4 @@
-> **Status (2026-12-17):** current — release v0.6.1.
+> **Status (2026-12-17):** current — release v0.7.0.
 
 <p align="center"><img src="docs/assets/buenzli/buenzli.svg" alt="Agent Bünzli" width="128"></p>
 
@@ -81,7 +81,7 @@ The check itself only reads: it writes no file and runs no installer, `mix` or n
 
 - Three skills do the larger changes on a branch of their own, after a yes, and never merge or push: `rules-migrate` (hand-copied rules to generated ones), `docs-migrate` ([docs format](#docs-format)) and `spec-upgrade` ([spec phase](#spec-phase)). A no is recorded in `buenzli.toml` (`choice = "own"`).
 - The decline command writes the plugin's data folder, outside the workspace: a sandboxed shell (Codex workspace-write, Claude Code's sandbox) may refuse it or ask first. Two decline calls at the same moment may lose one record; run the command again.
-- The plugin reads projects pinned within the last two minor releases (0.5 to 0.6) silently; outside that range the item names the fix (bump the pin, or update the plugin) ([ADR 0009](docs/decisions/0009-supported-version-range.md)).
+- The plugin reads projects pinned within the last two minor releases (0.6 to 0.7) silently; outside that range the item names the fix (bump the pin, or update the plugin) ([ADR 0009](docs/decisions/0009-supported-version-range.md)).
 - The Adopt section of each stack README ([Elixir](stacks/elixir/README.md#adopt), [Android](stacks/android/README.md#adopt)) lists the same steps for doing them by hand.
 
 Steps that stay manual, each with its reason:

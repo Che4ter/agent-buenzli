@@ -31,7 +31,7 @@
 27. Markers: `# unsafe-ok: <category>: <reason>` (categories `sql atom term eval cmd html path redirect ssrf timing regex weak-hash decompression`), `# rescue-ok: <boundary>: <reason>` (two slots, FP-05) and `# <kind>-ok: <reason>` (kinds include `nav init-io infinity ets pterm task-loss tick debounce expiry changeset raw-form clock`; some checks accept aliases; the authoritative list for a check is `mix credo explain <Check>`); no reason, no exemption; baselines only fall. (UNSAFE-02)
 
 For X read Y:
-- Designing a process, cache, job, supervisor or UI building block: `choosing-the-tool.md`
-- Migrations: `migrations.md`; Oban: `oban.md` (module)
+- Designing a process, cache, job, supervisor or UI building block: `choosing-the-tool.md`; migrations: `migrations.md`; Oban: `oban.md` (module)
 - Project conventions, test strategy and recorded decisions: the project's own docs and rule overlays
+- Before a review: `review.md`, the review entry point and the LiveView self-review checklist
 - LiveView data flow and the self-review checklist: the `phoenix-liveview-dataflow` skill (plugin `agent-buenzli`), and the project's own LiveView skill if it has one
