@@ -1,0 +1,111 @@
+package vetchanged
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/projlock"
+)
+
+// statePaths are the lock and queue files of the module at mod: in the plugin data folder, else
+// the user cache folder; "" when there is neither.
+func (h hook) statePaths(dataDir, mod string) (lock, queue string) {
+	dir := ""
+	switch {
+	case dataDir != "":
+		dir = filepath.Join(dataDir, "go-vet")
+	default:
+		cache := os.UserCacheDir
+		if h.cacheDir != nil {
+			cache = h.cacheDir
+		}
+		if c, err := cache(); err == nil && c != "" {
+			dir = filepath.Join(c, "buenzli", "go-vet")
+		}
+	}
+	if dir == "" {
+		return "", ""
+	}
+	sum := sha256.Sum256([]byte(mod))
+	name := hex.EncodeToString(sum[:])[:16]
+	return filepath.Join(dir, name+".lock"), filepath.Join(dir, name+".queue")
+}
+
+// lock takes the module's lock and returns its queue file ("" without a state folder: then there
+// is no lock and every run checks, logged). ok is false when the run must stop: the lock stayed
+// busy or the deadline ended the wait (both queue files for the next run), or a lock file that
+// cannot be made.
+func (h hook) lock(ctx context.Context, dataDir, mod string, files []string) (release func(), queue string, ok bool) {
+	lockPath, queuePath := h.statePaths(dataDir, mod)
+	if lockPath == "" {
+		logEvent(ctx, map[string]any{"module": mod, "outcome": "unlocked", "reason": "no data or cache folder"})
+		return func() {}, "", true
+	}
+	fail := func(step string, err error) (func(), string, bool) {
+		logEvent(ctx, map[string]any{"module": mod, "outcome": "error", "step": step, "error": string(errkind.Of(err))})
+		return nil, "", false
+	}
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		return fail("lock folder", err)
+	}
+	wait := lockWait
+	if h.wait > 0 {
+		wait = h.wait
+	}
+	if dl, has := ctx.Deadline(); has {
+		wait = min(wait, dl.Sub(h.now()))
+	}
+	lctx, cancel := context.WithTimeout(ctx, max(0, wait))
+	defer cancel()
+	release, got, err := projlock.Acquire(lctx, lockPath)
+	switch {
+	case err != nil:
+		return fail("lock", err)
+	case !got:
+		if !enqueue(ctx, mod, queuePath, files) {
+			return nil, "", false
+		}
+		if ctx.Err() != nil {
+			logEvent(ctx, map[string]any{"module": mod, "outcome": "timeout", "step": "lock", "files": len(files)})
+		} else {
+			logEvent(ctx, map[string]any{"module": mod, "outcome": "skipped", "reason": "lock busy, files queued", "files": len(files)})
+		}
+		return nil, "", false
+	}
+	return release, queuePath, true
+}
+
+// enqueue adds files to the module's queue for the next run; false when that failed (logged).
+func enqueue(ctx context.Context, mod, queuePath string, files []string) bool {
+	for _, f := range files {
+		if err := projlock.Enqueue(ctx, queuePath, f); err != nil {
+			logEvent(ctx, map[string]any{"module": mod, "outcome": "error", "step": "queue", "error": string(errkind.Of(err))})
+			return false
+		}
+	}
+	return true
+}
+
+// drain empties the module's queue and returns its files that still belong to the module mod,
+// each once; a queue that cannot be read is logged and counts as empty.
+func drain(ctx context.Context, mod, queuePath string) []string {
+	if queuePath == "" {
+		return nil
+	}
+	queued, err := projlock.Drain(ctx, queuePath)
+	if err != nil {
+		logEvent(ctx, map[string]any{"module": mod, "outcome": "error", "step": "drain", "error": string(errkind.Of(err))})
+	}
+	var out []string
+	for _, q := range queued {
+		if m, why := classify("", q); why == "" && m == mod && !slices.Contains(out, q) {
+			out = append(out, q)
+		}
+	}
+	return out
+}

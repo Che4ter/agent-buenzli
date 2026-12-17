@@ -28,7 +28,11 @@ func runInitGo(t *testing.T, files map[string]string, args ...string) (code int,
 	}
 	code = fetchrules.Options{Inits: inits}.Main(t.Context(), append([]string{"--init", "--root", root}, args...), &out, &errb)
 	b, _ := os.ReadFile(filepath.Join(root, "buenzli.toml"))
-	return code, out.String(), errb.String(), string(b)
+	if len(b) > 0 && !strings.HasSuffix(string(b), fetchrules.InitSpecComment) {
+		t.Errorf("fetch-rules --init %v wrote %q, want it to end with the commented [spec] hint", args, b)
+	}
+	// the hint is checked above; the cases pin what comes before it
+	return code, out.String(), errb.String(), strings.TrimSuffix(string(b), fetchrules.InitSpecComment)
 }
 
 // rc7Form is the config rc.7 wrote for these stacks: the ref line is the binary's own, taken as is.
@@ -246,5 +250,19 @@ func TestInitGoListedBeforeOtherRequestedStacks(t *testing.T) {
 	// a found stack comes first, then the other --stack names in the order given
 	if !strings.Contains(cfg, "stacks = [\"go\", \"android\"]\n") {
 		t.Errorf("config %q", cfg)
+	}
+}
+
+func TestInitGoModuleRootIsCode(t *testing.T) {
+	tree := map[string]string{"svc/go.mod": "module y\n", "svc/main.go": pkg("main"), "svc/main_test.go": pkg("main")}
+	code, stdout, stderr, cfg := runInitGo(t, tree, "--stack", "go")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	if want := rc7Form(t, cfg, `["go"]`) + "\n[code]\ngo = [\"svc/**/*.go\"]\n"; cfg != want {
+		t.Errorf("config:\n%s\nwant:\n%s", cfg, want)
+	}
+	if strings.Contains(stdout, "not added (unclear)") {
+		t.Errorf("stdout names the module root as unclear: %q", stdout)
 	}
 }

@@ -24,11 +24,11 @@ Each rule names a decision the spec (or, where the spec leaves it open, the plan
 ## Error strategy
 
 - **GODESIGN-05** Per package boundary, the spec names the failures callers branch on, each as a sentinel (`errors.Is`) or a type (`errors.As`), and every other failure stays opaque, added to with `%v` (GOERR-16, GOERR-17).
-- **GODESIGN-06** The spec names the layer that logs an error (all others return it) and each place a panic is recovered: a package's own exported entry, or one crash guard per process or goroutine boundary (GOERR-07, GOERR-10).
+- **GODESIGN-06** The spec names the layer that logs an error (all others return it) and each place a panic is recovered: a package's own exported entry, one crash guard per process or goroutine boundary, or a call into a third-party dependency known to panic on bad input (GOERR-07, GOERR-10).
 
 ## Context and cancellation
 
-- **GODESIGN-07** The spec names the entry points that create a ctx (`main`, an incoming request, tests) and each call that gets its own timeout, with the value (GOCONC-03, GOCONC-04).
+- **GODESIGN-07** The spec names the entry points that create a ctx (`main`, an incoming request, tests), each work item detached with `context.WithoutCancel`, and each call that gets its own timeout, with the value (GOCONC-03, GOCONC-04).
 - **GODESIGN-08** The spec states what a cancelled or timed-out operation leaves behind (a partial file, a child process, a write whose outcome is unknown: WRITE-01) and how the code cleans it up or reports it.
 
 ## Concurrency
@@ -44,7 +44,7 @@ Each rule names a decision the spec (or, where the spec leaves it open, the plan
 ## Testing seams
 
 - **GODESIGN-13** The spec names the test seam for each dependency the code under test reaches (a field, a parameter or a consumer-side interface; GOTEST-11, GO-21), never a package variable a test overwrites.
-- **GODESIGN-14** The spec names the parsers and decoders of untrusted input that get a fuzz test (GOTEST-16) and the timing-dependent code tested in a `synctest` bubble (GOTEST-17).
+- **GODESIGN-14** The spec names the parsers and decoders of untrusted input that get a fuzz test (GOTEST-16) and the timing-dependent code tested in a `synctest` bubble or against an injected fake clock (GOTEST-17).
 - **GODESIGN-15** `(policy)` Before a task that replaces or restructures code whose output other code or users consume (bytes written, a file format, an exported result), the plan has an earlier task that adds a characterization test pinning that output, green on the old code (for a command: GOTEST-19). *prevents* a rewrite that changes output nobody noticed.
 
 ## Command shape

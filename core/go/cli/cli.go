@@ -36,6 +36,8 @@ and no state file and runs no tool that writes; it reads Git (rev-parse, diff, l
 
   <harness>  claude | codex
   <event>    session_start | subagent_start | instructions_loaded (claude) | pre_shell | post_edit | post_shell
+             (a harness's own name works too: SessionStart, PreToolUse, ...; PostToolUse names
+             post_edit and post_shell, so use the neutral name)
   stdin      the JSON payload the harness sends the hook
 
 Example: echo '{"cwd":"/tmp/demo_app","source":"startup"}' | buenzli explain claude session_start
@@ -83,7 +85,7 @@ func (w Wiring) Main(ctx context.Context, args []string, stdin io.Reader, stdout
 	case "explain":
 		return w.explainCmd(ctx, exeHooksDir, args[1:], stdin, stdout, stderr)
 	case "setup":
-		return setupCmd(args[1:], stdout, stderr)
+		return setupCmd(ctx, args[1:], stdout, stderr)
 	case "fetch-rules":
 		return fetchrules.Options{Inits: w.Inits, UmbrellaReader: w.UmbrellaReader}.Main(ctx, args[1:], stdout, stderr)
 	case "spec-check":
@@ -164,6 +166,17 @@ func (w Wiring) explainCmd(ctx context.Context, hooksDir func() (string, error),
 		return 2
 	}
 	kind, known := model.ParseEventKind(args[1])
+	if !known {
+		if kinds := model.HarnessEventKinds(harness, args[1]); len(kinds) > 1 {
+			names := make([]string, len(kinds))
+			for i, k := range kinds {
+				names[i] = string(k)
+			}
+			fmt.Fprintf(stderr, "%s is %s; name one\n", args[1], strings.Join(names, " or "))
+			return 2
+		}
+		kind, known = model.ParseHarnessEvent(harness, args[1])
+	}
 	if _, ok := model.HarnessEventOf(kind, harness); !known || !ok {
 		fmt.Fprintf(stderr, "%s has no event %q (%s)\n%s", harness, args[1], strings.Join(harnessEventNames(harness), ", "), explainUsage)
 		return 2

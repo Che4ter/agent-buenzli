@@ -55,7 +55,8 @@ func TestValidateMessagesPinned(t *testing.T) {
 		{"file paths shorthand", elixirCfg + files + "paths = [\":foo\"]\n", "buenzli.toml: [[elixir.files]] 'liveview.md': unknown `paths` shorthand ':foo'; the only shorthand is :oban_workers"},
 		{"file house", elixirCfg + files + "house = 1\n", "buenzli.toml: [[elixir.files]] 'liveview.md': `house` must be a string"},
 		{"spec not a table", androidCfg + "spec = 3\n", "buenzli.toml: `spec` must be the [spec] table"},
-		{"spec unknown key", androidCfg + "[spec]\nx = 1\n", "buenzli.toml: [spec]: unknown key(s) 'x'; allowed: choice, format, gate_allow, plans, specs"},
+		{"spec unknown key", androidCfg + "[spec]\nx = 1\n", "buenzli.toml: [spec]: unknown key(s) 'x'; allowed: choice, format, gate_allow, plans, specs, ui"},
+		{"spec ui not a bool", androidCfg + "[spec]\nui = \"no\"\n", "buenzli.toml: [spec]: ui must be true or false"},
 		{"spec specs", androidCfg + "[spec]\nspecs = []\n", "buenzli.toml: [spec] `specs` must be a non-empty list of strings"},
 		{"spec choice", androidCfg + "[spec]\nchoice = \"x\"\n", "buenzli.toml: [spec] `choice` must be \"own\" or \"playbook\", got 'x'"},
 		{"spec format", androidCfg + "[spec]\nchoice = \"own\"\nformat = 0\n", "buenzli.toml: [spec] `format` must be a positive integer, got 0"},
@@ -112,11 +113,11 @@ func TestValidateTwoFaultsReportTheFirstCheck(t *testing.T) {
 		{"file shorthand before house", elixirCfg + "[[elixir.files]]\nhouse = 1\npaths = [\":x\"]\nname = \"a.md\"\nsources = [\"x\"]\n", "buenzli.toml: [[elixir.files]] 'a.md': unknown `paths` shorthand ':x'; the only shorthand is :oban_workers"},
 		{"elixir table before override collision", elixirCfg + "[overrides.\"liveview.md\"]\n[elixir]\nx = 1\n", "buenzli.toml: [elixir]: unknown key(s) 'x'; allowed: edits_file, files, house_dir"},
 		{"override collision before spec", elixirCfg + "[spec]\nx = 1\n[overrides.\"a.md\"]\n[[elixir.files]]\nname = \"a.md\"\nsources = [\"x\"]\n", "buenzli.toml: [overrides.\"a.md\"] names an [[elixir.files]] file: set its `paths` in [[elixir.files]] (the mix task writes it)"},
-		{"spec unknown key before specs", androidCfg + "[spec]\nspecs = []\nx = 1\n", "buenzli.toml: [spec]: unknown key(s) 'x'; allowed: choice, format, gate_allow, plans, specs"},
+		{"spec unknown key before specs", androidCfg + "[spec]\nspecs = []\nx = 1\n", "buenzli.toml: [spec]: unknown key(s) 'x'; allowed: choice, format, gate_allow, plans, specs, ui"},
 		{"spec specs before plans", androidCfg + "[spec]\nplans = []\nspecs = []\n", "buenzli.toml: [spec] `specs` must be a non-empty list of strings"},
 		{"spec lists before choice", androidCfg + "[spec]\nchoice = 1\ngate_allow = []\n", "buenzli.toml: [spec] `gate_allow` must be a non-empty list of strings"},
 		{"spec choice before format", androidCfg + "[spec]\nformat = 0\nchoice = 1\n", "buenzli.toml: [spec] `choice` must be \"own\" or \"playbook\", got 1"},
-		{"spec before docs", androidCfg + "[docs]\nx = 1\n[spec]\ny = 1\n", "buenzli.toml: [spec]: unknown key(s) 'y'; allowed: choice, format, gate_allow, plans, specs"},
+		{"spec before docs", androidCfg + "[docs]\nx = 1\n[spec]\ny = 1\n", "buenzli.toml: [spec]: unknown key(s) 'y'; allowed: choice, format, gate_allow, plans, specs, ui"},
 		{"docs unknown key before choice", androidCfg + "[docs]\nchoice = 1\nx = 1\n", "buenzli.toml: [docs]: unknown key(s) 'x'; allowed: choice, format"},
 	}
 	for _, c := range cases {

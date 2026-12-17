@@ -1,0 +1,74 @@
+{
+  "name": "queued-second-edit",
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "write": "@HOME@/payload-b.json",
+      "text": "{\"session_id\": \"abc123\", \"cwd\": \"@PROJECT@\", \"hook_event_name\": \"PostToolUse\", \"tool_name\": \"Write\", \"tool_input\": {\"file_path\": \"@PROJECT@/lib/demo_app/b.ex\", \"content\": \"defmodule DemoApp.B do\\nend\\n\"}, \"tool_response\": {\"filePath\": \"@PROJECT@/lib/demo_app/b.ex\", \"type\": \"create\"}, \"tool_use_id\": \"toolu_write2\"}\n"
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\n# The first run (a.ex) holds the project lock while a second hook (the edit of b.ex) finds it busy and queues b.ex.\ncase \"$*\" in\n*a.ex*)\n  if [ ! -e '@HOME@/second-ran' ]; then\n    touch '@HOME@/second-ran'\n    '@PLUGIN@/bin/buenzli' hook claude post_edit < '@HOME@/payload-b.json' > '@HOME@/second-out' 2>&1\n  fi\n  echo '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":2,\"message\":\"in a\"}]}' ;;\n*b.ex*)\n  echo '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":1,\"message\":\"in b\"}]}' ;;\nesac\n"
+    },
+    {
+      "write": "lib/demo_app/a.ex",
+      "text": "defmodule DemoApp.A do\n  def a, do: :changed\nend\n"
+    },
+    {
+      "write": "lib/demo_app/b.ex",
+      "text": "defmodule DemoApp.B do\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "expect": {
+        "exit": 0,
+        "elapsed_max_ms": 40000,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "lib/demo_app/a.ex:2: [Other] in a",
+            "lib/demo_app/b.ex:1: [Other] in b"
+          ]
+        },
+        "log": [
+          {
+            "file": "lib/demo_app/b.ex",
+            "outcome": "queued",
+            "reason": "lock busy"
+          },
+          {
+            "file": "lib/demo_app/a.ex",
+            "outcome": "checked",
+            "issues": 1
+          },
+          {
+            "file": "lib/demo_app/b.ex",
+            "outcome": "checked",
+            "issues": 1
+          }
+        ],
+        "files": {
+          "@HOME@/second-out": "",
+          "_build/.credo-hook.pending": ""
+        }
+      }
+    }
+  ]
+}

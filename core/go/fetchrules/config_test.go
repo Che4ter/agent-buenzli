@@ -523,7 +523,7 @@ func TestConfigSpecTable(t *testing.T) {
 	if cfg := accepted(t, androidCfg); cfg.Spec != nil {
 		t.Fatalf("absent table: %+v", cfg.Spec)
 	}
-	refused(t, androidCfg+"[spec]\nspecz = [\"a\"]\n", "[spec]: unknown key(s) 'specz'", "allowed: choice, format, gate_allow, plans, specs")
+	refused(t, androidCfg+"[spec]\nspecz = [\"a\"]\n", "[spec]: unknown key(s) 'specz'", "allowed: choice, format, gate_allow, plans, specs, ui")
 	refused(t, androidCfg+"[spec]\nspecs = []\n", "[spec] `specs` must be a non-empty list of strings")
 	refused(t, androidCfg+"[spec]\nplans = \"docs/*.md\"\n", "[spec] `plans` must be a non-empty list of strings")
 	refused(t, androidCfg+"[spec]\ngate_allow = [1]\n", "[spec] `gate_allow` must be a non-empty list of strings")

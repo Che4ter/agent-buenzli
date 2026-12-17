@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 	"github.com/Che4ter/agent-buenzli/core/go/ruleids"
@@ -345,10 +346,34 @@ func nonElixirConfig(p Probe, root string) (bool, error) {
 	return !slices.Contains(cfg.stacks, "elixir"), nil
 }
 
-// detectRules: a buenzli.toml project (not Elixir) without generated rule files or glob table.
-// It looks at the Git root only (a non-Elixir project has its config there; an Elixir project is
-// the Mix package's).
-func detectRules(_ context.Context, p Probe) (Result, error) {
+// rulesMissingText and rulesMissingFix are the texts of core.rules when the generated files are
+// missing; the item's message and fix are the detector's vars, so the ignored variant can differ.
+const (
+	rulesMissingText = "buenzli.toml configures the rules of this project but the generated rule files in .claude/rules (or glob-table.json) are missing."
+	rulesMissingFix  = "Run {buenzli} fetch-rules --root {root}, then propose the commit of the generated .claude/rules files."
+	rulesIgnoredFix  = "Ask the user; on a yes " + fetchrules.UnignoreAdvice + ", then propose the commit."
+)
+
+// ignoredRules returns the generated rule files under root that git ignores (paths relative to
+// root); the git call is bounded (fetchrules.IgnoredPaths) and fails open: no answer is none.
+func ignoredRules(ctx context.Context, p Probe, root string) []string {
+	dir := filepath.Join(root, filepath.FromSlash(rulesDir))
+	files, err := fileio.List(dir, ".md")
+	if err != nil && !fileio.IsNotExist(err, dir) {
+		skipFile(p, dir, err)
+	}
+	rels := []string{rulesDir + "/glob-table.json"}
+	for _, f := range files[:min(len(files), MaxFiles)] {
+		rels = append(rels, rulesDir+"/"+filepath.Base(f))
+	}
+	return fetchrules.IgnoredPaths(ctx, root, rels)
+}
+
+// detectRules: a buenzli.toml project (not Elixir) without generated rule files or glob table, or
+// whose generated files git ignores (colleagues would not get them). It looks at the Git root only
+// (a non-Elixir project has its config there; an Elixir project is the Mix package's). The vars
+// problem and fix carry the text of the verdict.
+func detectRules(ctx context.Context, p Probe) (Result, error) {
 	root := p.Top
 	if root == "" {
 		return Result{}, nil
@@ -357,14 +382,21 @@ func detectRules(_ context.Context, p Probe) (Result, error) {
 	if err != nil || !gate {
 		return Result{}, err
 	}
+	missing := Result{Missing: true, Root: root, Vars: map[string]string{"problem": rulesMissingText, "fix": rulesMissingFix}}
 	if len(generatedHeaders(p, root)) == 0 {
-		return Result{Missing: true, Root: root}, nil
+		return missing, nil
 	}
 	table := filepath.Join(root, filepath.FromSlash(rulesDir), "glob-table.json")
 	if _, err := os.Stat(table); fileio.IsNotExist(err, table) {
-		return Result{Missing: true, Root: root}, nil
+		return missing, nil
 	} else if err != nil {
 		return Result{}, err
+	}
+	if ignored := ignoredRules(ctx, p, root); len(ignored) > 0 {
+		return Result{Missing: true, Root: root, Vars: map[string]string{
+			"problem": fmt.Sprintf("The generated rules are git-ignored (%s), so colleagues do not get them.", escapeBraces(ignored[0])),
+			"fix":     rulesIgnoredFix,
+		}}, nil
 	}
 	return Result{Root: root}, nil
 }

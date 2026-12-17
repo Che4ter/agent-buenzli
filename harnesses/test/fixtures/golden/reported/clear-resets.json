@@ -1,0 +1,23 @@
+{
+  "name": "clear-resets",
+  "dispatch": "reported-reset.json",
+  "steps": [
+    {"write": "@DATA@/reported/6ca13d52ca70c883.json", "text": "[{\"File\":\"a.go\",\"Line\":1,\"Message\":\"x\"}]"},
+    {"write": "@DATA@/reported/other.json", "text": "[]"}
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "expect": {"exit": 0, "stdout": "", "files": {"@DATA@/reported/6ca13d52ca70c883.json": "exists"}}
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {"source": "clear"},
+      "expect": {"exit": 0, "stdout": "", "files": {"@DATA@/reported/6ca13d52ca70c883.json": "absent", "@DATA@/reported/other.json": "exists"}}
+    }
+  ]
+}

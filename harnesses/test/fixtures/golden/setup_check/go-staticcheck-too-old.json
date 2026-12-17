@@ -1,0 +1,85 @@
+{
+  "name": "go-staticcheck-too-old",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "bin": "staticcheck",
+      "script": "#!/bin/sh\necho 'unsupported version 3 for export data' >&2\nexit 1\n"
+    },
+    {
+      "path_only": [
+        "git"
+      ]
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0-rc.8\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/go-errors.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{\"go-errors.md\": [\"/*.go\", \"**/internal/**/*.go\", \"**/cmd/**/*.go\", \"**/pkg/**/*.go\"]}\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: buenzli fetch-rules --check\n"
+    },
+    {
+      "write": "@PROJECT@/svc/go.mod",
+      "text": "module example.invalid/svc\n\ngo 1.22\n"
+    },
+    {
+      "write": "@PROJECT@/svc/auth/auth.go",
+      "text": "package auth\n"
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "setup check for @PROJECT@: 3 missing.",
+            "\n3. staticcheck is not available for the module at @PROJECT@/svc (the staticcheck on PATH is built with an older Go than the installed one), so the commit check stays silent. Fix: Ask the user; on a yes run go get -tool honnef.co/go/tools/cmd/staticcheck@v0.8.2 in @PROJECT@/svc (Go 1.24 or newer) and propose the commit of go.mod and go.sum; or, to leave go.mod as it is, rebuild the staticcheck on PATH with the installed Go: go install honnef.co/go/tools/cmd/staticcheck@v0.8.2. Decline: @LAUNCHER_Q@ setup decline go.staticcheck_tool --root '@PROJECT@/svc'"
+          ],
+          "not_contains": [
+            "gopls-lsp"
+          ]
+        }
+      }
+    }
+  ]
+}

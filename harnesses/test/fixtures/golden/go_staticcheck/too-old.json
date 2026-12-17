@@ -1,0 +1,67 @@
+{
+  "name": "too-old",
+  "dispatch": "go-staticcheck.json",
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "staticcheck",
+      "script": "#!/bin/sh\necho 'a.go:1:1: could not import fmt (unsupported version: 2)' >&2\nexit 1\n"
+    },
+    {
+      "write": "go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\nvar x = 1\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "hook": "go.staticcheck_commit",
+            "outcome": "skipped",
+            "reason": "too_old"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -112,3 +112,24 @@ func TestMutedLoggerWritesNothing(t *testing.T) {
 		t.Errorf("lines %v", lines)
 	}
 }
+
+func TestEventToWritesTheNamedLogOnly(t *testing.T) {
+	dir := t.TempDir()
+	goLog, credoLog := filepath.Join(dir, "go.log"), filepath.Join(dir, "credo.log")
+	t.Setenv("BUENZLI_GO_LOG", goLog)
+	t.Setenv("BUENZLI_CREDO_LOG", credoLog)
+	EventTo(t.Context(), "BUENZLI_GO_LOG", map[string]any{"outcome": "checked"}, "go")
+	EventTo(hooklogMuted(t), "BUENZLI_GO_LOG", map[string]any{"outcome": "muted"}, "go")
+	lines := readLines(t, goLog)
+	if len(lines) != 1 || lines[0]["hook"] != "go" || lines[0]["outcome"] != "checked" {
+		t.Errorf("EventTo(BUENZLI_GO_LOG) wrote %v, want one checked line", lines)
+	}
+	if _, err := os.Stat(credoLog); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("EventTo(BUENZLI_GO_LOG) touched BUENZLI_CREDO_LOG: %v", err)
+	}
+}
+
+func hooklogMuted(t *testing.T) context.Context {
+	t.Helper()
+	return NewContext(t.Context(), Logger{Muted: true})
+}

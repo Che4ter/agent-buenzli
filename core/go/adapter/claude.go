@@ -36,7 +36,7 @@ func claudeNewTexts(tool string, in claudeToolInput) []string {
 
 // claudeEvent is the neutral Event of a Claude Code payload p (decoded from the object payload).
 // Fields read, each a fact row of harnesses/claude/README.md: cwd and session_id (K2), tool_use_id
-// (K4), source (K1), agent_id and agent_type (K2), the whole InstructionsLoaded payload (K3),
+// (K4), source (K1), agent_id and agent_type (K2; subagent start and the tool events), the whole InstructionsLoaded payload (K3),
 // tool_name, tool_input.file_path, tool_input.new_string (K5), tool_input.edits[].new_string (K7,
 // fallback). Each field is read leniently (payload.go): a wrong-typed field reads as absent.
 func claudeEvent(ctx context.Context, kind model.EventKind, p claudePayload, payload jsonObject) (model.Event, bool) {
@@ -45,12 +45,17 @@ func claudeEvent(ctx context.Context, kind model.EventKind, p claudePayload, pay
 	}
 	cwd := payloadCwd(p.commonPayload)
 	ev := newEvent(ctx, kind, model.Claude, p.commonPayload, cwd)
+	ev.Command = shellCommand(ctx, model.Claude, kind, string(p.toolInput.command))
+	switch kind {
+	case model.SubagentStart, model.PostEdit, model.PreShell, model.PostShell:
+		// agent_id and agent_type name the subagent a tool hook fired in (absent in the main
+		// agent); the reported set of the finding hooks is kept per agent.
+		ev.AgentID, ev.AgentType = string(p.agentID), string(p.agentType)
+	}
 	switch kind {
 	case model.PostEdit:
 		path := string(p.toolInput.filePath)
 		ev.Edits = edited([]pathTexts{{path, claudeNewTexts(p.toolName.text, p.toolInput)}}, cwd)
-	case model.SubagentStart:
-		ev.AgentID, ev.AgentType = string(p.agentID), string(p.agentType)
 	case model.InstructionsLoaded:
 		ev.Record = payload.record()
 	}

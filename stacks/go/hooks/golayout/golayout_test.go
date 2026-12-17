@@ -261,3 +261,13 @@ func TestWalkSkipsBuildIgnoredExpr(t *testing.T) {
 	}
 	eq(t, l.Folders, nil)
 }
+
+func TestModuleRootNotUnclear(t *testing.T) {
+	s := suggest(t, map[string]string{"svc/go.mod": "module y\n", "svc/main.go": pkg("main"), "svc/main_test.go": pkg("main")})
+	eq(t, s.Globs, []string{"svc/**/*.go"})
+	eq(t, s.Unclear, nil)
+	// a module root with an unclear name, and an unclear folder inside a module stays unclear
+	s = suggest(t, map[string]string{"tools/go.mod": "module t\n", "tools/main.go": pkg("main"), "svc/go.mod": "module y\n", "svc/x.go": pkg("x"), "svc/examples/e.go": pkg("e")})
+	eq(t, s.Globs, []string{"svc/*.go", "tools/**/*.go"})
+	eq(t, s.Unclear, []string{"svc/examples/"})
+}

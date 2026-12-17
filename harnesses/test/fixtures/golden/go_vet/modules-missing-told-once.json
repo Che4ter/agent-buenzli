@@ -1,0 +1,96 @@
+{
+  "name": "modules-missing-told-once",
+  "dispatch": "go-vet.json",
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@",
+    "GOCACHE": "@GOCACHE@"
+  },
+  "steps": [
+    {
+      "symlink": "@BIN@/go",
+      "to": "@GOROOT@/bin/go"
+    },
+    {
+      "write": "go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n\nrequire example.com/dep v1.0.0\n"
+    },
+    {
+      "write": "go.sum",
+      "text": "example.com/dep v1.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nexample.com/dep v1.0.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\n// Greet does nothing.\nfunc Greet() {}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\nimport \"example.com/dep\"\n\n// Greet calls the dependency.\nfunc Greet() { dep.Do() }\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/a.go",
+        "tool_response.filePath": "@PROJECT@/a.go"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Go checks skipped in the module at the project root: its dependencies are not in the module cache (the hooks never download). Run go mod download there, then the checks resume."
+        },
+        "log": [
+          {
+            "tool": "vet",
+            "outcome": "skipped",
+            "reason": "modules_missing",
+            "detail": "a.go:3:8: module lookup disabled by GOPROXY=off"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/a.go",
+        "tool_response.filePath": "@PROJECT@/a.go"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "tool": "vet",
+            "outcome": "skipped",
+            "reason": "modules_missing"
+          }
+        ]
+      }
+    }
+  ]
+}

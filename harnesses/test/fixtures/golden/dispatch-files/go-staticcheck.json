@@ -1,0 +1,9 @@
+{
+  "plugin": "golden",
+  "stacks": [
+    {"name": "go", "detect": "go.module_root", "markers": ["go.mod", "go.work"]}
+  ],
+  "hooks": [
+    {"name": "staticcheck_commit", "call": "go.staticcheck_commit", "stack": "go", "events": ["pre_shell"]}
+  ]
+}

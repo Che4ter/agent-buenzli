@@ -43,7 +43,9 @@ func codexEvent(ctx context.Context, kind model.EventKind, p codexPayload) (mode
 		return ev, true
 	case model.PreShell, model.PostShell:
 		// a shell call runs in its workdir when it names one
-		return newEvent(ctx, kind, model.Codex, p.commonPayload, directoryOr(string(p.toolInput.workdir), cwd)), true
+		ev := newEvent(ctx, kind, model.Codex, p.commonPayload, directoryOr(string(p.toolInput.workdir), cwd))
+		ev.Command = shellCommand(ctx, model.Codex, kind, string(p.toolInput.shell))
+		return ev, true
 	}
 	return newEvent(ctx, kind, model.Codex, p.commonPayload, cwd), true
 }

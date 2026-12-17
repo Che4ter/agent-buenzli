@@ -63,7 +63,7 @@ func (o Options) handle(ctx context.Context, ev model.Event, env model.HookEnv, 
 	st := pathrules.NewState(env.DataDir, "spec-phase", "spec_phase", root, ev.SessionID)
 	already := st.Sent()
 	added := map[string]string{}
-	lines, notes := o.checkTargets(ctx, env, root, targets, already)
+	lines, notes := o.checkTargets(ctx, env, root, g, targets, already)
 	lines = append(lines, fittingNotes(env, lines, notes, added)...)
 	var out []string
 	findingsText := strings.Join(lines, "\n")
@@ -130,7 +130,7 @@ type pendingNote struct{ line, key, digest string }
 
 // checkTargets runs the spec or the plan checker on each target and returns the finding lines and
 // the notes not yet sent this session.
-func (o Options) checkTargets(ctx context.Context, env model.HookEnv, root string, targets []target, already map[string]string) ([]string, []pendingNote) {
+func (o Options) checkTargets(ctx context.Context, env model.HookEnv, root string, g Globs, targets []target, already map[string]string) ([]string, []pendingNote) {
 	rep := env.Explain
 	var lines []string
 	var notes []pendingNote
@@ -143,7 +143,7 @@ func (o Options) checkTargets(ctx context.Context, env model.HookEnv, root strin
 			findings, ns, err = CheckPlan(ctx, root, tg.rel)
 		} else {
 			rep.Line(2, "spec: %s", tg.rel)
-			findings, ns, err = o.CheckSpec(ctx, root, tg.rel, o.presentStacks(ctx, env, tg.dir, root))
+			findings, ns, err = o.CheckSpec(ctx, root, tg.rel, g, o.presentStacks(ctx, env, tg.dir, root))
 		}
 		if err != nil { // a cancelled context or deadline: say so, never fail
 			ns = append(ns, Note{Rel: tg.rel, Text: "not checked: " + err.Error(), Transient: true})

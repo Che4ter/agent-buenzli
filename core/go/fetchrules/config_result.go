@@ -48,6 +48,7 @@ type specFile struct {
 	Specs     []string `toml:"specs"`
 	Plans     []string `toml:"plans"`
 	GateAllow []string `toml:"gate_allow"`
+	UI        *bool    `toml:"ui"`
 	Choice    string   `toml:"choice"`
 	Format    int64    `toml:"format"`
 }
@@ -124,7 +125,7 @@ func elixirResult(f elixirFile) *ElixirTable {
 
 // specResult is the SpecTable of a checked [spec] table.
 func specResult(f *specFile) *SpecTable {
-	return &SpecTable{Specs: f.Specs, Plans: f.Plans, GateAllow: f.GateAllow, Choice: choiceResult(f.Choice, f.Format)}
+	return &SpecTable{Specs: f.Specs, Plans: f.Plans, GateAllow: f.GateAllow, UI: f.UI, Choice: choiceResult(f.Choice, f.Format)}
 }
 
 // choiceResult is the Choice of a checked `choice` and `format` (an absent choice is no answer).

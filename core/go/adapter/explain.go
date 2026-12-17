@@ -118,7 +118,7 @@ func skipReason(harness model.Harness, kind model.EventKind, p commonPayload) st
 type payloadField struct {
 	path string // dotted
 	note string // what a missing or unusable value means
-	kind string // "", "patch"
+	kind string // "", "patch", "command" (a string), "argv" (a string or an argv list)
 }
 
 func payloadFields(harness model.Harness, kind model.EventKind) []payloadField {
@@ -142,9 +142,17 @@ func payloadFields(harness model.Harness, kind model.EventKind) []payloadField {
 		}
 	case model.PreShell, model.PostShell:
 		fields = append(fields, payloadField{path: "tool_name", note: "the tool matcher fails"}, payloadField{path: "tool_use_id"})
+		command := payloadField{path: "tool_input.command", note: "no command text for the hooks", kind: "command"}
+		if harness == model.Codex {
+			command.kind = "argv" // Codex's exec_command passes an argv list (payload.go jsonShell)
+		}
+		fields = append(fields, command)
 		if harness == model.Codex {
 			fields = append(fields, payloadField{path: "tool_input.workdir", note: "the hooks use cwd"})
 		}
+	}
+	if harness == model.Claude && (kind == model.PostEdit || kind == model.PreShell || kind == model.PostShell) {
+		fields = append(fields, payloadField{path: "agent_id", note: "names the subagent; absent in the main agent; findings are told once per agent"})
 	}
 	return fields
 }
@@ -197,6 +205,16 @@ func (f payloadField) report(rep *explain.Report, payload jsonObject) {
 	if f.note != "" {
 		suffix = "; " + f.note
 	}
+	if list, isList := v.([]any); found && isList && f.kind == "argv" {
+		var words []string
+		for _, item := range list {
+			if w, ok := item.(string); ok {
+				words = append(words, w)
+			}
+		}
+		rep.Line(1, "%s: argv list (%d items)%s", f.path, len(list), cutNote(len(strings.Join(words, " "))))
+		return
+	}
 	switch s, isString := v.(string); {
 	case !found:
 		rep.Line(1, "%s: missing%s", f.path, suffix)
@@ -206,7 +224,17 @@ func (f payloadField) report(rep *explain.Report, payload jsonObject) {
 		rep.Line(1, "%s: empty, ignored%s", f.path, suffix)
 	case f.kind == "patch":
 		rep.Line(1, "%s: apply_patch text (%d bytes, %d file(s) named)", f.path, len(s), len(patchedFiles(s)))
+	case f.kind == "command" || f.kind == "argv":
+		rep.Line(1, "%s: shell command (%d bytes)%s", f.path, len(s), cutNote(len(s)))
 	default:
 		rep.Line(1, "%s: %s", f.path, s)
 	}
+}
+
+// cutNote is the note of a shell command of n bytes that the hooks see cut (shellCommand), else "".
+func cutNote(n int) string {
+	if n <= maxCommandBytes {
+		return ""
+	}
+	return fmt.Sprintf("; the hooks see the first %d bytes", maxCommandBytes)
 }

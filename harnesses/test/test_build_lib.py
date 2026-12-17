@@ -168,8 +168,8 @@ def test_hooks_json_from_entries():
     assert build_lib.claude_hooks_json(found["core"]) == {
         "hooks": {
             "SessionStart": [
-                {"matcher": "startup|clear", "hooks": [{**command(root, "session_start"), "timeout": 10}]}
-            ],  # the setup check
+                {"matcher": "startup|clear|compact", "hooks": [{**command(root, "session_start"), "timeout": 15}]}
+            ],  # the setup check and the reported-set reset
             "SubagentStart": [{"hooks": [{**command(root, "subagent_start"), "timeout": 10}]}],
             "InstructionsLoaded": [{"hooks": [command(root, "instructions_loaded")]}],
             "PostToolUse": [
@@ -198,10 +198,14 @@ def test_hooks_json_from_entries():
     assert set(merged) == {"SessionStart", "SubagentStart", "InstructionsLoaded", "PreToolUse", "PostToolUse"}
     # the entries of one event run one after the other: the registration waits for the sum
     assert merged["SubagentStart"] == [{"hooks": [{**command(root, "subagent_start"), "timeout": 20}]}]
-    # PostToolUse: the spec phase (10), the Credo check (90) and the flow reminder (10) share the edit event, Credo alone on Bash
+    # PostToolUse: the spec phase (10), the Credo check (90), the flow reminder (10) and the Go vet check (45) share the edit event, Credo and Go vet on Bash
     assert merged["PostToolUse"] == [
-        {"matcher": "Edit|Write|MultiEdit", "hooks": [{**command(root, "post_edit"), "timeout": 110}]},
-        {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "post_shell"), "timeout": 90}]},
+        {"matcher": "Edit|Write|MultiEdit", "hooks": [{**command(root, "post_edit"), "timeout": 155}]},
+        {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "post_shell"), "timeout": 135}]},
+    ]
+    # PreToolUse: the Credo (90) and Go vet (45) snapshots and staticcheck before a commit (45)
+    assert merged["PreToolUse"] == [
+        {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "pre_shell"), "timeout": 180}]}
     ]
 
 
@@ -830,13 +834,14 @@ def test_setup_registration_pin_ignores_other_registries():
 
 def test_every_repo_setup_detector_is_registered():
     # the core detectors are the built-in table coreDetectors (detectors.go), the stacks' the tables
-    # of setupcheck.Detectors and golayout.Detectors (wired by main.go; TestWireCoversDispatchNames
-    # checks the wiring)
+    # of setupcheck.Detectors, golayout.Detectors and staticcheckcommit.Detectors (wired by main.go;
+    # TestWireCoversDispatchNames checks the wiring)
     registered = set()
     for rel in (
         "core/go/setup/detectors.go",
         "stacks/elixir/hooks/setupcheck/detectors.go",
         "stacks/go/hooks/golayout/detect.go",
+        "stacks/go/hooks/staticcheckcommit/setup.go",
     ):
         registered |= setup_registrations((REPO / rel).read_text("utf-8"))
     detects = {item.detect for stack in build_lib.read_all(REPO) for item in stack.setup}

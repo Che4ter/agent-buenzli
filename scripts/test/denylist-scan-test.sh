@@ -5,6 +5,7 @@
 # BUENZLI_PUBLIC_IDENTITY points at a temp file).
 # Usage: scripts/test/denylist-scan-test.sh   Exit 0 when every case passes.
 set -u
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1  # a global commit.gpgsign would prompt for a passphrase
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -125,8 +126,10 @@ mkdir -p "$tmp/home"
 out=$(env -u BUENZLI_DENYLIST_LOCAL HOME="$tmp/home" "$repo/scripts/denylist-scan" --tree 2>&1); rc=$?
 if [ "$rc" = 2 ] && echo "$out" | grep -q 'tried ~/.config/agent-buenzli/denylist.local.txt' && ! echo "$out" | grep -q "$tmp/home"; then ok "setup message prints ~/..., not the home path"; else bad "home path: $rc $out"; fi
 
+# the scan prints a path under $HOME as ~/... (above); the temp folder may be there
+shown=$(printf '%s' "$nolocal" | sed "s|^$HOME/|~/|")
 out=$(BUENZLI_DENYLIST_LOCAL="$nolocal" scan --export 2>&1); rc=$?
-if [ "$rc" = 2 ] && echo "$out" | grep -q "tried $nolocal"; then ok "--export fails closed without the local list, prints the path tried"; else bad "export missing list: $rc $out"; fi
+if [ "$rc" = 2 ] && echo "$out" | grep -qF "tried $shown"; then ok "--export fails closed without the local list, prints the path tried"; else bad "export missing list: $rc $out"; fi
 printf 'name-one\nname-two\n' > "$tmp/nocanary.txt"
 BUENZLI_DENYLIST_LOCAL="$tmp/nocanary.txt" scan --export >/dev/null 2>&1; rc=$?
 if [ "$rc" = 2 ]; then ok "--export fails the canary self-test without a canary pattern"; else bad "self-test: $rc"; fi

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
@@ -26,6 +27,25 @@ import (
 // same folder and a rename (WRITE-01); a repeated decline of the same (id, root) is a no-op, the
 // writer rejecting it against its own file (WRITE-02 natural key, WRITE-06). Two parallel
 // declines may lose one record (the last rename wins): accepted.
+
+// The fallback store: without a plugin data folder (hand registration, or a harness that gives
+// none) the same pairs are kept in the project, in FallbackFile under the project root, one JSON
+// object per line, {"id": "<id>", "root": "<absolute root>", "at": "<UTC time>"} ("root" absent
+// for a machine item). The key is the data store's: (id, normalised root), so both stores agree
+// for one project; "at" is only for the reader. The hook reads the data folder first, then this
+// file, and honours either. The file is written only when the data folder is "". It belongs in
+// .gitignore: it holds absolute local paths, and a committed machine record would silence that
+// item for every clone. A machine item
+// declined here is declined for this project only, the only place this file is read.
+
+// FallbackFile is the fallback decline file's path under the project root, slash-separated.
+const FallbackFile = ".claude/buenzli-setup-declines"
+
+type fallbackRecord struct {
+	ID   string `json:"id"`
+	Root string `json:"root,omitempty"`
+	At   string `json:"at,omitempty"`
+}
 
 // StoreFile is the decline file's name inside the data folder.
 const StoreFile = "setup-declines.json"
@@ -212,30 +232,148 @@ func ResetItem(dataDir, id, root string) (n int, err error) {
 // step of every state file). The folder is
 // created 0700 and the file 0600 (POSIX).
 func write(dataDir string, doc document) error {
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dataDir, StoreFile+".*.tmp")
+	return writeAtomic(dataDir, StoreFile, append(data, '\n'))
+}
+
+// writeAtomic replaces dir/name with data through a temp file in dir and replace.File; dir is
+// created 0700 and the file is 0600.
+func writeAtomic(dir, name string, data []byte) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, name+".*.tmp")
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
-	_, err = tmp.Write(append(data, '\n'))
+	tmpName := tmp.Name()
+	_, err = tmp.Write(data)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Chmod(name, 0o600)
+		err = os.Chmod(tmpName, 0o600)
 	}
 	if err == nil {
-		err = replace.File(name, filepath.Join(dataDir, StoreFile)) // retries a transient Windows lock
+		err = replace.File(tmpName, filepath.Join(dir, name)) // retries a transient Windows lock
 	}
 	if err != nil {
-		_ = os.Remove(name) // cleanup of a temp file after a failure; the original error is what is returned
+		_ = os.Remove(tmpName) // cleanup of a temp file after a failure; the original error is what is returned
 	}
 	return err
+}
+
+func fallbackPath(projectRoot string) string {
+	return filepath.Join(projectRoot, filepath.FromSlash(FallbackFile))
+}
+
+// readFallback parses the project's fallback file. A missing file is empty and no error; a line
+// that is no record is skipped, so a damaged file loses only that line.
+func readFallback(projectRoot string) ([]fallbackRecord, error) {
+	path := fallbackPath(projectRoot)
+	data, err := fileio.Read(path, MaxStoreBytes)
+	var big *fileio.TooLargeError
+	switch {
+	case fileio.IsNotExist(err, path):
+		return nil, nil
+	case errors.As(err, &big):
+		return nil, errTooLarge
+	case err != nil:
+		return nil, err
+	}
+	var out []fallbackRecord
+	for _, line := range strings.Split(string(data), "\n") {
+		var r fallbackRecord
+		if strings.TrimSpace(line) == "" || json.Unmarshal([]byte(line), &r) != nil || r.ID == "" {
+			continue
+		}
+		r.Root = normRoot(r.Root)
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func writeFallback(projectRoot string, recs []fallbackRecord) error {
+	var b strings.Builder
+	for _, r := range recs {
+		line, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	return writeAtomic(filepath.Dir(fallbackPath(projectRoot)), filepath.Base(fallbackPath(projectRoot)), []byte(b.String()))
+}
+
+// loadAllDeclines reads the data folder store and then the project's fallback file; either
+// one's decline counts. Neither fails: an unreadable file reads as no declines, one line logged.
+func loadAllDeclines(log hooklog.Logger, dataDir, projectRoot string) Declines {
+	d := loadDeclines(log, dataDir)
+	if projectRoot == "" {
+		return d
+	}
+	recs, err := readFallback(projectRoot)
+	if err != nil {
+		logStore(log, "decline file not readable", err)
+		return d
+	}
+	for _, r := range recs {
+		d.list = append(d.list, record{Item: r.ID, Root: r.Root})
+	}
+	return d
+}
+
+// DeclineFallback is Decline for the fallback file under projectRoot.
+func DeclineFallback(projectRoot, id, root string) (added bool, err error) {
+	if projectRoot == "" {
+		return false, errors.New("no project folder")
+	}
+	recs, err := readFallback(projectRoot)
+	if err != nil {
+		return false, fmt.Errorf("%s is not readable (%w); run buenzli setup reset", FallbackFile, err)
+	}
+	root = normRoot(root)
+	for _, r := range recs {
+		if r.ID == id && r.Root == root {
+			return false, nil
+		}
+	}
+	recs = append(recs, fallbackRecord{ID: id, Root: root, At: time.Now().UTC().Format(time.RFC3339)})
+	return true, writeFallback(projectRoot, recs)
+}
+
+// ResetFallback is Reset (item "") or ResetItem for the fallback file under projectRoot; the
+// file is removed when nothing is left. An unreadable file is cleared by a reset of everything.
+func ResetFallback(projectRoot, id, root string) (n int, err error) {
+	if projectRoot == "" {
+		return 0, errors.New("no project folder")
+	}
+	recs, rerr := readFallback(projectRoot)
+	if rerr != nil && id != "" {
+		return 0, fmt.Errorf("%s is not readable (%w); run buenzli setup reset", FallbackFile, rerr)
+	}
+	root = normRoot(root)
+	kept := []fallbackRecord{}
+	for _, r := range recs {
+		if id == "" || (r.ID == id && (root == "" || r.Root == root)) {
+			n++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if n == 0 && rerr == nil {
+		return 0, nil
+	}
+	if len(kept) == 0 {
+		path := fallbackPath(projectRoot)
+		if err := os.Remove(path); err != nil && !fileio.IsNotExist(err, path) {
+			return 0, err
+		}
+		return n, nil
+	}
+	return n, writeFallback(projectRoot, kept)
 }

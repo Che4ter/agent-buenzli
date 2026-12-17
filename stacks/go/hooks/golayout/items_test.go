@@ -1,0 +1,268 @@
+package golayout
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/setup"
+)
+
+// gitRepo writes files below a fresh resolved folder, makes it a Git repository with every file
+// added (git config isolated) and returns it.
+func gitRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root, err := filepath.EvalSymlinks(build(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return root
+}
+
+func TestModuleRoots(t *testing.T) {
+	root := gitRepo(t, map[string]string{
+		"go.mod":                  "module x\n",
+		"svc/go.mod":              "module y\n",
+		"svc/testdata/m/go.mod":   "module z\n",
+		"testdata/go.mod":         "module z\n",
+		"vendor/example/m/go.mod": "module v\n",
+		"tool/notgo.mod":          "x\n",
+	})
+	got, err := ModuleRoots(t.Context(), root)
+	want := []string{root, filepath.Join(root, "svc")}
+	if err != nil || !cmp.Equal(got, want) {
+		t.Errorf("ModuleRoots(%q) = %q, %v; want %q", root, got, err, want)
+	}
+}
+
+func TestModuleRootsBound(t *testing.T) {
+	files := map[string]string{}
+	for i := range maxModuleRoots + 5 {
+		files["m"+strconv.Itoa(1000+i)+"/go.mod"] = "module m\n"
+	}
+	root := gitRepo(t, files)
+	got, err := ModuleRoots(t.Context(), root)
+	if err != nil || len(got) != maxModuleRoots {
+		t.Errorf("ModuleRoots(%d modules) = %d roots, %v; want %d", maxModuleRoots+5, len(got), err, maxModuleRoots)
+	}
+}
+
+func TestModuleRootsCancelled(t *testing.T) {
+	root := gitRepo(t, map[string]string{"go.mod": "module x\n"})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := ModuleRoots(ctx, root); err == nil {
+		t.Errorf("ModuleRoots(cancelled) = %q, nil; want an error", got)
+	}
+}
+
+// enabling is a staticcheck.conf that enables the six checks the Go rules cite.
+const enabling = `checks = ["inherit", "ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"]` + "\n"
+
+func TestStaticcheckConf(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string // the module the item names, relative; "" = present
+	}{
+		{"no conf", map[string]string{"go.mod": "module x\n"}, "."},
+		{"conf at the module", map[string]string{"go.mod": "module x\n", "staticcheck.conf": enabling}, ""},
+		{"all", map[string]string{"go.mod": "module x\n", "staticcheck.conf": `checks = ["all"]`}, ""},
+		{"category glob", map[string]string{"go.mod": "module x\n", "staticcheck.conf": `checks = ["inherit", "ST*"]`}, ""},
+		{"number glob, lower case", map[string]string{"go.mod": "module x\n", "staticcheck.conf": `checks = ["inherit", "st1*"]`}, ""},
+		{"some checks only", map[string]string{"go.mod": "module x\n", "staticcheck.conf": `checks = ["inherit", "ST1000", "ST1003"]`}, "."},
+		{"enabled then disabled", map[string]string{"go.mod": "module x\n", "staticcheck.conf": `checks = ["all", "-ST1016"]`}, "."},
+		{"no checks key", map[string]string{"go.mod": "module x\n", "staticcheck.conf": `initialisms = ["inherit"]`}, "."},
+		{"nested module inherits the root conf", map[string]string{"svc/go.mod": "module y\n", "staticcheck.conf": enabling}, ""},
+		{"nested conf drops the parent's", map[string]string{"svc/go.mod": "module y\n", "staticcheck.conf": enabling, "svc/staticcheck.conf": `checks = ["SA*"]`}, "svc"},
+		{"nested conf inherits the parent's", map[string]string{"svc/go.mod": "module y\n", "staticcheck.conf": enabling, "svc/staticcheck.conf": `checks = ["inherit", "-SA1019"]`}, ""},
+		{"root module with an empty conf", map[string]string{"go.mod": "module x\n", "svc/go.mod": "module y\n", "staticcheck.conf": "", "svc/x.go": pkg("x")}, "."},
+		{"nested module without any conf", map[string]string{"svc/go.mod": "module y\n", "svc/x.go": pkg("x")}, "svc"},
+		{"conf in a sibling module", map[string]string{"svc/go.mod": "module y\n", "tool/go.mod": "module z\n", "tool/staticcheck.conf": enabling}, "svc"},
+		{"conf is a folder", map[string]string{"go.mod": "module x\n", "staticcheck.conf/x": ""}, "."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := gitRepo(t, tc.files)
+			res, err := detectStaticcheckConf(t.Context(), setup.Probe{Start: root, Top: root})
+			want := setup.Result{}
+			if tc.want != "" {
+				mod := filepath.Join(root, tc.want)
+				want = setup.Result{Missing: true, Root: mod, Vars: map[string]string{"module": mod}}
+			}
+			if err != nil || !cmp.Equal(res, want) {
+				t.Errorf("detectStaticcheckConf(%v) = %+v, %v; want %+v", tc.files, res, err, want)
+			}
+		})
+	}
+}
+
+func TestStaticcheckConfDeclinedRootSkipped(t *testing.T) {
+	root := gitRepo(t, map[string]string{"go.mod": "module x\n", "svc/go.mod": "module y\n"})
+	svc := filepath.Join(root, "svc")
+	declineRoot := func(id, r string) bool { return id == "go.staticcheck_conf" && r == root }
+	p := setup.Probe{Start: root, Top: root, ItemID: "go.staticcheck_conf", Declined: declineRoot}
+	res, err := detectStaticcheckConf(t.Context(), p)
+	if err != nil || !res.Missing || res.Root != svc {
+		t.Errorf("detectStaticcheckConf(root declined) = %+v, %v; want missing at %s", res, err, svc)
+	}
+	p.Declined = func(string, string) bool { return true }
+	res, err = detectStaticcheckConf(t.Context(), p)
+	if err != nil || !res.Missing || res.Root != root {
+		t.Errorf("detectStaticcheckConf(all declined) = %+v, %v; want the first finding at %s", res, err, root)
+	}
+}
+
+func TestStaticcheckConfBrokenFailsOpen(t *testing.T) {
+	root := gitRepo(t, map[string]string{"go.mod": "module x\n", "staticcheck.conf": "checks = ["})
+	if res, err := detectStaticcheckConf(t.Context(), setup.Probe{Start: root, Top: root}); err == nil {
+		t.Errorf("detectStaticcheckConf(broken conf) = %+v, nil; want an error", res)
+	}
+}
+
+func TestStaticcheckConfWithoutGit(t *testing.T) {
+	root := build(t, map[string]string{"go.mod": "module x\n"})
+	p := setup.Probe{Start: root, StackRoots: map[string]string{"go": root}}
+	res, err := detectStaticcheckConf(t.Context(), p)
+	want := setup.Result{Missing: true, Root: root, Vars: map[string]string{"module": root}}
+	if err != nil || !cmp.Equal(res, want) {
+		t.Errorf("detectStaticcheckConf(no git) = %+v, %v; want %+v", res, err, want)
+	}
+}
+
+func TestStaticcheckConfUntrackedModule(t *testing.T) {
+	root := gitRepo(t, map[string]string{"README": "x\n"})
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := setup.Probe{Start: root, Top: root, StackRoots: map[string]string{"go": root}}
+	res, err := detectStaticcheckConf(t.Context(), p)
+	if err != nil || !res.Missing || res.Root != root {
+		t.Errorf("detectStaticcheckConf(untracked go.mod) = %+v, %v; want missing at %s", res, err, root)
+	}
+}
+
+func TestCodeGlobsPerModuleRoot(t *testing.T) {
+	root := gitRepo(t, map[string]string{
+		"svc/go.mod": "module y\n", "svc/auth/a.go": pkg("auth"),
+		"svc/buenzli.toml": goConfig, "svc/.claude/rules/glob-table.json": codeRow,
+	})
+	svc := filepath.Join(root, "svc")
+	res, err := detectCodeGlobs(t.Context(), setup.Probe{Start: root, Top: root})
+	if err != nil || !res.Missing || res.Root != svc || res.Vars["globs"] != `"auth/**/*.go"` {
+		t.Errorf("detectCodeGlobs(config at svc/) = %+v, %v; want missing at %s with auth/**/*.go", res, err, svc)
+	}
+}
+
+// pluginState writes the Claude install state with the running plugin at pluginRoot plus extra
+// entries ("<id>": install path) and returns pluginRoot.
+func pluginState(t *testing.T, extra string) string {
+	t.Helper()
+	cfg, pluginRoot := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	state := `{"version":2,"plugins":{"agent-buenzli@m":[{"scope":"user","installPath":"` + filepath.ToSlash(pluginRoot) + `"}]` + extra + `}}`
+	if err := os.MkdirAll(filepath.Join(cfg, "plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "plugins", "installed_plugins.json"), []byte(state), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return pluginRoot
+}
+
+func TestGoplsLsp(t *testing.T) {
+	gopls := `,"gopls-lsp@claude-plugins-official":[{"scope":"user","installPath":"/x"}]`
+	for _, tc := range []struct {
+		name    string
+		extra   string
+		known   bool
+		missing bool
+	}{
+		{"not installed", "", true, true},
+		{"installed", gopls, true, false},
+		{"state not this session's", "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pluginRoot := pluginState(t, tc.extra)
+			if !tc.known {
+				pluginRoot = t.TempDir()
+			}
+			root := t.TempDir()
+			p := setup.Probe{Harness: model.Claude, Start: root, Top: root, PluginRoot: pluginRoot}
+			res, err := detectGoplsLsp(t.Context(), p)
+			if err != nil || res.Missing != tc.missing {
+				t.Errorf("detectGoplsLsp(%s) = %+v, %v; want missing %v", tc.name, res, err, tc.missing)
+			}
+		})
+	}
+}
+
+func TestItemDetectorsRegistered(t *testing.T) {
+	d := Detectors()
+	for _, name := range []string{"go.code_globs", "go.staticcheck_conf", "go.gopls_lsp"} {
+		if d[name] == nil {
+			t.Errorf("Detectors()[%q] = nil", name)
+		}
+	}
+}
+
+// TestConfChecksModuleOutsideTop: a module outside top reads its own staticcheck.conf only, never
+// one in a folder above it.
+func TestConfChecksModuleOutsideTop(t *testing.T) {
+	parent := t.TempDir()
+	mod := filepath.Join(parent, "mod")
+	top := t.TempDir()
+	if err := os.MkdirAll(mod, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "staticcheck.conf"), []byte(enabling), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if lists, err := confChecks(mod, top); err != nil || len(lists) != 0 {
+		t.Errorf("confChecks(mod outside top) = %v, %v; want no list (the conf above mod unread)", lists, err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "staticcheck.conf"), []byte(`checks = ["SA*"]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if lists, err := confChecks(mod, top); err != nil || !cmp.Equal(lists, [][]string{{"SA*"}}) {
+		t.Errorf("confChecks(mod outside top, own conf) = %v, %v; want [[SA*]]", lists, err)
+	}
+}
+
+func TestChecksEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lists [][]string
+		want  bool
+	}{
+		{"defaults", nil, false},
+		{"literal, no inherit", [][]string{{"ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"}}, true},
+		{"star", [][]string{{"*"}}, true},
+		{"category glob S matches no ST", [][]string{{"inherit", "S*"}}, false},
+		{"parent enables, child inherits and disables one", [][]string{{"all"}, {"inherit", "-st1022"}}, false},
+		{"parent disables, child re-enables", [][]string{{"all", "-ST*"}, {"inherit", "ST1*"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := checksEnabled(tc.lists); got != tc.want {
+				t.Errorf("checksEnabled(%q) = %v, want %v", tc.lists, got, tc.want)
+			}
+		})
+	}
+}

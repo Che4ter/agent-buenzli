@@ -35,7 +35,7 @@ func rawOptions(t *testing.T, name, value, rest string) map[string]any {
 func TestOptionCoercionVersionUpdate(t *testing.T) {
 	_, p := home(t)
 	write(t, filepath.Join(p, "mix.exs"), dep)
-	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.6.0"))
+	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.7.0"))
 	for _, v := range []string{`-1`, `0`, `true`, `false`, `"100"`, `"x"`, `1.5`, `null`, `[]`, `{}`, ``, `""`} {
 		want := "error"
 		if v == `"100"` || v == `"x"` {

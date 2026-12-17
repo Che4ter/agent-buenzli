@@ -201,3 +201,102 @@ func TestStoreWindowsRootSpellingsMatch(t *testing.T) {
 		})
 	}
 }
+
+func TestFallbackStoreKeyAgreesWithDataStore(t *testing.T) {
+	proj := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(proj, link); err != nil {
+		t.Skip("no symlinks")
+	}
+	if added, err := DeclineFallback(proj, "core.a", proj); !added || err != nil {
+		t.Fatalf("DeclineFallback(%s, core.a, %s) = %v, %v; want true, nil", proj, proj, added, err)
+	}
+	if added, err := DeclineFallback(proj, "core.a", link+string(filepath.Separator)+"."); added || err != nil {
+		t.Errorf("same key through a link must dedupe: %v %v", added, err)
+	}
+	if _, err := DeclineFallback(proj, "core.m", ""); err != nil {
+		t.Fatal(err)
+	}
+	d := loadAllDeclines(hooklog.Logger{}, "", proj)
+	if d.Len() != 2 || !d.Has("core.a", proj) || d.Has("core.a", t.TempDir()) || !d.Has("core.m", "") {
+		t.Errorf("loadAllDeclines(fallback only) = %+v; want core.a at %s and the machine item core.m", d, proj)
+	}
+	data := t.TempDir()
+	if _, err := Decline(data, "core.b", ""); err != nil {
+		t.Fatal(err)
+	}
+	both := loadAllDeclines(hooklog.Logger{}, data, proj)
+	if both.Len() != 3 || !both.Has("core.b", proj) || !both.Has("core.a", proj) {
+		t.Errorf("both stores: %+v", both)
+	}
+}
+
+func TestFallbackStoreFileSafety(t *testing.T) {
+	proj := t.TempDir()
+	if _, err := DeclineFallback(proj, "core.a", proj); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(proj, ".claude", "buenzli-setup-declines")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(b), `{"id":"core.a","root":`) || !strings.Contains(string(b), `"at":"`) || !strings.HasSuffix(string(b), "\n") {
+		t.Errorf("line shape: %q", b)
+	}
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fi.Mode().Perm(); perm != 0o600 {
+			t.Errorf("DeclineFallback file perm = %v, want 0600", perm)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
+		t.Errorf("a temp file was left: %v", entries)
+	}
+	// A damaged line loses only itself; garbage reads as empty, not an error.
+	if err := os.WriteFile(path, []byte("not json\n{\"id\":\"core.k\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d := loadAllDeclines(hooklog.Logger{}, "", proj); d.Len() != 1 || !d.Has("core.k", "") {
+		t.Errorf("damaged file: %+v", d)
+	}
+	// Over the cap: empty, logged, and a decline refuses to overwrite it.
+	log := logTo(t)
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", MaxStoreBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, logged := loadAllDeclines(hooklog.Logger{}, "", proj).Len(), readLog(t, log); n != 0 || !strings.Contains(logged, "decline file not readable") {
+		t.Errorf("loadAllDeclines(oversize file) = %d declines, log %q; want 0 and \"decline file not readable\"", n, logged)
+	}
+	if _, err := DeclineFallback(proj, "core.a", ""); err == nil {
+		t.Errorf("oversize file must not be overwritten by a decline")
+	}
+	if n, err := ResetFallback(proj, "", ""); err != nil || n != 0 {
+		t.Errorf("reset of an unreadable file: %d %v", n, err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Errorf("reset left the unreadable file")
+	}
+}
+
+func TestFallbackResetItem(t *testing.T) {
+	proj := t.TempDir()
+	other := t.TempDir()
+	for _, d := range []struct{ id, root string }{{"core.a", proj}, {"core.a", other}, {"core.b", ""}} {
+		if _, err := DeclineFallback(proj, d.id, d.root); err != nil {
+			t.Fatalf("DeclineFallback(%s, %s, %q) = %v", proj, d.id, d.root, err)
+		}
+	}
+	if n, err := ResetFallback(proj, "core.a", proj); n != 1 || err != nil {
+		t.Errorf("one root: %d %v", n, err)
+	}
+	if n, err := ResetFallback(proj, "core.a", ""); n != 1 || err != nil {
+		t.Errorf("every root: %d %v", n, err)
+	}
+	if d := loadAllDeclines(hooklog.Logger{}, "", proj); d.Len() != 1 || !d.Has("core.b", "") {
+		t.Errorf("left %+v", d)
+	}
+}

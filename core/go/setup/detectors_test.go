@@ -18,6 +18,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/docs"
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
@@ -168,10 +169,11 @@ func TestRulesRef(t *testing.T) {
 		missing bool
 		problem string
 	}{
-		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.4 to 0.5"},
-		{"v0.5.0-rc.2", false, ""},
-		{"v0.4.0", false, ""},
-		{"v0.6.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.5 to 0.6"},
+		{"v0.6.0-rc.2", false, ""},
+		{"v0.5.0", false, ""},
+		{"v0.4.0", true, "pins v0.4.0; this plugin supports 0.5 to 0.6"},
+		{"v0.7.0", true, "newer than this plugin supports"},
 		{"0123456789abcdef0123456789abcdef01234567", false, ""},
 		{"main", false, ""},
 	}
@@ -512,7 +514,7 @@ func TestCommandPresent(t *testing.T) {
 func TestSpecGateOffered(t *testing.T) {
 	root := gitRepo(t, map[string]string{specPath: "# s\n"})
 	res := run(t, detectSpecGate, probe(root, nil))
-	if !res.Missing || res.Root != root || res.Vars["command"] != "buenzli spec-check --staged || exit 1" {
+	if !res.Missing || res.Root != root || res.Vars["command"] != specGateBinary("<version>") {
 		t.Fatalf("specs and no hook: %+v", res)
 	}
 	if want := shellQuoteForTest(filepath.Join(root, ".git", "hooks", "pre-commit")); res.Vars["hook"] != want {
@@ -521,6 +523,142 @@ func TestSpecGateOffered(t *testing.T) {
 	put(t, filepath.Join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho other\n")
 	if !run(t, detectSpecGate, probe(root, nil)).Missing {
 		t.Fatal("a hook without the gate: missing")
+	}
+}
+
+// specGateBinary is the offered line outside Elixir, written out here so the test pins the exact
+// text (braces are doubled in the var value, as expandText prints them single).
+func specGateBinary(version string) string {
+	return `b=$(command -v buenzli || echo .tools/buenzli/buenzli); [ -x "$b" ] || {{ echo "buenzli not found: run ` +
+		`setup/install.sh --version ` + version + ` --dir .tools/buenzli (see the agent-buenzli README)" >&2; exit 1; }}; ` +
+		`"$b" spec-check --staged || exit 1`
+}
+
+func TestSpecGateLineRef(t *testing.T) {
+	for _, c := range []struct{ toml, version string }{
+		{"", "<version>"},
+		{"ref = \"v0.6.0\"\n", "0.6.0"},
+		{"ref = \"0.6.1-rc.1\"\n", "0.6.1-rc.1"},
+		{"ref = \"0123456789abcdef0123456789abcdef01234567\"\n", "<version>"},
+		{"ref = \"main\"\n", "<version>"},
+	} {
+		t.Run(c.version+c.toml, func(t *testing.T) {
+			files := map[string]string{specPath: "# s\n"}
+			if c.toml != "" {
+				files["buenzli.toml"] = c.toml
+			}
+			res := run(t, detectSpecGate, probe(gitRepo(t, files), nil))
+			if got, want := res.Vars["command"], specGateBinary(c.version); got != want {
+				t.Errorf("command = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestSpecGateLineRunsUnderSh runs the offered line (braces undoubled) with a PATH that holds
+// only the tools the line needs: no binary stops it with the install line, a project-local
+// binary is run, and the binary on PATH wins.
+func TestSpecGateLineRunsUnderSh(t *testing.T) {
+	line := binarySpecGate("0.6.0")
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	fake := func(dir, name, body string) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runLine := func(proj, path string) (string, string, int) {
+		cmd := exec.Command(sh, "-c", line)
+		cmd.Dir = proj
+		cmd.Env = []string{"PATH=" + path}
+		var so, se strings.Builder
+		cmd.Stdout, cmd.Stderr = &so, &se
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) {
+				t.Fatal(err)
+			}
+			code = ee.ExitCode()
+		}
+		return so.String(), se.String(), code
+	}
+	empty := t.TempDir() // no buenzli, and `command` and `echo` are shell builtins
+	t.Run("no binary", func(t *testing.T) {
+		out, errOut, code := runLine(t.TempDir(), empty)
+		want := "buenzli not found: run setup/install.sh --version 0.6.0 --dir .tools/buenzli (see the agent-buenzli README)\n"
+		if code != 1 || out != "" || errOut != want {
+			t.Errorf("code %d, stdout %q, stderr %q; want 1, empty, %q", code, out, errOut, want)
+		}
+	})
+	t.Run("project-local binary", func(t *testing.T) {
+		proj := t.TempDir()
+		fake(filepath.Join(proj, ".tools", "buenzli"), "buenzli", "echo local \"$@\"\n")
+		out, _, code := runLine(proj, empty)
+		if code != 0 || out != "local spec-check --staged\n" {
+			t.Errorf("code %d, stdout %q", code, out)
+		}
+	})
+	t.Run("project-local binary fails the commit", func(t *testing.T) {
+		proj := t.TempDir()
+		fake(filepath.Join(proj, ".tools", "buenzli"), "buenzli", "exit 1\n")
+		if _, _, code := runLine(proj, empty); code != 1 {
+			t.Errorf("code %d, want 1", code)
+		}
+	})
+	t.Run("binary on PATH wins", func(t *testing.T) {
+		proj, bin := t.TempDir(), t.TempDir()
+		fake(filepath.Join(proj, ".tools", "buenzli"), "buenzli", "echo local\n")
+		fake(bin, "buenzli", "echo path\n")
+		if out, _, code := runLine(proj, bin); code != 0 || out != "path\n" {
+			t.Errorf("code %d, stdout %q", code, out)
+		}
+	})
+}
+
+// TestSpecGatePresentAcceptsOldAndNewLine: a hook that holds the first form of the line stays
+// adopted, and so does one with the current form.
+func TestSpecGatePresentAcceptsOldAndNewLine(t *testing.T) {
+	for name, line := range map[string]string{
+		"old": "buenzli spec-check --staged || exit 1",
+		"new": strings.NewReplacer("{{", "{", "}}", "}").Replace(specGateBinary("0.6.0")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := gitRepo(t, map[string]string{specPath: "# s\n"})
+			put(t, filepath.Join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\n"+line+"\n")
+			if run(t, detectSpecGate, probe(root, nil)).Missing {
+				t.Fatal("the gate is present: not missing")
+			}
+		})
+	}
+}
+
+// TestSpecGateTextNoBypass: the item's text never suggests skipping the gate.
+func TestSpecGateTextNoBypass(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "stack.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(string(data), `id = "spec_gate"`)
+	if i < 0 {
+		t.Fatal("no spec_gate item")
+	}
+	item := string(data[i:])
+	if j := strings.Index(item, "\n[[setup]]"); j >= 0 {
+		item = item[:j]
+	}
+	for _, bad := range []string{"no-verify", "skips it for one commit"} {
+		if strings.Contains(item, bad) {
+			t.Errorf("spec_gate item holds %q", bad)
+		}
+	}
+	if !strings.Contains(item, "one line naming the install command") {
+		t.Error("spec_gate fix does not say the hook names the install command")
 	}
 }
 
@@ -1715,5 +1853,73 @@ func TestShellCommandKeepsPowerShellOnCodexWindows(t *testing.T) {
 	}
 	if got, want := sh.quote("it\u2019s"), "'it\u2019\u2019s'"; got != want {
 		t.Errorf("quote(codex, windows, %q) = %q, want %q", "it\u2019s", got, want)
+	}
+}
+
+func TestRulesItemIgnored(t *testing.T) {
+	for k, v := range map[string]string{"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_SYSTEM": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
+		t.Setenv(k, v)
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	root := t.TempDir()
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	put(t, filepath.Join(root, ".gitignore"), ".claude/*\n!.claude/settings.json\n")
+	put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"go\"]\n")
+	rules := filepath.Join(root, ".claude", "rules")
+	put(t, filepath.Join(rules, "go-a.md"), "<!-- GENERATED v1 by core/scripts/fetch-rules; x\n-->\n")
+	put(t, filepath.Join(rules, "glob-table.json"), "{}")
+	res := run(t, detectRules, probe(root, nil))
+	if !res.Missing {
+		t.Fatal("ignored generated rules: missing")
+	}
+	want := "The generated rules are git-ignored (.claude/rules/glob-table.json), so colleagues do not get them."
+	if got := res.Vars["problem"]; got != want {
+		t.Errorf("problem = %q, want %q", got, want)
+	}
+	if got := res.Vars["fix"]; !strings.HasPrefix(got, "Ask the user; on a yes "+fetchrules.UnignoreAdvice) {
+		t.Errorf("fix = %q", got)
+	}
+	put(t, filepath.Join(root, ".gitignore"), "")
+	if run(t, detectRules, probe(root, nil)).Missing {
+		t.Error("not ignored: silent")
+	}
+}
+
+// TestRulesItemIgnoredAdviceWorks applies the fix to each form of the ignoring line; real git decides.
+func TestRulesItemIgnoredAdviceWorks(t *testing.T) {
+	for k, v := range map[string]string{"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_SYSTEM": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
+		t.Setenv(k, v)
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	for _, tc := range []struct{ name, ignore, fixed string }{
+		{"folder with slash", ".claude/\n", ".claude/*\n!.claude/rules/\n"},
+		{"folder without slash", ".claude\n", ".claude/*\n!.claude/rules/\n"},
+		{"contents", ".claude/*\n!.claude/settings.json\n", ".claude/*\n!.claude/settings.json\n!.claude/rules/\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v\n%s", err, out)
+			}
+			put(t, filepath.Join(root, ".gitignore"), tc.ignore)
+			put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"go\"]\n")
+			rules := filepath.Join(root, ".claude", "rules")
+			put(t, filepath.Join(rules, "go-a.md"), "<!-- GENERATED v1 by core/scripts/fetch-rules; x\n-->\n")
+			put(t, filepath.Join(rules, "glob-table.json"), "{}")
+			res := run(t, detectRules, probe(root, nil))
+			if !res.Missing || !strings.Contains(res.Vars["fix"], fetchrules.UnignoreAdvice) {
+				t.Fatalf("before the fix: %+v", res)
+			}
+			put(t, filepath.Join(root, ".gitignore"), tc.fixed)
+			if run(t, detectRules, probe(root, nil)).Missing {
+				t.Errorf("after the fix (%q): still ignored", tc.fixed)
+			}
+		})
 	}
 }

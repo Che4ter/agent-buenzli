@@ -185,18 +185,19 @@ func TestProjectFilesReadThroughFileio(t *testing.T) {
 	root := repoRoot(t)
 	got := hits(t, root, goFiles(t, root, false, shipped...), regexp.MustCompile(`os\.(ReadFile|Open|OpenFile)\(|fs\.ReadFile\(|ioutil\.`))
 	only(t, "file open", got, map[string]string{
-		"core/go/fileio/fileio.go":                         "the helper itself",
-		"core/go/docs/scan.go":                             "opens a folder to list it",
-		"core/go/docs/cli.go":                              "fs.ReadFile of the embedded templates, not a project file",
-		"core/go/fetchrules/fetch.go":                      "opens the archive git just wrote into a private temp folder; creates a stamp exclusively",
-		"core/go/fetchrules/write.go":                      "creates the temp file of an atomic write (O_EXCL)",
-		"core/go/fetchrules/init.go":                       "creates buenzli.toml exclusively (O_EXCL), never reads",
-		"core/go/hooklog/hooklog.go":                       "appends to the hook log (0600), never reads",
-		"core/go/instlog/instlog.go":                       "appends to the instruction log (0600), never reads",
-		"core/go/internal/fakegit/fakegit.go":              "test helper (the fake git's log and the copied binary)",
-		"core/go/testhooks/testhooks.go":                   "goldentest-only hook of the golden cases (its own log)",
-		"stacks/elixir/hooks/credochanged/proc_unix.go":    "creates the Credo lock file, never reads",
-		"stacks/elixir/hooks/credochanged/proc_windows.go": "creates the Credo lock file exclusively, never reads",
+		"core/go/fileio/fileio.go":            "the helper itself",
+		"core/go/docs/scan.go":                "opens a folder to list it",
+		"core/go/docs/cli.go":                 "fs.ReadFile of the embedded templates, not a project file",
+		"core/go/fetchrules/fetch.go":         "opens the archive git just wrote into a private temp folder; creates a stamp exclusively",
+		"core/go/fetchrules/write.go":         "creates the temp file of an atomic write (O_EXCL)",
+		"core/go/fetchrules/init.go":          "creates buenzli.toml exclusively (O_EXCL), never reads",
+		"core/go/hooklog/hooklog.go":          "appends to the hook log (0600), never reads",
+		"core/go/instlog/instlog.go":          "appends to the instruction log (0600), never reads",
+		"core/go/internal/fakegit/fakegit.go": "test helper (the fake git's log and the copied binary)",
+		"core/go/testhooks/testhooks.go":      "goldentest-only hook of the golden cases (its own log)",
+		"core/go/projlock/lock_unix.go":       "creates a lock file (the Credo hook's in _build, the Go hook's and the reported set's in the data folder), never reads",
+		"core/go/projlock/lock_windows.go":    "creates a lock file exclusively (the Credo hook's in _build, the Go hook's and the reported set's in the data folder), never reads",
+		"core/go/projlock/projlock.go":        "appends to and drains the pending queue under its guard (append, truncate in place)",
 	})
 }
 
@@ -336,21 +337,21 @@ func TestCreatedFilesArePrivate(t *testing.T) {
 	// Site entries allow one call (file#function#call), so another call in these files that write
 	// private state is still checked.
 	rest, unused := outsideSites(createModeHits(t, root, goFiles(t, root, false, shipped...)), map[string]string{
-		"core/go/pathrules/pathrules.go#State.write#os.MkdirAll(filepath.Dir(folder), 0o777)":                                 "the parent of the private state folder: the umask decides",
-		"core/go/shell/shell.go#write#os.MkdirAll(filepath.Dir(folder), 0o777)":                                               "the parent of the private state folder: the umask decides",
-		"stacks/elixir/hooks/credochanged/credochanged.go#hook.checkFile#os.MkdirAll(filepath.Join(root, \"_build\"), 0o777)": "the project's _build: the umask decides",
+		"core/go/pathrules/pathrules.go#State.write#os.MkdirAll(filepath.Dir(folder), 0o777)":            "the parent of the private state folder: the umask decides",
+		"core/go/shell/shell.go#write#os.MkdirAll(filepath.Dir(folder), 0o777)":                          "the parent of the private state folder: the umask decides",
+		"stacks/elixir/hooks/credochanged/queue.go#hook.lock#os.MkdirAll(filepath.Dir(lockPath), 0o777)": "the project's _build: the umask decides",
 	})
 	for _, site := range unused {
 		t.Errorf("%s: allowed site %s has no call any more; drop it from the list", class, site)
 	}
 	only(t, class, rest, map[string]string{
-		"core/go/fetchrules/fetch.go":                      "the cache stamp (a tree hash, no secret) in the 0o777 cache folder: the umask decides",
-		"core/go/fetchrules/write.go":                      "rule files are project files: the umask decides, as for any file the project commits",
-		"core/go/fetchrules/init.go":                       "buenzli.toml is a project file the team commits",
-		"core/go/internal/fakegit/fakegit.go":              "test helper (the fake git's log)",
-		"core/go/testhooks/testhooks.go":                   "goldentest-only hook of the golden cases",
-		"stacks/elixir/hooks/credochanged/proc_unix.go":    "the Credo lock in the project's _build holds no data",
-		"stacks/elixir/hooks/credochanged/proc_windows.go": "the Credo lock in the project's _build holds no data",
+		"core/go/fetchrules/fetch.go":         "the cache stamp (a tree hash, no secret) in the 0o777 cache folder: the umask decides",
+		"core/go/fetchrules/write.go":         "rule files are project files: the umask decides, as for any file the project commits",
+		"core/go/fetchrules/init.go":          "buenzli.toml is a project file the team commits",
+		"core/go/internal/fakegit/fakegit.go": "test helper (the fake git's log)",
+		"core/go/testhooks/testhooks.go":      "goldentest-only hook of the golden cases",
+		"core/go/projlock/lock_unix.go":       "a lock file (the Credo hook's in _build, the Go hook's and the reported set's in the data folder); holds no data",
+		"core/go/projlock/lock_windows.go":    "a lock file (the Credo hook's in _build, the Go hook's and the reported set's in the data folder); holds no data",
 	})
 }
 
@@ -460,15 +461,17 @@ func TestEverySubprocessIsBounded(t *testing.T) {
 	root := repoRoot(t)
 	files := append(goFiles(t, root, false, shipped...), goFiles(t, root, true, "harnesses/golden")...)
 	only(t, "exec.Command", hits(t, root, files, regexp.MustCompile(`exec\.Command\(`)), map[string]string{
-		"core/go/internal/fakegit/fakegit.go":              "test helper: the fake git itself",
-		"core/go/testhooks/testhooks.go":                   "goldentest-only hook of the golden cases",
-		"stacks/elixir/hooks/credochanged/proc_windows.go": "taskkill of a timed-out tree",
+		"core/go/internal/fakegit/fakegit.go":  "test helper: the fake git itself",
+		"core/go/testhooks/testhooks.go":       "goldentest-only hook of the golden cases",
+		"core/go/proctree/proctree_windows.go": "taskkill of a timed-out tree",
 	})
 	only(t, "exec.CommandContext", hits(t, root, files, regexp.MustCompile(`exec\.CommandContext\(`)), map[string]string{
 		"core/go/project/project.go":                 "RunGitEnv: the one Git runner (Unix: the git process killed; Windows: the tree; WaitDelay)",
 		"stacks/elixir/hooks/credochanged/runner.go": "the Mise probe and Credo run, both confined (Unix: the process killed; Windows: the tree; WaitDelay)",
+		"stacks/go/hooks/vetchanged/run.go":          "go env, go list, gofmt and go vet under the hook's 30 s deadline (proctree.Confine: the process group killed; WaitDelay)",
+		"stacks/go/hooks/staticcheckcommit/tool.go":  "staticcheck under the hook's 30 s budget (proctree.Confine: the process group killed; WaitDelay)",
 		"harnesses/golden/runner_test.go":            "the golden runner's steps, through runBounded (process group, WaitDelay)",
-		"harnesses/golden/golden_test.go":            "the one binary build under a 10-minute context",
+		"harnesses/golden/golden_test.go":            "the one binary build under a 10-minute context, and one go env under a 1-minute one",
 		"harnesses/golden/proc_unix_test.go":         "the test of runBounded's group kill",
 	})
 }

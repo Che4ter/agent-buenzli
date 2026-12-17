@@ -13,6 +13,7 @@ import (
 // changes a spec commit may carry besides the spec (the SPEC-09 allow-list).
 type Globs struct {
 	Specs, Plans, GateAllow []string
+	NoUI                    bool // `[spec] ui = false`: SPEC-01 needs no screens, actors and data-flow table
 }
 
 // DefaultGlobs are the globs when buenzli.toml or its [spec] table (or one key of it) is absent.
@@ -51,6 +52,9 @@ func GlobsOf(st *fetchrules.SpecTable) Globs {
 	}
 	if st.Plans != nil {
 		g.Plans = st.Plans
+	}
+	if st.UI != nil && !*st.UI {
+		g.NoUI = true
 	}
 	if st.GateAllow != nil {
 		g.GateAllow = st.GateAllow

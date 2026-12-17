@@ -14,6 +14,9 @@ set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "${tmp:?}"' EXIT
+# a global commit.gpgsign would prompt for a passphrase: a test-only global config with an identity, no signing
+printf "[user]\n\tname = Test Host\n\temail = host@example.invalid\n" > "$tmp/gitconfig"
+export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
 : > "$tmp/failed"
 case=setup
 ok() { echo "ok   [$case] $1"; }

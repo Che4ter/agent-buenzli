@@ -1,0 +1,6 @@
+{
+  "plugin": "golden",
+  "hooks": [
+    {"name": "rr", "call": "core.reported_reset", "events": ["session_start"], "sources": ["clear", "compact"]}
+  ]
+}

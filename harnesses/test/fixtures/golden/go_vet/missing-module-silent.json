@@ -1,0 +1,68 @@
+{
+  "name": "missing-module-silent",
+  "dispatch": "go-vet.json",
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@",
+    "GOCACHE": "@GOCACHE@"
+  },
+  "steps": [
+    {
+      "symlink": "@BIN@/go",
+      "to": "@GOROOT@/bin/go"
+    },
+    {
+      "write": "go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\nimport \"fmt\"\n\n// Greet prints a greeting.\nfunc Greet(name string) {\n\tfmt.Printf(\"hello %s\\n\", name)\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/notthere/x\"\n)\n\n// Greet prints a greeting.\nfunc Greet(name string) {\n\tfmt.Printf(\"hello %s\\n\", name)\n\tfmt.Printf(\"%d\\n\", name)\n\tx.Do()\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/a.go",
+        "tool_response.filePath": "@PROJECT@/a.go"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "tool": "vet",
+            "outcome": "skipped",
+            "reason": "does not compile"
+          }
+        ]
+      }
+    }
+  ]
+}

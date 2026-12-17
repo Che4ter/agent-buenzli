@@ -1,0 +1,9 @@
+{
+  "plugin": "golden",
+  "stacks": [
+    {"name": "go", "detect": "go.module_root", "markers": ["go.mod", "go.work"]}
+  ],
+  "hooks": [
+    {"name": "vet_changed", "call": "go.vet_changed", "stack": "go", "events": ["post_edit", "post_shell"], "shell": true, "suffixes": [".go"]}
+  ]
+}

@@ -251,7 +251,8 @@ func newTree(t *testing.T, h *harness, c *Case) *tree {
 		must(t, os.MkdirAll(d, 0o755))
 	}
 	launcher := filepath.Join(tr.plugin, "bin", "buenzli")
-	tr.repl = strings.NewReplacer("@PROJECT_Q@", posixQuote(tr.project), "@DATA_Q@", posixQuote(tr.data),
+	goRoot, goCache := goToolchain(t)
+	tr.repl = strings.NewReplacer("@GOROOT@", goRoot, "@GOCACHE@", goCache, "@PROJECT_Q@", posixQuote(tr.project), "@DATA_Q@", posixQuote(tr.data),
 		"@LAUNCHER_Q@", posixQuote(launcher), "@PROJECT@", tr.project, "@DATA@", tr.data, "@HOME@", tr.home,
 		"@STATE@", tr.state, "@BIN@", tr.bin, "@LOG@", tr.log, "@RECORD@", tr.record, "@HOOKS@", tr.hooks,
 		"@PLUGIN@", tr.plugin)

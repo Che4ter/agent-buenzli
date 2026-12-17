@@ -941,6 +941,19 @@ class GoTree(Base):
             text = f.read()
         self.assertIn('[code]\ngo = ["auth/**/*.go", "hash/**/*.go"]\n# not added (unclear): examples/\n', text)
 
+    def test_init_stack_go_treats_a_nested_module_root_as_code(self):
+        # svc/ holds go.mod and only package main in main.go: a module root, never unclear
+        self.go_project("svc/go.mod", "svc/main.go", "svc/main_test.go", root_mod=False)
+        for rel in ("svc/main.go", "svc/main_test.go"):
+            with open(os.path.join(self.proj, rel), "w") as f:
+                f.write("package main\n")
+        r = self.fr("--init", "--stack", "go")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("not added (unclear)", r.stdout)
+        with open(os.path.join(self.proj, "buenzli.toml")) as f:
+            text = f.read()
+        self.assertIn('[code]\ngo = ["svc/**/*.go"]\n', text)
+
     def test_flat_module_override_loads_the_core_files_on_root_files(self):
         self.go_project("main.go")
         extra = "".join(f'[overrides."{n}"]\npaths = ["/*.go"]\n'

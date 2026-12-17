@@ -1,4 +1,4 @@
-package credochanged
+package projlock
 
 import (
 	"errors"

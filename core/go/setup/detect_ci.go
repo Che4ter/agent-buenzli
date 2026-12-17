@@ -227,7 +227,7 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		return Result{}, nil
 	}
 	sh := newShell(p.targetOS(), p.Harness)
-	gateRoot, command := top, "buenzli spec-check --staged || exit 1"
+	gateRoot, command := top, ""
 	if slices.Contains(p.Stacks, "elixir") {
 		command = mixSpecGate("", "")
 		if r := p.StackRoots["elixir"]; r != "" && filepath.Clean(r) != filepath.Clean(top) {
@@ -243,6 +243,9 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 	gateCfg, err := readConfig(p, gateRoot)
 	if err != nil {
 		return Result{}, err
+	}
+	if command == "" {
+		command = escapeBraces(binarySpecGate(gateCfg.ref))
 	}
 	g, err := gateCfg.globs()
 	if err != nil {
@@ -279,6 +282,25 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		return Result{Root: top}, nil
 	}
 	return Result{Missing: true, Root: top, Vars: map[string]string{"command": command, "hook": escapeBraces(sh.quote(hook))}}, nil
+}
+
+// releaseRef matches a ref that names a release (v0.6.0, 0.6.0-rc.1): the install script takes
+// the version without the v.
+var releaseRef = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)$`)
+
+// binarySpecGate is the offered form of the spec gate outside Elixir (POSIX sh, one line): the
+// buenzli on PATH, else the project-local .tools/buenzli/buenzli, else one stderr line naming the
+// install command and exit 1. The version in that line is the release the project's buenzli.toml
+// `ref` names (a leading v dropped); with no `ref`, or one that is not a release (a commit),
+// it stays the placeholder <version> for the user to fill in.
+func binarySpecGate(ref string) string {
+	version := "<version>"
+	if m := releaseRef.FindStringSubmatch(ref); m != nil {
+		version = m[1]
+	}
+	return `b=$(command -v buenzli || echo .tools/buenzli/buenzli); [ -x "$b" ] || { echo "buenzli not found: run ` +
+		`setup/install.sh --version ` + version + ` --dir .tools/buenzli (see the agent-buenzli README)" >&2; exit 1; }; ` +
+		`"$b" spec-check --staged || exit 1`
 }
 
 // mixSpecGate is the offered Mix form of the spec gate: `.git/hooks` is shared by the main

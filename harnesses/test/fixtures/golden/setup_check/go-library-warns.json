@@ -10,6 +10,14 @@
       "script": "#!/bin/sh\nexit 0\n"
     },
     {
+      "bin": "staticcheck",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "write": "@PROJECT@/staticcheck.conf",
+      "text": "checks = [\"inherit\", \"ST1000\", \"ST1003\", \"ST1016\", \"ST1020\", \"ST1021\", \"ST1022\"]\ninitialisms = [\"inherit\"]\n"
+    },
+    {
       "git": [
         "init",
         "-q"

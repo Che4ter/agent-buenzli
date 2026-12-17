@@ -69,12 +69,23 @@ func TestCLIDeclineRelativeRootRefused(t *testing.T) {
 	}
 }
 
-func TestCLINoDataDir(t *testing.T) {
+func TestCLINoDataDirKeepsTheDeclineInTheProject(t *testing.T) {
 	t.Setenv("CLAUDE_PLUGIN_DATA", "")
 	t.Setenv("PLUGIN_DATA", "")
-	code, _, errb := runSetup(t, "decline", "core.a")
-	if code != 2 || !strings.Contains(errb, "no plugin data folder: pass --data-dir") {
-		t.Errorf("%d %q", code, errb)
+	proj := t.TempDir()
+	code, out, errb := runSetup(t, "decline", "core.a", "--project-dir", proj)
+	if code != 0 || errb != "" || !strings.Contains(out, "declined core.a on this machine (kept in ") {
+		t.Fatalf("Main(setup decline core.a --project-dir %s) = %d, %q, %q; want 0, \"declined core.a on this machine (kept in …\", no stderr", proj, code, out, errb)
+	}
+	if _, err := os.Stat(filepath.Join(proj, ".claude", "buenzli-setup-declines")); err != nil {
+		t.Errorf("no fallback file: %v", err)
+	}
+	code, out, _ = runSetup(t, "reset", "--project-dir", proj)
+	if code != 0 || out != "forgot 1 declined item\n" {
+		t.Errorf("Main(setup reset --project-dir %s) = %d, %q; want 0, \"forgot 1 declined item\\n\"", proj, code, out)
+	}
+	if _, err := os.Stat(filepath.Join(proj, ".claude", "buenzli-setup-declines")); err == nil {
+		t.Errorf("reset left the fallback file")
 	}
 }
 
@@ -162,5 +173,28 @@ func TestCLIResetMissingRecordIsNoop(t *testing.T) {
 	}
 	if !strings.Contains(storeText(t, data), "core.b") {
 		t.Error("core.b lost")
+	}
+}
+
+func TestCLIResetInPluginSessionClearsTheProjectFallback(t *testing.T) {
+	proj := t.TempDir()
+	t.Chdir(t.TempDir()) // outside any Git worktree, where BUENZLI_PROJECT_ROOT applies
+	t.Setenv("BUENZLI_PROJECT_ROOT", proj)
+	t.Setenv("CLAUDE_PLUGIN_DATA", "")
+	t.Setenv("PLUGIN_DATA", "")
+	if code, _, errb := runSetup(t, "decline", "core.a", "--project-dir", proj); code != 0 {
+		t.Fatalf("decline: %d %q", code, errb)
+	}
+	fallback := filepath.Join(proj, ".claude", "buenzli-setup-declines")
+	if _, err := os.Stat(fallback); err != nil {
+		t.Fatalf("no fallback file: %v", err)
+	}
+	t.Setenv("CLAUDE_PLUGIN_DATA", t.TempDir())
+	code, out, errb := runSetup(t, "reset")
+	if code != 0 || errb != "" || out != "forgot 1 declined item\n" {
+		t.Errorf("reset: %d %q %q", code, out, errb)
+	}
+	if _, err := os.Stat(fallback); err == nil {
+		t.Errorf("reset in a plugin session left the fallback file")
 	}
 }

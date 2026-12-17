@@ -78,20 +78,21 @@ type adrRecord struct {
 // D<n> in a citation context when docs/product/decisions.md exists (see productCites). Any error
 // reading buenzli.toml (an invalid [docs] or [spec] answer among them) is a *ConfigError.
 func Check(ctx context.Context, root string) ([]Finding, error) {
-	out, _, err := runCheck(ctx, root, defaultCheckMaxFiles)
+	out, _, _, err := runCheck(ctx, root, defaultCheckMaxFiles)
 	return out, err
 }
 
 // runCheck is Check that also returns the symlinks under docs/ it skipped (never followed, no
-// finding; the CLI notes each on stderr).
-func runCheck(ctx context.Context, root string, maxFiles int) ([]Finding, []string, error) {
+// finding; the CLI notes each on stderr). noFormat is true when the project has documents that
+// need a status line and every one of them fails status_line: no document uses docs format 1 yet.
+func runCheck(ctx context.Context, root string, maxFiles int) (findings []Finding, symlinks []string, noFormat bool, err error) {
 	sv, err := readSpecView(root) // one parse for the [spec] answers and globs
 	if err != nil {
-		return nil, nil, &ConfigError{Err: err}
+		return nil, nil, false, &ConfigError{Err: err}
 	}
 	p, err := collect(ctx, root, sv, readLimits{files: maxFiles, bytes: checkMaxBytes, records: maxFiles})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	c := &checker{p: p}
 	c.skipped()
@@ -101,7 +102,7 @@ func runCheck(ctx context.Context, root string, maxFiles int) ([]Finding, []stri
 	c.decisionIndex()
 	c.citations()
 	if c.err != nil {
-		return nil, nil, c.err
+		return nil, nil, false, c.err
 	}
 	slices.SortStableFunc(c.out, func(a, b Finding) int {
 		if a.Path != b.Path {
@@ -112,7 +113,7 @@ func runCheck(ctx context.Context, root string, maxFiles int) ([]Finding, []stri
 		}
 		return cmp.Compare(a.Rule, b.Rule)
 	})
-	return c.out, c.symlinks, nil
+	return c.out, c.symlinks, c.statusEligible > 0 && c.statusFailed == c.statusEligible, nil
 }
 
 // ConfigError is a buenzli.toml at the root that cannot be read or is refused (an invalid [docs]
@@ -131,7 +132,9 @@ type checker struct {
 	// choice = "playbook"), so specs and plans are held to the status line too
 	// (core/process/rule-delivery.md section 5: the spec format is its own choice).
 	symlinks []string // skipped symlinks under docs/
-	res      map[string]*regexp.Regexp
+	// statusEligible counts the documents held to a status line, statusFailed those that fail it.
+	statusEligible, statusFailed int
+	res                          map[string]*regexp.Regexp
 	// err is the first pattern that did not compile; runCheck returns it after the checks.
 	err error
 }
@@ -345,7 +348,9 @@ func (c *checker) statusLines() {
 		if !ok || !c.p.statusEligible(rel) {
 			continue
 		}
+		c.statusEligible++
 		if _, ok := speccheck.SpecStatus(data); !ok {
+			c.statusFailed++
 			c.add(rel, 1, "status_line", "the first line is not `> **Status (YYYY-MM-DD):** current — …` or `history — …`")
 		}
 	}

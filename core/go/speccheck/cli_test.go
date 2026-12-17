@@ -85,6 +85,42 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+func TestCLINoUIFromConfig(t *testing.T) {
+	o := setup(t)
+	root := t.TempDir()
+	put(t, root, "docs/specs/s.md", "# no section\n")
+	if code, out, _ := run(t, o, "--root", root, "docs/specs/s.md"); code != 1 || !strings.Contains(out, "SPEC-01") {
+		t.Errorf("spec-check --root %s docs/specs/s.md (ui absent) = %d, %q; want 1 and a SPEC-01 finding", root, code, out)
+	}
+	put(t, root, "buenzli.toml", "[spec]\nui = false\n")
+	if code, out, errs := run(t, o, "--root", root, "docs/specs/s.md"); code != 0 || out != "" || errs != "" {
+		t.Errorf("spec-check (ui = false) = %d, %q, %q; want 0, no output", code, out, errs)
+	}
+	put(t, root, "buenzli.toml", "[spec]\nui = true\n")
+	if code, _, _ := run(t, o, "--root", root, "docs/specs/s.md"); code != 1 {
+		t.Errorf("spec-check (ui = true) = %d, want 1", code)
+	}
+	put(t, root, "buenzli.toml", "[spec]\nui = \"no\"\n")
+	if code, _, errs := run(t, o, "--root", root, "docs/specs/s.md"); code != 2 || !strings.Contains(errs, "ui must be true or false") {
+		t.Errorf("spec-check (ui = \"no\") = %d, %q; want 2 and \"ui must be true or false\"", code, errs)
+	}
+}
+
+// TestCLINoUIKeepsSPEC02: `ui = false` lifts only the flow-table requirement; a table that is
+// there is still checked against the code.
+func TestCLINoUIKeepsSPEC02(t *testing.T) {
+	o := setup(t)
+	root := t.TempDir()
+	put(t, root, "buenzli.toml", "[spec]\nui = false\n")
+	put(t, root, "docs/specs/s.md", "## Screens, actors and data flow\n\n"+header+sep+
+		"| Reserve | `Mod.Real` | r | a | `Mod.Gone` | y | z | none |\n")
+	code, out, _ := run(t, o, "--root", root, "docs/specs/s.md")
+	want := "docs/specs/s.md:5: SPEC-02: `Mod.Gone` (flow \"Reserve\") is not found in the code; mark a new name `(new)`\n"
+	if code != 1 || out != want {
+		t.Errorf("spec-check (ui = false, missing name) = %d, %q; want 1, %q", code, out, want)
+	}
+}
+
 func TestOutputFormat(t *testing.T) {
 	o := setup(t)
 	root := t.TempDir()
@@ -101,7 +137,7 @@ func TestOutputFormat(t *testing.T) {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
 	// the library call (the hook path) reports a note instead
-	_, notes, _ := o.CheckSpec(context.Background(), root, "docs/specs/none.md", []Stack{{Name: "fake"}})
+	_, notes, _ := o.CheckSpec(context.Background(), root, "docs/specs/none.md", DefaultGlobs(), []Stack{{Name: "fake"}})
 	if len(notes) != 1 || notes[0].Text != "not checked: cannot read the file" {
 		t.Fatalf("%v", notes)
 	}
@@ -148,7 +184,7 @@ func TestHooklogSkippedLine(t *testing.T) {
 	t.Setenv("BUENZLI_CREDO_LOG", log)
 	root := t.TempDir()
 	put(t, root, "docs/x.md", "x")
-	_, notes, err := o.CheckSpec(context.Background(), root, "docs", []Stack{{Name: "fake"}}) // a folder: unreadable as a file
+	_, notes, err := o.CheckSpec(context.Background(), root, "docs", DefaultGlobs(), []Stack{{Name: "fake"}}) // a folder: unreadable as a file
 	if err != nil || len(notes) != 1 {
 		t.Fatalf("%v %v", notes, err)
 	}
@@ -169,7 +205,7 @@ func TestCheckSpecTooLarge(t *testing.T) {
 	o := &Options{}
 	root := t.TempDir()
 	put(t, root, "big.md", strings.Repeat("a", MaxFileBytes+1))
-	fs, _, err := o.CheckSpec(context.Background(), root, "big.md", nil)
+	fs, _, err := o.CheckSpec(context.Background(), root, "big.md", DefaultGlobs(), nil)
 	if err != nil || len(fs) != 1 || fs[0].Text != "too large to check" {
 		t.Fatalf("%v %v", fs, err)
 	}

@@ -65,7 +65,7 @@ func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts .
 			continue
 		}
 		dirs := append([]string{filepath.Dir(filepath.Join(top, filepath.FromSlash(rel)))}, starts...)
-		f, n, err := o.checkSpecData(ctx, top, rel, data, small, o.detectStacks(ctx, append(dirs, root, top), top))
+		f, n, err := o.checkSpecData(ctx, top, rel, data, small, g, o.detectStacks(ctx, append(dirs, root, top), top))
 		findings, notes = append(findings, f...), append(notes, n...)
 		if err != nil {
 			return findings, notes, err

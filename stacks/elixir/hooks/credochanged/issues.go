@@ -101,38 +101,39 @@ func credoText(raw json.RawMessage) string {
 	return string(raw) // a number, as written
 }
 
-// reported is an issue on a changed line with its check name.
-type reported struct {
+// named is an issue on a changed line with its check name.
+type named struct {
 	credoIssue
 	check string
 }
 
-// render is the text for the issues on changed lines (blocking ones first, then a count of the
-// rest) and whether any is blocking, or errCheckNotString when one of them has a check that is
-// not a string.
-func render(mine []credoIssue, rel string) (text string, isBlocking bool, err error) {
-	var first, rest []reported
+// render is the text for the issues on changed lines (blocking ones first, at most maxIssues,
+// then a count of the rest), whether any is blocking and the issues the text names, or
+// errCheckNotString when one of them has a check that is not a string.
+func render(mine []credoIssue, rel string) (text string, isBlocking bool, shown []credoIssue, err error) {
+	var first, rest []named
 	for _, i := range mine {
 		check, err := i.checkName()
 		if err != nil {
-			return "", false, err
+			return "", false, nil, err
 		}
 		if blocking[check] {
-			first = append(first, reported{i, check})
+			first = append(first, named{i, check})
 		} else {
-			rest = append(rest, reported{i, check})
+			rest = append(rest, named{i, check})
 		}
 	}
 	ordered := append(first, rest...)
 	var lines []string
 	for _, i := range ordered[:min(len(ordered), maxIssues)] {
 		lines = append(lines, fmt.Sprintf("%s:%s: [%s] %s", rel, credoText(i.LineNo), i.check, credoText(i.Message)))
+		shown = append(shown, i.credoIssue)
 	}
 	text = strings.Join(lines, "\n")
 	if len(ordered) > maxIssues {
 		text += fmt.Sprintf("\n(+%d more)", len(ordered)-maxIssues)
 	}
-	return text, len(first) > 0, nil
+	return text, len(first) > 0, shown, nil
 }
 
 // lineOf is an issue's line number as the changed-line lookup counts it: an integer, an integral

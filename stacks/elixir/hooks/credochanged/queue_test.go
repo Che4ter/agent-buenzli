@@ -1,0 +1,311 @@
+package credochanged
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/Che4ter/agent-buenzli/core/go/changes"
+	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/projlock"
+)
+
+// queueOf is the pending queue file of the sandbox's Mix project.
+func queueOf(s *sandbox) string { return filepath.Join(s.root, "_build", ".credo-hook.pending") }
+
+// queued is what the sandbox's queue holds, one path per line, without removing it.
+func queued(t *testing.T, s *sandbox) []string {
+	t.Helper()
+	raw, err := os.ReadFile(queueOf(s))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(raw))
+}
+
+// fill creates the files (lib/<name>) and queues each path of paths, in order.
+func fill(t *testing.T, s *sandbox, paths ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(s.root, "_build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		if strings.HasPrefix(p, s.root) {
+			if err := os.WriteFile(p, []byte("defmodule Q do\nend\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := projlock.Enqueue(t.Context(), queueOf(s), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// recordRuns makes the sandbox's Credo run record each file it checks, report one advisory issue
+// on line 1 of it and move the fake clock by step.
+func recordRuns(s *sandbox, c *fakeClock, step time.Duration) *[]string {
+	var ran []string
+	stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
+		ran = append(ran, rel)
+		c.t = c.t.Add(step)
+		return []credoIssue{{Check: raw(`"X.Other"`), LineNo: raw("1"), Message: raw(`"in ` + rel + `"`)}}, true, nil
+	})
+	return &ran
+}
+
+func TestBusyLockQueues(t *testing.T) {
+	s := newSandbox(t)
+	shrink(s, 3*time.Second, time.Second) // the lock wait stops 1 s before the 3 s deadline
+	if err := os.MkdirAll(filepath.Join(s.root, "_build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	release, got, err := projlock.Acquire(t.Context(), filepath.Join(s.root, "_build", ".credo-hook.lock"))
+	if err != nil || !got {
+		t.Fatalf("Acquire = %v, %v; want the lock held", got, err)
+	}
+	defer release()
+	d := s.handle("post_edit", whole(s.target))
+	if len(d.Context)+len(d.Block) != 0 || s.ranMix() {
+		t.Errorf("handle(busy lock) = %v, mix ran %v; want no decision, no mix", d, s.ranMix())
+	}
+	if got, want := queued(t, s), []string{s.target}; !slices.Equal(got, want) {
+		t.Errorf("queue after handle(busy lock) = %v, want %v", got, want)
+	}
+	e := s.logEntries(t)
+	if len(e) != 1 || e[0]["outcome"] != "queued" || e[0]["reason"] != "lock busy" || e[0]["file"] != "lib/a.ex" {
+		t.Errorf("log of handle(busy lock) = %v, want one queued record for lib/a.ex, reason lock busy", e)
+	}
+}
+
+func TestHolderDrains(t *testing.T) {
+	s := newSandbox(t)
+	c := useClock(s)
+	ran := recordRuns(s, c, time.Second)
+	b, cc := filepath.Join(s.root, "lib", "b.ex"), filepath.Join(s.root, "lib", "c.ex")
+	other := filepath.Join(t.TempDir(), "lib", "x.ex") // another project's file: dropped
+	fill(t, s, b, cc, b, other, filepath.Join(s.root, "lib", "notes.md"))
+	d := s.handle("post_edit", whole(s.target))
+	if want := []string{"lib/a.ex", "lib/b.ex", "lib/c.ex"}; !slices.Equal(*ran, want) {
+		t.Errorf("Credo runs of handle(queue b c b x notes) = %v, want %v", *ran, want)
+	}
+	var files []string
+	for _, text := range d.Context {
+		for _, f := range []string{"a.ex", "b.ex", "c.ex"} {
+			if strings.Contains(text, "lib/"+f+":1:") {
+				files = append(files, f)
+			}
+		}
+	}
+	if want := []string{"a.ex", "b.ex", "c.ex"}; !slices.Equal(files, want) || len(d.Block) != 0 {
+		t.Errorf("handle(queue b c) reported %v (context %q, block %q), want each of %v once", files, d.Context, d.Block, want)
+	}
+	if got := queued(t, s); len(got) != 0 {
+		t.Errorf("queue after the drain = %v, want empty", got)
+	}
+}
+
+// TestDeadlineKeepsQueue: the drain stops a second before the deadline's margin; drained files
+// it did not check go back into the queue, and a queue not yet drained stays as it is.
+func TestDeadlineKeepsQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		step      time.Duration // the fake clock moves this much per Credo run
+		ran, left []string
+		logged    []map[string]any // the records after the first file's
+	}{
+		// 75 s deadline, 15 s margin: a.ex ends at 50 s, b.ex gets the 10 s left and ends past it
+		{"cut in the drain", 50 * time.Second, []string{"lib/a.ex", "lib/b.ex"}, []string{"c.ex"},
+			[]map[string]any{{"file": "lib/b.ex", "outcome": "checked"}, {"file": "lib/c.ex", "outcome": "queued", "reason": "hook time budget"}}},
+		{"no time to drain", 80 * time.Second, []string{"lib/a.ex"}, []string{"b.ex", "c.ex"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			c := useClock(s)
+			ran := recordRuns(s, c, tc.step)
+			fill(t, s, filepath.Join(s.root, "lib", "b.ex"), filepath.Join(s.root, "lib", "c.ex"))
+			s.handle("post_edit", whole(s.target))
+			if !slices.Equal(*ran, tc.ran) {
+				t.Errorf("Credo runs = %v, want %v", *ran, tc.ran)
+			}
+			var left []string
+			for _, q := range queued(t, s) {
+				left = append(left, filepath.Base(q))
+			}
+			if !slices.Equal(left, tc.left) {
+				t.Errorf("queue after the run = %v, want %v", left, tc.left)
+			}
+			var logged []map[string]any
+			for _, e := range s.logEntries(t)[1:] {
+				rec := map[string]any{"file": e["file"], "outcome": e["outcome"]}
+				if r, ok := e["reason"]; ok {
+					rec["reason"] = r
+				}
+				logged = append(logged, rec)
+			}
+			if diff := cmp.Diff(tc.logged, logged); diff != "" {
+				t.Errorf("log after the first file (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// handleIn is Handle on one whole-file edit of the sandbox's target, in session "s1" with env.
+func handleIn(s *sandbox, env model.HookEnv) model.Decision {
+	s.t.Helper()
+	ev := model.Event{Kind: "post_edit", SessionID: "s1", Edits: []model.EditedFile{whole(s.target)}}
+	return handled(s.t)(s.hook.handle(s.t.Context(), ev, env))
+}
+
+func TestReportedSuppressesRepeat(t *testing.T) {
+	s := newSandbox(t)
+	s.mix(report(issue("Other", 1, "m"), issue("NoSystemClock", 2, "clock")))
+	env := model.HookEnv{DataDir: t.TempDir()}
+	first := handleIn(s, env)
+	if len(first.Block) != 1 || !strings.Contains(first.Block[0], "a.ex:1:") || !strings.Contains(first.Block[0], "a.ex:2:") {
+		t.Fatalf("first handle = %v, want one block naming lines 1 and 2", first)
+	}
+	s.mix(report(issue("Other", 1, "m"), issue("NoSystemClock", 2, "clock"), issue("Other", 1, "new")))
+	second := handleIn(s, env)
+	if len(second.Block) != 0 || len(second.Context) != 1 || !strings.Contains(second.Context[0], "new") ||
+		strings.Contains(second.Context[0], "clock") || strings.Contains(second.Context[0], ": m") {
+		t.Errorf("second handle = %v, want only the new issue as context", second)
+	}
+	if e := s.logEntries(t); len(e) != 2 || e[1]["issues"] != 3.0 || e[1]["repeats"] != 2.0 {
+		t.Errorf("log = %v, want the second record with issues 3, repeats 2", e)
+	}
+	if third := handleIn(s, env); len(third.Context)+len(third.Block) != 0 {
+		t.Errorf("third handle = %v, want nothing", third)
+	}
+}
+
+func TestNoDataDirNoReportedSet(t *testing.T) {
+	s := newSandbox(t)
+	s.mix(report(issue("Other", 1, "m")))
+	for n := range 2 {
+		if d := handleIn(s, model.HookEnv{}); len(d.Context) != 1 || !strings.Contains(d.Context[0], "lib/a.ex:1:") {
+			t.Errorf("handle %d without a data folder = %v, want the issue of line 1 reported", n+1, d)
+		}
+	}
+}
+
+// TestLookupEatsTheBudgetRequeues: a drained file whose change lookup leaves less than a second of
+// Credo budget is queued again, never dropped.
+func TestLookupEatsTheBudgetRequeues(t *testing.T) {
+	s := newSandbox(t)
+	base := time.Unix(1_000_000, 0)
+	now, tick := base, time.Duration(0)
+	s.hook.clock = func() time.Time { now = now.Add(tick); return now } // after a.ex every read costs tick
+	var ran []string
+	stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
+		ran = append(ran, rel)
+		now, tick = base.Add(totalBudget-margin-2500*time.Millisecond), 400*time.Millisecond
+		return nil, true, nil
+	})
+	b := filepath.Join(s.root, "lib", "b.ex")
+	fill(t, s, b)
+	s.handle("post_edit", whole(s.target))
+	if want := []string{"lib/a.ex"}; !slices.Equal(ran, want) {
+		t.Errorf("Credo runs = %v, want %v", ran, want)
+	}
+	if got, want := queued(t, s), []string{b}; !slices.Equal(got, want) {
+		t.Errorf("queue after the run = %v, want %v", got, want)
+	}
+	var logged []map[string]any
+	for _, e := range s.logEntries(t)[1:] {
+		logged = append(logged, map[string]any{"file": e["file"], "outcome": e["outcome"], "reason": e["reason"]})
+	}
+	want := []map[string]any{{"file": "lib/b.ex", "outcome": "queued", "reason": "hook time budget"}}
+	if diff := cmp.Diff(want, logged); diff != "" {
+		t.Errorf("log after the first file (-want +got):\n%s", diff)
+	}
+}
+
+// TestQueuedLookupFailureRequeues: a drained file whose change lookup fails (a git timeout) goes
+// back into the queue once, logged as queued, and the drain goes on with the other files; a drained
+// file with no changed lines is dropped.
+func TestQueuedLookupFailureRequeues(t *testing.T) {
+	s := newSandbox(t)
+	ran := recordRuns(s, useClock(s), time.Second)
+	b, c, d := filepath.Join(s.root, "lib", "b.ex"), filepath.Join(s.root, "lib", "c.ex"), filepath.Join(s.root, "lib", "d.ex")
+	s.hook.lookup = func(_ context.Context, _ string, f model.EditedFile, _ time.Duration) (map[int]bool, bool, error) {
+		switch f.Path {
+		case b:
+			return nil, false, changes.ErrTimeout
+		case d:
+			return map[int]bool{}, false, nil
+		}
+		return nil, true, nil
+	}
+	fill(t, s, b, c, d)
+	s.handle("post_edit", whole(s.target))
+	if want := []string{"lib/a.ex", "lib/c.ex"}; !slices.Equal(*ran, want) {
+		t.Errorf("Credo runs = %v, want %v", *ran, want)
+	}
+	if got, want := queued(t, s), []string{b}; !slices.Equal(got, want) {
+		t.Errorf("queue after the run = %v, want %v", got, want)
+	}
+	var logged []map[string]any
+	for _, e := range s.logEntries(t)[1:] {
+		logged = append(logged, map[string]any{"file": e["file"], "outcome": e["outcome"], "reason": e["reason"]})
+	}
+	want := []map[string]any{
+		{"file": "lib/b.ex", "outcome": "error", "reason": nil},
+		{"file": "lib/c.ex", "outcome": "checked", "reason": nil},
+		{"file": "lib/d.ex", "outcome": "skipped", "reason": "no changed lines"},
+		{"file": "lib/b.ex", "outcome": "queued", "reason": "change lookup failed"},
+	}
+	if diff := cmp.Diff(want, logged); diff != "" {
+		t.Errorf("log after the first file (-want +got):\n%s", diff)
+	}
+}
+
+// TestCutIssuesComeLater: only the issues the text names count as told; the ones past the cap
+// are named by the next run.
+func TestCutIssuesComeLater(t *testing.T) {
+	s := newSandbox(t)
+	s.mix(report(many("Other", 1, maxIssues+3)...))
+	env := model.HookEnv{DataDir: t.TempDir()}
+	first := handleIn(s, env)
+	if len(first.Context) != 1 || strings.Count(first.Context[0], "lib/a.ex:") != maxIssues ||
+		!strings.HasSuffix(first.Context[0], "\n(+2 more)") {
+		t.Fatalf("first handle(14 issues) = %q, want 12 issues and (+2 more)", first.Context)
+	}
+	second := handleIn(s, env)
+	if len(second.Context) != 1 || strings.Count(second.Context[0], "lib/a.ex:") != 2 ||
+		!strings.Contains(second.Context[0], "lib/a.ex:13:") || !strings.Contains(second.Context[0], "lib/a.ex:14:") {
+		t.Errorf("second handle = %q, want the 2 issues cut before", second.Context)
+	}
+	if third := handleIn(s, env); len(third.Context)+len(third.Block) != 0 {
+		t.Errorf("third handle = %v, want nothing", third)
+	}
+}
+
+// TestDroppedDecisionRecordsNothing: when a later file's error drops the decision, the issues of
+// the earlier file were not told and come again.
+func TestDroppedDecisionRecordsNothing(t *testing.T) {
+	s := newSandbox(t)
+	first, second := twoFiles(t, s)
+	stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
+		if rel == "lib/b.ex" {
+			return []credoIssue{{Check: raw("7"), LineNo: raw("1"), Message: raw(`"bad"`)}}, true, nil
+		}
+		return []credoIssue{issue("Other", 1, "m")}, true, nil
+	})
+	env := model.HookEnv{DataDir: t.TempDir()}
+	ev := model.Event{Kind: "post_edit", SessionID: "s1", Edits: []model.EditedFile{first, second}}
+	if d, err := s.hook.handle(t.Context(), ev, env); err == nil {
+		t.Fatalf("handle(a.ex, b.ex with a check that is no string) = %v, nil; want an error", d)
+	}
+	if d := handleIn(s, env); len(d.Context) != 1 || !strings.Contains(d.Context[0], "lib/a.ex:1:") {
+		t.Errorf("handle(a.ex) after the dropped decision = %v, want the issue of line 1 again", d)
+	}
+}

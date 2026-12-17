@@ -1,6 +1,6 @@
 # The stack "go" of the plugin agent-buenzli. Read by harnesses/build_lib.py, the one input list of the harness
 # builds. Paths are relative to this folder; keys and their meaning: harnesses/build_lib.py (module doc).
-# No hooks and no skills yet: the stack carries one setup item.
+# Two hooks (vet_changed, staticcheck_commit) and four setup items; no skills yet.
 name = "go"
 # The Go detector (registered in core/go/cmd/buenzli/main.go) that tells at run time whether the
 # project is a Go project: the nearest go.mod or go.work. markers are the files it looks for
@@ -8,9 +8,32 @@ name = "go"
 detect = "go.module_root"
 markers = ["go.mod", "go.work"]
 
+# Advisory only: gofmt and go vet on the Go files a tool call changed, reported on the changed lines.
+# Shell events detect from the working folder; a module nested below the Git root counts when the
+# root buenzli.toml lists go.
+[[hooks]]
+name = "vet_changed"
+call = "go.vet_changed"
+events = ["post_edit", "post_shell"]
+shell = true
+suffixes = [".go"]
+timeout = 45
+status = "Checking edited Go lines"
+
+# Advisory only: before a shell command that runs git commit, staticcheck on the packages holding Go
+# files changed against HEAD, reported on the changed lines. Detects from the working folder like
+# vet_changed; the hook stops at its 30 s budget and names the packages it did not check.
+[[hooks]]
+name = "staticcheck_commit"
+call = "go.staticcheck_commit"
+events = ["pre_shell"]
+timeout = 45
+status = "Running staticcheck on the changed Go packages"
+
 # Package folders the go-errors.md row of .claude/rules/glob-table.json does not reach (the [code]
-# globs of buenzli.toml are missing). Silent without buenzli.toml listing go or without that row;
-# warns only on the globs the --init walk would write, never on unclear folders.
+# globs of buenzli.toml are missing). Looks at the Git root, then at each module root holding its
+# own buenzli.toml. Silent without buenzli.toml listing go or without that row; warns only on the
+# globs the --init walk would write, never on unclear folders.
 [[setup]]
 id = "code_globs"
 detect = "go.code_globs"
@@ -18,3 +41,39 @@ scope = "project"
 message = "Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md: {count} ({folders})."
 fix = "Ask the user; on a yes add {globs} to [code] go in buenzli.toml (ref v0.5.0-rc.8 or newer; also the plugin and the CI setup version); if buenzli.toml has [overrides.\"go-…md\"] paths for these folders, move the folders to [code] go and drop those overrides; run {buenzli} fetch-rules --root {root}, then propose the commit."
 options = { vars = ["count", "folders", "globs"] }
+
+# The module roots of the next two items: the folders of the go.mod files Git tracks (not below
+# testdata or vendor; at most 50), plus the detected Go root when Git does not track its go.mod yet.
+# Each item names the first module root it finds missing that is not declined.
+
+# The staticcheck.conf files from the Git root down to a module root (merged as staticcheck merges
+# them: "inherit" takes the parent's list) leave one of the checks the Go rules cite off.
+[[setup]]
+id = "staticcheck_conf"
+detect = "go.staticcheck_conf"
+scope = "project"
+message = "No staticcheck.conf enables the checks the Go rules cite (ST1000, ST1003, ST1016, ST1020, ST1021, ST1022) for the module at {module}."
+fix = 'Ask the user; on a yes write staticcheck.conf at {module} with checks = ["inherit", "ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"] and initialisms = ["inherit"], then run staticcheck once and show the count of findings.'
+options = { vars = ["module"] }
+
+# The commit check (staticcheck_commit) finds no working staticcheck for a module root: no tool
+# directive in go.mod and none on PATH, or the one on PATH is built with an older Go (one probe run
+# on a small standard-library package). version is the staticcheck version scripts/check runs
+# (pinned by scripts/test/test_toolchain_pins.py).
+[[setup]]
+id = "staticcheck_tool"
+detect = "go.staticcheck_tool"
+scope = "project"
+message = "staticcheck is not available for the module at {module} ({reason}), so the commit check stays silent."
+fix = "Ask the user; on a yes run go get -tool honnef.co/go/tools/cmd/staticcheck@{version} in {module} (Go 1.24 or newer) and propose the commit of go.mod and go.sum{rebuild}."
+options = { vars = ["module", "reason", "version", "rebuild"], version = "v0.8.2" }
+
+# Claude Code only: the gopls-lsp plugin is not installed and enabled (judged only from this
+# session's own install state, like the core superpowers item).
+[[setup]]
+id = "gopls_lsp"
+detect = "go.gopls_lsp"
+scope = "machine"
+harnesses = ["claude"]
+message = "The gopls-lsp plugin is not enabled: Claude would get Go compiler diagnostics after each edit at no wait."
+fix = "Ask the user; on a yes enable gopls-lsp@claude-plugins-official (it needs gopls on PATH: go install golang.org/x/tools/gopls@latest)."

@@ -1,6 +1,7 @@
 """The toolchain pins: .tool-versions, the Mix floor and the CI versions agree."""
 
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -166,3 +167,14 @@ def test_govulncheck_pinned_once_in_check_and_ci():
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert line in text, rel
         assert set(re.findall(r"golang\.org/x/vuln/cmd/govulncheck@(v[\w.-]+)", text)) == {GOVULNCHECK}, rel
+
+
+def test_staticcheck_setup_version_is_the_gate_pin():
+    """The go.staticcheck_tool setup item proposes the staticcheck version scripts/check and ci.yml run."""
+    stack = tomllib.loads((ROOT / "stacks/go/stack.toml").read_text(encoding="utf-8"))
+    item = next(i for i in stack["setup"] if i["id"] == "staticcheck_tool")
+    version = item["options"]["version"]
+    assert re.fullmatch(r"v\d+\.\d+\.\d+", version)
+    for rel in ("scripts/check", ".github/workflows/ci.yml"):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert set(re.findall(r"honnef\.co/go/tools/cmd/staticcheck@(v[\w.-]+)", text)) == {version}, rel

@@ -178,7 +178,7 @@ func usageError(stderr io.Writer, msg string) int {
 }
 
 func checkMain(ctx context.Context, root string, maxFiles int, stdout, stderr io.Writer) int {
-	findings, symlinks, err := runCheck(ctx, root, maxFiles)
+	findings, symlinks, noFormat, err := runCheck(ctx, root, maxFiles)
 	var cfg *ConfigError
 	if errors.As(err, &cfg) {
 		fmt.Fprintf(stderr, "buenzli docs check: %s\n", cfg.Error())
@@ -192,6 +192,9 @@ func checkMain(ctx context.Context, root string, maxFiles int, stdout, stderr io
 	}
 	for _, f := range findings {
 		fmt.Fprintf(stdout, "%s:%d: %s: %s\n", f.Path, f.Line, f.Rule, f.Message)
+	}
+	if noFormat {
+		fmt.Fprintln(stdout, `hint: no document uses docs format 1 yet; run the docs-migrate skill, or choose "own" in the docs offer`)
 	}
 	if len(findings) > 0 {
 		return 1

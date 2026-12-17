@@ -20,6 +20,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 )
 
 func issue(check string, line int, msg string) credoIssue {
@@ -72,7 +73,7 @@ func TestANonObjectIssueIsADecodeError(t *testing.T) {
 // rendered is render's text and blocking flag, failing the test on its error.
 func rendered(t *testing.T, mine []credoIssue, rel string) (string, bool) {
 	t.Helper()
-	text, isBlocking, err := render(mine, rel)
+	text, isBlocking, _, err := render(mine, rel)
 	if err != nil {
 		t.Fatalf("render(%v) error: %v", mine, err)
 	}
@@ -112,7 +113,7 @@ func TestRenderPrintsMissingValuesAsNone(t *testing.T) {
 
 func TestRenderRefusesANonStringCheck(t *testing.T) {
 	for _, check := range []string{"7", "null", "true", `["X"]`} {
-		if _, _, err := render([]credoIssue{{Check: raw(check)}}, "x.ex"); !errors.Is(err, errCheckNotString) {
+		if _, _, _, err := render([]credoIssue{{Check: raw(check)}}, "x.ex"); !errors.Is(err, errCheckNotString) {
 			t.Errorf("render(check %s) error = %v, want errCheckNotString", check, err)
 		}
 	}
@@ -789,7 +790,7 @@ func TestABusyLockWaitStopsAtTheHookDeadline(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	release, got, err := tryLock(lock)
+	release, got, err := projlock.Acquire(t.Context(), lock)
 	if err != nil || !got {
 		t.Fatalf("could not hold the lock: %v %v", got, err)
 	}
@@ -817,9 +818,9 @@ func TestACancelledLockWaitTakesTheTimeoutBranch(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	release, got, err := tryLock(lock)
+	release, got, err := projlock.Acquire(t.Context(), lock)
 	if err != nil || !got {
-		t.Fatalf("tryLock(%q) = %v, %v; want the lock held", lock, got, err)
+		t.Fatalf("Acquire(%q) = %v, %v; want the lock held", lock, got, err)
 	}
 	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -843,7 +844,7 @@ func TestACancelledLockWaitTakesTheTimeoutBranch(t *testing.T) {
 func TestALockIsFreeAgainAfterTheRun(t *testing.T) {
 	s := newSandbox(t)
 	s.handle("post_edit", whole(s.target))
-	release, got, err := tryLock(filepath.Join(s.root, "_build", ".credo-hook.lock"))
+	release, got, err := projlock.Acquire(t.Context(), filepath.Join(s.root, "_build", ".credo-hook.lock"))
 	if err != nil || !got {
 		t.Fatalf("the lock stayed held: %v %v", got, err)
 	}
@@ -912,33 +913,6 @@ func handled(t *testing.T) func(model.Decision, error) model.Decision {
 			t.Fatalf("handler error: %v", err)
 		}
 		return d
-	}
-}
-
-// TestALockPathThatIsAFolderIsAnError runs on every OS: a folder where the lock file goes is the
-// error Linux gives (open: is a directory, kind not_regular), never a busy lock, and never removed
-// as a stale one (Windows creates the lock file exclusively and would read the folder as held).
-func TestALockPathThatIsAFolderIsAnError(t *testing.T) {
-	lock := filepath.Join(t.TempDir(), ".credo-hook.lock")
-	if err := os.Mkdir(lock, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-24 * time.Hour) // older than any budget: a lock file would be taken over
-	if err := os.Chtimes(lock, old, old); err != nil {
-		t.Fatal(err)
-	}
-	release, got, err := tryLock(lock)
-	if release != nil {
-		release()
-	}
-	if got || err == nil || errkind.Of(err) != errkind.NotRegular {
-		t.Errorf("tryLock(%q) on a folder = got %v, err %v (kind %q), want an error of kind %q", lock, got, err, errkind.Of(err), errkind.NotRegular)
-	}
-	if want := "open " + lock + ": is a directory"; err != nil && err.Error() != want {
-		t.Errorf("tryLock(%q) error = %q, want %q", lock, err.Error(), want)
-	}
-	if !fileio.IsDir(lock) {
-		t.Errorf("tryLock(%q) removed the folder", lock)
 	}
 }
 

@@ -28,6 +28,11 @@ var (
 	buildOnce sync.Once
 	builtPath string
 	buildErr  error
+
+	goEnvOnce sync.Once
+	goEnvRoot string // the runner's GOROOT, @GOROOT@
+	goEnvDir  string // the runner's GOCACHE, @GOCACHE@
+	goEnvErr  error
 )
 
 func TestMain(m *testing.M) {
@@ -87,6 +92,30 @@ func builtBinary(t *testing.T) string {
 		t.Fatal(buildErr)
 	}
 	return builtPath
+}
+
+// goToolchain is the GOROOT and GOCACHE of the go that runs the tests (`go env`, once): the Go
+// hook cases link its go into @BIN@ and share its build cache, so a case compiles no standard
+// library of its own.
+func goToolchain(t *testing.T) (root, cache string) {
+	t.Helper()
+	goEnvOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute) // a go env that hangs fails, never stalls
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "go", "env", "GOROOT", "GOCACHE")
+		cmd.Dir = repoRoot
+		out, err := cmd.Output()
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if err != nil || len(lines) != 2 {
+			goEnvErr = fmt.Errorf("go env GOROOT GOCACHE: %v\n%s", err, out)
+			return
+		}
+		goEnvRoot, goEnvDir = strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
+	})
+	if goEnvErr != nil {
+		t.Fatal(goEnvErr)
+	}
+	return goEnvRoot, goEnvDir
 }
 
 func goldenDir() string {

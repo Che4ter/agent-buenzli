@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 )
 
 // The typed payloads (a typed struct per payload instead of map[string]any, so each field the
@@ -157,6 +158,7 @@ type claudePayload struct {
 
 type claudeToolInput struct {
 	filePath  jsonText
+	command   jsonText    // Bash, PowerShell
 	newString jsonOptText // Edit
 	edits     jsonList    // MultiEdit: objects with a new_string
 }
@@ -168,6 +170,7 @@ func readClaude(o jsonObject) claudePayload {
 	var in jsonObject // not an object: no field is read
 	o.read("tool_input", &in)
 	in.read("file_path", &p.toolInput.filePath)
+	in.read("command", &p.toolInput.command)
 	in.read("new_string", &p.toolInput.newString)
 	in.read("edits", &p.toolInput.edits)
 	return p
@@ -180,8 +183,9 @@ type codexPayload struct {
 }
 
 type codexToolInput struct {
-	command jsonText // the apply_patch text
-	workdir jsonText // the shell call's folder
+	command jsonText  // the apply_patch text
+	shell   jsonShell // the shell call's command
+	workdir jsonText  // the shell call's folder
 }
 
 func readCodex(o jsonObject) codexPayload {
@@ -189,6 +193,34 @@ func readCodex(o jsonObject) codexPayload {
 	var in jsonObject
 	o.read("tool_input", &in)
 	in.read("command", &p.toolInput.command)
+	in.read("command", &p.toolInput.shell)
 	in.read("workdir", &p.toolInput.workdir)
 	return p
+}
+
+// jsonShell is a shell call's command: a string, or an argv list whose string items are joined with
+// spaces (items of another type are skipped); any other value reads as "".
+type jsonShell string
+
+// UnmarshalJSON never fails.
+func (t *jsonShell) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*t = jsonShell(s)
+		return nil
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(b, &items) != nil {
+		*t = ""
+		return nil
+	}
+	var words []string
+	for _, raw := range items {
+		var w string
+		if json.Unmarshal(raw, &w) == nil {
+			words = append(words, w)
+		}
+	}
+	*t = jsonShell(strings.Join(words, " "))
+	return nil
 }

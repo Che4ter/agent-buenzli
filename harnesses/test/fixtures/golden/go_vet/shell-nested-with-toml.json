@@ -1,0 +1,86 @@
+{
+  "name": "shell-nested-with-toml",
+  "dispatch": "go-vet.json",
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@",
+    "GOCACHE": "@GOCACHE@"
+  },
+  "steps": [
+    {
+      "symlink": "@BIN@/go",
+      "to": "@GOROOT@/bin/go"
+    },
+    {
+      "write": "README.md",
+      "text": "demo\n"
+    },
+    {
+      "write": "buenzli.toml",
+      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.5.0-rc.8\"\nstacks = [\"go\"]\n"
+    },
+    {
+      "write": "svc/go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "svc/a.go",
+      "text": "package demo\n\nimport \"fmt\"\n\n// Greet prints a greeting.\nfunc Greet(name string) {\n\tfmt.Printf(\"hello %s\\n\", name)\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "tool_use_id": "t1",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Go checks on the lines you changed:\nsvc/a.go:8: fmt.Printf format %d has arg name of wrong type string"
+        }
+      },
+      "steps": [
+        {
+          "write": "svc/a.go",
+          "text": "package demo\n\nimport \"fmt\"\n\n// Greet prints a greeting.\nfunc Greet(name string) {\n\tfmt.Printf(\"hello %s\\n\", name)\n\tfmt.Printf(\"%d\\n\", name)\n}\n"
+        }
+      ]
+    }
+  ]
+}

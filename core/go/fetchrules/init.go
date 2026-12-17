@@ -30,6 +30,10 @@ type InitPart struct {
 // stack's contributor in through Options.Inits.
 type InitFunc func(ctx context.Context, root string, requested []string) (part InitPart, present bool, err error)
 
+// InitSpecComment ends every composed config: the one commented [spec] key a project without
+// screens turns on (nothing is set by default).
+const InitSpecComment = "\n# [spec]\n# ui = false  # no screens: SPEC-01 needs no data-flow table\n"
+
 // runInit is `--init`: compose, validate with the config parser, create the file exclusively
 // (WRITE-01: never overwrite; a re-run reports the file and exits 2).
 func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra []string, stdout io.Writer, fail func(string) int) int {
@@ -92,6 +96,7 @@ func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra 
 		}
 		text.WriteString("\n" + strings.TrimRight(p.Body, "\n") + "\n")
 	}
+	text.WriteString(InitSpecComment)
 	if msg := validateInit(text.String()); msg != "" {
 		return fail("the composed " + ConfigName + " is invalid, nothing written: " + msg)
 	}

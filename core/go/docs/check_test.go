@@ -2,7 +2,6 @@ package docs
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -61,7 +60,7 @@ func record(status string, extra ...string) string {
 
 func check(t *testing.T, root string) []Finding {
 	t.Helper()
-	got, err := Check(context.Background(), root)
+	got, err := Check(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +378,7 @@ func TestCheckSymlinkNotFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	none(t, check(t, root))
-	inv, err := Scan(context.Background(), root, 200, 1<<20)
+	inv, err := Scan(t.Context(), root, 200, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +398,7 @@ func TestCheckSymlinkNotFollowed(t *testing.T) {
 func TestCheckMigratedOwnRegisterPasses(t *testing.T) {
 	root := t.TempDir()
 	src := "testdata/own-register"
-	inv, err := Scan(context.Background(), src, 200, 1<<20)
+	inv, err := Scan(t.Context(), src, 200, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +431,7 @@ func TestCheckMigratedOwnRegisterPasses(t *testing.T) {
 }
 
 func TestCheckUnreadableRoot(t *testing.T) {
-	if _, err := Check(context.Background(), "testdata/no-such-folder"); err == nil {
+	if _, err := Check(t.Context(), "testdata/no-such-folder"); err == nil {
 		t.Fatal("no error for a missing root")
 	}
 }
@@ -619,7 +618,7 @@ func TestInventoryAndCheckAgreeOnTemplateCopy(t *testing.T) {
 	root := formatOK(t)
 	put(t, root, "docs/decisions/adr-template.md", "# {short title}\n\n## Context and Problem Statement\n\n{text}\n")
 	none(t, check(t, root))
-	inv, err := Scan(context.Background(), root, 200, 1<<20)
+	inv, err := Scan(t.Context(), root, 200, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -810,7 +809,7 @@ func TestInventoryAndCheckAgreeOnSpecGlobs(t *testing.T) {
 				fromCheck = append(fromCheck, f.Path)
 			}
 		}
-		inv, err := Scan(context.Background(), root, 200, 1<<20)
+		inv, err := Scan(t.Context(), root, 200, 1<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -846,7 +845,7 @@ func TestInventorySpecFoldersFollowTheGlobs(t *testing.T) {
 	put(t, root, "docs/design/2026-01-02-a.md", "# A design\n")
 	put(t, root, "docs/design/big/part.md", "# Part of a split spec\n")
 	put(t, root, "docs/specs/old.md", "# Not a spec by the project's globs\n")
-	inv, err := Scan(context.Background(), root, 200, 1<<20)
+	inv, err := Scan(t.Context(), root, 200, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -871,7 +870,7 @@ func TestInventoryDocKindFollowsTheGlobs(t *testing.T) {
 	put(t, root, "docs/design/architecture.md", "# Not a spec\n")
 	put(t, root, "docs/work/p.md", "# A plan\n")
 	put(t, root, "docs/specs/x.md", "# A doc by these globs\n")
-	inv, err := Scan(context.Background(), root, 200, 1<<20)
+	inv, err := Scan(t.Context(), root, 200, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -909,7 +908,7 @@ func TestInventorySplitSpecUnderANameSpecificGlob(t *testing.T) {
 	put(t, root, "buenzli.toml", "[spec]\nspecs = [\"docs/design/*-spec.md\"]\n")
 	put(t, root, "docs/design/2026-01-02-a-spec.md", "# A spec\n")
 	put(t, root, "docs/design/big/part.md", "# Part of a split spec\n")
-	inv, err := Scan(context.Background(), root, 200, 1<<20)
+	inv, err := Scan(t.Context(), root, 200, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -930,7 +929,7 @@ func TestInventorySplitSpecSkipsDecisionAndHistory(t *testing.T) {
 	put(t, root, "docs/decisions/0001-x.md", "# X\n")
 	put(t, root, "docs/history/old.md", "# Old\n")
 	put(t, root, "docs/guides/how.md", "# How\n")
-	inv, err := Scan(context.Background(), root, 200, 1<<20)
+	inv, err := Scan(t.Context(), root, 200, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -983,4 +982,43 @@ func TestCheckerReBadPatternIsAnError(t *testing.T) {
 	if c.err != first {
 		t.Errorf("checker.err = %v after a later good pattern, want the first error %v", c.err, first)
 	}
+}
+
+func TestAllStatusLinesFailHint(t *testing.T) {
+	const hint = "hint: no document uses docs format 1 yet; run the docs-migrate skill, or choose \"own\" in the docs offer"
+	run := func(t *testing.T, root string) (code int, lines []string, stderr string) {
+		t.Helper()
+		var out, errb bytes.Buffer
+		code = checkMain(t.Context(), root, defaultCheckMaxFiles, &out, &errb)
+		return code, strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n"), errb.String()
+	}
+	t.Run("every document fails", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, root, "docs/a.md", "# A\n\nno status line\n")
+		put(t, root, "docs/b.md", "# B\n\nno status line\n")
+		code, lines, stderr := run(t, root)
+		if code != 1 {
+			t.Errorf("checkMain(every document fails) = %d, want 1; stderr %q", code, stderr)
+		}
+		if got := lines[len(lines)-1]; got != hint {
+			t.Errorf("last line = %q, want %q", got, hint)
+		}
+		if n := strings.Count(strings.Join(lines, "\n"), "hint:"); n != 1 {
+			t.Errorf("%d hint lines, want 1", n)
+		}
+	})
+	t.Run("one document passes", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, root, "docs/a.md", "# A\n\nno status line\n")
+		put(t, root, "docs/b.md", "> **Status (2026-03-01):** current — written for the test.\n\n# B\n")
+		code, lines, stderr := run(t, root)
+		if code != 1 {
+			t.Errorf("checkMain(one document passes) = %d, want 1; stderr %q", code, stderr)
+		}
+		for _, l := range lines {
+			if strings.HasPrefix(l, "hint:") {
+				t.Errorf("unexpected hint line %q", l)
+			}
+		}
+	})
 }

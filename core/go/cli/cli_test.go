@@ -190,3 +190,24 @@ func TestExplainUnknownNamesExactMessages(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainAcceptsHarnessEventNames(t *testing.T) {
+	run := func(event string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := (Wiring{}).Main(t.Context(), []string{"explain", "claude", event}, strings.NewReader("not json"), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	wantCode, want, _ := run("session_start")
+	if code, got, errs := run("SessionStart"); code != wantCode || got != want || errs != "" {
+		t.Errorf("SessionStart: code %d, stdout %q, stderr %q; want the output of session_start %q", code, got, errs, want)
+	}
+	for _, name := range []string{"PostToolUse"} {
+		code, out, errs := run(name)
+		if code != 2 || out != "" || !strings.HasPrefix(errs, name+" is ") || !strings.Contains(errs, "; name one\n") {
+			t.Errorf("%s: code %d, stdout %q, stderr %q", name, code, out, errs)
+		}
+	}
+	if _, _, errs := run("PostToolUse"); !strings.HasPrefix(errs, "PostToolUse is post_edit or post_shell; name one\n") {
+		t.Errorf("PostToolUse stderr = %q", errs)
+	}
+}

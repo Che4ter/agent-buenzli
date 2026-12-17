@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/Che4ter/agent-buenzli/core/go/dispatch"
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
@@ -113,6 +114,33 @@ func newEvent(ctx context.Context, kind model.EventKind, harness model.Harness, 
 	}
 	return model.Event{Kind: kind, Harness: harness, Cwd: cwd, Start: start, Root: root,
 		SessionID: string(p.sessionID), ToolUseID: string(p.toolUseID), Source: source, Record: map[string]any{}}
+}
+
+// maxCommandBytes caps Event.Command.
+const maxCommandBytes = 64 << 10
+
+// shellCommand is the command text for an event, cut at maxCommandBytes or the rune boundary
+// before it (logged when cut).
+func shellCommand(ctx context.Context, harness model.Harness, kind model.EventKind, text string) string {
+	if kind != model.PreShell && kind != model.PostShell {
+		return ""
+	}
+	if len(text) > maxCommandBytes {
+		logEntry(ctx, harness, map[string]any{"event": string(kind), "skipped": "command truncated", "bytes": len(text)})
+		text = cutAtRune(text, maxCommandBytes)
+	}
+	return text
+}
+
+// cutAtRune is text cut to at most n bytes, never inside a UTF-8 sequence.
+func cutAtRune(text string, n int) string {
+	if len(text) <= n {
+		return text
+	}
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	return text[:n]
 }
 
 // DataDir is the data folder of the harness: the first of its env vars that is set and not empty.

@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"unicode/utf8"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
@@ -435,5 +438,141 @@ func TestDecodePayloadProblems(t *testing.T) {
 		if _, got := decodePayload([]byte(in)); got != want {
 			t.Errorf("decodePayload(%q) = problem %d, want %d", in, got, want)
 		}
+	}
+}
+
+func TestClaudePreShellCommand(t *testing.T) {
+	for _, tool := range []string{"Bash", "PowerShell"} {
+		t.Run(tool, func(t *testing.T) {
+			ev, ok := toEvent(t.Context(), "claude", "pre_shell", payloadOf(t, map[string]any{"cwd": t.TempDir(), "tool_name": tool, "tool_input": map[string]any{"command": "git commit -m x"}}))
+			if !ok || ev.Command != "git commit -m x" {
+				t.Errorf("toEvent = %q, %v, want Command %q", ev.Command, ok, "git commit -m x")
+			}
+		})
+	}
+}
+
+func TestCodexShellCommand(t *testing.T) {
+	cases := []struct {
+		name    string
+		tool    string
+		command any
+		want    string
+	}{
+		{"string", "Bash", "git commit -m x", "git commit -m x"},
+		{"argv", "exec_command", []any{"git", "commit", "-m", "x"}, "git commit -m x"},
+		{"argv with a non-string item", "exec_command", []any{"git", 1, "x"}, "git x"},
+		{"wrong type", "exec_command", 7, ""},
+		{"oversized", "Bash", strings.Repeat("a", maxCommandBytes+10), strings.Repeat("a", maxCommandBytes)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ev, ok := toEvent(t.Context(), "codex", "post_shell", payloadOf(t, map[string]any{"cwd": t.TempDir(), "tool_name": c.tool, "tool_input": map[string]any{"command": c.command}}))
+			if !ok || ev.Command != c.want {
+				t.Errorf("toEvent Command = %d bytes (ok %v), want %d bytes", len(ev.Command), ok, len(c.want))
+			}
+		})
+	}
+}
+
+func TestEditHasNoCommand(t *testing.T) {
+	cwd := t.TempDir()
+	ev, ok := toEvent(t.Context(), "claude", "post_edit", payloadOf(t, map[string]any{"cwd": cwd, "tool_name": "Edit", "tool_input": map[string]any{"file_path": "a.go", "command": "x"}}))
+	if !ok || ev.Command != "" {
+		t.Errorf("claude edit Command = %q, want empty", ev.Command)
+	}
+	ev, ok = toEvent(t.Context(), "codex", "post_edit", payloadOf(t, map[string]any{"cwd": cwd, "tool_name": "apply_patch", "tool_input": map[string]any{"command": "*** Add File: a.go\n"}}))
+	if !ok || ev.Command != "" {
+		t.Errorf("codex patch Command = %q, want empty", ev.Command)
+	}
+}
+
+func TestShellCommandCutLogsAndKeepsRunes(t *testing.T) {
+	big := strings.Repeat("a", maxCommandBytes-1) + "é" + "tail" // é straddles the cap
+	cases := []struct {
+		harness, tool string
+		command       any
+	}{
+		{"claude", "Bash", big},
+		{"codex", "Bash", big},
+		{"codex", "exec_command", []any{big}},
+	}
+	for _, c := range cases {
+		t.Run(c.harness+"/"+c.tool, func(t *testing.T) {
+			logPath := filepath.Join(t.TempDir(), "hook.log")
+			t.Setenv("BUENZLI_CREDO_LOG", logPath)
+			ev, ok := toEvent(t.Context(), model.Harness(c.harness), "pre_shell", payloadOf(t, map[string]any{"cwd": t.TempDir(), "tool_name": c.tool, "tool_input": map[string]any{"command": c.command}}))
+			if want := strings.Repeat("a", maxCommandBytes-1); !ok || ev.Command != want {
+				t.Errorf("toEvent Command = %d bytes (valid UTF-8 %v, ok %v), want %d bytes", len(ev.Command), utf8.ValidString(ev.Command), ok, len(want))
+			}
+			raw, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatalf("read log: %v", err)
+			}
+			var rec map[string]any
+			if err := json.Unmarshal(raw, &rec); err != nil {
+				t.Fatalf("log %q: %v", raw, err)
+			}
+			want := map[string]any{"hook": c.harness + "_entry", "event": "pre_shell", "skipped": "command truncated", "bytes": float64(len(big))}
+			for k, v := range want {
+				if rec[k] != v {
+					t.Errorf("log %s = %v, want %v", k, rec[k], v)
+				}
+			}
+		})
+	}
+}
+
+func TestCutAtRune(t *testing.T) {
+	cases := []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"abc", 5, "abc"},
+		{"abc", 2, "ab"},
+		{"aé", 2, "a"},
+		{"a€b", 3, "a"},
+		{"a€b", 4, "a€"},
+		{"€", 1, ""},
+	}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("%q/%d", c.in, c.n), func(t *testing.T) {
+			if got := cutAtRune(c.in, c.n); got != c.want {
+				t.Errorf("cutAtRune(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+			}
+		})
+	}
+}
+
+func TestExplainShellCommandField(t *testing.T) {
+	big := strings.Repeat("a", maxCommandBytes+1)
+	note := fmt.Sprintf("; the hooks see the first %d bytes", maxCommandBytes)
+	cases := []struct {
+		name    string
+		harness model.Harness
+		command any
+		want    string
+	}{
+		{"claude list is not read", model.Claude, []any{"git", "commit"}, "  tool_input.command: not a string (a list), ignored; no command text for the hooks"},
+		{"codex list", model.Codex, []any{"git", "commit"}, "  tool_input.command: argv list (2 items)"},
+		{"codex list cut", model.Codex, []any{big}, "  tool_input.command: argv list (1 items)" + note},
+		{"claude string cut", model.Claude, big, fmt.Sprintf("  tool_input.command: shell command (%d bytes)", len(big)) + note},
+		{"codex string", model.Codex, "git commit", "  tool_input.command: shell command (10 bytes)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			payload := payloadOf(t, map[string]any{"tool_input": map[string]any{"command": c.command}})
+			for _, f := range payloadFields(c.harness, model.PreShell) {
+				if f.path != "tool_input.command" {
+					continue
+				}
+				rep := explain.New()
+				f.report(rep, payload)
+				if got := strings.TrimRight(rep.String(), "\n"); got != c.want {
+					t.Errorf("report = %q, want %q", got, c.want)
+				}
+			}
+		})
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/instlog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/pathrules"
+	"github.com/Che4ter/agent-buenzli/core/go/reported"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
@@ -22,6 +23,8 @@ import (
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/setupcheck"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/specresolve"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/golayout"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/staticcheckcommit"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/vetchanged"
 )
 
 // main is the one root context of the binary: Ctrl-C or SIGTERM cancels it, which ends a running
@@ -49,12 +52,15 @@ func main() {
 func wire() cli.Wiring {
 	w := cli.Wiring{
 		Handlers: map[string]model.Handler{
-			"core.path_rules":      pathrules.Handle,
-			"core.digest":          digest.Handle,
-			"core.digest_bundled":  digest.HandleBundled,
-			"core.instlog":         instlog.Handle,
-			"elixir.credo_changed": credochanged.Handle,
-			"elixir.flow_reminder": flowreminder.Handle,
+			"core.path_rules":       pathrules.Handle,
+			"core.digest":           digest.Handle,
+			"core.digest_bundled":   digest.HandleBundled,
+			"core.instlog":          instlog.Handle,
+			"core.reported_reset":   reported.HandleReset,
+			"elixir.credo_changed":  credochanged.Handle,
+			"elixir.flow_reminder":  flowreminder.Handle,
+			"go.vet_changed":        vetchanged.Handle,
+			"go.staticcheck_commit": staticcheckcommit.Handle,
 		},
 		// Stack detectors (stack.toml `detect`): a stack's hooks run only where its detector finds a root.
 		StackDetectors: map[string]stacks.Detector{
@@ -62,7 +68,7 @@ func wire() cli.Wiring {
 			"go.module_root":  golayout.ModuleRoot,
 		},
 		// Setup detectors of the stacks' items (the core items' detectors are built into package setup).
-		SetupDetectors: setupDetectors(setupcheck.Detectors(), golayout.Detectors()),
+		SetupDetectors: setupDetectors(setupcheck.Detectors(), golayout.Detectors(), staticcheckcommit.Detectors()),
 		PinnedVersions: map[string]func(root string) (string, error){"elixir": setupcheck.PinnedVersion},
 		Inits:          map[string]fetchrules.InitFunc{"elixir": setupcheck.InitPart, "go": golayout.InitPart},
 		// fetch-rules' umbrella warning reads mix.exs through the Elixir stack's one reader.

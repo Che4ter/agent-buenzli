@@ -137,7 +137,7 @@ func TestInitCoreOnly(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
-	want := "repo   = \"https://github.com/Che4ter/agent-buenzli.git\"\nref    = \"v" + version.String() + "\"\nstacks = []\n"
+	want := "repo   = \"https://github.com/Che4ter/agent-buenzli.git\"\nref    = \"v" + version.String() + "\"\nstacks = []\n" + InitSpecComment
 	if got := readToml(t, root); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}

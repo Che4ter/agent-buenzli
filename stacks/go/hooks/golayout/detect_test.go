@@ -2,6 +2,7 @@ package golayout
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -30,7 +31,7 @@ func detectTree(t *testing.T, files map[string]string, config, table string) (st
 		all[".claude/rules/glob-table.json"] = table
 	}
 	root := build(t, all)
-	res, err := detectCodeGlobs(context.Background(), setup.Probe{Start: filepath.Join(root, "auth"), Top: root})
+	res, err := detectCodeGlobs(t.Context(), setup.Probe{Start: filepath.Join(root, "auth"), Top: root})
 	return root, res, err
 }
 
@@ -82,7 +83,7 @@ func TestDetectorHit(t *testing.T) {
 
 func TestDetectorRootIsStartWithoutTop(t *testing.T) {
 	root := build(t, map[string]string{"go.mod": "module x\n", "auth/a.go": pkg("auth"), "buenzli.toml": goConfig, ".claude/rules/glob-table.json": codeRow})
-	res, err := detectCodeGlobs(context.Background(), setup.Probe{Start: root})
+	res, err := detectCodeGlobs(t.Context(), setup.Probe{Start: root})
 	if err != nil || !res.Missing || res.Root != root {
 		t.Fatalf("got %+v err=%v", res, err)
 	}
@@ -150,14 +151,8 @@ func TestBraceValuesDoubled(t *testing.T) {
 	}
 }
 
-func TestDetectorsRegistered(t *testing.T) {
-	if _, ok := Detectors()["go.code_globs"]; !ok || len(Detectors()) != 1 {
-		t.Fatalf("got %v", Detectors())
-	}
-}
-
 func TestModuleRoot(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t.Run("nested go.mod is nearest", func(t *testing.T) {
 		root := build(t, map[string]string{"go.mod": "module x\n", "svc/go.mod": "module y\n", "svc/a/x.go": pkg("a")})
 		got, err := ModuleRoot(ctx, filepath.Join(root, "svc", "a"), root)
@@ -234,7 +229,7 @@ func setHome(t *testing.T, home string) {
 // TestModuleRootHomeOtherSpelling: without Git the walk stops below $HOME however the start or
 // $HOME is spelled (here through a link).
 func TestModuleRootHomeOtherSpelling(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	base := build(t, map[string]string{"home/go.mod": "module x\n", "home/p/a/x.go": pkg("a")})
 	home, link := filepath.Join(base, "home"), filepath.Join(base, "link")
 	symlink(t, home, link)
@@ -255,7 +250,7 @@ func TestModuleRootTopOtherSpelling(t *testing.T) {
 	outer := filepath.Join(base, "outer")
 	repo, link := filepath.Join(outer, "repo"), filepath.Join(outer, "link")
 	symlink(t, repo, link)
-	if got, err := ModuleRoot(context.Background(), filepath.Join(link, "a"), repo); err != nil || got != "" {
+	if got, err := ModuleRoot(t.Context(), filepath.Join(link, "a"), repo); err != nil || got != "" {
 		t.Errorf("got %q err=%v; want the walk to stop at the top", got, err)
 	}
 }
@@ -264,7 +259,71 @@ func TestModuleRootTopOtherSpelling(t *testing.T) {
 func TestModuleRootHomeMissing(t *testing.T) {
 	base := build(t, map[string]string{"go.mod": "module x\n", "p/a/x.go": pkg("a")})
 	setHome(t, filepath.Join(base, "missing"))
-	if got, err := ModuleRoot(context.Background(), filepath.Join(base, "p", "a"), ""); err != nil || got != base {
+	if got, err := ModuleRoot(t.Context(), filepath.Join(base, "p", "a"), ""); err != nil || got != base {
 		t.Errorf("got %q err=%v; want %q", got, err, base)
+	}
+}
+
+func TestNearestModule(t *testing.T) {
+	tests := []struct {
+		name  string
+		files map[string]string
+		start string // relative to the tree
+		top   string // relative to the tree
+		want  string // relative to the tree; "-" = none
+	}{
+		{"nested go.mod is nearest", map[string]string{"go.mod": "module x\n", "svc/go.mod": "module y\n", "svc/a/x.go": pkg("a")}, "svc/a", ".", "svc"},
+		{"go.work does not count", map[string]string{"go.work": "go 1.22\n", "go.mod": "module x\n", "svc/go.work": "go 1.22\n", "svc/a/x.go": pkg("a")}, "svc/a", ".", "."},
+		{"only go.work is no module", map[string]string{"go.work": "go 1.22\n", "svc/a/x.go": pkg("a")}, "svc/a", ".", "-"},
+		{"stops at top", map[string]string{"go.mod": "module x\n", "repo/a/x.go": pkg("a")}, "repo/a", "repo", "-"},
+		{"a folder named go.mod is not a module", map[string]string{"go.mod/x": "x", "a/x.go": pkg("a")}, "a", ".", "-"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := build(t, tc.files)
+			got, err := NearestModule(filepath.Join(root, tc.start), filepath.Join(root, tc.top))
+			want := ""
+			if tc.want != "-" {
+				want = filepath.Join(root, tc.want)
+			}
+			if err != nil || got != want {
+				t.Errorf("NearestModule(%s, %s) = %q, %v, want %q", tc.start, tc.top, got, err, want)
+			}
+		})
+	}
+}
+
+func TestModuleRootFromToml(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cancelled bool
+		files     map[string]string
+		start     string // relative to the root
+		want      bool
+		wantErr   error
+	}{
+		{"toml lists go", false, map[string]string{"buenzli.toml": goConfig, "svc/go.mod": "module y\n", "svc/a/x.go": pkg("a")}, ".", true, nil},
+		{"no toml", false, map[string]string{"svc/go.mod": "module y\n", "svc/a/x.go": pkg("a")}, ".", false, nil},
+		{"toml without go", false, map[string]string{"buenzli.toml": "stacks = [\"elixir\"]\n", "svc/go.mod": "module y\n"}, ".", false, nil},
+		{"deeper start without go.mod", false, map[string]string{"buenzli.toml": goConfig, "svc/go.mod": "module y\n", "docs/guide/a.md": "x\n"}, "docs/guide", true, nil},
+		{"cancelled", true, map[string]string{"buenzli.toml": goConfig, "svc/go.mod": "module y\n"}, ".", false, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := build(t, tc.files)
+			start := filepath.Join(root, filepath.FromSlash(tc.start))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancelled {
+				cancel()
+			}
+			got, err := ModuleRoot(ctx, start, root)
+			want := ""
+			if tc.want {
+				want = root
+			}
+			if !errors.Is(err, tc.wantErr) || got != want {
+				t.Errorf("ModuleRoot(%q, top) = %q, %v; want %q, %v", start, got, err, want, tc.wantErr)
+			}
+		})
 	}
 }

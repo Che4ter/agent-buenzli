@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -165,5 +166,33 @@ func TestMergeKeepsOrder(t *testing.T) {
 	want := Decision{Context: []string{"a", "b", "c"}, Block: []string{"x", "y"}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("Merge(decisions) mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestParseHarnessEvent(t *testing.T) {
+	tests := []struct {
+		h    Harness
+		name string
+		want EventKind
+		ok   bool
+	}{
+		{Claude, "SessionStart", SessionStart, true},
+		{Claude, "InstructionsLoaded", InstructionsLoaded, true},
+		{Codex, "SubagentStart", SubagentStart, true},
+		{Claude, "PostToolUse", "", false},
+		{Claude, "PreToolUse", PreShell, true},
+		{Codex, "InstructionsLoaded", "", false},
+		{Claude, "session_start", "", false},
+		{Claude, "", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.h)+"/"+tt.name, func(t *testing.T) {
+			if got, ok := ParseHarnessEvent(tt.h, tt.name); got != tt.want || ok != tt.ok {
+				t.Errorf("ParseHarnessEvent(%q, %q) = %q, %v, want %q, %v", tt.h, tt.name, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+	if got, want := HarnessEventKinds(Claude, "PostToolUse"), []EventKind{PostEdit, PostShell}; !slices.Equal(got, want) {
+		t.Errorf("HarnessEventKinds(claude, PostToolUse) = %v, want %v", got, want)
 	}
 }

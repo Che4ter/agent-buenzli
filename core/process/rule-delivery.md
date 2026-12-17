@@ -164,6 +164,7 @@ The neutral event is the name the hooks see; the native event is what the harnes
 |---|---|---|---|
 | claude | `session_start` | `setup_check` | `SessionStart` |
 | claude | `session_start` | `bundled_digest` | `SessionStart` |
+| claude | `session_start` | `reported_reset` | `SessionStart` |
 | claude | `subagent_start` | `digest` | `SubagentStart` |
 | claude | `subagent_start` | `bundled_digest` | `SubagentStart` |
 | claude | `instructions_loaded` | `instlog` | `InstructionsLoaded` |
@@ -171,10 +172,15 @@ The neutral event is the name the hooks see; the native event is what the harnes
 | claude | `pre_shell` | `credo_changed` | `PreToolUse` |
 | claude | `post_edit` | `credo_changed` | `PostToolUse` |
 | claude | `post_shell` | `credo_changed` | `PostToolUse` |
+| claude | `pre_shell` | `vet_changed` | `PreToolUse` |
+| claude | `post_edit` | `vet_changed` | `PostToolUse` |
+| claude | `post_shell` | `vet_changed` | `PostToolUse` |
+| claude | `pre_shell` | `staticcheck_commit` | `PreToolUse` |
 | claude | `post_edit` | `flow_reminder` | `PostToolUse` |
 | codex | `session_start` | `digest_session` | `SessionStart` |
 | codex | `session_start` | `setup_check` | `SessionStart` |
 | codex | `session_start` | `bundled_digest` | `SessionStart` |
+| codex | `session_start` | `reported_reset` | `SessionStart` |
 | codex | `subagent_start` | `digest` | `SubagentStart` |
 | codex | `subagent_start` | `bundled_digest` | `SubagentStart` |
 | codex | `post_edit` | `path_rules` | `PostToolUse` |
@@ -182,6 +188,10 @@ The neutral event is the name the hooks see; the native event is what the harnes
 | codex | `pre_shell` | `credo_changed` | `PreToolUse` |
 | codex | `post_edit` | `credo_changed` | `PostToolUse` |
 | codex | `post_shell` | `credo_changed` | `PostToolUse` |
+| codex | `pre_shell` | `vet_changed` | `PreToolUse` |
+| codex | `post_edit` | `vet_changed` | `PostToolUse` |
+| codex | `post_shell` | `vet_changed` | `PostToolUse` |
+| codex | `pre_shell` | `staticcheck_commit` | `PreToolUse` |
 | codex | `post_edit` | `flow_reminder` | `PostToolUse` |
 
 Limits. Claude Code caps each `additionalContext` string at 10,000 characters (a longer one is saved
@@ -308,15 +318,16 @@ with specs and no rule config can hold a `buenzli.toml` of only `[spec]`, and a 
 the rule files (a stack, a module name, a stale `.claude/buenzli.toml`) never reaches it. `LoadSpec`
 still refuses an unparsable file and an unknown top-level key (the same message as `fetch-rules`),
 and `fetch-rules` itself accepts `spec` as a top-level key and validates the table the same way.
-Keys, each a non-empty list of non-empty strings, each optional (an absent key keeps its default); an
+Keys `specs`, `plans`, `gate_allow`, each a non-empty list of non-empty strings, and `ui` (a boolean), each optional (an absent key keeps its default); an
 unknown key is refused like the other tables (exit 2, `[spec]: unknown key(s) ...; allowed:
-gate_allow, plans, specs`), and so is a `spec` that is not a table:
+gate_allow, plans, specs, ui`), and so is a `spec` that is not a table:
 
 ```toml
 [spec]
 specs      = ["docs/**/specs/*.md"]                          # which files are specs (default)
 plans      = ["docs/**/plans/*.md"]                          # which files are plans (default)
 gate_allow = ["docs/**", "test/fixtures/**", "**/testdata/**"]  # what a spec commit may carry (default)
+ui         = false                                           # no screens: SPEC-01 needs no data-flow table (default true)
 ```
 
 Globs use the one matcher of `core/go/globs`. The table never reaches `--elixir-config` or any

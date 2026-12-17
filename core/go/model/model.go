@@ -105,6 +105,27 @@ func HarnessEventOf(kind EventKind, harness Harness) (HarnessEvent, bool) {
 	return e, ok
 }
 
+// HarnessEventKinds are the event kinds that harness delivers under its own event name (as
+// HarnessEventOf gives it, e.g. "PostToolUse"), in Events order; empty for a name it does not use.
+func HarnessEventKinds(harness Harness, name string) []EventKind {
+	var kinds []EventKind
+	for _, kind := range events {
+		if e, ok := harnessEvents[kind][harness]; ok && e.Name == name {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
+}
+
+// ParseHarnessEvent is the event kind harness delivers under its own event name; ok is false for
+// a name that no kind has or that several share (use HarnessEventKinds to list those).
+func ParseHarnessEvent(h Harness, name string) (EventKind, bool) {
+	if kinds := HarnessEventKinds(h, name); len(kinds) == 1 {
+		return kinds[0], true
+	}
+	return "", false
+}
+
 // EditedFile is one file an edit or a shell call changed.
 type EditedFile struct {
 	Path     string   // absolute, resolved
@@ -119,6 +140,9 @@ type Event struct {
 	Harness                                                            Harness
 	Cwd, Start, Root, SessionID, AgentID, AgentType, ToolUseID, Source string // Root "" = no Git root
 	Edits                                                              []EditedFile
+	// Command is the shell command text of a pre_shell or post_shell event, capped at 64 KiB; "" for
+	// every other event.
+	Command string
 	// Record is the event's log record: the whole payload for instructions_loaded (logged as it
 	// came), empty otherwise. It stays a map[string]any, unlike the typed payloads it comes from,
 	// because hooklog.Event takes a map and the record keeps fields no mapping reads.

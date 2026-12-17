@@ -240,6 +240,8 @@ Tag scheme: one annotated tag `v<VERSION>` per release, for example `v0.4.0`, on
 
 `scripts/check-plugin-version [--stamp] [--release] [ROOT]` fails when any version source above differs from `VERSION` (exit 1, one line `<file>: <found> != <VERSION>` per mismatch; exit 2 on a missing `VERSION` or an unreadable or unparsable source; there is no tag diff). `--stamp` writes `VERSION` into every `plugin.json` and `@version`, then checks. `--release` also refuses an `(unreleased)` newest heading. `scripts/public-release` runs it with `--stamp` on the private checkout (step 1; a stamp that changes a file stops the run until it is committed) and with `--release` on the public clone (step 5) before every push. Its tests are `scripts/test/test_check_plugin_version.py`.
 
+The supported range of the setup check is not stamped: the release commit of a new minor version raises it by hand (the decision record on the supported version range: the last two minors). Set `versions.Newest` in `core/go/versions/versions.go` to the new minor and `versions.Oldest` to the one before, change the range lines in `core/hooks/README.md` ("Version range") and the root `README.md` (setup check) and the `Supported range:` line of the new CHANGELOG section (`TestRangeFollowsVersionFile` and the CHANGELOG test of `core/go/versions/` fail until they agree with `VERSION`), and update the golden cases of `harnesses/test/fixtures/golden/setup_check/` that print the range.
+
 ### Release assets and SHA256SUMS
 
 One definition for every reader of the file (`scripts/verify-binaries`, `scripts/publish-install-source`, `scripts/build-release-zip`, the Mix package, `install.sh`, `install.ps1`); each reader cites this section.

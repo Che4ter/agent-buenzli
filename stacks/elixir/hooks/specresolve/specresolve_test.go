@@ -85,7 +85,7 @@ func checkWith(t *testing.T, root, spec string, r speccheck.Resolver) ([]specche
 	t.Helper()
 	o := speccheck.Options{Resolvers: []speccheck.StackResolver{{Stack: "elixir", Detect: Detector, Resolver: r}}}
 	write(t, root, "docs/specs/s.md", spec)
-	fs, ns, err := o.CheckSpec(context.Background(), root, "docs/specs/s.md", []speccheck.Stack{{Name: "elixir", Root: root}})
+	fs, ns, err := o.CheckSpec(context.Background(), root, "docs/specs/s.md", speccheck.DefaultGlobs(), []speccheck.Stack{{Name: "elixir", Root: root}})
 	if err != nil {
 		t.Fatal(err)
 	}

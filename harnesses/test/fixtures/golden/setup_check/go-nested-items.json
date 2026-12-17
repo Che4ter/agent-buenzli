@@ -1,0 +1,83 @@
+{
+  "name": "go-nested-items",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "path_only": [
+        "git"
+      ]
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.5.0-rc.8\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/go-errors.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{\"go-errors.md\": [\"/*.go\", \"**/internal/**/*.go\", \"**/cmd/**/*.go\", \"**/pkg/**/*.go\"]}\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: buenzli fetch-rules --check\n"
+    },
+    {
+      "write": "@PROJECT@/svc/go.mod",
+      "text": "module example.invalid/svc\n\ngo 1.22\n"
+    },
+    {
+      "write": "@PROJECT@/svc/auth/auth.go",
+      "text": "package auth\n"
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "setup check for @PROJECT@: 3 missing.",
+            "\n1. Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md: 1 (svc/). Fix: Ask the user; on a yes add \"svc/**/*.go\" to [code] go in buenzli.toml",
+            "\n2. No staticcheck.conf enables the checks the Go rules cite (ST1000, ST1003, ST1016, ST1020, ST1021, ST1022) for the module at @PROJECT@/svc. Fix: Ask the user; on a yes write staticcheck.conf at @PROJECT@/svc with checks = [\"inherit\", \"ST1000\", \"ST1003\", \"ST1016\", \"ST1020\", \"ST1021\", \"ST1022\"] and initialisms = [\"inherit\"], then run staticcheck once and show the count of findings. Decline: @LAUNCHER_Q@ setup decline go.staticcheck_conf --root '@PROJECT@/svc'",
+            "\n3. staticcheck is not available for the module at @PROJECT@/svc (no tool directive in go.mod and none on PATH), so the commit check stays silent. Fix: Ask the user; on a yes run go get -tool honnef.co/go/tools/cmd/staticcheck@v0.8.2 in @PROJECT@/svc (Go 1.24 or newer) and propose the commit of go.mod and go.sum. Decline: @LAUNCHER_Q@ setup decline go.staticcheck_tool --root '@PROJECT@/svc'"
+          ],
+          "not_contains": [
+            "gopls-lsp"
+          ]
+        }
+      }
+    }
+  ]
+}

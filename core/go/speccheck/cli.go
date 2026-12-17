@@ -28,7 +28,7 @@ modules and functions the rows name exist; a new one is marked "(new)"). It only
                     outside the allow-list (default docs/**, test/fixtures/**, **/testdata/**), and
                     every staged spec and plan is checked as the index holds it. It always looks at the whole commit,
                     whatever --root is (paths are relative to the Git toplevel). The globs come from
-                    the [spec] table of buenzli.toml (specs, plans, gate_allow).
+                    the [spec] table of buenzli.toml (specs, plans, gate_allow, ui).
 
   --root <dir>  the project root; default the Git root of the working folder, else the working
                 folder. With --root, the spec paths are relative to it; without, to the working folder.
@@ -170,6 +170,10 @@ func runPlan(ctx context.Context, f folders, plan string, stdout, stderr io.Writ
 
 // runSpecs is `spec-check <spec.md>...`: every spec must exist before any is checked.
 func (o Options) runSpecs(ctx context.Context, f folders, files []string, stdout, stderr io.Writer) int {
+	g, err := LoadGlobs(f.root)
+	if err != nil {
+		return usageError(stderr, err.Error())
+	}
 	var abss []string
 	for _, file := range files {
 		abs := file
@@ -193,7 +197,7 @@ func (o Options) runSpecs(ctx context.Context, f folders, files []string, stdout
 			rel = file
 		}
 		rel = filepath.ToSlash(rel)
-		findings, notes, err := o.CheckSpec(ctx, f.root, rel, present)
+		findings, notes, err := o.CheckSpec(ctx, f.root, rel, g, present)
 		if err != nil {
 			notes = append(notes, Note{Rel: rel, Text: "not checked: " + err.Error()})
 		}

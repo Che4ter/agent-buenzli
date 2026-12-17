@@ -32,7 +32,32 @@ const maxNamed = 5
 // file-system root, as the Elixir walk). top and $HOME are matched as the same folder
 // (os.SameFile), whatever their spelling. A stat error other than "not there" is returned when no
 // root was found (the caller counts the stack as absent and logs it, rule INPUT-01).
+//
+// A project with Git whose root buenzli.toml lists "go" counts as a Go project even when the walk
+// finds no go.mod (the modules are nested): the root is the Git root. Shell events, which detect
+// from the working folder only, rely on this; the config is read once per call.
 func ModuleRoot(ctx context.Context, start, top string) (string, error) {
+	root, err := walkUp(ctx.Err, start, top, "go.mod", "go.work")
+	if root != "" || top == "" || ctx.Err() != nil {
+		return root, err
+	}
+	if pc, cerr := fetchrules.ReadConfig(top); cerr == nil && pc != nil && listsGo(pc.Raw()) {
+		return top, nil
+	}
+	return root, err
+}
+
+// NearestModule is the nearest folder holding a regular go.mod file (a go.work does not count),
+// from start up to top, with the stops of ModuleRoot: the module whose root the Go hooks run
+// `go vet` and `go list` in. "" when there is none; a stat error other than "not there" is
+// returned when no module was found.
+func NearestModule(start, top string) (string, error) {
+	return walkUp(func() error { return nil }, start, top, "go.mod")
+}
+
+// walkUp is the walk of ModuleRoot and NearestModule: the first folder from start up holding a
+// regular file of one of names. stop is asked before each folder; its error ends the walk.
+func walkUp(stop func() error, start, top string, names ...string) (string, error) {
 	nogit := top == ""
 	var isBound func(string) bool
 	if nogit {
@@ -42,13 +67,13 @@ func ModuleRoot(ctx context.Context, start, top string) (string, error) {
 	}
 	var firstErr error
 	for dir := start; ; dir = filepath.Dir(dir) {
-		if err := ctx.Err(); err != nil {
+		if err := stop(); err != nil {
 			return "", err
 		}
 		if nogit && (isBound(dir) || filepath.Dir(dir) == dir) {
 			break
 		}
-		for _, name := range []string{"go.mod", "go.work"} {
+		for _, name := range names {
 			info, err := os.Stat(filepath.Join(dir, name))
 			switch {
 			case err == nil && info.Mode().IsRegular():
@@ -67,27 +92,54 @@ func ModuleRoot(ctx context.Context, start, top string) (string, error) {
 // Detectors are the Go stack's setup detectors by their `detect` names (setup.Options.Detectors).
 func Detectors() map[string]setup.Detector {
 	return map[string]setup.Detector{
-		"go.code_globs": detectCodeGlobs,
+		"go.code_globs":       detectCodeGlobs,
+		"go.staticcheck_conf": detectStaticcheckConf,
+		"go.gopls_lsp":        detectGoplsLsp,
 	}
 }
 
 // detectCodeGlobs is the item go.code_globs: Go package folders that the go-errors.md row of the
-// effective glob-table.json does not reach, so the code-layer rules never load there. Silent unless
-// buenzli.toml (at the config root: the Git root, else the start folder) lists "go" and the table
-// has the row; it walks from the config root with the --init walk and warns only on suggested globs,
-// never on unclear folders. Fail open: an unreadable config or table and a walk past the bound are
-// "not missing"; a walk error is returned (logged, the item skipped).
+// effective glob-table.json does not reach, so the code-layer rules never load there. It looks at
+// the config root (the Git root, else the start folder), then at each module root (EachModule's
+// roots) that holds its own buenzli.toml, and reports the first finding whose root is not declined.
+// A root is silent unless its buenzli.toml lists "go" and its table has the row; it walks from
+// that root with the --init walk and warns only on suggested globs, never on unclear folders.
+// Fail open: an unreadable config or table and a walk past the bound are "not missing"; a walk
+// error is returned (logged, the item skipped); module roots that cannot be listed are left out.
 func detectCodeGlobs(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	root := p.Top
 	if root == "" {
 		root = p.Start
 	}
-	v, err := p.Memo("go.layout\x00"+root, func() (any, error) { return codeGlobs(ctx, root) })
-	if err != nil {
-		return setup.Result{}, err
+	roots := []string{root}
+	if mods, err := moduleRoots(ctx, p); err == nil {
+		for _, m := range mods {
+			if !slices.Contains(roots, m) {
+				roots = append(roots, m)
+			}
+		}
 	}
-	res, _ := v.(setup.Result)
-	return res, nil
+	var first *setup.Result
+	for _, r := range roots {
+		v, err := p.Memo("go.layout\x00"+r, func() (any, error) { return codeGlobs(ctx, r) })
+		if err != nil {
+			return setup.Result{}, err
+		}
+		res, _ := v.(setup.Result)
+		if !res.Missing {
+			continue
+		}
+		if p.Declined == nil || !p.Declined(p.ItemID, res.Root) {
+			return res, nil
+		}
+		if first == nil {
+			first = &res
+		}
+	}
+	if first != nil {
+		return *first, nil
+	}
+	return setup.Result{}, nil
 }
 
 func codeGlobs(ctx context.Context, root string) (setup.Result, error) {

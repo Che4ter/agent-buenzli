@@ -50,7 +50,7 @@
           "event": "SessionStart",
           "contains": [
             "1 missing",
-            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.4 to 0.5.",
+            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.5 to 0.6.",
             "Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync.",
             "setup decline elixir.version --root @PROJECT_Q@"
           ]
@@ -77,7 +77,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.4 to 0.5."
+            "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.5 to 0.6."
           ]
         }
       }
@@ -94,7 +94,7 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.lock",
-          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.6.0\", depth: 1]},\n}\n"
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.7.0\", depth: 1]},\n}\n"
         }
       ],
       "expect": {
@@ -102,7 +102,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.6.0, which is newer than this plugin supports (0.4 to 0.5).",
+            "buenzli_elixir is pinned to v0.7.0, which is newer than this plugin supports (0.5 to 0.6).",
             "claude plugin marketplace update agent-buenzli"
           ],
           "not_contains": [
@@ -146,7 +146,7 @@
         },
         {
           "write": "@PROJECT@/deps/buenzli_elixir/stacks/elixir/checks/mix.exs",
-          "text": "defmodule Buenzli.MixProject do\n  @version \"0.4.1\"\nend\n"
+          "text": "defmodule Buenzli.MixProject do\n  @version \"0.5.1\"\nend\n"
         }
       ],
       "expect": {

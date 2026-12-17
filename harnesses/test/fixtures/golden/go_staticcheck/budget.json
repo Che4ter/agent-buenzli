@@ -1,0 +1,76 @@
+{
+  "name": "budget",
+  "dispatch": "go-staticcheck.json",
+  "options": {
+    "staticcheck_commit": {
+      "budget_ms": 500
+    }
+  },
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "staticcheck",
+      "script": "#!/bin/sh\nexec sleep 20\n"
+    },
+    {
+      "write": "go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\nvar x = 1\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PreToolUse",
+          "equals": "staticcheck on the Go lines this commit changes:\nNot checked (time): ."
+        },
+        "elapsed_max_ms": 10000,
+        "log": [
+          {
+            "hook": "go.staticcheck_commit",
+            "outcome": "timeout",
+            "packages": 1
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -33,6 +33,7 @@ type Layout struct {
 	Truncated bool     // the walk stopped at the entry bound
 	HasModule bool     // a go.mod file was visited (the root's counts even past the bound)
 	files     map[string][]string
+	modules   map[string]bool // folders holding a regular go.mod file (module roots)
 }
 
 // Suggestion is the globs to add and the folders left for the user to decide (trailing "/").
@@ -144,13 +145,14 @@ func buildIgnored(line string) bool {
 // files is not a test, not generated and not build-ignored. It never enters hidden or "_" folders,
 // testdata, vendor or node_modules. After maxEntries entries it stops with Truncated set.
 func Walk(ctx context.Context, root string, maxEntries int) (Layout, error) {
-	l := Layout{files: map[string][]string{}}
+	l := Layout{files: map[string][]string{}, modules: map[string]bool{}}
 	// WalkDir does not enter a root that is itself a symlink, while Lstat(root/go.mod) resolves it.
 	if r, err := filepath.EvalSymlinks(root); err == nil {
 		root = r
 	}
 	if fi, err := os.Lstat(filepath.Join(root, "go.mod")); err == nil && fi.Mode().IsRegular() {
 		l.HasModule = true
+		l.modules["."] = true
 	}
 	count := 0
 	mains := map[string]bool{}
@@ -183,6 +185,9 @@ func Walk(ctx context.Context, root string, maxEntries int) (Layout, error) {
 		}
 		if name == "go.mod" && d.Type().IsRegular() {
 			l.HasModule = true
+			if rel, err := filepath.Rel(root, filepath.Dir(p)); err == nil {
+				l.modules[filepath.ToSlash(rel)] = true
+			}
 		}
 		if !d.Type().IsRegular() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			return nil
@@ -235,7 +240,12 @@ func isCovered(dir string, files []string, covered []string) bool {
 	return false
 }
 
-func isUnclear(dir string, mainOnly map[string]bool) bool {
+// isUnclear reports whether dir is left for the user to decide: a main-only folder or one with an
+// unclear name segment. A module root (a folder holding go.mod) is never unclear.
+func isUnclear(dir string, mainOnly, modules map[string]bool) bool {
+	if modules[dir] {
+		return false
+	}
 	if mainOnly[dir] {
 		return true
 	}
@@ -250,7 +260,7 @@ func isUnclear(dir string, mainOnly map[string]bool) bool {
 // Suggest returns the globs that cover the package folders the covered globs miss. A top-level
 // folder with an uncovered package folder collapses to <top>/**/*.go unless an uncovered folder
 // under it is unclear; then each clear one gets <dir>/*.go. Unclear folders (unclear names,
-// main-only folders) are only listed. It never emits **/*.go.
+// main-only folders) are only listed; a module root is never unclear. It never emits **/*.go.
 func Suggest(l Layout, covered []string) Suggestion {
 	mainOnly := map[string]bool{}
 	for _, d := range l.MainOnly {
@@ -269,7 +279,7 @@ func Suggest(l Layout, covered []string) Suggestion {
 		if i := strings.IndexByte(dir, '/'); i >= 0 {
 			top = dir[:i]
 		}
-		byTop[top] = append(byTop[top], item{dir, isUnclear(dir, mainOnly)})
+		byTop[top] = append(byTop[top], item{dir, isUnclear(dir, mainOnly, l.modules)})
 	}
 	var s Suggestion
 	for top, items := range byTop {

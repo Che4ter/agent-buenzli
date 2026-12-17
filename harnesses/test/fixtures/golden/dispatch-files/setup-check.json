@@ -163,9 +163,14 @@
             "scope": "project",
             "optional": false,
             "requires": [],
-            "message": "buenzli.toml configures the rules of this project but the generated rule files in .claude/rules (or glob-table.json) are missing.",
-            "fix": "Run {buenzli} fetch-rules --root {root}, then propose the commit of the generated .claude/rules files.",
-            "options": {}
+            "message": "{problem}",
+            "fix": "{fix}",
+            "options": {
+              "vars": [
+                "problem",
+                "fix"
+              ]
+            }
           },
           {
             "id": "core.ci",
@@ -191,7 +196,7 @@
             "optional": true,
             "requires": [],
             "message": "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional.",
-            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. `.git/hooks` is shared by the main checkout and every linked worktree; the guard skips the gate in a checkout whose `mix.lock` has no `buenzli_elixir` yet. A fresh linked worktree runs `mix deps.get` before its first commit: its lock has the dependency, so the gate runs and needs it fetched. The || exit 1 is what stops the commit, so keep it. Outside Elixir the buenzli binary must be on PATH: README section CI and machines without the plugin. Without a binary the hook refuses every commit: tell the user `git commit --no-verify` skips it for one commit, and BUENZLI_BIN names the binary for the Mix form.",
+            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. `.git/hooks` is shared by the main checkout and every linked worktree; the guard skips the gate in a checkout whose `mix.lock` has no `buenzli_elixir` yet. A fresh linked worktree runs `mix deps.get` before its first commit: its lock has the dependency, so the gate runs and needs it fetched. The || exit 1 is what stops the commit, so keep it. Outside Elixir the line runs buenzli from PATH, else from `.tools/buenzli/buenzli` (README section CI and machines without the plugin). Without a binary the hook stops the commit with one line naming the install command; BUENZLI_BIN names the binary for the Mix form.",
             "options": {
               "vars": [
                 "command",
@@ -291,6 +296,51 @@
                 "globs"
               ]
             }
+          },
+          {
+            "id": "go.staticcheck_conf",
+            "stack": "go",
+            "detect": "go.staticcheck_conf",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "No staticcheck.conf enables the checks the Go rules cite (ST1000, ST1003, ST1016, ST1020, ST1021, ST1022) for the module at {module}.",
+            "fix": "Ask the user; on a yes write staticcheck.conf at {module} with checks = [\"inherit\", \"ST1000\", \"ST1003\", \"ST1016\", \"ST1020\", \"ST1021\", \"ST1022\"] and initialisms = [\"inherit\"], then run staticcheck once and show the count of findings.",
+            "options": {
+              "vars": [
+                "module"
+              ]
+            }
+          },
+          {
+            "id": "go.staticcheck_tool",
+            "stack": "go",
+            "detect": "go.staticcheck_tool",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "staticcheck is not available for the module at {module} ({reason}), so the commit check stays silent.",
+            "fix": "Ask the user; on a yes run go get -tool honnef.co/go/tools/cmd/staticcheck@{version} in {module} (Go 1.24 or newer) and propose the commit of go.mod and go.sum{rebuild}.",
+            "options": {
+              "vars": [
+                "module",
+                "reason",
+                "version",
+                "rebuild"
+              ],
+              "version": "v0.8.2"
+            }
+          },
+          {
+            "id": "go.gopls_lsp",
+            "stack": "go",
+            "detect": "go.gopls_lsp",
+            "scope": "machine",
+            "optional": false,
+            "requires": [],
+            "message": "The gopls-lsp plugin is not enabled: Claude would get Go compiler diagnostics after each edit at no wait.",
+            "fix": "Ask the user; on a yes enable gopls-lsp@claude-plugins-official (it needs gopls on PATH: go install golang.org/x/tools/gopls@latest).",
+            "options": {}
           }
         ]
       }

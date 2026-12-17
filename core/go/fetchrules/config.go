@@ -61,6 +61,7 @@ type ElixirTable struct {
 // A key that is not set stays nil (the reader applies its default).
 type SpecTable struct {
 	Specs, Plans, GateAllow []string
+	UI                      *bool // `ui`; nil when not set (a UI is assumed), false lifts the SPEC-01 flow table
 	Choice                  Choice
 }
 

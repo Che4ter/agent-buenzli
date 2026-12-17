@@ -1,4 +1,4 @@
-> **Status (2026-12-13):** current — release v0.5.0.
+> **Status (2026-12-17):** current — release v0.6.0.
 
 <p align="center"><img src="docs/assets/buenzli/buenzli.svg" alt="Agent Bünzli" width="128"></p>
 
@@ -77,11 +77,11 @@ After the install you do nothing else by hand. Open a session in the project, ne
 - **An existing project:** the same check, plus what it finds: the stack's package and checks with a baseline, the CI step, rules copied into `.claude/rules` by hand, an older docs or spec format, a pin outside the supported range.
 - **Machine items:** superpowers (the process skills the playbook builds on; recommended, never required) and rtk (compresses command output; optional, offered once).
 
-The check itself only reads: it writes no file and runs no installer, `mix` or network call. A no is recorded with `buenzli setup decline <item> [--root <dir>]`; `buenzli setup reset [<item> [--root <dir>]]` forgets it. Opt-outs: `BUENZLI_SETUP_CHECK=off`, or an empty file `.claude/buenzli-setup-check-off` at the Git root or the stack's root. Details: [core/hooks/README.md](core/hooks/README.md#setup-check).
+The check itself only reads: it writes no file and runs no installer, `mix` or network call. A no is recorded with `buenzli setup decline <item> [--root <dir>]`; `buenzli setup reset [<item> [--root <dir>]]` forgets it. Without a plugin data folder the no is kept in `.claude/buenzli-setup-declines` in the project: git-ignore that file (it holds local paths, and a committed machine record would silence that item for every clone). Opt-outs: `BUENZLI_SETUP_CHECK=off`, or an empty file `.claude/buenzli-setup-check-off` at the Git root or the stack's root. Details: [core/hooks/README.md](core/hooks/README.md#setup-check).
 
 - Three skills do the larger changes on a branch of their own, after a yes, and never merge or push: `rules-migrate` (hand-copied rules to generated ones), `docs-migrate` ([docs format](#docs-format)) and `spec-upgrade` ([spec phase](#spec-phase)). A no is recorded in `buenzli.toml` (`choice = "own"`).
 - The decline command writes the plugin's data folder, outside the workspace: a sandboxed shell (Codex workspace-write, Claude Code's sandbox) may refuse it or ask first. Two decline calls at the same moment may lose one record; run the command again.
-- The plugin reads projects pinned within the last two minor releases (0.4 to 0.5) silently; outside that range the item names the fix (bump the pin, or update the plugin) ([ADR 0009](docs/decisions/0009-supported-version-range.md)).
+- The plugin reads projects pinned within the last two minor releases (0.5 to 0.6) silently; outside that range the item names the fix (bump the pin, or update the plugin) ([ADR 0009](docs/decisions/0009-supported-version-range.md)).
 - The Adopt section of each stack README ([Elixir](stacks/elixir/README.md#adopt), [Android](stacks/android/README.md#adopt)) lists the same steps for doing them by hand.
 
 Steps that stay manual, each with its reason:
@@ -118,6 +118,34 @@ Hooks run the plugin's binary; every gate runs the binary your project pins, so 
 - **Other stacks, GitHub Actions:** `uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>`. Inputs `version`, `verify-attestation` (default `"true"`), `repository`, `token`; output `path`. The pinned commit is the trust anchor.
 - **Other stacks, any machine:** `sh install.sh --version <version> --dir <dir>` (POSIX sh) or `install.ps1 -Version <version> -Dir <dir>` (PowerShell 5.1 or 7, also under Constrained Language Mode). Exit 0 installed, 1 verification failed, 2 usage or download problem. The scripts never edit `PATH`.
 - **By hand:** download the asset and `SHA256SUMS` of the tag, then `sha256sum -c --ignore-missing SHA256SUMS` (macOS: `shasum -a 256 -c --ignore-missing SHA256SUMS`).
+- **Project-local binary (the spec gate):** the pre-commit line the setup check offers runs `buenzli` from `PATH`, else `.tools/buenzli/buenzli`, and without either stops the commit with one line naming the install command. Install it from the project's own setup script with `sh setup/install.sh --version <version> --dir .tools/buenzli` and keep `.tools/` out of Git (`.gitignore`). A fresh linked worktree has no `.tools/`: install there too, or put `buenzli` on `PATH`. On Windows the installer writes `buenzli.exe`.
+- **Azure DevOps (example, not tested in this repo):** install the pinned release into a cached folder, then check the rules. `setup/install.sh` comes from a checkout of the release tag, and the cache key holds the version, so a new version fetches again.
+
+```yaml
+resources:
+  repositories:
+    - repository: agent-buenzli
+      type: github
+      name: Che4ter/agent-buenzli
+      ref: refs/tags/v<version>
+      endpoint: <your GitHub service connection>
+variables:
+  buenzliVersion: "<version>"
+steps:
+  - checkout: self
+  - checkout: agent-buenzli   # the repository resource above, at the tag v<version>
+  - task: Cache@2
+    inputs:
+      key: 'buenzli | "$(buenzliVersion)" | "$(Agent.OS)"'
+      path: $(Pipeline.Workspace)/buenzli
+      cacheHitVar: BUENZLI_CACHED
+  - script: sh $(Pipeline.Workspace)/s/agent-buenzli/setup/install.sh --version $(buenzliVersion) --dir $(Pipeline.Workspace)/buenzli
+    condition: ne(variables.BUENZLI_CACHED, 'true')
+    displayName: Install buenzli
+  - script: $(Pipeline.Workspace)/buenzli/buenzli fetch-rules --check --root .
+    workingDirectory: $(Build.SourcesDirectory)/<your-repo>
+    displayName: Check the rules
+```
 
 **Verify the binary.** Every plugin tree carries the Go source it is built from as `src/`. `scripts/verify-binaries [--sums FILE] [<folder>]` rebuilds the six release targets from a checkout of the release tag `v<X.Y.Z>` (or from a plugin's `src/`, with `--sums` and the release's `SHA256SUMS`) and compares each digest, and a folder of downloaded binaries when one is given; `gh attestation verify <file> --repo Che4ter/agent-buenzli` checks the build provenance. The build is reproducible, and every hook log line carries the binary's `version`. Details: [core/process/rule-delivery.md](core/process/rule-delivery.md) and [core/process/public-release.md](core/process/public-release.md).
 

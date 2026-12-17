@@ -3,6 +3,7 @@
 # (an async function body with stub globals), and wf-status.mjs on a temporary git repository.
 # Usage: sh scripts/test/workflow-template-test.sh   (exit 0 = all ok; needs node and git)
 set -eu
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1  # a global commit.gpgsign would prompt for a passphrase
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

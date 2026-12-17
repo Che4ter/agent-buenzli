@@ -345,7 +345,7 @@ func pluginRoot(env model.HookEnv) string {
 // detectors' (Probe.log), go through log.
 func (o Options) evaluate(ctx context.Context, log hooklog.Logger, ev model.Event, env model.HookEnv, items []item) []evaluated {
 	present := func(it item) bool { return it.Stack == "core" || slices.Contains(env.Stacks, it.Stack) }
-	declines := loadDeclines(log, env.DataDir)
+	declines := loadAllDeclines(log, env.DataDir, eventRoot(ev))
 	base := Probe{Harness: ev.Harness, Start: ev.Start, Top: ev.Root, DataDir: env.DataDir, PluginRoot: pluginRoot(env),
 		Stacks: env.Stacks, StackRoots: env.StackRoots, Declined: declines.Has, configs: newConfigCache(o.readFile), memo: &runMemo{keys: map[string]*memoEntry{}}, log: log, goos: o.targetOS(), pinned: o.PinnedVersions}
 	dctx, cancel := context.WithTimeout(ctx, o.deadline())
@@ -576,12 +576,10 @@ func expandText(log hooklog.Logger, text string, e evaluated, buenzli, root stri
 
 const intro = "agent-buenzli setup check for %s: %s. Ask the user before each item that changes something " +
 	"(one yes per item, or one yes for all if the user offers it). On a no, change nothing and run the item's " +
-	"decline command, so the check stops listing it (it writes the plugin's data folder, so the shell may ask for " +
+	"decline command, so the check stops listing it (it writes the plugin's data folder or, without one, .claude/ in the project, so the shell may ask for " +
 	"permission). Items that need a restart apply from the next session."
 
 const outro = "Silence this check: BUENZLI_SETUP_CHECK=off, or an empty file .claude/buenzli-setup-check-off."
-
-const noDecline = "not available without the plugin data folder"
 
 // counts names the required items as "missing" and the optional ones apart, so the number matches
 // the numbered list below it.
@@ -608,11 +606,11 @@ func (o Options) render(log hooklog.Logger, ev model.Event, env model.HookEnv, m
 	prRoot, exe := pluginRoot(env), o.exe()
 	buenzli := ""
 	if sh.hasBinary(prRoot, exe) {
-		buenzli = sh.command(prRoot, exe) // else no way to name the binary: no decline command to print
+		buenzli = sh.command(prRoot, exe) // else the commands name `buenzli` plainly
 	}
 	named := buenzli
 	if named == "" {
-		named = "buenzli" // a fix still reads as a command; the decline segment says it is not available
+		named = "buenzli" // a fix and a decline still read as a command
 	}
 	var lines []string
 	lines = append(lines, fmt.Sprintf(intro, eventRoot(ev), counts(missing)))
@@ -622,13 +620,16 @@ func (o Options) render(log hooklog.Logger, ev model.Event, env model.HookEnv, m
 			root = eventRoot(ev)
 		}
 		quotedRoot := sh.quote(root)
-		decline := noDecline
-		if env.DataDir != "" && buenzli != "" {
-			decline = buenzli + " setup decline " + e.it.ID
-			if e.it.Scope == "project" {
-				decline += " --root " + quotedRoot
-			}
+		// Without a data folder the decline is kept in the project (--project-dir), where the
+		// next session's hook reads it back (loadAllDeclines).
+		decline := named + " setup decline " + e.it.ID
+		if e.it.Scope == "project" {
+			decline += " --root " + quotedRoot
+		}
+		if env.DataDir != "" {
 			decline += " --data-dir " + sh.quote(env.DataDir)
+		} else {
+			decline += " --project-dir " + sh.quote(eventRoot(ev))
 		}
 		out := oneLine(expand(log, e.it.Message, e, named, quotedRoot))
 		if fix := oneLine(expand(log, e.it.Fix, e, named, quotedRoot)); fix != "" {

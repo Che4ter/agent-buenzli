@@ -14,7 +14,7 @@ import (
 
 var (
 	topKeys         = []string{"repo", "ref", "stacks", "core", "otp_app", "modules", "overrides", "code", "elixir", "spec", "docs"}
-	specKeys        = []string{"specs", "plans", "gate_allow", "choice", "format"}
+	specKeys        = []string{"specs", "plans", "gate_allow", "ui", "choice", "format"}
 	docsKeys        = []string{"choice", "format"}
 	elixirKeys      = []string{"house_dir", "edits_file", "files"}
 	elixirFileKeys  = []string{"name", "sources", "paths", "house"}
@@ -354,7 +354,7 @@ func checkOverrideCollisions(cfg map[string]any) error {
 	return nil
 }
 
-// checkSpec checks the [spec] table: its keys, the three glob lists and the recorded answer.
+// checkSpec checks the [spec] table: its keys, the three glob lists, `ui` and the recorded answer.
 func checkSpec(raw any) error {
 	table, ok := raw.(map[string]any)
 	if !ok {
@@ -371,6 +371,11 @@ func checkSpec(raw any) error {
 		list, isList := stringList(v)
 		if !isList || len(list) == 0 || slices.Contains(list, "") {
 			return errf("%s: [spec] `%s` must be a non-empty list of strings", ConfigName, key)
+		}
+	}
+	if v, ok := table["ui"]; ok {
+		if _, isBool := v.(bool); !isBool {
+			return errf("%s: [spec]: ui must be true or false", ConfigName)
 		}
 	}
 	return checkChoice("spec", table)
