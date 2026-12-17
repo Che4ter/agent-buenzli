@@ -18,7 +18,7 @@
         "url": "https://github.com/Che4ter/agent-buenzli-marketplace.git",
         "path": "claude/agent-buenzli",
         "ref": "main",
-        "sha": "ed1c09745eebd82afe59426b268fc7eb3af9aa27"
+        "sha": "21db11f93fd637b6d3a8ecfe625a37fd39fa6dbe"
       },
       "description": "Language-free rule delivery and the hooks of each detected stack (Elixir: Credo on changed lines, setup check, skills)."
     }

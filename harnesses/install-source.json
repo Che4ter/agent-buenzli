@@ -2,7 +2,7 @@
   "repo": "https://github.com/Che4ter/agent-buenzli-marketplace.git",
   "path": "claude/agent-buenzli",
   "ref": "main",
-  "sha": "ed1c09745eebd82afe59426b268fc7eb3af9aa27",
+  "sha": "21db11f93fd637b6d3a8ecfe625a37fd39fa6dbe",
   "renames": {
     "buenzli-core": "agent-buenzli",
     "buenzli-elixir": "agent-buenzli"
