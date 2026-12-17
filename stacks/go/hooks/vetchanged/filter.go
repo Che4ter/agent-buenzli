@@ -113,7 +113,7 @@ func parseVet(r vetRun) (findings []finding, notCompiling bool, err error) {
 		if err := dec.Decode(&tree); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return nil, false, fmt.Errorf("decode go vet -json: %v", err)
+			return nil, false, fmt.Errorf("decode go vet -json: %w", err)
 		}
 		for _, analyzers := range tree {
 			for _, raw := range analyzers {

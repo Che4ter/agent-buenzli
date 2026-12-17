@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
@@ -620,5 +621,13 @@ func TestHandleRealFindingWithCompileEntry(t *testing.T) {
 	}
 	if !hasRecord(logs(), map[string]any{"outcome": "checked", "issues": float64(1), "not_compiling": float64(1)}) {
 		t.Errorf("log %v, want a checked record with 1 issue and not_compiling 1", logs())
+	}
+}
+
+func TestGitLinesKeepsTheCauseKind(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no git
+	_, _, err := gitLines(t.Context(), t.TempDir(), "diff")
+	if !errors.Is(err, errGit) || !errors.Is(err, exec.ErrNotFound) || errkind.Of(err) != errkind.NotFound {
+		t.Errorf("gitLines(no git) = %v (kind %q); want errGit and exec.ErrNotFound, kind %q", err, errkind.Of(err), errkind.NotFound)
 	}
 }

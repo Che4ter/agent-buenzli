@@ -326,7 +326,7 @@ func writeFile(path, text string) error {
 		err = replace.File(tmp, path)
 	}
 	if err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp) // best-effort removal of our own temp file; the write error is the one returned
 		return osCallFailed(path, "", err)
 	}
 	return nil

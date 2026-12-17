@@ -225,7 +225,7 @@ func treeSHAOf(ctx context.Context, dest, p string) (string, error) {
 	if err != nil {
 		return "", osCallFailed(os.TempDir(), "", err)
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }() // best-effort removal of our own temp folder; the result is already decided
 	gd := filepath.Join(tmp, "g.git")
 	if _, err := git(ctx, "", "init", "--bare", "-q", gd); err != nil {
 		return "", err
@@ -327,7 +327,7 @@ func (fe fetcher) fetch(ctx context.Context, repo, sha string, paths []string, o
 	if err != nil {
 		return "", osCallFailed(cacheRoot(), "", err)
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }() // best-effort removal of our own temp folder; the result is already decided
 	bare := filepath.Join(tmp, "repo.git")
 	if err := fetchCommit(ctx, bare, repo, sha); err != nil {
 		return "", err
@@ -510,7 +510,7 @@ func extractTar(r io.Reader, dest string) error {
 	if err != nil {
 		return osCallFailed(destReal, "", err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }() // the files are written and closed one by one below; closing the root handle writes nothing
 	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()

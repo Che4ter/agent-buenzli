@@ -309,3 +309,58 @@ func TestDroppedDecisionRecordsNothing(t *testing.T) {
 		t.Errorf("handle(a.ex) after the dropped decision = %v, want the issue of line 1 again", d)
 	}
 }
+
+// holdGuard holds the guard of the queue file at queue and releases it after d, as another hook
+// run reading or writing the queue would.
+func holdGuard(t *testing.T, queue string, d time.Duration) {
+	t.Helper()
+	release, got, err := projlock.Acquire(t.Context(), projlock.GuardPath(queue))
+	if err != nil || !got {
+		t.Fatalf("Acquire(%s) = %v, %v", projlock.GuardPath(queue), got, err)
+	}
+	timer := time.AfterFunc(d, release)
+	t.Cleanup(func() {
+		if timer.Stop() {
+			release()
+		}
+	})
+}
+
+func TestRequeueAfterTheDeadlineWaitsForABusyGuard(t *testing.T) {
+	dir := t.TempDir()
+	queue := filepath.Join(dir, ".credo-hook.pending")
+	holdGuard(t, queue, 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // the hook's deadline has passed
+	paths := []string{filepath.Join(dir, "lib", "a.ex"), filepath.Join(dir, "lib", "b.ex")}
+	requeue(ctx, dir, queue, paths, budgetReason)
+	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, paths) {
+		t.Errorf("queue = %v, %v; want %v", left, err, paths)
+	}
+}
+
+// TestLockWaitEndedByCancelQueuesBehindABusyGuard: the lock is busy and a cancel ends the wait
+// while the queue's guard is busy too; the edited file still ends up in the queue.
+func TestLockWaitEndedByCancelQueuesBehindABusyGuard(t *testing.T) {
+	root := t.TempDir()
+	lockPath, queue := statePaths(root)
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	release, got, err := projlock.Acquire(t.Context(), lockPath) // another run holds the project
+	if err != nil || !got {
+		t.Fatalf("Acquire(%s) = %v, %v", lockPath, got, err)
+	}
+	t.Cleanup(release)
+	holdGuard(t, queue, 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // the run was cancelled
+	path := filepath.Join(root, "lib", "a.ex")
+	now := time.Now()
+	if _, self, ok, err := (hook{}).lock(ctx, root, "lib/a.ex", path, now.Add(time.Minute), now); ok || self || err != nil {
+		t.Errorf("lock(cancelled, busy) = self %v, ok %v, %v; want false, false, nil", self, ok, err)
+	}
+	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, []string{path}) {
+		t.Errorf("queue = %v, %v; want [%s]", left, err, path)
+	}
+}

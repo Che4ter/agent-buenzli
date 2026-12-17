@@ -49,6 +49,12 @@ const (
 	drainMargin = 5 * time.Second
 	// lookupCap caps the changed-lines lookup of one file (unit: time.Duration).
 	lookupCap = 5 * time.Second
+	// putBackWait bounds putting files back into the queue once the run's ctx may be done (unit:
+	// time.Duration). The queue guard's holders only read or write one small file, so this is ten
+	// guard attempts, and it fits in the 15 s between totalBudget and the harness timeout. It also
+	// bounds queueing behind a busy lock while ctx is live (a guard still busy then is logged as a
+	// timeout).
+	putBackWait = 2 * time.Second
 	// logVariable names the log file of this hook.
 	logVariable = "BUENZLI_GO_LOG"
 	// hookName is the hook field of its log lines.
@@ -204,7 +210,7 @@ func toolSkip(ctx context.Context, mod, tool, file string, err error) {
 // its queue: on taking the lock, and again after each round of checks, checking the newly queued
 // files, until the queue is empty or the deadline is less than the drain margin away. Files still
 // queued then stay queued for the next run; drained files whose round the deadline cut off are
-// queued again.
+// queued again, and so are the edited files when the deadline ends the run before any check.
 func (h hook) checkModule(ctx context.Context, dataDir, mod string, files []string) []finding {
 	release, queue, ok := h.lock(ctx, dataDir, mod, files)
 	if !ok {
@@ -215,6 +221,9 @@ func (h hook) checkModule(ctx context.Context, dataDir, mod string, files []stri
 	goroot, err := tc.goroot(ctx, mod)
 	if err != nil {
 		toolSkip(ctx, mod, "go", "", err)
+		if ctx.Err() != nil && queue != "" {
+			enqueue(ctx, mod, queue, files) // the deadline, not the module, stopped the run: check them next run
+		}
 		return nil
 	}
 	var queued []string
@@ -308,7 +317,7 @@ func (h hook) vetPackage(ctx context.Context, mod, dir string, lines func(string
 	}
 	parsed, notCompiling, err := parseVet(vr)
 	if err != nil {
-		toolSkip(ctx, mod, "vet", rel, fmt.Errorf("%w: %v", errFailed, err))
+		toolSkip(ctx, mod, "vet", rel, fmt.Errorf("%w: %w", errFailed, err))
 		return nil
 	}
 	if notCompiling {

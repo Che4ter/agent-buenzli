@@ -54,7 +54,7 @@ func changedGoFiles(ctx context.Context, dir string) (top string, files []string
 func gitLines(ctx context.Context, top string, args ...string) (lines []string, code int, err error) {
 	out, errOut, code, err := project.RunGit(ctx, top, args, 0, false)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %s: %v", errGit, args[0], err)
+		return nil, 0, fmt.Errorf("%w: %s: %w", errGit, args[0], err)
 	}
 	if code != 0 && args[0] != "diff" {
 		return nil, code, fmt.Errorf("%w: %s exit %d: %s", errGit, args[0], code, firstLine(string(errOut)))

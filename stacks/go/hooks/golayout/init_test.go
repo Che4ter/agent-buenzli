@@ -18,9 +18,18 @@ import (
 // and a mix.exs stand-in for the Elixir one only when the tree has a mix.exs.
 func runInitGo(t *testing.T, files map[string]string, args ...string) (code int, stdout, stderr, cfg string) {
 	t.Helper()
+	return runInitGoWithin(t, MaxEntries, initDeadline, files, args...)
+}
+
+// runInitGoWithin is runInitGo with the Go walk bounded by maxEntries entries and deadline.
+func runInitGoWithin(t *testing.T, maxEntries int, deadline time.Duration, files map[string]string, args ...string) (code int, stdout, stderr, cfg string) {
+	t.Helper()
 	root := build(t, files)
 	var out, errb bytes.Buffer
-	inits := map[string]fetchrules.InitFunc{"go": InitPart}
+	goInit := func(ctx context.Context, dir string, requested []string) (fetchrules.InitPart, bool, error) {
+		return initPart(ctx, dir, requested, maxEntries, deadline)
+	}
+	inits := map[string]fetchrules.InitFunc{"go": goInit}
 	if _, err := os.Stat(filepath.Join(root, "mix.exs")); err == nil {
 		inits["elixir"] = func(context.Context, string, []string) (fetchrules.InitPart, bool, error) {
 			return fetchrules.InitPart{Stack: "elixir", Top: []string{`otp_app = "demo"`}, Body: "[elixir]\n"}, true, nil
@@ -98,14 +107,11 @@ func TestInitGoOnlyUnclear(t *testing.T) {
 }
 
 func TestInitGoTruncated(t *testing.T) {
-	old := maxEntries
-	maxEntries = 3
-	defer func() { maxEntries = old }()
 	files := map[string]string{"go.mod": "module x\n"}
 	for _, d := range []string{"a", "b", "c", "d"} {
 		files[d+"/x.go"] = pkg(d)
 	}
-	code, stdout, stderr, cfg := runInitGo(t, files, "--stack", "go")
+	code, stdout, stderr, cfg := runInitGoWithin(t, 3, initDeadline, files, "--stack", "go")
 	if code != 0 {
 		t.Fatalf("code %d: %s", code, stderr)
 	}
@@ -188,10 +194,7 @@ func TestWalkSeesModule(t *testing.T) {
 }
 
 func TestInitGoDeadline(t *testing.T) {
-	old := initDeadline
-	initDeadline = time.Nanosecond
-	defer func() { initDeadline = old }()
-	code, stdout, stderr, cfg := runInitGo(t, libraryTree, "--stack", "go")
+	code, stdout, stderr, cfg := runInitGoWithin(t, MaxEntries, time.Nanosecond, libraryTree, "--stack", "go")
 	if code != 0 {
 		t.Fatalf("code %d: %s", code, stderr)
 	}

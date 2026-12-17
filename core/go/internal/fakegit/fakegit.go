@@ -71,8 +71,8 @@ func run(raw string, args []string) int {
 		}
 		if r.Log != "" {
 			if f, err := os.OpenFile(r.Log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-				fmt.Fprintln(f, strings.Join(args, " "))
-				f.Close()
+				_, _ = fmt.Fprintln(f, strings.Join(args, " ")) // a missing log line fails the test that reads the log
+				_ = f.Close()                                   // as above
 			}
 		}
 		if r.ChildPID != "" {
@@ -179,7 +179,7 @@ func copyFile(from, to string) error {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
+		_ = out.Close() // the copy error is the one returned
 		return err
 	}
 	return out.Close()

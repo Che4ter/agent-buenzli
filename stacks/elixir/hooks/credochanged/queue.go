@@ -37,7 +37,9 @@ func (h hook) lock(ctx context.Context, root, rel, path string, stop, t0 time.Ti
 	if err != nil || got {
 		return release, false, got, err
 	}
-	if err := projlock.Enqueue(ctx, queue, path); err != nil {
+	qctx, cancelQueue := putBackContext(ctx) // ctx may have ended the wait
+	defer cancelQueue()
+	if err := projlock.Enqueue(qctx, queue, path); err != nil {
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "error", "step": "queue", "error": string(errkind.Of(err))})
 		return nil, false, false, nil
 	}
@@ -134,15 +136,26 @@ func drain(ctx context.Context, root, queue string, skip []string) []string {
 	return out
 }
 
+// putBackContext is the ctx of a queue write that must outlive ctx's end (a file drained or edited
+// that would otherwise be lost): ctx's values without its cancel, bounded by putBackWait.
+func putBackContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), putBackWait)
+}
+
 // budgetReason is the log reason of a file queued again for want of time.
 const budgetReason = "hook time budget"
 
 // requeue puts drained files the run could not check back into the queue, each logged as queued
-// with reason.
+// with reason. It runs after the deadline or a cancel too, so the queue write uses putBackContext.
 func requeue(ctx context.Context, root, queue string, paths []string, reason string) {
+	if len(paths) == 0 {
+		return
+	}
+	qctx, cancel := putBackContext(ctx)
+	defer cancel()
 	for _, p := range paths {
 		rel := relTo(root, p)
-		if err := projlock.Enqueue(ctx, queue, p); err != nil {
+		if err := projlock.Enqueue(qctx, queue, p); err != nil {
 			logEvent(ctx, map[string]any{"file": rel, "outcome": "error", "step": "queue", "error": string(errkind.Of(err))})
 			continue
 		}

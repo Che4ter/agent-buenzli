@@ -28,7 +28,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -76,9 +75,6 @@ var (
 	cache   = map[string]compiled{}
 )
 
-// expandedPatterns counts the patterns expandN produced (a test seam).
-var expandedPatterns atomic.Int64
-
 // literalKey is the cache key of a glob's unexpanded form; NUL is never part of a glob.
 func literalKey(glob string) string { return "\x00literal\x00" + glob }
 
@@ -100,12 +96,15 @@ func store(key string, c compiled) {
 
 // Compile returns the Matcher of glob, expanded within the whole budget; a Matcher that never
 // matches for an invalid glob. It never panics.
-func Compile(glob string) Matcher {
+func Compile(glob string) Matcher { return compile(glob, nil) }
+
+// compile is Compile; built, when not nil, counts the patterns its expansion produced.
+func compile(glob string, built *int) Matcher {
 	if c, ok := lookup(glob); ok {
 		return c.m
 	}
 	return safely(func() Matcher {
-		if c, ok := expanded(glob, full); ok {
+		if c, ok := expanded(glob, full, built); ok {
 			return c.m
 		}
 		m := unexpanded(glob)
@@ -118,13 +117,16 @@ func Compile(glob string) Matcher {
 // each glob with a brace group uses what its expansion produced, and one that would exceed what
 // is left is used unexpanded (later ones may still fit); a glob without a brace group does not
 // count. It never expands more than the budget for one glob, and never panics.
-func CompileRule(rule []string) []Matcher {
+func CompileRule(rule []string) []Matcher { return compileRule(rule, nil) }
+
+// compileRule is CompileRule; built, when not nil, counts the patterns its expansions produced.
+func compileRule(rule []string, built *int) []Matcher {
 	left := full
 	out := make([]Matcher, len(rule))
 	for i, glob := range rule {
 		out[i] = safely(func() Matcher {
 			if !hasGroup([]rune(glob)) {
-				return Compile(glob)
+				return compile(glob, built)
 			}
 			c, ok := lookup(glob)
 			switch {
@@ -132,7 +134,7 @@ func CompileRule(rule []string) []Matcher {
 			case ok, left.patterns <= 0: // the expansion does not fit what is left
 				return unexpanded(glob)
 			default:
-				if c, ok = expanded(glob, left); !ok {
+				if c, ok = expanded(glob, left, built); !ok {
 					return unexpanded(glob)
 				}
 			}
@@ -155,9 +157,9 @@ func safely(compile func() Matcher) (m Matcher) {
 }
 
 // expanded compiles glob with its brace expansion within room and caches it; false when the
-// expansion does not fit.
-func expanded(glob string, room budget) (compiled, bool) {
-	patterns, used, ok := expandN([]rune(glob), 0, room)
+// expansion does not fit. built, when not nil, counts the patterns expandN produced.
+func expanded(glob string, room budget, built *int) (compiled, bool) {
+	patterns, used, ok := expandN([]rune(glob), 0, room, built)
 	if !ok {
 		return compiled{}, false
 	}
@@ -354,8 +356,9 @@ func size(glob []rune, depth int) (budget, bool) {
 
 // expandN is the brace expansion within room, and what it used; ok is false when it would exceed
 // room (or nest deeper than maxExpandDepth). size decides that first, so an expansion that does
-// not fit is never built; expandN still stops at room by itself.
-func expandN(glob []rune, depth int, room budget) (out [][]rune, used budget, ok bool) {
+// not fit is never built; expandN still stops at room by itself. built, when not nil, counts each
+// pattern produced, those of an expansion that fails later included.
+func expandN(glob []rune, depth int, room budget, built *int) (out [][]rune, used budget, ok bool) {
 	if depth == 0 {
 		if need, ok := size(glob, 0); !ok || !need.fits(room) {
 			return nil, budget{}, false
@@ -370,7 +373,9 @@ func expandN(glob []rune, depth int, room budget) (out [][]rune, used budget, ok
 		if room.patterns < 1 || n > room.bytes {
 			return nil, budget{}, false
 		}
-		expandedPatterns.Add(1)
+		if built != nil {
+			*built++
+		}
 		return [][]rune{glob}, budget{1, n}, true
 	}
 	head, tail := glob[:open], glob[closeAt+1:]
@@ -378,7 +383,7 @@ func expandN(glob []rune, depth int, room budget) (out [][]rune, used budget, ok
 	for _, alt := range splitAlternatives(glob[open+1 : closeAt]) {
 		joined := make([]rune, 0, len(head)+len(alt)+len(tail))
 		joined = append(append(append(joined, head...), alt...), tail...)
-		sub, subUsed, ok := expandN(joined, depth+1, budget{room.patterns - used.patterns, room.bytes - used.bytes})
+		sub, subUsed, ok := expandN(joined, depth+1, budget{room.patterns - used.patterns, room.bytes - used.bytes}, built)
 		if !ok {
 			return nil, budget{}, false
 		}

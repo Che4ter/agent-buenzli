@@ -1,4 +1,4 @@
-> **Status (2026-12-17):** current — release v0.6.0.
+> **Status (2026-12-17):** current — release v0.6.1.
 
 <p align="center"><img src="docs/assets/buenzli/buenzli.svg" alt="Agent Bünzli" width="128"></p>
 

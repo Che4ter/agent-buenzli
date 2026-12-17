@@ -105,12 +105,12 @@ func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra 
 		return fail(fmt.Sprintf("cannot create %s: %v", path, err))
 	}
 	if _, err := f.WriteString(text.String()); err != nil {
-		f.Close()
-		os.Remove(path)
+		_ = f.Close()       // the write error is the one reported
+		_ = os.Remove(path) // best-effort removal of the partial file we created; the write error is the one reported
 		return fail(fmt.Sprintf("cannot write %s: %v", path, err))
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(path)
+		_ = os.Remove(path) // best-effort removal of the partial file we created; the close error is the one reported
 		return fail(fmt.Sprintf("cannot write %s: %v", path, err))
 	}
 	fmt.Fprintf(stdout, "wrote %s (stacks: %s)\n", path, strings.Join(stacks, ", "))
@@ -128,7 +128,7 @@ func validateInit(text string) string {
 	if err != nil {
 		return err.Error()
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }() // best-effort removal of our own scratch folder; the result is already decided
 	if err := os.WriteFile(filepath.Join(dir, ConfigName), []byte(text), 0o600); err != nil {
 		return err.Error()
 	}

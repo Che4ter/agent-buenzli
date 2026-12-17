@@ -56,7 +56,7 @@ func ModuleRoots(ctx context.Context, top string) ([]string, error) {
 	args := []string{"ls-files", "-z", "--", "*go.mod", ":!:**/testdata/**", ":!:vendor/**"}
 	out, _, code, err := project.RunGit(ctx, top, args, moduleRootsTimeout, false)
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files: %v", err)
+		return nil, fmt.Errorf("git ls-files: %w", err)
 	}
 	if code != 0 {
 		return nil, fmt.Errorf("git ls-files: exit %d", code)

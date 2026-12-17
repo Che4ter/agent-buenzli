@@ -80,10 +80,14 @@ func (h hook) lock(ctx context.Context, dataDir, mod string, files []string) (re
 	return release, queuePath, true
 }
 
-// enqueue adds files to the module's queue for the next run; false when that failed (logged).
+// enqueue adds files to the module's queue for the next run; false when that failed (logged). It
+// runs after the run's deadline too (files the deadline left unchecked), so the queue write
+// ignores ctx's end and waits at most putBackWait for the queue's guard.
 func enqueue(ctx context.Context, mod, queuePath string, files []string) bool {
+	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putBackWait)
+	defer cancel()
 	for _, f := range files {
-		if err := projlock.Enqueue(ctx, queuePath, f); err != nil {
+		if err := projlock.Enqueue(qctx, queuePath, f); err != nil {
 			logEvent(ctx, map[string]any{"module": mod, "outcome": "error", "step": "queue", "error": string(errkind.Of(err))})
 			return false
 		}

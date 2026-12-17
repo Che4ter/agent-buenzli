@@ -4,6 +4,18 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release lists
 subsection per area (core, elixir, android, go, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.6.1 (2026-12-17)
+
+### elixir
+
+- The Credo hook puts files back into `_build/.credo-hook.pending` after a cancel: drained files it left unchecked and an edited file queued behind a busy lock, with `context.WithoutCancel` bounded to 2 s. Before, a busy queue guard at that moment lost them until their next edit. A queue write while the hook's ctx is live now waits at most 2 s for the guard (was 5 s) and is logged as kind `timeout`. No migration.
+
+### go
+
+- `vet_changed` puts files back into its queue after the deadline the same way: drained files left unchecked, edited files queued behind a lock wait the deadline ended, and the edited files of a module reached after the deadline. The same 2 s bound and `timeout` log kind apply.
+- The hooks' logs keep the error kind behind a wrap: a decode failure of `go vet -json` output logs kind `decode`, a missing `git` executable in `staticcheck_commit` `not_found`, where they logged `other`. The setup items of the Go stack report a `git` timeout as `skipped (timeout)`, not `skipped (other)`.
+- Rules (wording only, ids kept; no migration, `buenzli fetch-rules` writes the new text): GO-08 (a memo of a pure function, bounded in number (dropped whole or entry by entry at a size cap) and never reset or written by tests, and a lazily resolved handle such as `sync.OnceValue` of a pure computation or `syscall.LazyDLL` are not mutable state; never a cache of connections, files, clients or values built from configuration, time or the environment), GOERR-04 (no comment needed for writes into a `*strings.Builder`, `*bytes.Buffer` or `hash.Hash` by static type, or `fmt.Fprint*` to the stdout or stderr writer a command's entry function receives), GOERR-17 (`==` for sentinels the called function is documented to return itself, not wrapped). Checked against a sample of a large open-source codebase: the new exemptions cover no harmful site of the sample.
+
 ## v0.6.0 (2026-12-17)
 
 ### core

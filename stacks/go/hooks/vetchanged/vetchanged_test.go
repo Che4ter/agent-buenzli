@@ -217,6 +217,18 @@ func TestToolchainAndMissingGoAreLoggedSkips(t *testing.T) {
 	}
 }
 
+func TestUndecodableVetOutputLogsTheDecodeKind(t *testing.T) {
+	logs := logLines(t)
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	h := hook{tools: stubTools{vetOut: "a.go:1:1: not json\n"}}
+	if d := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()}); len(d.Context) != 0 {
+		t.Errorf("handle = %q, want silence", d.Context)
+	}
+	if recs := logs(); !hasRecord(recs, map[string]any{"tool": "vet", "outcome": "error", "error": "decode"}) {
+		t.Errorf("log = %v, want a vet error record of kind decode", recs)
+	}
+}
+
 func TestDeadlineEndsTheRunSilently(t *testing.T) {
 	logs := logLines(t)
 	root := module(t, map[string]string{"a.go": "package m\n"})
@@ -556,5 +568,54 @@ func TestGenuineCompileErrorStaysSilent(t *testing.T) {
 	want := map[string]any{"tool": "vet", "outcome": "skipped", "reason": "does not compile"}
 	if recs := logs(); !hasRecord(recs, want) || hasRecord(recs, map[string]any{"reason": "modules_missing"}) {
 		t.Errorf("log = %v, want a record %v and none modules_missing", recs, want)
+	}
+}
+
+// holdGuard holds the guard of the queue file at queue (projlock's lock next to it) and releases
+// it after d, as another hook run reading or writing the queue would.
+func holdGuard(t *testing.T, queue string, d time.Duration) {
+	t.Helper()
+	release, got, err := projlock.Acquire(t.Context(), projlock.GuardPath(queue))
+	if err != nil || !got {
+		t.Fatalf("Acquire(%s) = %v, %v", projlock.GuardPath(queue), got, err)
+	}
+	timer := time.AfterFunc(d, release)
+	t.Cleanup(func() {
+		if timer.Stop() {
+			release()
+		}
+	})
+}
+
+func TestPutBackAfterTheDeadlineWaitsForABusyGuard(t *testing.T) {
+	queue := filepath.Join(t.TempDir(), "m.queue")
+	holdGuard(t, queue, 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // the hook's deadline has passed
+	files := []string{"/m/a.go", "/m/b.go"}
+	if !enqueue(ctx, "/m", queue, files) {
+		t.Errorf("enqueue(done ctx, busy guard) = false, want true")
+	}
+	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, files) {
+		t.Errorf("queue = %v, %v; want %v", left, err, files)
+	}
+}
+
+// TestModuleReachedAfterTheDeadlineQueuesItsFiles: the lock is free, but the deadline has passed
+// when the run reaches the module, so the toolchain step fails; the edited files are queued for
+// the next run, not lost.
+func TestModuleReachedAfterTheDeadlineQueuesItsFiles(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n", "b.go": "package m\n"})
+	data := t.TempDir()
+	h := hook{tools: stubTools{rootErr: errTimeout}}
+	_, queue := h.statePaths(data, root)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // the run's deadline has passed
+	files := []string{filepath.Join(root, "a.go"), filepath.Join(root, "b.go")}
+	if out := h.checkModule(ctx, data, root, files); len(out) != 0 {
+		t.Errorf("checkModule(done ctx) = %v, want no findings", out)
+	}
+	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, files) {
+		t.Errorf("queue = %v, %v; want %v", left, err, files)
 	}
 }

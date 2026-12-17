@@ -20,6 +20,12 @@ const codeRow = `{"go-errors.md": ["/*.go", "**/internal/**/*.go", "**/cmd/**/*.
 // and runs the detector with Top set to the tree.
 func detectTree(t *testing.T, files map[string]string, config, table string) (string, setup.Result, error) {
 	t.Helper()
+	return detectTreeWithin(t, files, config, table, MaxEntries)
+}
+
+// detectTreeWithin is detectTree with the detector's walk bounded by maxEntries entries.
+func detectTreeWithin(t *testing.T, files map[string]string, config, table string, maxEntries int) (string, setup.Result, error) {
+	t.Helper()
 	all := map[string]string{"go.mod": "module x\n"}
 	for k, v := range files {
 		all[k] = v
@@ -31,7 +37,7 @@ func detectTree(t *testing.T, files map[string]string, config, table string) (st
 		all[".claude/rules/glob-table.json"] = table
 	}
 	root := build(t, all)
-	res, err := detectCodeGlobs(t.Context(), setup.Probe{Start: filepath.Join(root, "auth"), Top: root})
+	res, err := detectCodeGlobsWithin(t.Context(), setup.Probe{Start: filepath.Join(root, "auth"), Top: root}, maxEntries)
 	return root, res, err
 }
 
@@ -138,10 +144,7 @@ func TestDetectorUnsafeNamesLeftOut(t *testing.T) {
 }
 
 func TestDetectorBoundFailsOpen(t *testing.T) {
-	old := detectMaxEntries
-	detectMaxEntries = 3
-	t.Cleanup(func() { detectMaxEntries = old })
-	_, res, err := detectTree(t, hitTree, goConfig, codeRow)
+	_, res, err := detectTreeWithin(t, hitTree, goConfig, codeRow, 3)
 	silent(t, res, err)
 }
 

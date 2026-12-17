@@ -12,11 +12,8 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 )
 
-// maxEntries and initDeadline are the bounds of --init; variables so a test can lower them.
-var (
-	maxEntries   = MaxEntries
-	initDeadline = 5 * time.Second
-)
+// initDeadline bounds the folder walk of --init; MaxEntries bounds its entries.
+const initDeadline = 5 * time.Second
 
 // safeName reports whether a folder path can be written as is in a plain TOML basic string or a
 // comment: letters and digits of any script (raw UTF-8 is valid TOML), a few punctuation marks,
@@ -49,15 +46,20 @@ func globFolder(g string) string {
 // requested with --stack and a go.mod exists under root. It writes a [code] table for the package
 // folders the default Code globs do not reach; folders it cannot judge only get a note.
 func InitPart(ctx context.Context, root string, requested []string) (fetchrules.InitPart, bool, error) {
+	return initPart(ctx, root, requested, MaxEntries, initDeadline)
+}
+
+// initPart is InitPart with the walk bounded by maxEntries entries and deadline.
+func initPart(ctx context.Context, root string, requested []string, maxEntries int, deadline time.Duration) (fetchrules.InitPart, bool, error) {
 	if !slices.Contains(requested, "go") {
 		return fetchrules.InitPart{}, false, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, initDeadline)
+	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	l, err := Walk(ctx, root, maxEntries)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return fetchrules.InitPart{Stack: "go", Notes: []string{fmt.Sprintf("go: the folder walk took more than %s; [code] not written, add the package folders by hand", initDeadline)}}, true, nil
+		return fetchrules.InitPart{Stack: "go", Notes: []string{fmt.Sprintf("go: the folder walk took more than %s; [code] not written, add the package folders by hand", deadline)}}, true, nil
 	case err != nil:
 		return fetchrules.InitPart{}, false, err
 	}

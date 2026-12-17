@@ -18,9 +18,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
-// detectMaxEntries is the walk bound of the setup detector; a variable so a test can lower it.
-var detectMaxEntries = MaxEntries
-
 // codeRowName is the generated rule file whose glob-table.json row is the Go code layer.
 const codeRowName = "go-errors.md"
 
@@ -107,6 +104,11 @@ func Detectors() map[string]setup.Detector {
 // Fail open: an unreadable config or table and a walk past the bound are "not missing"; a walk
 // error is returned (logged, the item skipped); module roots that cannot be listed are left out.
 func detectCodeGlobs(ctx context.Context, p setup.Probe) (setup.Result, error) {
+	return detectCodeGlobsWithin(ctx, p, MaxEntries)
+}
+
+// detectCodeGlobsWithin is detectCodeGlobs with each walk bounded by maxEntries entries.
+func detectCodeGlobsWithin(ctx context.Context, p setup.Probe, maxEntries int) (setup.Result, error) {
 	root := p.Top
 	if root == "" {
 		root = p.Start
@@ -121,7 +123,7 @@ func detectCodeGlobs(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	}
 	var first *setup.Result
 	for _, r := range roots {
-		v, err := p.Memo("go.layout\x00"+r, func() (any, error) { return codeGlobs(ctx, r) })
+		v, err := p.Memo("go.layout\x00"+r, func() (any, error) { return codeGlobs(ctx, r, maxEntries) })
 		if err != nil {
 			return setup.Result{}, err
 		}
@@ -142,7 +144,7 @@ func detectCodeGlobs(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	return setup.Result{}, nil
 }
 
-func codeGlobs(ctx context.Context, root string) (setup.Result, error) {
+func codeGlobs(ctx context.Context, root string, maxEntries int) (setup.Result, error) {
 	pc, err := fetchrules.ReadConfig(root)
 	if err != nil || pc == nil || !listsGo(pc.Raw()) {
 		return setup.Result{}, nil
@@ -151,7 +153,7 @@ func codeGlobs(ctx context.Context, root string) (setup.Result, error) {
 	if !ok {
 		return setup.Result{}, nil
 	}
-	l, err := Walk(ctx, root, detectMaxEntries)
+	l, err := Walk(ctx, root, maxEntries)
 	if err != nil {
 		return setup.Result{}, err
 	}

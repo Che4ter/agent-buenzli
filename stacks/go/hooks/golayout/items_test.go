@@ -2,6 +2,7 @@ package golayout
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
@@ -69,8 +71,9 @@ func TestModuleRootsCancelled(t *testing.T) {
 	root := gitRepo(t, map[string]string{"go.mod": "module x\n"})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, err := ModuleRoots(ctx, root); err == nil {
-		t.Errorf("ModuleRoots(cancelled) = %q, nil; want an error", got)
+	// the setup check names the kind of a detector error (errkind.Of): a timeout, not "other"
+	if got, err := ModuleRoots(ctx, root); !errors.Is(err, context.Canceled) || errkind.Of(err) != errkind.Timeout {
+		t.Errorf("ModuleRoots(cancelled) = %q, %v (kind %q); want context.Canceled, kind %q", got, err, errkind.Of(err), errkind.Timeout)
 	}
 }
 

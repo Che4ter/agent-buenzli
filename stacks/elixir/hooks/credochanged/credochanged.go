@@ -55,6 +55,11 @@ const (
 	probeWaitDelay = 500 * time.Millisecond
 	// killWait is how long a killed run is waited for before its pipes are closed (unit: time.Duration).
 	killWait = 5 * time.Second
+	// putBackWait bounds queueing a file once the run's ctx may be done (unit: time.Duration). The
+	// queue guard's holders only read or write one small file, so this is ten guard attempts, and a
+	// put-back after a cancel or signal still ends within a few seconds. It also bounds queueing
+	// behind a busy lock while ctx is live (a guard still busy then is logged as a timeout).
+	putBackWait = 2 * time.Second
 )
 
 // blocking are the checks whose issues block an edit.

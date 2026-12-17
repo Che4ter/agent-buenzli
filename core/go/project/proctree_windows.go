@@ -18,7 +18,7 @@ var (
 	procSetInformationJob  = kernel32.NewProc("SetInformationJobObject")
 	procAssignProcessToJob = kernel32.NewProc("AssignProcessToJobObject")
 	procTerminateJobObject = kernel32.NewProc("TerminateJobObject")
-	jobFallbackLogged      sync.Once
+	jobFallbackLogged      sync.Once // only dedupes the fallback log line per process; nothing reads it
 )
 
 const (
@@ -101,7 +101,7 @@ func assignJob(pid int) (syscall.Handle, error) {
 		_ = syscall.CloseHandle(h) // the error returned is the failed call's; a close error adds nothing
 		return 0, err
 	}
-	defer syscall.CloseHandle(proc)
+	defer func() { _ = syscall.CloseHandle(proc) }() // the handle only serves the assignment; a close error adds nothing
 	if r, _, err := procAssignProcessToJob.Call(job, uintptr(proc)); r == 0 {
 		_ = syscall.CloseHandle(h) // the error returned is the failed call's; a close error adds nothing
 		return 0, err

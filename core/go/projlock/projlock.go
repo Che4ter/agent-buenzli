@@ -112,11 +112,15 @@ func Drain(ctx context.Context, queuePath string) ([]string, error) {
 	return out, nil
 }
 
+// GuardPath is the lock file next to the queue file at queuePath that Enqueue and Drain hold while
+// they read or write it.
+func GuardPath(queuePath string) string { return queuePath + ".guard" }
+
 // guard takes the short lock next to the queue file, waiting at most guardWait and never past ctx.
 func guard(ctx context.Context, queuePath string) (release func(), err error) {
 	gctx, cancel := context.WithTimeout(ctx, guardWait)
 	defer cancel()
-	release, got, err := Acquire(gctx, queuePath+".guard")
+	release, got, err := Acquire(gctx, GuardPath(queuePath))
 	switch {
 	case err != nil:
 		return nil, err

@@ -554,9 +554,9 @@ func TestCompileRuleBoundsTheExpansionWork(t *testing.T) {
 	for i := range rule {
 		rule[i] = fmt.Sprintf("work%02d/%s%s%s.ex", i, digits, digits, digits) // 1000 patterns each
 	}
-	expandedPatterns.Store(0)
-	ms := CompileRule(rule)
-	if n := expandedPatterns.Load(); n > MaxExpansions {
+	var n int
+	ms := compileRule(rule, &n)
+	if n > MaxExpansions {
 		t.Errorf("%d patterns expanded for one rule, budget %d", n, MaxExpansions)
 	}
 	if !ms[0].Match("work00/123.ex") {
@@ -665,7 +665,7 @@ func TestSizeIsWhatTheExpansionBuilds(t *testing.T) {
 		if !ok {
 			t.Fatalf("size(%q) failed", g)
 		}
-		out, used, ok := expandN([]rune(g), 0, full)
+		out, used, ok := expandN([]rune(g), 0, full, nil)
 		if !ok {
 			t.Fatalf("expandN(%q) failed", g)
 		}
@@ -685,9 +685,9 @@ func TestCompileRuleBuildsNothingThatDoesNotFit(t *testing.T) {
 	for i := range rule {
 		rule[i] = fmt.Sprintf("nofit%03d/%s", i, g)
 	}
-	expandedPatterns.Store(0)
-	ms := CompileRule(rule)
-	if n := expandedPatterns.Load(); n != 0 {
+	var n int
+	ms := compileRule(rule, &n)
+	if n != 0 {
 		t.Errorf("%d patterns built for globs over the budget", n)
 	}
 	if !ms[7].Match(rule[7]) {
@@ -704,14 +704,14 @@ func TestSizeAtItsBounds(t *testing.T) {
 	if _, ok := size([]rune(deep), 0); ok {
 		t.Error("size of a nesting past maxExpandDepth is ok")
 	}
-	if _, _, ok := expandN([]rune(deep), 0, full); ok {
+	if _, _, ok := expandN([]rune(deep), 0, full, nil); ok {
 		t.Error("expandN of a nesting past maxExpandDepth is ok")
 	}
 	wide := strings.Repeat("{a,b}", 11) // 2048 patterns
 	if need, ok := size([]rune(wide), 0); !ok || need.patterns != over.patterns {
 		t.Errorf("size(%q) = %v, %v, want the patterns saturated at %d", wide, need, ok, over.patterns)
 	}
-	if _, _, ok := expandN([]rune(wide), 0, full); ok {
+	if _, _, ok := expandN([]rune(wide), 0, full, nil); ok {
 		t.Error("expandN of 2048 patterns fits the budget")
 	}
 }
