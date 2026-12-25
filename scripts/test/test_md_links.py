@@ -2,20 +2,22 @@
 
 Scope: tracked *.md outside evidence/, core/templates/ (their links target the consumer repo),
 fixtures and the kept old plugin folders of `scripts/held_back.py` (only while the install-source pin
-is the placeholder: byte copies of an older public tree). Fenced code blocks are skipped. Stdlib only. The link pattern and the resolver are
-the export scan's (`scripts/denylist-scan`: LINK, dead_link) and the fence tracker is the export
-strip's (`scripts/export-stage`: fence_step), so this test and the export agree on what a broken
+is the placeholder: byte copies of an older public tree). Fenced code blocks and code spans are skipped. Stdlib only. The link reader and the
+resolver are the export scan's (`scripts/denylist-scan`: link_targets, dead_link) and the fence tracker is
+`scripts/md_fence.py`, which the export strip and the scan use too, so this test and the export agree on what a broken
 link is.
 """
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 import re
 import subprocess
 import sys
 
 import held_back
+import md_fence
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,7 +33,7 @@ def load(name):
     return mod
 
 
-SCAN, STAGE = load("denylist-scan"), load("export-stage")
+SCAN = load("denylist-scan")
 BLOB = re.compile(r"https://github\.com/Che4ter/agent-buenzli/blob/main/([^\s)>\]\"'`#?]+)")
 EXCLUDED_PREFIXES = ("evidence/", "core/templates/")
 
@@ -43,15 +45,6 @@ def tracked(root):
 
 def in_scope(path):
     return not path.startswith(EXCLUDED_PREFIXES) and "/fixtures/" not in "/" + path
-
-
-def lines_outside_fences(text):
-    fence = None
-    for n, line in enumerate(text.splitlines(), 1):
-        was_open = fence is not None
-        fence, fence_line = STAGE.fence_step(fence, line)
-        if not (was_open or fence_line):
-            yield n, line
 
 
 def read(root, path):
@@ -67,8 +60,9 @@ def broken_relative_links(root, files):
         if not path.endswith(".md") or not in_scope(path) or held_back.inside(path, held):
             continue
         full = os.path.join(os.path.abspath(root), path)
-        for n, line in lines_outside_fences(read(root, path)):
-            for target in SCAN.LINK.findall(line):
+        lines = read(root, path).splitlines()
+        for n in sorted(md_fence.unfenced(lines)):
+            for target in SCAN.link_targets(lines[n - 1]):
                 if SCAN.dead_link(full, target, os.path.abspath(root)):
                     broken.append(f"{path}:{n}: {target}")
     return broken
@@ -187,6 +181,28 @@ def test_a_long_fence_is_not_closed_by_a_shorter_inner_fence(tmp_path):
     assert broken_relative_links(str(root), tracked(str(root))) == ["docs/a.md:5: after-the-block.md"]
 
 
+def test_a_fence_line_itself_holds_no_link(tmp_path):
+    (tmp_path / "a.md").write_text("~~~ [x](info-string.md)\n~~~\n", encoding="utf-8")
+    assert broken_relative_links(str(tmp_path), ["a.md"]) == []
+
+
+with open(os.path.join(FIXTURES, "code_spans.json"), encoding="utf-8") as fh:
+    CODE_SPANS = json.load(fh)
+
+
+@pytest.mark.parametrize("case", CODE_SPANS, ids=lambda c: c["name"])
+def test_a_code_span_holds_no_link(case, tmp_path):
+    """One case table for both readers: this test's and the export scan's dead-link rule."""
+    doc = tmp_path / "a.md"
+    doc.write_text(case["line"] + "\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
+    want = case["targets"]
+    assert broken_relative_links(str(tmp_path), ["a.md"]) == [f"a.md:1: {t}" for t in want]
+    hits = SCAN.scan_data(doc.read_bytes(), "a.md", [], links=(str(doc), str(tmp_path)))
+    assert [n for n, _ in hits] == ([1] if want else [])
+
+
 def test_templates_excluded(tmp_path):
     root = fixture_root(tmp_path, "templates")
     assert broken_relative_links(root, tracked(root)) == []
@@ -194,3 +210,11 @@ def test_templates_excluded(tmp_path):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__]))
+
+
+def test_sibling_adds_the_scripts_folder_to_the_path_once(monkeypatch):
+    folder = os.path.join(REPO, "scripts")
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != folder])
+    SCAN.sibling("md_fence")
+    SCAN.sibling("held_back")
+    assert sys.path.count(folder) == 1

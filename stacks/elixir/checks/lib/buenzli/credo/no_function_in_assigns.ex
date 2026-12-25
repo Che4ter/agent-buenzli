@@ -10,7 +10,8 @@ defmodule Buenzli.Credo.NoFunctionInAssigns do
       named function.
 
       An `fn` that captures no variable (every variable it uses is bound inside it) is the same
-      value on every render and is not flagged.
+      value on every render and is not flagged. So is one that captures only constants: locals
+      the function binds with nothing but `name = <literal>` or `name = @attribute`.
 
       An assign call that is itself the body of a capture (`&assign(socket, :k, &1)`) stores the
       capture argument, not a function, and is not flagged.
@@ -31,29 +32,66 @@ defmodule Buenzli.Credo.NoFunctionInAssigns do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
 
-    {_ast, issues} =
+    {_ast, {_constants, issues}} =
       source_file
       |> Credo.SourceFile.ast()
       |> Calls.unpipe()
-      |> Macro.prewalk([], fn node, acc ->
-        found =
-          for {key, value, line} <- assign_values(node),
-              function?(value),
-              not Common.marked?(lines, line, ["fn-assign"]) do
-            Common.issue(
-              issue_meta,
-              __MODULE__,
-              "assign :#{key} stores a function: assign data, never closures.",
-              line,
-              to_string(key)
-            )
-          end
+      |> Macro.traverse(
+        {MapSet.new(), []},
+        fn node, {constants, acc} ->
+          constants = enter(node, constants)
 
-        {node, found ++ acc}
-      end)
+          found =
+            for {key, value, line} <- assign_values(node),
+                function?(value, constants),
+                not Common.marked?(lines, line, ["fn-assign"]) do
+              Common.issue(
+                issue_meta,
+                __MODULE__,
+                "assign :#{key} stores a function: assign data, never closures.",
+                line,
+                to_string(key)
+              )
+            end
+
+          {node, {constants, found ++ acc}}
+        end,
+        fn node, {constants, acc} -> {node, {leave(node, constants), acc}} end
+      )
 
     Common.finish(issues, __MODULE__, source_file, issue_meta)
   end
+
+  # The constant locals of the `def` the walk is in; none outside of one.
+  defp enter({kind, _, [head, body]}, _outer) when kind in [:def, :defp],
+    do: constants(head, body)
+
+  defp enter(_node, constants), do: constants
+
+  defp leave({kind, _, [_head, _body]}, _constants) when kind in [:def, :defp], do: MapSet.new()
+  defp leave(_node, constants), do: constants
+
+  # A name bound in any other way anywhere in the clause (head, pattern, `->`, `<-`, a computed
+  # value) may differ between renders.
+  defp constants(head, body) do
+    {_ast, {constant, other}} =
+      Macro.prewalk(body, {[], bound_vars(head)}, fn
+        {:=, _, [{name, _, ctx}, value]} = node, {constant, other}
+        when is_atom(name) and is_atom(ctx) ->
+          if constant?(value),
+            do: {node, {[name | constant], other}},
+            else: {node, {constant, [name | other]}}
+
+        node, {constant, other} ->
+          {_node, bound} = collect_bound(node, [])
+          {node, {constant, bound ++ other}}
+      end)
+
+    MapSet.difference(MapSet.new(constant), MapSet.new(other))
+  end
+
+  defp constant?({:@, _, [_attribute]}), do: true
+  defp constant?(value), do: Macro.quoted_literal?(value)
 
   defp assign_values({:assign, meta, [_socket, key, value]}) when is_atom(key),
     do: [{key, value, meta[:line]}]
@@ -66,18 +104,21 @@ defmodule Buenzli.Credo.NoFunctionInAssigns do
 
   defp assign_values(_), do: []
 
-  defp function?({:fn, _, clauses}), do: captures?(clauses)
+  defp function?({:fn, _, clauses}, constants), do: captures?(clauses, constants)
   # `&1` is the argument of an enclosing capture (`&assign(socket, :k, &1)`), not a function.
-  defp function?({:&, _, [n]}) when is_integer(n), do: false
-  defp function?({:&, _, _}), do: true
-  defp function?(_), do: false
+  defp function?({:&, _, [n]}, _constants) when is_integer(n), do: false
+  defp function?({:&, _, _}, _constants), do: true
+  defp function?(_value, _constants), do: false
 
   # An `fn` captures when it uses a variable that its own clauses do not bind: not in a clause
   # head, not on the left of `=` or `<-`.
-  defp captures?(clauses) do
+  defp captures?(clauses, constants) do
     Enum.any?(clauses, fn
-      {:->, _, [head, body]} -> free_vars(head, body) != []
-      _ -> true
+      {:->, _, [head, body]} ->
+        Enum.any?(free_vars(head, body), &(not MapSet.member?(constants, &1)))
+
+      _ ->
+        true
     end)
   end
 

@@ -359,4 +359,22 @@ defmodule Buenzli.Credo.NoPollingTickTest do
       |> assert_issue()
     end
   end
+
+  test "flags the piped form, in the clause and in a helper" do
+    for body <- [
+          "self() |> Process.send_after(:tick, 1000)",
+          "arm(socket)\n      end\n\n      defp arm(socket) do\n        self() |> Process.send_after(:tick, 1000)"
+        ] do
+      """
+      defmodule Sample.Live do
+        def handle_info(:tick, socket) do
+          #{body}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(NoPollingTick)
+      |> assert_issue()
+    end
+  end
 end

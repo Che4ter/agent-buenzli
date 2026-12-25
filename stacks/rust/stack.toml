@@ -1,0 +1,49 @@
+# The stack "rust" of the plugin agent-buenzli. Read by harnesses/build_lib.py, the one input list of the harness
+# builds. Paths are relative to this folder; keys and their meaning: harnesses/build_lib.py (module doc).
+# Two hooks (fmt_changed, clippy_commit) and two setup items; no skills yet.
+name = "rust"
+# The Rust detector (registered in core/go/cmd/buenzli/main.go) that tells at run time whether the
+# project is a Rust project: a Cargo.toml above the start folder. markers are the files it looks for
+# (documentation and `buenzli explain`; the detector decides).
+detect = "rust.package_root"
+markers = ["Cargo.toml"]
+
+# Advisory only: rustfmt on the Rust files a tool call changed, reported on the changed lines.
+[[hooks]]
+name = "fmt_changed"
+call = "rust.fmt_changed"
+events = ["post_edit", "post_shell"]
+shell = true
+suffixes = [".rs"]
+timeout = 20
+status = "Checking the format of edited Rust lines"
+
+# Advisory only: before a shell command that runs git commit, Clippy on the packages with .rs files
+# changed against HEAD, reported on the changed lines. The hook stops at its 30 s budget and names
+# what it did not check.
+[[hooks]]
+name = "clippy_commit"
+call = "rust.clippy_commit"
+events = ["pre_shell"]
+timeout = 45
+status = "Running Clippy on the changed Rust packages"
+
+# The workspace of the Cargo.toml the session works in (else the first of the repository's with a
+# finding): no lint table at all, or [workspace.lints] that members do not inherit.
+[[setup]]
+id = "lints_table"
+detect = "rust.lints_table"
+scope = "project"
+message = "The Cargo workspace at {workspace} has no lint table, or members do not inherit it (not inheriting: {members})."
+fix = """Ask the user; the state is {state}. When it is not_inherited, on a yes only write [lints] workspace = true into {members} and never touch the project's table. When it is missing, offer the {table} table and clippy.toml from https://github.com/Che4ter/agent-buenzli/blob/main/stacks/rust/README.md#lint-profile; on a yes copy both into the workspace at {workspace}, leave avoid-breaking-exported-api out where a crate has callers outside the workspace, repeat the keys of a member's own clippy.toml, add the library line to the libraries beside a binary (here {libraries}). Only when the table is binary, ask whether each binary prints its result or is a service, and for a service add the service line to its crate root. Then add the test lines to crate roots with tests and to crate roots below tests/ and benches/ and, with the library table, the expect of a printing example, run cargo fmt, run Clippy once, move each lint with findings into the dated block and show the count per lint. A list that ends in "and <n> more" is not complete: find the rest with cargo metadata."""
+options = { vars = ["workspace", "state", "table", "libraries", "members"] }
+
+# One offer per repository, for the file at the Git root: cargo 1.100 or newer and no .cargo
+# configuration of the repository sets a publish age.
+[[setup]]
+id = "min_publish_age"
+detect = "rust.min_publish_age"
+scope = "project"
+message = "Cargo at {workspace} takes dependency versions of any age: registry.global-min-publish-age is not set."
+fix = """Ask the user; on a yes first run cargo update --dry-run --config 'registry.global-min-publish-age="3 days"' in the folder of each Cargo workspace of the repository (here {workspaces}, relative to {workspace}; a list that ends in "and <n> more" is not complete). It needs the network and writes nothing but a missing Cargo.lock. If cargo says that a version "is too new", name the crate and write nothing; if it fails for another reason, report that error and write nothing. Else write global-min-publish-age = "3 days" under [registry], with the unit, in .cargo/config.toml of {workspace}, or in .cargo/config where that file exists, because cargo then ignores the other one. Say that a cargo before 1.100 on another machine gets no protection from the key (1.98 and 1.99 only warn, older ones ignore it)."""
+options = { vars = ["workspace", "workspaces"] }

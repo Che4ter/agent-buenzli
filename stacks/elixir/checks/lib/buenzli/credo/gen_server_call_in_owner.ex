@@ -20,6 +20,8 @@ defmodule Buenzli.Credo.GenServerCallInOwner do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @calls [:call, :cast, :multi_call]
@@ -29,8 +31,10 @@ defmodule Buenzli.Credo.GenServerCallInOwner do
     issue_meta = IssueMeta.for(source_file, params)
     uses = params |> Params.get(:server_uses, __MODULE__) |> Enum.map(&use_name/1)
 
+    aliases = Aliases.aliases(Credo.SourceFile.ast(source_file))
+
     source_file
-    |> Credo.Code.prewalk(&walk(&1, &2, issue_meta, uses))
+    |> Credo.Code.prewalk(&walk(&1, &2, issue_meta, {uses, aliases}))
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
@@ -39,36 +43,47 @@ defmodule Buenzli.Credo.GenServerCallInOwner do
 
   defp use_name(name) when is_binary(name), do: name
 
-  defp walk({:defmodule, _, [_name, [do: body]]} = ast, issues, issue_meta, uses) do
-    if owner?(body, uses), do: {ast, issues}, else: {ast, calls(body, issue_meta) ++ issues}
+  defp walk({:defmodule, _, [_name, [do: body]]} = ast, issues, issue_meta, owner) do
+    if owner?(body, owner),
+      do: {ast, issues},
+      else: {ast, calls(body, issue_meta, elem(owner, 1)) ++ issues}
   end
 
-  defp walk(ast, issues, _issue_meta, _uses), do: {ast, issues}
+  defp walk(ast, issues, _issue_meta, _owner), do: {ast, issues}
 
-  defp owner?(body, uses) do
+  defp owner?(body, {uses, aliases}) do
     {_, found?} =
       Macro.prewalk(body, false, fn
-        {:defmodule, _, _}, acc -> {nil, acc}
-        {:use, _, [{:__aliases__, _, parts} | _]} = node, acc -> {node, acc or used?(parts, uses)}
-        {:@, _, [{:behaviour, _, [{:__aliases__, _, [:GenServer]}]}]} = node, _ -> {node, true}
-        node, acc -> {node, acc}
+        {:defmodule, _, _}, acc ->
+          {nil, acc}
+
+        {:use, _, [mod | _]} = node, acc ->
+          {node, acc or Calls.module_name(mod, aliases) in uses}
+
+        {:@, _, [{:behaviour, _, [mod]}]} = node, acc ->
+          {node, acc or Calls.module_name(mod, aliases) == "GenServer"}
+
+        node, acc ->
+          {node, acc}
       end)
 
     found?
   end
 
-  defp used?(parts, uses),
-    do: Enum.all?(parts, &is_atom/1) and Enum.join(parts, ".") in uses
-
-  defp calls(body, issue_meta) do
+  defp calls(body, issue_meta, aliases) do
     {_, issues} =
       Macro.prewalk(body, [], fn
         {:defmodule, _, _}, acc ->
           {:skip, acc}
 
-        {{:., _, [{:__aliases__, _, [:GenServer]}, fun]}, meta, _} = node, acc
-        when fun in @calls ->
-          {node, [issue(issue_meta, fun, meta[:line]) | acc]}
+        {_, meta, _} = node, acc ->
+          case Calls.target(node, aliases) do
+            {"GenServer", fun} when fun in @calls ->
+              {node, [issue(issue_meta, fun, meta[:line]) | acc]}
+
+            _ ->
+              {node, acc}
+          end
 
         node, acc ->
           {node, acc}

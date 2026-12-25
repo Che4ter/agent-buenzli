@@ -67,4 +67,46 @@ defmodule Mix.Tasks.Buenzli.CredoBaselineFilterTest do
   test "credo_env switches the baseline off with the BUENZLI_BASELINE variable" do
     assert CredoBaseline.credo_env() == [{"BUENZLI_BASELINE", "off"}]
   end
+
+  test "the task has the code path of `mix credo`" do
+    assert Mix.Task.requirements(CredoBaseline) == Mix.Task.requirements(Mix.Tasks.Credo)
+  end
+
+  describe "the environment is restored after the run" do
+    setup %{config: config} do
+      dir = Path.dirname(config)
+      File.cp!(config, Path.join(dir, ".credo.exs"))
+      previous = System.get_env("BUENZLI_BASELINE")
+      shell = Mix.shell()
+      Mix.shell(Mix.Shell.Process)
+
+      on_exit(fn ->
+        System.put_env(%{"BUENZLI_BASELINE" => previous})
+        Mix.shell(shell)
+      end)
+
+      %{dir: dir}
+    end
+
+    for {name, before} <- [{"set before", "on"}, {"unset before", nil}] do
+      test name, %{dir: dir} do
+        System.put_env(%{"BUENZLI_BASELINE" => unquote(before)})
+        File.cd!(dir, fn -> CredoBaseline.run([]) end)
+        assert_received {:mix_shell, :info, ["NoProcessSleep: 1 in 1 files"]}
+        assert System.get_env("BUENZLI_BASELINE") == unquote(before)
+      end
+    end
+
+    test "a raising run", %{dir: dir} do
+      System.put_env("BUENZLI_BASELINE", "on")
+      # Credo raises on a file it cannot open.
+      File.ln_s!("nowhere", Path.join(dir, "lib/link.ex"))
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert_raise Mix.Error, fn -> File.cd!(dir, fn -> CredoBaseline.run([]) end) end
+      end)
+
+      assert System.get_env("BUENZLI_BASELINE") == "on"
+    end
+  end
 end

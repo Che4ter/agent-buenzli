@@ -5,21 +5,29 @@ defmodule Buenzli.Credo.NoCatchAllWithElse do
     param_defaults: [disable_check: "Buenzli.Credo.CatchAllElse"],
     explanations: [
       check: """
-      Folds into `Buenzli.Credo.CatchAllElse`: together they report every
-      catch-all clause of a `with` else once, and every exemption states a reason.
+      A second check on the catch-all clauses of a `with` else, beside
+      `Buenzli.Credo.CatchAllElse`, with one exemption grammar.
 
-      A catch-all clause is `_ ->`, `_reason ->`, `{:error, _} ->`, or a bare variable
-      the clause body does not use. It swallows every reason the named clauses did
-      not list. Match each named reason, or pass the value through (`other -> other`).
+      A catch-all clause is an unguarded `_ ->`, `_reason ->`, `{:error, _reason} ->`, or a
+      bare variable the clause body does not use. It swallows every reason the named clauses
+      did not list. Match each named reason, or pass the value through (`other -> other`).
 
-      - A trailing `_`/`_x`/`{:error, _}` clause without an exemption is left to
-        CatchAllElse (it reports it), so a site is reported once.
-      - Any other catch-all (an unused bare variable, a clause before the last) is
-        reported here.
+      - Reported here, in every `with`, read-only ones too: an unused bare variable (also
+        `_reason`) or `_` or `{:error, _reason}` clause, except the next case.
+      - A trailing `_`, `_reason` or `{:error, _reason}` clause is left to CatchAllElse. With
+        its default `scope: :writing` that check reports only a writing `with`, so in a
+        read-only `with` neither reports it.
+      - In a writing `with`, CatchAllElse also reports the unused variables and the clauses
+        before the last one: both checks report those. An unused variable inside
+        `{:error, reason}` is CatchAllElse's alone.
       - The exemption is `# else-ok: <reason>`, or CatchAllElse's
         `# credo:disable-for-next-line Buenzli.Credo.CatchAllElse` with a reason
         comment in the same comment block above the clause. A disable without a
         reason line is reported here.
+
+      Advisory: not in the example config (no classified hit). With it off, the trailing
+      `_` of a read-only `with` and the clauses named above are left to CatchAllElse (a
+      writing `with`) or to review (a read-only one).
       """,
       params: [disable_check: "The check whose credo:disable counts as the exemption."]
     ]
@@ -40,7 +48,7 @@ defmodule Buenzli.Credo.NoCatchAllWithElse do
       |> Credo.SourceFile.ast()
       |> Macro.prewalk([], fn
         {:with, _meta, args} = node, acc when is_list(args) ->
-          clauses = else_clauses(List.last(args))
+          clauses = Common.else_clauses(List.last(args))
           last = length(clauses) - 1
 
           found =
@@ -88,15 +96,6 @@ defmodule Buenzli.Credo.NoCatchAllWithElse do
       no == line - 1 and String.contains?(text, "credo:disable-for-next-line " <> check)
     end)
   end
-
-  defp else_clauses(opts) when is_list(opts) do
-    case Keyword.fetch(opts, :else) do
-      {:ok, clauses} when is_list(clauses) -> clauses
-      _ -> []
-    end
-  end
-
-  defp else_clauses(_), do: []
 
   defp swallows?({:when, _, _}, _body), do: false
   defp swallows?({:_, _, ctx}, _body) when is_atom(ctx), do: true

@@ -8,7 +8,11 @@
 // checks it before it releases. With a plugin data folder and a session id, a finding is reported
 // once per session (core/go/reported). A git call that times out while
 // the changed lines are looked up skips that file (logged); a file that is untracked, without a
-// HEAD commit or with a failing `git diff` is checked whole.
+// HEAD commit or with a failing `git diff` is checked whole. A file that Credo leaves out (a syntax
+// error, or longer than its parse_timeout) is told as "Not checked", never taken as clean.
+// The other ways a file goes unchecked (see notCheckedReason) are told the same way, once per
+// agent of a session per project and reason, after the findings; a file that waits in the queue
+// is not told.
 //
 // Env: BUENZLI_CREDO_BUDGET (seconds per file, default 60), BUENZLI_CREDO_LOG (append check
 // outcomes, the runner and timings as JSON lines), BUENZLI_CREDO_LOG_STDERR=1 (also log the last
@@ -32,9 +36,11 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
 )
 
 // Limits, kept as in 0.4.0.
@@ -51,8 +57,6 @@ const (
 	lockWait = 10 * time.Second
 	// probeTimeout is the cap of each Mise probe (unit: time.Duration).
 	probeTimeout = 2 * time.Second
-	// probeWaitDelay is how long a timed-out probe waits for pipes a grandchild still holds (unit: time.Duration).
-	probeWaitDelay = 500 * time.Millisecond
 	// killWait is how long a killed run is waited for before its pipes are closed (unit: time.Duration).
 	killWait = 5 * time.Second
 	// putBackWait bounds queueing a file once the run's ctx may be done (unit: time.Duration). The
@@ -65,8 +69,7 @@ const (
 )
 
 // blocking are the checks whose issues block an edit.
-var blocking = map[string]bool{"NoSystemClock": true, "UnboundedIdParse": true, "NoRawErrorInLogger": true,
-	"NoCatchAllWithElse": true, "CatchAllElse": true}
+var blocking = map[string]bool{"NoSystemClock": true, "NoRawErrorInLogger": true, "CatchAllElse": true}
 
 // skipParts are path parts of generated or vendored code.
 var skipParts = []string{"/deps/", "/_build/", "/node_modules/", "/.elixir_ls/", "/priv/static/"}
@@ -87,6 +90,17 @@ type hook struct {
 	lookup   lineLookup       // nil = changes.ChangedLines
 	total    time.Duration    // the time for all files; 0 = totalBudget
 	margin   time.Duration    // the time kept free at the end; 0 = margin
+	acquire  lockAcquirer     // nil = projlock.Acquire
+}
+
+// lockAcquirer takes the project lock (projlock.Acquire in the binary).
+type lockAcquirer func(ctx context.Context, path string) (release func(), got bool, err error)
+
+func (h hook) acquireLock(ctx context.Context, path string) (func(), bool, error) {
+	if h.acquire != nil {
+		return h.acquire(ctx, path)
+	}
+	return projlock.Acquire(ctx, path)
 }
 
 // now is the one clock read of this package.
@@ -145,9 +159,10 @@ func findRoot(path string) string {
 
 // fileResult is what one checked file adds to the decision.
 type fileResult struct {
-	text     string
-	blocking bool
-	told     []reported.Key // the issues text names; recorded once the decision is final
+	text      string
+	blocking  bool
+	unchecked bool           // text says that Credo did not read the file; it names no issue
+	told      []reported.Key // the issues text names; recorded once the decision is final
 }
 
 // callShared is what every file of one hook call shares: the Credo budget per file, the call's
@@ -159,6 +174,8 @@ type callShared struct {
 	putBack  *projlock.PutBack // the one put-back bound of the call
 	out      model.Budget      // the harness output budget of the call
 	room     *roomLeft         // what is left of it for the texts of the call's files
+	missed   *missed           // the files the call did not check, named after the findings
+	retry    retries           // the drained files to queue again when the call ends
 }
 
 // pieceSeparator is what the dispatcher and the adapter put between the texts of one output.
@@ -196,7 +213,7 @@ type projectRun struct {
 	callShared
 	root string
 	stop time.Time
-	mix  mixCommand
+	mix  mixrun.Command
 }
 
 // fileRun is one file of a projectRun: its path (rel to the root), its changed lines (or all of
@@ -210,12 +227,11 @@ type fileRun struct {
 
 // checkFile is what one edited Elixir file adds to the decision, with the files queued for its Mix
 // project: nothing when there is nothing to report or the file was skipped, queued or failed open
-// (the reason is in the log). c.budget caps each Credo run; c.deadline bounds the whole file: the
+// (the reason is in the log, and in c.missed unless the file waits in the queue). c.budget caps each Credo run; c.deadline bounds the whole file: the
 // change lookup, the lock wait, the Mise lookups, the runs and the drain all stop margin before
 // it. A busy lock queues the file for the run that holds it; the holder checks the queued files
 // (drainQueue) before it releases. Issues reported before in this session (c.set) are left out;
-// skip are the files later in this call. The error is a _build folder or lock file that cannot be
-// made or opened, a Credo issue that is no JSON object, or a reported issue whose check is no JSON
+// skip are the files later in this call. The error is a Credo issue that is no JSON object, or a reported issue whose check is no JSON
 // string; Handle returns it and the dispatch logs it. ctx is the parent of every child (git, Mise,
 // Credo); the budget arithmetic stays on now and deadline. A lock wait, Mise lookup or Credo run
 // that ctx's cancel ended is logged as a timeout.
@@ -229,32 +245,49 @@ func (h hook) checkFile(ctx context.Context, c callShared, root string, edited m
 		return nil, nil
 	}
 	lines, all, status := h.changedLines(ctx, root, rel, edited, stop)
+	if status == lookupFailed {
+		c.missed.add(root, whyLookup, rel)
+	}
 	if status != lookupFound {
 		return nil, nil
 	}
-	release, self, ok, err := h.lock(ctx, c.putBack, root, rel, edited.Path, stop, t0)
-	if err != nil || !ok {
-		return nil, err
+	release, self, ok := h.lock(ctx, c, root, rel, edited.Path, stop, t0)
+	if !ok {
+		return nil, nil
 	}
 	defer release()
 	if self { // the queue holds this file too: this run checks it with its own lines
 		skip = append(slices.Clone(skip), edited.Path)
 	}
-	mix, err := mixRunner(ctx, root, max(100*time.Millisecond, min(probeTimeout, stop.Sub(h.now()))))
+	mix, err := mixrun.Resolve(ctx, root, nil, max(100*time.Millisecond, min(probeTimeout, stop.Sub(h.now()))))
 	if err != nil && ctx.Err() != nil { // cancelled during the Mise lookup: the timeout branch (no runner chosen yet)
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "timeout", "seconds": h.seconds(t0)})
+		if !self {
+			c.missed.add(root, whyTime, rel)
+		}
 		return nil, nil
 	}
 	if err != nil { // the queue stays for a run that can resolve mix
+		if !self {
+			c.missed.add(root, whyNoMix, rel)
+		}
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "skipped", "reason": "mise cannot resolve mix", "error": err.Error()})
 		return nil, nil
 	}
 	p := projectRun{callShared: c, root: root, stop: stop, mix: mix}
+	first := p // the run of the edited file
+	var own missed
+	if self { // the queue holds the file: it is named only if the drain takes it from there
+		first.missed = &own
+	}
 	var out []fileResult
 	if b := h.runBudget(c.budget, stop); b < time.Second {
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "skipped", "reason": "hook time budget"})
+		if !self {
+			c.missed.add(root, whyBudget, rel)
+		}
 	} else {
-		res, err := h.run(ctx, p, fileRun{rel: rel, path: edited.Path, lines: lines, all: all, t0: t0}, b)
+		res, err := h.run(ctx, first, fileRun{rel: rel, path: edited.Path, lines: lines, all: all, t0: t0}, b)
 		if err != nil {
 			return nil, err
 		}
@@ -262,7 +295,10 @@ func (h hook) checkFile(ctx context.Context, c callShared, root string, edited m
 			out = append(out, *res)
 		}
 	}
-	more, err := h.drainQueue(ctx, p, skip)
+	more, took, err := h.drainQueue(ctx, p, skip)
+	if took {
+		c.missed.merge(own)
+	}
 	return append(out, more...), err
 }
 
@@ -274,24 +310,38 @@ func (h hook) runBudget(budget time.Duration, stop time.Time) time.Duration {
 
 // run is the Credo run on the file f of the project p under the project lock, with budget
 // (runBudget, at least a second), and its result: the issues on f's changed lines that the
-// session was not told before. Nothing is recorded in p.set here: the result's told keys are
-// recorded by handle once the decision is final.
+// session was not told before, or the line that Credo did not read f (told on every edit).
+// Nothing is recorded in p.set here: the result's told keys are recorded by handle once the
+// decision is final. A run that checked nothing is added to p.missed.
 func (h hook) run(ctx context.Context, p projectRun, f fileRun, budget time.Duration) (*fileResult, error) {
 	rel, t0 := f.rel, f.t0
-	runner := p.mix.runner
-	issues, ok, err := h.credo()(ctx, p.root, rel, budget, p.mix)
+	runner := p.mix.Runner
+	issues, err := h.credo()(ctx, p.root, rel, budget, p.mix)
 	if errors.Is(err, errTimeout) {
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "timeout", "runner": runner, "seconds": h.seconds(t0)})
+		p.missed.add(p.root, whyTime, rel)
 		return nil, nil
 	}
 	if errors.Is(err, errIssueNotObject) {
 		return nil, err
 	}
-	if err != nil {
-		logEvent(ctx, map[string]any{"file": rel, "outcome": "error", "runner": runner, "error": string(errkind.Of(err))})
+	var left *unreadError
+	if errors.As(err, &left) {
+		logEvent(ctx, map[string]any{"file": rel, "outcome": "unread", "runner": runner, "seconds": h.seconds(t0), "reason": left.reason})
+		res := &fileResult{unchecked: true, text: notchecked.Line(string(left.reason), rel)}
+		if p.out.Fit([]string{res.message()}, "", p.room.left(p.out)) == 0 {
+			return nil, nil // no room for the line
+		}
+		p.room.spend(p.out, res.message())
+		return res, nil
+	}
+	if why, logged := runReason(err); logged {
+		p.missed.add(p.root, why, rel)
 		return nil, nil
 	}
-	if !ok {
+	if err != nil {
+		logEvent(ctx, map[string]any{"file": rel, "outcome": "error", "runner": runner, "error": string(errkind.Of(err))})
+		p.missed.add(p.root, whyFailed, rel)
 		return nil, nil
 	}
 	mine := onChangedLines(issues, f.lines, f.all)
@@ -315,7 +365,7 @@ func (h hook) run(ctx context.Context, p projectRun, f fileRun, budget time.Dura
 	for n, i := range shown {
 		told[n] = keyOf(f.path, i)
 	}
-	res := &fileResult{text, isBlocking, told}
+	res := &fileResult{text: text, blocking: isBlocking, told: told}
 	p.room.spend(p.out, res.message())
 	return res, nil
 }
@@ -382,6 +432,10 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	set := reported.Open(env.DataDir, ev.SessionID, ev.AgentID)
 	var putBack projlock.PutBack // one put-back bound for the whole call
 	room := roomLeft{n: env.Room}
+	var missing missed
+	c := callShared{deadline: deadline, set: set, putBack: &putBack, out: env.Budget, room: &room, missed: &missing, retry: retries{}}
+	defer c.retry.flush(ctx, c) // also when an error drops the decision
+	spent := false              // the time budget is used up: the files left are only named
 	var told []reported.Key
 	for n, edited := range ev.Edits {
 		path := edited.Path
@@ -420,9 +474,13 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 			logEvent(ctx, map[string]any{"file": filepath.Base(path), "outcome": "skipped", "reason": "no Mix root"})
 			continue
 		}
-		if deadline.Add(-free).Sub(h.now()) < time.Second {
-			logEvent(ctx, map[string]any{"file": path, "outcome": "skipped", "reason": "hook time budget"})
-			break
+		if spent || deadline.Add(-free).Sub(h.now()) < time.Second {
+			if !spent {
+				logEvent(ctx, map[string]any{"file": path, "outcome": "skipped", "reason": "hook time budget"})
+			}
+			spent = true
+			missing.add(root, whyBudget, relTo(root, path))
+			continue
 		}
 		budget, err := envBudget()
 		if err != nil {
@@ -432,7 +490,8 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 		for _, e := range ev.Edits[n+1:] {
 			later = append(later, e.Path)
 		}
-		results, err := h.checkFile(ctx, callShared{budget: budget, deadline: deadline, set: set, putBack: &putBack, out: env.Budget, room: &room}, root, edited, later)
+		c.budget = budget
+		results, err := h.checkFile(ctx, c, root, edited, later)
 		if err != nil {
 			return model.Decision{}, err
 		}
@@ -441,12 +500,21 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 			told = append(told, res.told...)
 		}
 	}
+	c.retry.flush(ctx, c) // a file that cannot be queued again is named below
+	notices := missing.append(ctx, env, set, &room, &d)
+	if ctx.Err() == nil { // after a signal the harness may drop the output
+		told = append(told, notices...)
+	}
 	set.Record(ctx, told) // only now: an error above drops the decision, and nothing counts as told
 	return d, nil
 }
 
-// message is the text a file's result sends: its first line and the issues.
+// message is the text a file's result sends: its first line and the issues, or the one line of a
+// file that was not checked.
 func (r fileResult) message() string {
+	if r.unchecked {
+		return r.text
+	}
 	if r.blocking {
 		return blockingPrefix + r.text
 	}

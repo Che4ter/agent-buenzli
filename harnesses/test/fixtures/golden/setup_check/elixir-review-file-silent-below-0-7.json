@@ -46,7 +46,16 @@
       },
       "expect": {
         "exit": 0,
-        "stdout": ""
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "1 missing",
+            "buenzli_elixir is pinned to v0.6.1; this plugin supports 0.7 to 0.8."
+          ],
+          "not_contains": [
+            "review.md"
+          ]
+        }
       }
     }
   ]

@@ -1,0 +1,64 @@
+{
+  "name": "stack-not-listed-elixir-mix-exs-moved",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.8.0\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/go.mod",
+      "text": "module example.invalid/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.7.0\", depth: 1]},\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "does not list (\"go\")",
+            "the pin moves first. mix.exs pins v0.8.0 already, mix.lock does not: run mix deps.update buenzli_elixir and mix buenzli.rules_sync. If an item on this pin is in this session too, it is the same run: do it once for both. Then ask the user; on a yes edit the buenzli.toml"
+          ],
+          "not_contains": [
+            " refresh --root"
+          ]
+        }
+      }
+    }
+  ]
+}

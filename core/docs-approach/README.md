@@ -1,4 +1,4 @@
-> **Status (2026-12-09):** current — docs format 1 and spec format 1 (section 10), the documentation approach; migrated once on a large web app.
+> **Status (2026-12-22):** current — docs format 1 and spec format 1 (section 10), the documentation approach; migrated once on a large web app.
 
 # Documentation and decisions
 
@@ -37,7 +37,7 @@ table, not to follow it silently.
 
 An index lists a document by a Markdown link; a backticked path does not count (`buenzli docs check` reports it as `index_missing`). The decision index's legend names every record category.
 
-**Status line** on the first line of every document:
+**Status line** on the first line of every document (the exemptions are below):
 
 ```text
 > **Status (YYYY-MM-DD):** current — <one line>
@@ -50,6 +50,8 @@ An index lists a document by a Markdown link; a backticked path does not count (
 - **Decision records are exempt**: `docs/decisions/NNNN-*.md` start with MADR
   front matter (`---`), which carries `status` and `date`; they have no status
   line.
+- **The root `README.md` is exempt**, like decision records: it greets a
+  visitor, and `buenzli docs check` reads only `docs/`.
 - **Specs and plans** say where they are in their life inside the same line
   (spec format 1, `core/rules/core-spec.md`):
 
@@ -350,6 +352,7 @@ the unnumbered draft:
 11. Source versions and the date they were read (§1).
 
 **Spec format 1** (2026-12-09): the SPEC rules of `core/rules/core-spec.md`
-(the flow section or the not-applicable line, the plan's `Flow:` lines) plus
+(the flow section or the not-applicable line, the plan's `Flow:` lines; without
+a UI the "Structure and boundaries" section or its line, SPEC-10) plus
 the spec status line of §2 on the first line and the `Spec review:` line
 under it.

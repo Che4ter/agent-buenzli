@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 )
 
 // ignoreTimeout bounds the one git call of IgnoredPaths: the setup check runs it at session start.
@@ -27,7 +27,7 @@ func IgnoredPaths(ctx context.Context, root string, paths []string) []string {
 		return nil
 	}
 	args := append([]string{"check-ignore", "--"}, paths...)
-	out, _, code, err := project.RunGit(ctx, root, args, ignoreTimeout, false)
+	out, _, code, err := gitrun.Run(ctx, root, args, ignoreTimeout, false)
 	if err != nil || code != 0 {
 		return nil // exit 1: none ignored; 128: no repository or a git error; fail open
 	}

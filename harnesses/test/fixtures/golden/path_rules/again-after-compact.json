@@ -1,0 +1,124 @@
+{
+  "name": "again-after-compact",
+  "dispatch": "path-rules.json",
+  "steps": [
+    {
+      "write": ".claude/rules/glob-table.json",
+      "text": "{\"a.md\": [\"lib/**\"]}"
+    },
+    {
+      "write": ".claude/rules/a.md",
+      "text": "RULE A"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "session_id": "thr_123",
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/x.ex\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/a.md) for a file you edited, binding:\nRULE A"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "session_id": "thr_other",
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/x.ex\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/a.md) for a file you edited, binding:\nRULE A"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_compact.json",
+      "payload_set": {
+        "source": "resume"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "session_id": "thr_123",
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/x.ex\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_compact.json",
+      "payload_set": {
+        "source": "compact"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "session_id": "thr_123",
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/x.ex\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Path-scoped rule (.claude/rules/a.md) for a file you edited, binding:\nRULE A"
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "session_id": "thr_123",
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/x.ex\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "post_edit",
+      "payload_file": "codex/post_tool_use_apply_patch.json",
+      "payload_set": {
+        "session_id": "thr_other",
+        "tool_input.command": "*** Begin Patch\n*** Add File: lib/x.ex\n+b\n*** End Patch\n"
+      },
+      "expect": {
+        "exit": 0
+      }
+    }
+  ]
+}

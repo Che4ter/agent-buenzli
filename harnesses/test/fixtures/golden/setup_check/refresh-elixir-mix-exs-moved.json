@@ -1,0 +1,87 @@
+{
+  "name": "refresh-elixir-mix-exs-moved",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.8.0\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n\n[refresh]\nauto = true\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.7.0\", depth: 1]},\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "buenzli_elixir is pinned to v0.7.0; this plugin is v0.8.0. Fix: mix.exs pins v0.8.0 already, mix.lock does not: run mix deps.update buenzli_elixir and mix buenzli.rules_sync.",
+            "setup decline elixir.rules_refresh --root"
+          ],
+          "not_contains": [
+            " refresh --root",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.7.1\"}]\nend\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "refresh --root @PROJECT_Q@",
+            "setup decline elixir.rules_refresh --root"
+          ],
+          "not_contains": [
+            "deps.update",
+            "elixir.version"
+          ]
+        }
+      }
+    }
+  ]
+}

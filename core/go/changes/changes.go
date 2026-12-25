@@ -21,8 +21,8 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
@@ -111,14 +111,14 @@ func git(ctx context.Context, root string, args []string) (out []byte, code int,
 	if ctx.Err() != nil {
 		return nil, 0, ErrTimeout
 	}
-	var remaining time.Duration // 0: RunGit adds no bound of its own
+	var remaining time.Duration // 0: gitrun.Run adds no bound of its own
 	if deadline, ok := ctx.Deadline(); ok {
 		remaining = time.Until(deadline) // TIME-01: a git timeout is a wall-clock deadline, not session time
 		if remaining <= 0 {
 			return nil, 0, ErrTimeout
 		}
 	}
-	out, _, code, err = project.RunGit(ctx, root, args, remaining, true)
+	out, _, code, err = gitrun.Run(ctx, root, args, remaining, true)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return nil, 0, ErrTimeout
 	}

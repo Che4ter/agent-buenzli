@@ -1,37 +1,39 @@
 """Pins suites of scripts/check: the plugin validation suite runs `claude plugin validate --strict .` (without
 --strict an unknown manifest field only warns and the gate would stay green), and the `python: ruff`, `shell: shellcheck`,
 `powershell: PSScriptAnalyzer` and `go: gofmt` suites fail when scripts/lint-files fails or lists nothing (gofmt also on
-its own exit code and on any file it prints).
+its own exit code and on any file it prints). Runs the loop of scripts/check on stub suites for what it prints.
 Stdlib only plus pytest.
 """
 
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from gate_copy import gate_copy, suites_text
+from test_ci_covers_check import IN_CI
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECK = ROOT / "scripts" / "check"
 
 
 def test_plugin_validate_suite_is_strict():
-    text = CHECK.read_text()
+    text = suites_text()
     lines = [ln for ln in text.splitlines() if ln.strip().startswith('"claude: plugin validate|')]
     assert len(lines) == 1
     assert re.search(r"claude plugin validate --strict \.", lines[0])
 
 
 def test_plugin_validate_suite_names_a_missing_cli():
-    text = CHECK.read_text()
+    text = suites_text()
     line = [ln for ln in text.splitlines() if ln.strip().startswith('"claude: plugin validate|')][0]
     assert "claude CLI not on PATH" in line
 
 
 def suite_command(name):
     """The command of suite NAME as scripts/check hands it to `bash -c` (its SUITES line evaluated by bash)."""
-    lines = CHECK.read_text(encoding="utf-8").splitlines()
+    lines = suites_text().splitlines()
     line = [ln for ln in lines if f'SUITES+=("{name}|' in ln]
     if line:
         assert len(line) == 1, name
@@ -41,6 +43,41 @@ def suite_command(name):
         assert len(entry) == 1, name
         script = "SUITES=(" + entry[0] + '); printf "%s" "${SUITES[0]#*|}"'
     return subprocess.run(["bash", "-c", script, "bash", str(ROOT)], capture_output=True, text=True, check=True).stdout
+
+
+def run_check(tmp_path, *suites):
+    return subprocess.run([str(gate_copy(tmp_path, suites))], capture_output=True, text=True)
+
+
+def test_skip_lines_of_a_passing_suite_are_printed(tmp_path):
+    # the NUL byte: grep takes the log for binary and prints none of these lines without -a
+    noisy = (
+        "printf 'a\\0b\\n'; "
+        "echo 'SKIP: no pwsh'; echo built; echo 'EXEMPT a 1 (x)'; echo 'NOTE b' >&2; echo 'SKIPPED c'; echo ' NOTE d'"
+    )
+    r = run_check(tmp_path, f"one: noisy|{noisy}", "two: quiet|echo fine", "three: silent|true")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.splitlines()[:-1] == [
+        "ok   one: noisy",
+        "     SKIP: no pwsh",
+        "     EXEMPT a 1 (x)",
+        "     NOTE b",
+        "ok   two: quiet",
+        "ok   three: silent",
+        "CHECK: 3 passed, 0 failed",
+    ]
+
+
+def test_a_failing_suite_with_a_skip_line_still_fails(tmp_path):
+    r = run_check(tmp_path, "one: red|echo 'SKIP: part'; exit 1", "two: quiet|true")
+    logs = re.search(r"^CHECK logs kept in (.+)$", r.stdout, re.M)
+    shutil.rmtree(logs[1])
+    assert r.returncode == 1
+    assert "FAIL one: red" in r.stdout and "CHECK: 1 passed, 1 failed" in r.stdout
+
+
+def test_freshness_suite_runs_the_check_without_a_release_flag():
+    assert suite_command("toolchain: freshness") == "scripts/check-freshness"
 
 
 def stub_tree(tmp_path, lister):
@@ -245,7 +282,9 @@ def test_gofmt_suite_passes_the_listed_files(tmp_path):
 @pytest.mark.skipif(shutil.which("pwsh") is None, reason="pwsh not installed (CI runs it)")
 def test_lint_powershell_exits_2_when_the_module_cannot_be_fetched(tmp_path):
     """A failed fetch is a missing tool (exit 2, one line), never exit 1, which means records were found. The pin names
-    a version PSGallery does not have, so the fetch fails with and without a network."""
+    a version PSGallery does not have, so the fetch fails with and without a network. pwsh gets a cache folder of its
+    own: the gate runs the suites that write ~/.cache/powershell beside this one."""
+    cache = tmp_path / "cache"
     (tmp_path / "scripts").mkdir()
     (tmp_path / "harnesses").mkdir()
     shutil.copy(ROOT / "scripts/lint-powershell.ps1", tmp_path / "scripts/lint-powershell.ps1")
@@ -254,9 +293,51 @@ def test_lint_powershell_exits_2_when_the_module_cannot_be_fetched(tmp_path):
     r = subprocess.run(
         [shutil.which("pwsh"), "-NoProfile", "-File", str(tmp_path / "scripts/lint-powershell.ps1"), "a.ps1"],
         cwd=tmp_path,
+        env={**os.environ, "XDG_CACHE_HOME": str(cache)},
         capture_output=True,
         text=True,
         timeout=300,
     )
+    assert (cache / "powershell").is_dir()
     assert r.returncode == 2, (r.stdout, r.stderr)
     assert r.stderr.startswith("lint-powershell: cannot fetch PSScriptAnalyzer 0.0.1: "), r.stderr
+
+
+def test_go_test_suite_never_reads_the_test_cache():
+    """harnesses/golden builds the binary in a child process, so Go's test cache does not see the handler sources and
+    would answer `ok (cached)` after a handler changed."""
+    runs = [c for c in suite_command("go: test").split(" && ") if " go test " in f" {c} "]
+    assert len(runs) == 2
+    assert all(" -count=1 " in f"{c} " for c in runs), runs
+
+
+def rust_suite(name):
+    """The `-run` pattern of the rust suite NAME and the test files of the folders it runs."""
+    command = suite_command(name)
+    pattern = re.search(r" -run '([^']+)' ", command)[1]
+    folder = command.split()[-1]
+    path = ROOT / folder.removesuffix("...")
+    files = path.rglob("*_test.go") if folder.endswith("...") else path.glob("*_test.go")
+    return pattern, sorted(files)
+
+
+def funcs_of(files):
+    return sorted(n for f in files for n in re.findall(r"^func (Test\w+)\(t \*testing\.T\)", f.read_text(), re.M))
+
+
+@pytest.mark.parametrize(
+    ("suite", "wanted"),
+    [
+        # every test that runs a real tool: those of the *_real_test.go files
+        ("rust: hooks on the real tools", "*_real_test.go"),
+        ("rust: ban paths", "bans_rusttools_test.go"),
+    ],
+)
+def test_rust_suites_name_a_test(suite, wanted):
+    """`go test` exits 0 when -run matches nothing, so a renamed test would leave its suite green and empty. The
+    command is the one test_ci_covers_check asks of ci.yml: without its tag a missing tool only skips."""
+    assert suite_command(suite) == IN_CI[suite]
+    pattern, files = rust_suite(suite)
+    want = funcs_of(f for f in files if f.match(wanted))
+    assert want
+    assert [n for n in funcs_of(files) if re.search(pattern, n)] == want

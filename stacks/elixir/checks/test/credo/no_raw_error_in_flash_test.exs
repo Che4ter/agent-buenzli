@@ -248,4 +248,29 @@ defmodule Buenzli.Credo.NoRawErrorInFlashTest do
       assert Enum.all?(issues, &(&1.message =~ "use MyApp.ErrorText.describe_error/1 or show"))
     end
   end
+
+  test "a piped Exception.message of an atom-bound variable is accepted" do
+    """
+    defmodule MyAppWeb.SampleLive do
+      def handle_event("save", _, socket) do
+        case save() do
+          {:error, reason} when is_atom(reason) ->
+            {:noreply, put_flash(socket, :error, reason |> Exception.message())}
+        end
+      end
+    end
+    """
+    |> check()
+    |> refute_issues()
+  end
+
+  test "an Erlang module in flash_calls is matched and never crashes the check" do
+    code = fn call ->
+      "defmodule S do\n  def f(s, reason), do: #{call}(s, inspect(reason))\nend\n"
+    end
+
+    params = [flash_calls: [{:my_flash, :put}]]
+    assert [_] = check(code.(":my_flash.put"), params)
+    assert [] = check(code.("Other.put"), params)
+  end
 end

@@ -22,7 +22,8 @@ Sorts every rule item of the hand-copied rule files in <dir>/.claude/rules (head
 holding a rule line with a registered prefix) against the playbook at a ref. An item is the rule
 line with its list-item body (indented lines and continuation lines). Verdicts: covered (same item,
 whitespace collapsed), edited (same id, other text or body), retired (the playbook line is retired; see
-names its successors), unknown (registered prefix, id not in the playbook at that ref; also every
+names its successors), unknown (registered prefix, id not in the playbook at that ref, or
+only in its text for the other value of [spec] ui; also every
 line of a stack the playbook at that ref lacks), own (unregistered prefix) and unreadable (the
 whole file: not UTF-8 or over the read cap). It also lists the rule ids of the generated files in
 <dir>/.claude/rules (generated_ids). It reads the project and writes nothing; the playbook comes

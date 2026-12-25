@@ -3,7 +3,13 @@ defmodule Buenzli.Ratchets do
   Source counts that may only fall (a drift guard across changes). The committed
   numbers live in a ratchet file (default `test/quality/ratchets.exs`); a project test
   calls `check/1` and fails when a count rises (new debt) and when it falls (lower the
-  file: `mix buenzli.ratchets --write`).
+  file: `mix buenzli.ratchets --write`). A count rises only through the flag
+  (`--write --allow-rise`, or `allow_rise: true` of `write/1`), for a new or changed check,
+  with the reason in the commit, never to get a change merged.
+
+  A ratchet file that does not evaluate (merge conflict markers, for example) raises an
+  `ArgumentError` that names it, and `write/1` leaves it. Resolve the file (either side will do,
+  then write); or delete it for a first write, or write with the flag, both of which check no rise.
 
   Counts, all over the web directory unless noted:
 
@@ -16,27 +22,47 @@ defmodule Buenzli.Ratchets do
       hand-named inputs, is template-side work and a renamed `<form>` (the owning
       LiveView assigns the form, a changeset form for a record, and passes it as
       `attr :form`); the same `raw-form-ok: <reason>` marker exempts a site
-    * `for_without_key`: HEEx `:for` tags without `:key` over a list that can change:
+    * `for_without_key`: HEEx `:for` tags (`~H` and `.heex`, not comments or docstrings)
+      without `:key` over a list that can change:
       not over `@streams`, a `{dom_id, row}` stream tuple, a literal range or list
       (`1..5`, `[...]`), slot entries (`<:col :for=...>`), `<option>` tags or
       `upload_errors/1`, and without a `static-for:` comment above the attribute or
       the tag
-    * `components_without_attrs`: function components that read assigns and declare no
-      `attr`/`slot`, by the rule of `Buenzli.Credo.ComponentWithoutAttrs`
-      (a multi-clause component is declared once; a static fragment is exempt)
+    * `components_without_attrs`: what `Buenzli.Credo.ComponentWithoutAttrs` reports, counted
+      by the check's own function with its default `follow_plain_calls: true` (no baseline)
     * `blank_to_nil_defs`: files under the lib directory, other than the one shared
       home (`:blank_to_nil_home`), that define `blank_to_nil`
+    * `order_by_without_unique_last` (ECTO-24), over the lib directory: paged queries
+      (`offset`, or a pagination call of `:pagination_calls`) and "latest" queries (a
+      descending key with a `limit`, or `last/2`) whose last order key is not `:id` or a
+      `:unique_keys` field, and whose order does not hold every `group_by` key. An ascending
+      list with a `limit` alone is not counted. A key it cannot read (`^sort`, `fragment`,
+      `count/1`) is not counted, and neither is a query built in steps across bindings or
+      functions: the order and the page or limit must be in one `from`, pipe or nested call.
+      Marker: `order-ok: <reason>` on a line of the query or above it
+    * `second_precision_timestamps` (ECTO-27), over the lib directory: `timestamps()` of a
+      schema that resolves to `:naive_datetime` (Ecto's default) or `:utc_datetime`, read
+      from the call, `@timestamps_opts` and the project's `use` wrappers; a schema that
+      reaches `Ecto.Schema` only through a wrapper outside the lib directory is not counted.
+      Marker: `timestamps-ok: <reason>` above the call or the `schema` line
 
   Options (all functions that take `opts`), with defaults derived from the Mix
   project's `:app` (`my_app` below):
 
     * `:root` - the project directory, default `"."`
-    * `:web` - the web directory, default `"lib/my_app_web"`
+    * `:web` - the web directory, default `"lib/my_app_web"`; `nil` for a project without one
+      (the web counts are then 0)
     * `:lib` - the lib directory, default `"lib"`
     * `:blank_to_nil_home` - default `"lib/my_app/ecto_helpers.ex"`
     * `:ratchet_file` - default `"test/quality/ratchets.exs"`
+    * `:unique_keys` - field names, besides `:id`, that are unique on their own (a primary
+      key of another name, a field with a unique index), default `[]`
+    * `:pagination_calls` - function names that page a query, default `[:paginate]`
 
-  Paths are relative to `:root`. The same options can be set once in the project's
+  Paths are relative to `:root`. A `lib` or `web` that is no folder raises, since it would
+  count nothing; an umbrella root has no `lib`, so count each app with options of its own
+  ("Ratchets in an umbrella" in the package's `TEST_SUPPORT.md`).
+  The same options can be set once in the project's
   config: `config :buenzli_elixir, :ratchets, web: "lib/shop_web"`.
 
   A context-alias count (web modules aliasing context sub-modules) is deliberately not
@@ -45,13 +71,20 @@ defmodule Buenzli.Ratchets do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Heex
+  alias Buenzli.Credo.ComponentWithoutAttrs
+  alias Buenzli.Files
+  alias Buenzli.Ratchets.OrderBy
+  alias Buenzli.Ratchets.Source
+  alias Buenzli.Ratchets.Timestamps
 
   @counts [
     :blank_to_nil_defs,
     :components_without_attrs,
     :for_without_key,
     :inline_to_form,
-    :raw_form_tags
+    :order_by_without_unique_last,
+    :raw_form_tags,
+    :second_precision_timestamps
   ]
 
   @doc "The names of the counts `measure/1` returns."
@@ -68,7 +101,9 @@ defmodule Buenzli.Ratchets do
       web: "lib/#{app}_web",
       lib: "lib",
       blank_to_nil_home: "lib/#{app}/ecto_helpers.ex",
-      ratchet_file: "test/quality/ratchets.exs"
+      ratchet_file: "test/quality/ratchets.exs",
+      unique_keys: [],
+      pagination_calls: [:paginate]
     ]
     |> Keyword.merge(Application.get_env(:buenzli_elixir, :ratchets, []))
     |> Keyword.merge(opts)
@@ -94,22 +129,27 @@ defmodule Buenzli.Ratchets do
     Path.join(opts[:root], opts[:ratchet_file])
   end
 
-  @doc "All counts, measured from the sources."
+  @doc "All counts, measured from the sources; raises when `lib` or `web` is no folder."
   @spec measure(keyword()) :: %{atom() => non_neg_integer()}
   def measure(opts \\ []) do
     opts = options(opts)
-    web = web_sources(opts)
+    require_folder!(opts, :lib)
+    if opts[:web], do: require_folder!(opts, :web)
+    web = if opts[:web], do: web_sources(opts), else: []
+    lib = lib_sources(opts)
 
     %{
       raw_form_tags: web |> Enum.map(&raw_form_tags(&1.file, &1.source)) |> Enum.sum(),
       inline_to_form: web |> Enum.map(&inline_to_form(&1.file, &1.source)) |> Enum.sum(),
-      for_without_key: web |> Enum.map(&for_without_key(&1.source)) |> Enum.sum(),
+      for_without_key: web |> Enum.map(&for_without_key(&1.file, &1.source)) |> Enum.sum(),
       components_without_attrs:
         web
         |> Enum.filter(&String.ends_with?(&1.file, ".ex"))
         |> Enum.map(&components_without_attrs/1)
         |> Enum.sum(),
-      blank_to_nil_defs: blank_to_nil_defs(opts)
+      blank_to_nil_defs: blank_to_nil_defs(lib, opts),
+      order_by_without_unique_last: order_by_without_unique_last(lib, opts),
+      second_precision_timestamps: length(Timestamps.sites(lib))
     }
   end
 
@@ -117,7 +157,7 @@ defmodule Buenzli.Ratchets do
   @spec committed(keyword()) :: %{atom() => non_neg_integer()}
   def committed(opts \\ []) do
     file = ratchet_file(opts)
-    if File.exists?(file), do: file |> Code.eval_file() |> elem(0), else: %{}
+    if File.exists?(file), do: Files.eval_counts!(file), else: %{}
   end
 
   @doc """
@@ -155,7 +195,38 @@ defmodule Buenzli.Ratchets do
 
   defp drift(_key, _n, _c), do: nil
 
-  @doc "The ratchet file's content for `counts`."
+  @doc """
+  Writes the measured counts to the ratchet file: `{:ok, counts}`. A count above the committed
+  one is not written without `allow_rise: true`: `{:error, rises}`, one line each, and the file
+  stays as it was. A count that the file does not hold yet is no rise.
+  """
+  @spec write(keyword()) :: {:ok, %{atom() => non_neg_integer()}} | {:error, [String.t()]}
+  def write(opts \\ []) do
+    counts = measure(opts)
+    # With the flag the old file is not read, so one that does not evaluate is replaced too.
+    rises = if opts[:allow_rise], do: [], else: rises(counts, opts)
+
+    if rises == [] do
+      file = ratchet_file(opts)
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, render(counts))
+      {:ok, counts}
+    else
+      {:error, rises}
+    end
+  end
+
+  defp rises(counts, opts) do
+    committed = committed(opts)
+    file = options(opts)[:ratchet_file]
+
+    for {key, now} <- Enum.sort(counts),
+        {:ok, had} <- [Map.fetch(committed, key)],
+        now > had,
+        do: "#{key} #{file}: committed #{had}, now #{now}"
+  end
+
+  @doc "The ratchet file's content for `counts`. It checks no rise; `write/1` does."
   @spec render(map()) :: String.t()
   def render(counts) do
     body =
@@ -168,25 +239,52 @@ defmodule Buenzli.Ratchets do
       |> IO.iodata_to_binary()
 
     """
-    # Source ratchets (Buenzli.Ratchets): counts may only fall.
+    # Source ratchets (Buenzli.Ratchets): counts fall; a rise needs `--allow-rise`.
     # Written by `mix buenzli.ratchets --write`; the ratchet test compares.
     #{body}
     """
   end
 
+  defp require_folder!(opts, key) do
+    folder = opts[key] && Path.join(opts[:root], opts[key])
+
+    unless folder && File.dir?(folder) do
+      raise ArgumentError,
+            "Buenzli.Ratchets: the `#{key}:` folder #{inspect(folder)} is no folder, so nothing " <>
+              "would be counted; set `#{key}:` in `config :buenzli_elixir, :ratchets` " <>
+              "(`web: nil` for a project without a web folder)."
+    end
+  end
+
   defp web_sources(opts) do
     root = opts[:root]
 
-    for file <- Path.wildcard(Path.join([root, opts[:web], "**/*.{ex,heex}"])) |> Enum.sort(),
+    for rel <- Files.list(root, Path.join(opts[:web], "**/*.{ex,heex}")),
+        file = Path.join(root, rel),
         do: %{file: file, source: File.read!(file)}
+  end
+
+  # `{path, source}` of every `.ex` file of the lib directory.
+  defp lib_sources(opts) do
+    for rel <- Files.list(opts[:root], Path.join(opts[:lib], "**/*.ex")),
+        file = Path.join(opts[:root], rel),
+        do: {file, File.read!(file)}
+  end
+
+  defp order_by_without_unique_last(lib, opts) do
+    lib
+    |> Enum.map(fn {_file, source} ->
+      length(OrderBy.sites(source, opts[:unique_keys], opts[:pagination_calls]))
+    end)
+    |> Enum.sum()
   end
 
   @doc false
   def raw_form_tags(file, source) do
-    lines = source |> String.split("\n") |> Enum.with_index(1)
+    lines = Source.numbered(source)
     heex = heex_lines(file, source)
 
-    Enum.count(lines, fn {_text, no} ->
+    Enum.count(lines, fn {no, _text} ->
       scanned = Map.get(heex, no, "")
       scanned =~ ~r/<form(\s|>|$)/ and not raw_form_marked?(lines, no)
     end)
@@ -194,13 +292,13 @@ defmodule Buenzli.Ratchets do
 
   @doc false
   def inline_to_form(file, source) do
-    lines = source |> String.split("\n") |> Enum.with_index(1)
+    lines = Source.numbered(source)
     heex = heex_lines(file, source)
 
-    Enum.count(lines, fn {_text, no} ->
+    Enum.count(lines, fn {no, _text} ->
       scanned = Map.get(heex, no, "")
 
-      scanned =~ ~r/(?<![:\w])for=\{((Phoenix\.Component\.)?to_form\(|%\{)/ and
+      scanned =~ ~r/(?<![:\w])for\s*=\s*\{((Phoenix\.Component\.)?to_form\(|%\{)/ and
         not raw_form_marked?(lines, form_tag_start(lines, no))
     end)
   end
@@ -208,7 +306,7 @@ defmodule Buenzli.Ratchets do
   # The line a multi-line tag opens on: the marker sits above the tag, not
   # between its attributes.
   defp form_tag_start(lines, no) do
-    by_no = Map.new(lines, fn {text, n} -> {n, text} end)
+    by_no = Map.new(lines)
 
     Enum.find(no..1//-1, no, fn n -> Map.get(by_no, n, "") =~ ~r/<[.\w]/ end)
   end
@@ -224,38 +322,30 @@ defmodule Buenzli.Ratchets do
   end
 
   # The shared marker grammar: on the form line or in the comment block above it.
-  defp raw_form_marked?(lines, no) do
-    numbered = Enum.map(lines, fn {text, n} -> {n, text} end)
-    Common.marked?(numbered, no, ["raw-form"], previous_line: false)
+  defp raw_form_marked?(lines, no),
+    do: Common.marked?(lines, no, ["raw-form"], previous_line: false)
+
+  @doc false
+  def for_without_key(file, source) do
+    numbered = Source.numbered(source)
+
+    file
+    |> Common.heex_texts(source)
+    |> Enum.map(fn {first, text} -> keyless_fors(first, text, numbered) end)
+    |> Enum.sum()
   end
 
-  @doc false
-  def for_without_key(source), do: source |> for_without_key_lines() |> length()
-
-  @doc false
-  def for_without_key_lines(source) do
-    numbered =
-      source |> String.split("\n") |> Enum.with_index(1) |> Enum.map(fn {t, n} -> {n, t} end)
-
-    # HEEx comments are not rendered: scanned blank (offsets kept), markers read from `source`
-    scanned = Heex.blank_heex_comments(source)
-
-    ~r/:for=\{/
-    |> Regex.scan(scanned, return: :index)
-    |> Enum.flat_map(fn [{at, _len}] ->
-      start = tag_start(scanned, at)
-      tag = enclosing_tag(scanned, start)
-      line_no = scanned |> binary_part(0, at) |> String.split("\n") |> length()
-      tag_line = scanned |> binary_part(0, start) |> String.split("\n") |> length()
+  defp keyless_fors(first, text, numbered) do
+    ~r/:for\s*=\s*\{/
+    |> Regex.scan(text, return: :index)
+    |> Enum.count(fn [{at, _len}] ->
+      start = tag_start(text, at)
+      tag = enclosing_tag(text, start)
+      lines = [Heex.heex_line_at(first, text, at), Heex.heex_line_at(first, text, start)]
 
       # the shared grammar (`static-for:` is its closed-set alias of `for-key`)
-      if not (tag =~ ~r/\s:key=/) and not static_list?(tag) and
-           not Enum.any?(
-             [line_no, tag_line],
-             &Common.marked?(numbered, &1, ["for-key"], previous_line: false)
-           ),
-         do: [line_no],
-         else: []
+      not (tag =~ ~r/\s:key\s*=/) and not static_list?(tag) and
+        not Enum.any?(lines, &Common.marked?(numbered, &1, ["for-key"], previous_line: false))
     end)
   end
 
@@ -270,7 +360,7 @@ defmodule Buenzli.Ratchets do
   # A list whose entries cannot change identity, so a key adds nothing.
   defp static_list?(tag) do
     tag =~ ~r/<-\s*@streams\./ or
-      tag =~ ~r/:for=\{\s*\{\s*dom_id\s*,/ or
+      tag =~ ~r/:for\s*=\s*\{\s*\{\s*dom_id\s*,/ or
       tag =~ ~r/<-\s*(\d+\s*\.\.|\[)/ or
       tag =~ ~r/\A<:/ or
       tag =~ ~r/\A<option[\s>]/ or
@@ -303,91 +393,17 @@ defmodule Buenzli.Ratchets do
 
   @doc false
   def components_without_attrs(%{source: source}) do
-    case Code.string_to_quoted(source) do
-      {:ok, ast} -> ast |> module_statements() |> Enum.map(&bare_components/1) |> Enum.sum()
-      _ -> 0
+    case Source.parse(source) do
+      {:ok, ast, _lines} -> length(ComponentWithoutAttrs.undeclared(ast, true))
+      :error -> 0
     end
   end
 
-  defp module_statements(ast) do
-    {_ast, acc} =
-      Macro.prewalk(ast, [], fn
-        {:defmodule, _, [_, [do: {:__block__, _, stmts}]]} = node, acc -> {node, [stmts | acc]}
-        {:defmodule, _, [_, [do: stmt]]} = node, acc -> {node, [[stmt] | acc]}
-        node, acc -> {node, acc}
-      end)
-
-    acc
-  end
-
-  # The rule of `Buenzli.Credo.ComponentWithoutAttrs`, kept in step
-  # with it: `attr`/`slot` declare the next function (all of its clauses, also when an
-  # earlier guard clause sits between), a static fragment reads no assign.
-  defp bare_components(stmts), do: scan(stmts, false, %{}, 0)
-
-  defp scan([], _declared?, _seen, n), do: n
-
-  defp scan([{call, _, _} | rest], _declared?, seen, n) when call in [:attr, :slot],
-    do: scan(rest, true, seen, n)
-
-  defp scan([{kind, _, [head | _]} = def_ast | rest], declared?, seen, n)
-       when kind in [:def, :defp] do
-    case component_name(head) do
-      nil ->
-        scan(rest, declared? and clause_of_component?(head, rest), seen, n)
-
-      name ->
-        bare? =
-          reads_assigns?(def_ast) and name != :render and not declared? and
-            not Map.has_key?(seen, name)
-
-        scan(rest, false, Map.put(seen, name, true), if(bare?, do: n + 1, else: n))
-    end
-  end
-
-  defp scan([_ | rest], declared?, seen, n), do: scan(rest, declared?, seen, n)
-
-  defp clause_of_component?(head, rest) do
-    name = head |> unwrap_when() |> elem(0)
-
-    Enum.any?(rest, fn
-      {kind, _, [next | _]} when kind in [:def, :defp] -> component_name(next) == name
-      _ -> false
-    end)
-  end
-
-  defp unwrap_when({:when, _, [head | _]}), do: head
-  defp unwrap_when(head), do: head
-
-  defp component_name({:when, _, [head | _]}), do: component_name(head)
-
-  defp component_name({name, _, [{:assigns, _, ctx}]}) when is_atom(name) and is_atom(ctx),
-    do: name
-
-  defp component_name({name, _, [{:=, _, [_, {:assigns, _, _}]}]}) when is_atom(name), do: name
-  defp component_name({name, _, [{:=, _, [{:assigns, _, _}, _]}]}) when is_atom(name), do: name
-  defp component_name(_), do: nil
-
-  defp reads_assigns?(ast) do
-    {_, found} =
-      Macro.prewalk(ast, false, fn
-        {:sigil_H, _, [{:<<>>, _, [text]}, _]} = node, acc when is_binary(text) ->
-          text = Heex.blank_heex_comments(text)
-          {node, acc or Regex.match?(~r/@[a-z_]|\bassigns\b/, text)}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    found
-  end
-
-  defp blank_to_nil_defs(opts) do
+  defp blank_to_nil_defs(lib, opts) do
     home = Path.join(opts[:root], opts[:blank_to_nil_home]) |> Path.expand()
 
-    Path.join([opts[:root], opts[:lib], "**/*.ex"])
-    |> Path.wildcard()
-    |> Enum.reject(&(Path.expand(&1) == home))
-    |> Enum.count(&(File.read!(&1) =~ ~r/\bdefp?\s+blank_to_nil\b/))
+    Enum.count(lib, fn {file, source} ->
+      Path.expand(file) != home and source =~ ~r/\bdefp?\s+blank_to_nil\b/
+    end)
   end
 end

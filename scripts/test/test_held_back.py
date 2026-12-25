@@ -43,7 +43,7 @@ def repo(tmp_path, catalogue, sha):
         "VERSION": "0.5.0\n",
         "stacks/elixir/checks/mix.exs": '  @version "0.5.0"\n',
         "CHANGELOG.md": "## v0.5.0 (2026-12-09)\n",
-        "README.md": "> **Status (2026-12-09):** current: release v0.5.0.\n",
+        "README.md": "<!-- checked: v0.5.0 -->\n",
         "harnesses/codex/manifests/agent-buenzli/plugin.json": '{"name": "agent-buenzli", "version": "0.5.0"}\n',
         "old-a/.claude-plugin/plugin.json": '{"name": "old-a", "version": "0.4.0"}\n',
         "sub/old-b/.claude-plugin/plugin.json": '{"name": "old-b", "version": "0.4.0"}\n',

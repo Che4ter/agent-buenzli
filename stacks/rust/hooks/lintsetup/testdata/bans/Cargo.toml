@@ -1,0 +1,15 @@
+# The crates whose items the stack README bans, for TestBanPaths: a path that names nothing in
+# them gets a warning of Clippy. Exact versions; Cargo.lock is committed.
+[package]
+name = "bans"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+reqwest = { version = "=0.13.5", features = ["blocking", "json"] }
+rustls = "=0.23.49"
+tokio = { version = "=1.55.0", features = ["sync"] }
+tracing = "=0.1.45"

@@ -19,7 +19,7 @@ Use the issue forms (rule or check proposal, bug). Whatever the kind, an issue s
 
 ## Proposing a rule
 
-1. **Pick the file.** A rule that names no language goes in `core/rules/`. Otherwise it belongs in the stack's rule file for its layer: see the layer tables in [stacks/elixir/rules/README.md](stacks/elixir/rules/README.md) and [stacks/android/README.md](stacks/android/README.md#layer-globs); an opt-in topic goes in the stack's `modules/`. Name the file in the issue.
+1. **Pick the file.** A rule that names no language goes in `core/rules/`. Otherwise it belongs in the stack's rule file for its layer: see the layer tables in [stacks/elixir/rules/README.md](stacks/elixir/rules/README.md), [stacks/android/README.md](stacks/android/README.md#layer-globs), [stacks/go/README.md](stacks/go/README.md#layer-globs) and [stacks/rust/rules/README.md](stacks/rust/rules/README.md); an opt-in topic goes in the stack's `modules/`. Name the file in the issue.
 2. **Write one line** in the grammar of [core/templates/rule-file-template.md](core/templates/rule-file-template.md): `- **<PREFIX>-NN** One checkable sentence with the API names. *prevents* the defect. *(check: Name)*`. The annotation is `check`, `planned check`, `test` or `review: <question>`; a rule a mechanical check can enforce is worth more than one only a reviewer can judge.
 3. **The maintainer assigns the id** (the next free one of the prefix, from `scripts/next-rule-id <PREFIX>`) and validates the line with `scripts/check-rule-lines`.
 4. **The digest** (`stacks/<stack>/rules/digest.md`) changes only when the rule is one of the few every agent must see; most rules do not touch it.
@@ -27,7 +27,7 @@ Use the issue forms (rule or check proposal, bug). Whatever the kind, an issue s
 
 ## Proposing a check
 
-A Credo check in `stacks/elixir/checks/` needs tests for a hit, a non-hit and the marker cases, and a row in the precision table. It becomes a hard failure only at 80 % measured precision or better ([core/process/checks.md](core/process/checks.md)). A rule and its check cite each other: the rule line ends in `*(check: <Name>)*`, the check's moduledoc cites the rule id. An issue describes those cases; the maintainer writes or reviews the code.
+A Credo check in `stacks/elixir/checks/` needs tests for a hit, a non-hit and the marker cases, and a row in the precision table. It becomes a hard failure only at 80 % measured precision or better with at least 5 classified hits (the rule, with its exception for project-specific checks: [stacks/elixir/checks/README.md](stacks/elixir/checks/README.md#precision); process: [core/process/checks.md](core/process/checks.md)). A rule and its check cite each other: the rule line ends in `*(check: <Name>)*`, the check's moduledoc cites the rule id. An issue describes those cases; the maintainer writes or reviews the code.
 
 A process paragraph, a template or a new stack is proposed the same way; "For X read Y" in [CLAUDE.md](CLAUDE.md) says which files it touches.
 
@@ -43,16 +43,18 @@ No project, customer or person names, local paths, hosts, code or file:line refe
 
 Run from the repository root; run what a change touches before it lands:
 
-- Elixir checks: `cd stacks/elixir/checks && mix deps.get && mix test --warnings-as-errors && mix format --check-formatted && mix compile --warnings-as-errors`
+- Elixir checks: `cd stacks/elixir/checks && mix deps.get && BUENZLI_BIN=<built binary> BUENZLI_BIN_UNVERIFIED=1 mix test --warnings-as-errors && mix format --check-formatted && mix compile --warnings-as-errors && mix credo --strict` (build the binary with `scripts/build-binary <out>`)
 - Elixir plugin: `sh stacks/elixir/test/hooks/credo_changed_test.sh` (needs go or `BUENZLI_BIN`; the Elixir suites run with `BUENZLI_BIN_UNVERIFIED=1`) and `sh stacks/elixir/test/skills/skill_names_test.sh`
-- Go (hooks and `fetch-rules`, `core/go/`; golden cases `harnesses/test/fixtures/golden/`): `go test -race ./...` with the Go of `.tool-versions` (`GOTOOLCHAIN=local`)
+- Go (hooks and `fetch-rules`, `core/go/`; golden cases `harnesses/test/fixtures/golden/`): `go test -race ./...` and `go test -race -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/` with the Go of `.tool-versions` (`GOTOOLCHAIN=local`)
+- Rust (hooks, setup items and README blocks of `stacks/rust/`): `go test ./stacks/rust/...` skips the tests on the real tools when one is missing; with the Rust version of `harnesses/toolchains.txt` (Clippy and rustfmt) first on `PATH`, `go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/...` and `go test -count=1 -tags rusttools -run '^TestBanPaths$' ./stacks/rust/hooks/lintsetup/` (needs the network)
 - All Python tests (builds, scripts, docs guards): `.venv/bin/python -m pytest -q`; the builders alone: `.venv/bin/python -m pytest -q harnesses`
 - Delivery table of `core/process/rule-delivery.md` against the `stack.toml` files: `.venv/bin/python -m pytest -q harnesses/test/test_delivery_table.py` (included in the run above)
 - Rule delivery for other stacks: `sh scripts/test/fetch-rules-test.sh`
 - Rule lines: `scripts/check-rule-lines` on the tree; the scripts' own tests: `sh scripts/test/check-rule-lines-test.sh` and `sh scripts/test/next-rule-id-test.sh`
-- Plugins: `claude plugin validate .` and `scripts/check-plugin-version` (every `plugin.json`, `@version` of the Elixir package, the newest root `CHANGELOG.md` heading and the README status line equal `VERSION`)
+- Plugins: `claude plugin validate .` and `scripts/check-plugin-version` (every `plugin.json`, `@version` of the Elixir package, the newest root `CHANGELOG.md` heading and the marker `<!-- checked: v<X.Y.Z> -->` on line 1 of `README.md` equal `VERSION`)
+- Pinned tools: `scripts/check-freshness` (needs the network; red for a known security problem that a newer version fixes, and for a newer version that has been out for more than 14 days)
 - Export tooling (the tests use invented lists and need no private files): `sh scripts/test/denylist-scan-test.sh`, `sh scripts/test/export-stage-test.sh`, `sh scripts/test/public-release-test.sh`
 
-A plugin change also bumps the plugin's version, see "Releases" in [core/process/public-release.md](core/process/public-release.md).
+Do not change versions; the release stamps them, see "Releases" in [core/process/public-release.md](core/process/public-release.md).
 
 By contributing you agree that your contribution may be used under the MIT license of this repository ([LICENSE](LICENSE)).

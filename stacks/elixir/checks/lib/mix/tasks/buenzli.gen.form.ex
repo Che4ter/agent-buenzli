@@ -9,8 +9,18 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
 
       mix buenzli.gen.form MyAppWeb.NoteLive.Edit MyApp.Notes note [--path DIR]
 
-  The context must offer `get_<name>!/1`, `change_<name>/2` and `update_<name>/2`. The web
-  namespace (`MyAppWeb`) is the first segment of the LiveView module: the template uses
+  The files go to `lib/my_app_web/live/note_live/edit.ex` and
+  `test/my_app_web/live/note_live/edit_test.exs`.
+
+  The app is a Phoenix 1.8 app with a configured scope (`mix phx.gen.auth` writes one), and
+  the route sits in a `live_session` that sets `current_scope` and requires the login. Every
+  context call takes the scope first (SEC-01, SEC-02), so the context must offer
+  `get_<name>!(scope, id)`, `change_<name>(scope, <name>, attrs)` and
+  `update_<name>(scope, <name>, attrs)`, the functions `mix phx.gen.live` writes, and refuse
+  a row of another scope. Never add a variant without the scope to make the view compile.
+
+  The generator writes no context and no schema; the input for `title` stands for the
+  schema's own fields. The web namespace (`MyAppWeb`) is the first segment of the LiveView module: the template uses
   `use <Web>, :live_view`, and the test `<Web>.ConnCase`. Bad arguments print the usage and
   exit 2.
   """
@@ -25,7 +35,7 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
   @impl Mix.Task
   def run(args) do
     {opts, [module, context, name]} =
-      Common.parse(args, [path: :string], [:module, :module, :name], @usage)
+      Common.parse(args, [path: :string], [:view, :module, :name], @usage)
 
     binding = [
       module: module,
@@ -37,8 +47,8 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
 
     root = opts[:path] || "."
 
-    create_file(Common.lib_path(root, module), form_template(binding))
-    create_file(Common.test_path(root, module), form_test_template(binding))
+    create_file(Common.live_path(root, module), form_template(binding))
+    create_file(Common.live_test_path(root, module), form_test_template(binding))
   end
 
   embed_template(:form, """
@@ -51,32 +61,39 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
 
     @impl true
     def mount(%{"id" => id}, _session, socket) do
-      <%= @name %> = <%= @alias %>.get_<%= @name %>!(id)
+      <%= @name %> = <%= @alias %>.get_<%= @name %>!(socket.assigns.current_scope, id)
 
-      {:ok,
-       socket
-       |> assign(:<%= @name %>, <%= @name %>)
-       |> assign(:form, to_form(<%= @alias %>.change_<%= @name %>(<%= @name %>, %{})))}
+      {:ok, assign_<%= @name %>(socket, <%= @name %>)}
     end
 
     @impl true
     def handle_event("validate", %{"<%= @name %>" => params}, socket) do
-      changeset = <%= @alias %>.change_<%= @name %>(socket.assigns.<%= @name %>, params)
+      changeset =
+        <%= @alias %>.change_<%= @name %>(socket.assigns.current_scope, socket.assigns.<%= @name %>, params)
+
       {:noreply, assign(socket, :form, to_form(changeset, action: :validate))}
     end
 
     def handle_event("save", %{"<%= @name %>" => params}, socket) do
-      case <%= @alias %>.update_<%= @name %>(socket.assigns.<%= @name %>, params) do
+      case <%= @alias %>.update_<%= @name %>(
+             socket.assigns.current_scope,
+             socket.assigns.<%= @name %>,
+             params
+           ) do
         {:ok, <%= @name %>} ->
-          {:noreply,
-           socket
-           |> assign(:<%= @name %>, <%= @name %>)
-           |> assign(:form, to_form(<%= @alias %>.change_<%= @name %>(<%= @name %>, %{})))
-           |> put_flash(:info, gettext("Saved."))}
+          {:noreply, socket |> assign_<%= @name %>(<%= @name %>) |> put_flash(:info, gettext("Saved."))}
 
         {:error, %Changeset{} = changeset} ->
           {:noreply, assign(socket, :form, to_form(changeset, action: :validate))}
       end
+    end
+
+    defp assign_<%= @name %>(socket, <%= @name %>) do
+      changeset = <%= @alias %>.change_<%= @name %>(socket.assigns.current_scope, <%= @name %>, %{})
+
+      socket
+      |> assign(:<%= @name %>, <%= @name %>)
+      |> assign(:form, to_form(changeset))
     end
 
     @impl true

@@ -63,14 +63,16 @@ defmodule Buenzli.Credo.CommonHeexTest do
            ]
   end
 
-  test "expression_ast: parsing writes no warning to stderr" do
-    stderr =
-      ExUnit.CaptureIO.capture_io(:stderr, fn ->
+  test "expression_ast: parsing writes no warning" do
+    # per process: the stderr of the VM also holds the warnings of the tests that run beside this one
+    {result, diagnostics} =
+      Code.with_diagnostics(fn ->
         # closed with `end`, an `fn` opener parses with an empty clause body, which warns
-        assert {:fn, _, _} = Heex.expression_ast(:eex, " fn f -> ")
+        Heex.expression_ast(:eex, " fn f -> ")
       end)
 
-    assert stderr == ""
+    assert {:fn, _, _} = result
+    assert diagnostics == []
   end
 
   test "expression_ast: an EEx block opener parses once closed, other broken code is nil" do
@@ -78,5 +80,28 @@ defmodule Buenzli.Credo.CommonHeexTest do
     assert {:if, _, _} = Heex.expression_ast(:eex, " if @x do ")
     assert Heex.expression_ast(:body, "if @x do") == nil
     assert Heex.expression_ast(:eex, " {:ok, v} -> ") == nil
+  end
+
+  # A check reads HEEx through `Common.heex_texts`: comments blanked, the line of a one-line
+  # `~H` right, `.heex` files included. These read the `~H` node themselves, each for a reason.
+  @reads_sigil_itself %{
+    "credo/common/calls.ex" => "asks only whether a function renders",
+    "credo/common/controller_templates.ex" => "needs the module that holds the sigil",
+    "credo/common/heex.ex" => "is the shared reader",
+    "credo/common/render.ex" => "needs the function body that holds the sigil",
+    "credo/component_without_attrs.ex" => "needs the function that holds the sigil",
+    "credo/for_without_key.ex" => "slot feeding needs the function that holds the sigil",
+    "credo/size_guard.ex" => "counts the lines of a template, comments included"
+  }
+
+  test "only the listed files read :sigil_H themselves" do
+    root = Path.expand("../../lib/buenzli", __DIR__)
+
+    found =
+      for file <- Path.wildcard(Path.join(root, "**/*.ex")),
+          File.read!(file) =~ ~r/\{:sigil_H\b/,
+          do: Path.relative_to(file, root)
+
+    assert Enum.sort(found) == @reads_sigil_itself |> Map.keys() |> Enum.sort()
   end
 end

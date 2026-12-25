@@ -3,7 +3,12 @@
 # stays untouched: copy this file to config/.credo.exs and replace `MyApp`/`my_app`.
 # Every check is hard (it fails `mix credo --strict`); existing sites are held by the
 # per-file ratchet config/buenzli_baseline.exs (`mix buenzli.credo_baseline`).
-# Scopes are explicit; a check runs only on the files listed here.
+# Scopes are explicit; a check runs only on the files listed here. Credo does not read templates:
+# the HEEx checks see `~H` only, and a glob for `.heex` files in `included:` only adds a warning.
+# ForbiddenCall and UnsafeApi also cover priv/repo/ (seeds, migrations). A check's `files:` only
+# filters what the run has read: add "priv/repo/" to `files: %{included: [...]}` in the project's
+# own .credo.exs (not here, this file's list would replace the project's); Credo's built-in checks
+# then read those files too.
 g = Buenzli.Credo
 web = "lib/my_app_web/"
 
@@ -29,18 +34,8 @@ pure = [
   "MyApp.Markdown.to_text"
 ]
 
-# A LiveComponent's update/2 may additionally call anything that reads no database: a
-# pure domain core, the clock, changeset builders for forms (`change_*`, listed by name
-# once each is known to read nothing), string helpers.
-update_pure =
-  pure ++
-    [
-      "MyApp.TimeSource.utc_now",
-      "MyApp.Markdown.*"
-    ]
-
 # Rule table of ForbiddenCall (the app-specific parts come from `ctx` and `web` above; a table
-# that still holds `MyApp` reports once per file in scope, on line 1): one row per rule id and path scope (the check's default table
+# that still holds `MyApp` reports once per run, on line 1): one row per rule id and path scope (the check's default table
 # is empty). `calls` are patterns after alias resolution; `marker` names the reasoned
 # `# <marker>: <reason>` that exempts a site. Every id is a rule of stacks/elixir; drop a row
 # the project does not follow. Hits go through the per-file baseline (`BUENZLI_BASELINE`).
@@ -51,7 +46,7 @@ forbidden_calls = [
     id: "ECTO-11",
     message: "ECTO-11: use Repo.transact/2, not Repo.transaction",
     calls: [ctx <> "Repo.transaction"],
-    paths: ["lib/", "test/"],
+    paths: ["lib/", "test/", "priv/repo/"],
     skip_pipe_from: ["Ecto.Multi"],
     marker: "repo-transaction-ok"
   },
@@ -203,14 +198,14 @@ unsafe_categories = [
   },
   # A project whose policy allows compile-time literal fragments without a marker drops the next
   # row: `fragment`'s SQL text (its first argument) must be a compile-time literal (Ecto enforces
-  # it). The row after it still reports `identifier/1`, `constant/1` and `splice/1` inside a
-  # fragment (values put into the SQL text), and the UNSAFE-03 row above still reports dynamic SQL
-  # (hard when interpolated).
+  # it). The row after it still reports `identifier/1` and `constant/1` inside a fragment (values
+  # put into the SQL text; `splice/1` binds parameters and is no site), and the UNSAFE-03 row above
+  # still reports dynamic SQL (hard when interpolated).
   %{name: "sql", id: "UNSAFE-04", locals: ["fragment"]},
   %{
     name: "sql",
     id: "UNSAFE-04",
-    locals: ["identifier", "constant", "splice"],
+    locals: ["identifier", "constant"],
     inside: ["fragment"]
   },
   %{
@@ -309,54 +304,20 @@ sobelow_categories = %{
   configs: [
     %{
       name: "default",
+      # Credo leaves out a file it cannot parse in time (default 5000 ms; UnreadSourceFile reports it),
+      # and a loaded machine passes that. This value, in config/.credo.exs, overrides a
+      # `parse_timeout:` in .credo.exs: change it here.
+      parse_timeout: 60_000,
       checks: %{
         extra: [
+          # Fails the run when Credo left out a file (a syntax error, or longer than `parse_timeout:`,
+          # default 5000 ms). It reads the files of the whole run, so it takes no `files:`.
+          {Module.concat(g, UnreadSourceFile), []},
           # LiveView data flow
-          {Module.concat(g, NoReadInBroadcastHandler),
-           [
-             # REPLACE these example atoms with your app's broadcast message atoms (the first
-             # element of a tuple message counts): left as they are, the check watches nothing.
-             # List only messages that carry data; never list `{event, ids}` pings. An empty
-             # list reports one issue per run. A project whose broadcasts are all pings
-             # (PING-01) switches the check off: `{Buenzli.Credo.NoReadInBroadcastHandler, false}`.
-             messages: [:entry_events, :clock_tick, :user_seen],
-             forbidden: [
-               "MyApp.Repo.*",
-               "Ecto.Query.*",
-               "MyApp.*.get_*",
-               "MyApp.*.fetch_*",
-               "MyApp.*.list_*"
-             ],
-             # Calls that a broad pattern above matches but that read no database (a read of cached
-             # GenServer state).
-             allow: [],
-             # remote_depth: how many module hops to follow into your own modules (any file of
-             # the same Credo run, also outside `files:`). The default 0 follows none (this file
-             # only); raise it only after measuring its precision on your project.
-             remote_depth: 0,
-             files: %{included: [web]}
-           ]},
-          {Module.concat(g, NoWorkInRender),
-           [
-             allow: pure,
-             context_prefix: ctx,
-             forbidden: [clock, "DateTime.utc_now"],
-             files: %{included: [web]}
-           ]},
-          {Module.concat(g, NoContextCallInComponent),
-           [
-             allow: pure,
-             context_prefix: ctx,
-             forbidden: [clock, "DateTime.utc_now"],
-             files: %{included: [web <> "components/"]}
-           ]},
-          {Module.concat(g, NoContextReadInUpdate),
-           [allow: update_pure, context_prefix: ctx, files: %{included: [web]}]},
-          {Module.concat(g, StreamRowsInAssigns), [files: %{included: [web]}]},
-          {Module.concat(g, StreamResetPlacement), [files: %{included: [web]}]},
           {Module.concat(g, NoFunctionInAssigns), [files: %{included: [web]}]},
           {Module.concat(g, UnmarkedSelfTimer), [files: %{included: [web]}]},
           {Module.concat(g, NoPollingTick), [files: %{included: [web]}]},
+          {Module.concat(g, HandleAsyncWithoutExit), [files: %{included: [web]}]},
           # HEEx change tracking and components
           {Module.concat(g, ForWithoutKey), [files: %{included: [web]}]},
           {Module.concat(g, ForBlockWithoutKey), [files: %{included: [web]}]},
@@ -370,7 +331,7 @@ sobelow_categories = %{
              web_module: "MyAppWeb",
              files: %{included: ["lib/"]}
            ]},
-          # `phx-click` on a native control; `style=` only when the CSP forbids inline styles
+          # `phx-click` on a native control; no inline `style=` (WEB-22, with or without a CSP)
           {Module.concat(g, PhxClickOnlyOnButtonOrLink), [files: %{included: [web]}]},
           {Module.concat(g, NoInlineStyle), [files: %{included: [web]}]},
           # writes and their errors
@@ -378,9 +339,6 @@ sobelow_categories = %{
            [context_prefix: ctx, write_prefixes: writes, files: %{included: [web]}]},
           {Module.concat(g, BangInEvent),
            [context_prefix: ctx, write_prefixes: writes, files: %{included: [web]}]},
-          {Module.concat(g, SwallowedChangesetError),
-           [context_prefix: ctx, write_prefixes: writes, files: %{included: [web]}]},
-          {Module.concat(g, NoCatchAllWithElse), [files: %{included: ["lib/"]}]},
           # FP-03: only a `with` whose head writes (`scope: :any` reports every `with`);
           # `write_calls: [{MyApp.Repo, :insert}]` adds writes outside the context layer
           {Module.concat(g, CatchAllElse),
@@ -392,12 +350,6 @@ sobelow_categories = %{
           # error-kind helper); NoRawErrorInFlash takes the same param.
           {Module.concat(g, NoRawErrorInLogger),
            [describe: "MyApp.ErrorText.describe_error/1", files: %{included: ["lib/"]}]},
-          {Module.concat(g, NoRawErrorNearLogger),
-           [
-             describe: "MyApp.ErrorText.describe_error/1",
-             describers: ["MyApp.ErrorText.*"],
-             files: %{included: ["lib/"]}
-           ]},
           # clock
           {Module.concat(g, NoSystemClock),
            [
@@ -411,13 +363,14 @@ sobelow_categories = %{
            ]},
           # OTP
           {Module.concat(g, ExitCatchAll), [files: %{included: ["lib/"]}]},
+          # project-specific: for a project with such a helper; remove the entry without one
           {Module.concat(g, HandleInfoCatchAllViaHelper),
            [helper: {MyApp.Messages, :ignore}, files: %{included: ["lib/"]}]},
           {Module.concat(g, InfinityNeedsReason),
            [files: %{included: ["lib/"], excluded: ["lib/mix/"]}]},
           # one table for the forbidden calls and one for the unsafe APIs (above)
           {Module.concat(g, ForbiddenCall),
-           [rules: forbidden_calls, files: %{included: ["lib/", "test/"]}]},
+           [rules: forbidden_calls, files: %{included: ["lib/", "test/", "priv/repo/"]}]},
           {Module.concat(g, UnsafeApi),
            [
              categories: unsafe_categories,
@@ -426,7 +379,7 @@ sobelow_categories = %{
              # UNSAFE-02 category of its name. The default runs the measured ones;
              # `:timing` and `:path` are opt-in (below the bar, unmeasured):
              # detectors: [:weak_hash, :ssrf, :redirect, :html, :timing, :path],
-             files: %{included: ["lib/", "test/support/"]}
+             files: %{included: ["lib/", "test/support/", "priv/repo/"]}
            ]},
           {Module.concat(g, NoIoInInit),
            [
@@ -442,15 +395,12 @@ sobelow_categories = %{
            ]},
           {Module.concat(g, GenServerCallInOwner),
            [files: %{included: ["lib/"]}, server_uses: [GenServer, Phoenix.Channel]]},
-          # security: the on_mount modules of LiveViews that low-trust visitors reach
-          # (invite links, public pages); each must re-check the actor per event.
+          # security: the on_mount modules that serve only a visitor without an account (a
+          # guest, an invite or share link, an app password); each must re-check the actor per
+          # event. Never a regular mount (session auth, a registration toggle, the main auth hook).
           {Module.concat(g, LowTrustEventGate), [files: %{included: [web <> "guest_auth.ex"]}]},
           {Module.concat(g, ControllerParamGuards),
            [router: web <> "router.ex", files: %{included: [web <> "controllers/"]}]},
-          # advisory: below the 80% bar in project B (37%); see the README Precision table.
-          {Module.concat(g, UnboundedIdParse),
-           [helper: "MyAppWeb.Params.parse_positive/1", files: %{included: [web]}]},
-          {Module.concat(g, NoTokenInLog), [files: %{included: ["lib/"]}]},
           # LiveViews of a delegated role whose every write re-checks the actor (`authorize:`).
           {Module.concat(g, HelperWriteRecheck),
            [
@@ -484,6 +434,7 @@ sobelow_categories = %{
              allowed_files: [],
              files: %{included: ["lib/", "test/"], excluded: ["test/support/test_wait.ex"]}
            ]},
+          {Module.concat(g, NoAliveAssert), [files: %{included: ["test/"]}]},
           {Module.concat(g, NoPrivateWaitHelper),
            [
              helper: "MyApp.TestWait.until/2",

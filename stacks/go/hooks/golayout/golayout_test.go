@@ -271,3 +271,30 @@ func TestModuleRootNotUnclear(t *testing.T) {
 	eq(t, s.Globs, []string{"svc/*.go", "tools/**/*.go"})
 	eq(t, s.Unclear, []string{"svc/examples/"})
 }
+
+// TestBuildIgnoreLinePlacement: a file is ignored only by a build line before the package clause
+// that is not inside a block comment; a tab after //go:build and a trailing tab are the same
+// line, and a trailing comment makes the expression unreadable, so the file counts.
+func TestBuildIgnoreLinePlacement(t *testing.T) {
+	for _, c := range []struct {
+		name, src string
+		skip      bool
+	}{
+		{"before the package clause", "//go:build ignore\npackage x\n", true},
+		{"after the package clause", "package x\n//go:build ignore\n", false},
+		{"inside a block comment", "/*\n//go:build ignore\n*/\npackage x\n", false},
+		{"tab after go:build", "//go:build\tignore\npackage x\n", true},
+		{"trailing tab", "//go:build ignore\t\npackage x\n", true},
+		{"trailing comment", "//go:build ignore // demo\npackage x\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "a.go")
+			if err := os.WriteFile(p, []byte(c.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := inspect(p).skip; got != c.skip {
+				t.Errorf("inspect(%q).skip = %v, want %v", c.src, got, c.skip)
+			}
+		})
+	}
+}

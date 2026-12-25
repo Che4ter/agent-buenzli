@@ -1,18 +1,21 @@
 defmodule Buenzli.Credo.Common.Render do
   @moduledoc false
   # Work found in a render body: domain calls and event enumeration, in Elixir and in HEEx.
+  # A domain call is work unless `Reads` knows that it only computes from its arguments.
 
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Heex
+  alias Buenzli.Credo.Common.Reads
 
   @heex_call ~r/(?<![\w.@])([A-Z][A-Za-z0-9_]*(?:\.[A-Z][A-Za-z0-9_]*)*)\.([a-z_][A-Za-z0-9_]*[!?]?)\(/
   @heex_events ~r/\b(Enum|Stream)\.\w+[!?]?\(\s*@(\w*events)\b/
 
   @doc """
-  Work found in a render body: `[{trigger, line}]` for domain calls (outside `allow`),
-  `forbidden` calls and (unless `events: false`) `Enum`/`Stream` over an `@...events`
-  assign, in the Elixir code and inside `~H` expressions.
+  Work found in a render body: `[{trigger, line}]` for domain calls (outside `allow` and
+  `pure_names`, and not `:pure` in the run's `index`, see `Reads.effect/4`), `forbidden` calls
+  and (unless `events: false`) `Enum`/`Stream` over an `@...events` assign, in the Elixir code
+  and inside `~H` expressions.
   """
   def render_work(body, aliases, opts) do
     {_ast, acc} =
@@ -23,20 +26,21 @@ defmodule Buenzli.Credo.Common.Render do
           {node, heex_work(parts, meta, aliases, opts) ++ acc}
 
         node, acc ->
-          {node, elixir_work(node, aliases, opts) ++ acc}
+          call = Calls.named_call(node, aliases)
+          {Calls.walk_into(node, call), elixir_work(node, call, opts) ++ acc}
       end)
 
     Enum.reverse(acc)
   end
 
-  defp elixir_work(node, aliases, opts) do
-    case Calls.call_of(node, aliases) do
-      {:remote, mod, fun, _arity, line} when is_binary(mod) ->
+  defp elixir_work(node, call, opts) do
+    case call do
+      {:remote, mod, fun, arity, line} when is_binary(mod) ->
         cond do
           Map.get(opts, :events, true) and mod in ["Enum", "Stream"] and events_arg?(node) ->
             [{"#{mod}.#{fun} over an event log", line}]
 
-          domain_call?(mod, fun, opts) ->
+          domain_call?(mod, fun, opts, &Reads.effect(&1, mod, fun, arity)) ->
             [{"#{mod}.#{fun}", line}]
 
           true ->
@@ -53,11 +57,13 @@ defmodule Buenzli.Credo.Common.Render do
 
   defp events_arg?(_), do: false
 
-  defp domain_call?(mod, fun, opts) do
+  # `effect` gives the callee's effect over an index; it is asked last, as it costs a walk.
+  defp domain_call?(mod, fun, opts, effect) do
     Calls.call_matches?(mod, fun, Map.get(opts, :forbidden, [])) or
       (String.starts_with?(mod <> ".", Map.get(opts, :context_prefix, "MyApp.")) and
          not Calls.call_matches?(mod, fun, Map.get(opts, :allow, [])) and
-         not name_matches?(fun, Map.get(opts, :pure_names, [])))
+         not name_matches?(fun, Map.get(opts, :pure_names, [])) and
+         effect.(opts.index) != :pure)
   end
 
   @doc """
@@ -76,8 +82,12 @@ defmodule Buenzli.Credo.Common.Render do
   def name_matches?(_fun, _globs), do: false
 
   defp heex_work(parts, meta, aliases, opts) do
-    text = Heex.sigil_text(parts)
+    # a HEEx comment runs nothing
+    text = parts |> Heex.sigil_text() |> Heex.blank_heex_comments()
     first = Heex.first_line(meta)
+
+    # A template holds no `alias`, so its names are the ones in force where the sigil is: a
+    # line inside it can lie past the last line of the branch around it.
 
     text
     |> String.split("\n")
@@ -85,8 +95,9 @@ defmodule Buenzli.Credo.Common.Render do
     |> Enum.flat_map(fn {line_text, line} ->
       calls =
         for [_, mod_text, fun] <- Regex.scan(@heex_call, line_text),
-            mod = heex_module(mod_text, aliases, line),
-            domain_call?(mod, String.to_atom(fun), opts),
+            mod = heex_module(mod_text, aliases, meta[:line]),
+            name = String.to_atom(fun),
+            domain_call?(mod, name, opts, &Reads.effect(&1, mod, name)),
             do: {"#{mod}.#{fun}", line}
 
       calls ++ heex_events(line_text, line, Map.get(opts, :events, true))

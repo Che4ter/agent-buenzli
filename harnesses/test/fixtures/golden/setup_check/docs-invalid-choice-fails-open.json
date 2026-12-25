@@ -16,7 +16,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
     },
     {
       "write": "@PROJECT@/.claude/rules/core-writes.md",
@@ -38,7 +38,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n\n[docs]\nchoice = \"mine\"\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = []\n\n[docs]\nchoice = \"mine\"\n"
         }
       ],
       "expect": {
@@ -75,7 +75,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 0\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 0\n"
         }
       ],
       "expect": {
@@ -112,7 +112,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = \"1\"\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = \"1\"\n"
         }
       ],
       "expect": {
@@ -149,7 +149,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n\n[spec]\nchoice = \"mine\"\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = []\n\n[spec]\nchoice = \"mine\"\n"
         }
       ],
       "expect": {
@@ -186,7 +186,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
         }
       ],
       "expect": {

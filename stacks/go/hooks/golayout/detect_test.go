@@ -8,6 +8,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
@@ -328,5 +331,76 @@ func TestModuleRootFromToml(t *testing.T) {
 				t.Errorf("ModuleRoot(%q, top) = %q, %v; want %q, %v", start, got, err, want, tc.wantErr)
 			}
 		})
+	}
+}
+
+// TestDetectorSharesTheWalkInOneRun: within one setup run the module roots and each root's walk
+// are computed once, so a second question gets the first answer although the tree has changed.
+func TestDetectorSharesTheWalkInOneRun(t *testing.T) {
+	files := map[string]string{"go.mod": "module x\n", "buenzli.toml": goConfig, ".claude/rules/glob-table.json": codeRow}
+	for k, v := range hitTree {
+		files[k] = v
+	}
+	root := build(t, files)
+	var first, second setup.Result
+	var roots1, roots2 []string
+	twice := func(ctx context.Context, p setup.Probe) (setup.Result, error) {
+		var err error
+		if first, err = detectCodeGlobs(ctx, p); err != nil {
+			return setup.Result{}, err
+		}
+		if roots1, err = moduleRoots(ctx, p); err != nil {
+			return setup.Result{}, err
+		}
+		if err := os.Mkdir(filepath.Join(root, "late"), 0o755); err != nil {
+			return setup.Result{}, err
+		}
+		if err := os.WriteFile(filepath.Join(root, "late", "l.go"), []byte(pkg("late")), 0o644); err != nil {
+			return setup.Result{}, err
+		}
+		if err := os.Remove(filepath.Join(root, "go.mod")); err != nil {
+			return setup.Result{}, err
+		}
+		if second, err = detectCodeGlobs(ctx, p); err != nil {
+			return setup.Result{}, err
+		}
+		roots2, err = moduleRoots(ctx, p)
+		return setup.Result{}, err
+	}
+	items := []any{map[string]any{"id": "go.code_globs", "stack": "go", "detect": "t.twice", "scope": "project",
+		"optional": false, "requires": []any{}, "message": "m", "fix": "f", "options": map[string]any{}}}
+	ev := model.Event{Kind: "session_start", Harness: "claude", Start: root, Cwd: root, Source: "startup"}
+	env := model.HookEnv{PluginRoot: "/p/hooks", Options: model.NewOptions(map[string]any{"setup_items": items}),
+		Stacks: []string{"go"}, StackRoots: map[string]string{"go": root}, Budget: model.Budget{Unit: "utf16", Max: 10000}}
+	if _, err := setup.Handler(setup.Options{Detectors: map[string]setup.Detector{"t.twice": twice}})(t.Context(), ev, env); err != nil {
+		t.Fatalf("setup handler: %v", err)
+	}
+	if !first.Missing {
+		t.Fatalf("first detectCodeGlobs = %+v, want a finding", first)
+	}
+	if diff := cmp.Diff(first, second); diff != "" {
+		t.Errorf("second detectCodeGlobs of the run (-first +second):\n%s", diff)
+	}
+	if diff := cmp.Diff(roots1, roots2); diff != "" || len(roots1) != 1 {
+		t.Errorf("moduleRoots of the run = %v then %v, want one root twice", roots1, roots2)
+	}
+}
+
+// A module root that is the config root under another spelling is looked at once: a declined
+// finding is not offered again under the other spelling.
+func TestDetectorSameRootOnce(t *testing.T) {
+	files := map[string]string{"go.mod": "module x\n", "buenzli.toml": goConfig, ".claude/rules/glob-table.json": codeRow}
+	for k, v := range hitTree {
+		files[k] = v
+	}
+	root := build(t, files)
+	other := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, other); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	p := setup.Probe{Start: root, StackRoots: map[string]string{"go": other}, Declined: func(_, r string) bool { return r == root }}
+	res, err := detectCodeGlobs(t.Context(), p)
+	if err != nil || !res.Missing || res.Root != root {
+		t.Errorf("detectCodeGlobs = %+v, %v, want the finding at %s", res, err, root)
 	}
 }

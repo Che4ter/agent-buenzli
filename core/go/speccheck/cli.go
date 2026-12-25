@@ -13,14 +13,20 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
-// Usage is the help text of `buenzli spec-check`.
-const Usage = `usage: buenzli spec-check [--root <dir>] <spec.md>...
+// Usage returns the help text of `buenzli spec-check`.
+func Usage() string {
+	last := len(structureColumns) - 1
+	return `usage: buenzli spec-check [--root <dir>] <spec.md>...
        buenzli spec-check [--root <dir>] --plan <plan.md>
        buenzli spec-check [--root <dir>] --staged
 
 Checks specs for SPEC-01 (the section "## Screens, actors and data flow" with its eight columns, or
 the line "Screens, actors and data flow: not applicable: <reason>") and SPEC-02 (the existing
 modules and functions the rows name exist; a new one is marked "(new)"). It only reads.
+With "[spec] ui = false" SPEC-10 applies in place of SPEC-01: the section "## Structure and
+boundaries" with the columns
+` + strings.Join(structureColumns[:last], ", ") + ` and ` + structureColumns[last] + `,
+or the line "Structure and boundaries: not applicable: <reason>".
 
   --plan <plan.md>  SPEC-08: every flow of the plan's spec (its "**Spec:**" line) is owned by exactly
                     one task, with a trace test and a query-count test or "none: <reason>".
@@ -36,6 +42,7 @@ modules and functions the rows name exist; a new one is marked "(new)"). It only
 Findings print as "<rel path>:<line>: SPEC-0N: <text>", notes as "<rel path>: note: <text>".
 Exit 0 no findings, 1 findings, 2 usage or config error.
 `
+}
 
 // cliConfig is the argument grammar of spec-check: "--name=value" only for --root and --plan,
 // positionals between the options, the first unknown option ends the parse, a second --plan is
@@ -71,7 +78,7 @@ func usageMessage(err *argparse.Error) string {
 // Main runs `buenzli spec-check` under ctx with o's tables and returns the exit code.
 func (o Options) Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if argparse.HasHelp(args) {
-		fmt.Fprint(stdout, Usage)
+		fmt.Fprint(stdout, Usage())
 		return 0
 	}
 	r, perr := argparse.Parse(cliConfig, args)
@@ -88,7 +95,7 @@ func (o Options) Main(ctx context.Context, args []string, stdout, stderr io.Writ
 	case plan != "" && len(files) > 0:
 		return usageError(stderr, "--plan takes one plan and no spec")
 	case !stagedMode && plan == "" && len(files) == 0:
-		return usageError(stderr, "no spec given")
+		return usageError(stderr, "no paths given (use --staged or list spec files)")
 	}
 	f, msg := resolveFolders(ctx, root, rootGiven)
 	if msg != "" {
@@ -157,15 +164,32 @@ func runPlan(ctx context.Context, f folders, plan string, stdout, stderr io.Writ
 	if info, err := os.Stat(abs); err != nil || info.IsDir() {
 		return usageError(stderr, "no such plan: "+plan)
 	}
-	rel, err := filepath.Rel(f.root, abs)
-	if err != nil || strings.HasPrefix(filepath.ToSlash(rel), "../") {
+	rel, ok := project.Rel(f.root, abs)
+	if !ok {
 		return usageError(stderr, "the plan is outside the root: "+plan)
 	}
-	findings, notes, err := CheckPlan(ctx, f.root, filepath.ToSlash(rel))
+	g, err := LoadGlobs(f.root)
 	if err != nil {
-		notes = append(notes, Note{Rel: filepath.ToSlash(rel), Text: "not checked: " + err.Error()})
+		return usageError(stderr, err.Error())
+	}
+	findings, notes, err := CheckPlan(ctx, f.root, rel, g)
+	if err != nil {
+		notes = append(notes, Note{Rel: rel, Text: "not checked: " + err.Error()})
 	}
 	return report(stdout, findings, notes)
+}
+
+// rootRel is the slash path of the spec abs from root, also for a spec outside it (checked too);
+// given when there is none (another volume).
+func rootRel(root, abs, given string) string {
+	if rel, ok := project.Rel(root, abs); ok {
+		return rel
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil {
+		rel = given
+	}
+	return filepath.ToSlash(rel)
 }
 
 // runSpecs is `spec-check <spec.md>...`: every spec must exist before any is checked.
@@ -192,11 +216,7 @@ func (o Options) runSpecs(ctx context.Context, f folders, files []string, stdout
 		// a monorepo subfolder is found from a spec below it or from the folder the command runs in,
 		// and the resolver searches that root.
 		present := o.detectStacks(ctx, []string{filepath.Dir(abs), f.cwd, f.root}, f.root)
-		rel, err := filepath.Rel(f.root, abs)
-		if err != nil {
-			rel = file
-		}
-		rel = filepath.ToSlash(rel)
+		rel := rootRel(f.root, abs, file)
 		findings, notes, err := o.CheckSpec(ctx, f.root, rel, g, present)
 		if err != nil {
 			notes = append(notes, Note{Rel: rel, Text: "not checked: " + err.Error()})
@@ -223,6 +243,6 @@ func report(stdout io.Writer, findings []Finding, notes []Note) int {
 }
 
 func usageError(stderr io.Writer, msg string) int {
-	fmt.Fprintf(stderr, "buenzli spec-check: %s\n%s", msg, Usage)
+	fmt.Fprintf(stderr, "buenzli spec-check: %s\n%s", msg, Usage())
 	return 2
 }

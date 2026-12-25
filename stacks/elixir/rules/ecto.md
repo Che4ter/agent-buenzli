@@ -9,7 +9,7 @@ paths:
 
 # Ecto
 
-`(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision. Migrations: `migrations.md`. Raw SQL: UNSAFE-03.
+`(policy)`: a project decision, not an official doc; a project overlay may differ. Migrations: `migrations.md`. Raw SQL: UNSAFE-03.
 
 ## Schemas and changesets
 
@@ -53,11 +53,11 @@ paths:
 - **ECTO-21** Count and test existence in the database (`Repo.aggregate/3`, `Repo.exists?/1`), never `length(Repo.all(q))`.
 - **ECTO-22** `Repo.stream/2` runs and is consumed inside a transaction whose `timeout:` covers the whole export; set `:max_rows` for big exports.
 - **ECTO-23** Compose queries from small functions that take and return a queryable; optional filters from params use `dynamic/2`, never strings.
-- **ECTO-24** Every paged or "latest" query ends its `order_by` with a unique key (`[desc: :inserted_at, desc: :id]`). *prevents* skipped or repeated rows when sort keys tie. *(planned check: OrderByTimestampLast, advisory)*
+- **ECTO-24** Every paged or "latest" query ends its `order_by` with a unique key (`[desc: :inserted_at, desc: :id]`). *prevents* skipped or repeated rows when sort keys tie. *(check: ratchet `order_by_without_unique_last`; marker `# order-ok: <reason>`)*
 - **ECTO-30** A "latest" or "newest first" query orders by the stored, full-precision value, never by a truncated one (`date_trunc`, a cast to date); on a second-precision column (ECTO-27) its tiebreak is a chronological key, not a random id. *prevents* "latest" returning an older row that truncates to the same value. *(review: does the order use a truncated value, or break ties by a random id?)*
 - **ECTO-25** Every list query on a growing table has a `limit` or is a stream; never load a whole table, or a whole tenant's rows, into memory or assigns.
 - **ECTO-26** List screens select only the columns they render (`select: map(e, [...])` or a narrow schema) when rows carry large text or JSON fields.
 
 ## Timestamps
 
-- **ECTO-27** `(policy)` New schemas use `:utc_datetime_usec`; second precision only with a stated reason on the schema; never `:naive_datetime` for event times. Existing schemas are not mass-converted. *(ratchet: second-precision `timestamps` without a reason)*
+- **ECTO-27** `(policy)` New schemas use `:utc_datetime_usec`; second precision only with a stated reason on the schema; never `:naive_datetime` for event times. Existing schemas are not mass-converted. *(check: ratchet `second_precision_timestamps`; the reason is a `# timestamps-ok: <reason>` marker)*

@@ -1,0 +1,51 @@
+{
+  "name": "config-docs-only",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "[docs]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: echo hi\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "setup check for @PROJECT@: 1 missing.",
+            "setup decline core.team_settings"
+          ],
+          "not_contains": [
+            "generated rule files",
+            "No CI workflow"
+          ]
+        }
+      }
+    }
+  ]
+}

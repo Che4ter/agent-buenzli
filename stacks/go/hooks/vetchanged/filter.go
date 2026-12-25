@@ -19,7 +19,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 )
 
-// reason is why an edited Go file is not checked; "" = it is checked.
+// reason is why an edited Go file, or one tool on it, is left out; "" = it is checked.
 type reason string
 
 // The skip reasons, as the log and explain name them.
@@ -38,8 +38,8 @@ const (
 const headBytes = 64 << 10
 
 // skipReason is why the Go file path of the module at modRoot is left alone: below a testdata or
-// vendor folder, a generated file (the `// Code generated ... DO NOT EDIT.` comment before the
-// package clause), or a file the build constraints exclude on this host (go vet would not see it).
+// vendor folder, or a generated file (the `// Code generated ... DO NOT EDIT.` comment before the
+// package clause).
 func skipReason(modRoot, path string) reason {
 	if rel, err := filepath.Rel(modRoot, filepath.Dir(path)); err == nil {
 		for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
@@ -56,10 +56,15 @@ func skipReason(modRoot, path string) reason {
 	if err == nil && ast.IsGenerated(f) {
 		return reasonGenerated
 	}
-	if ok, err := build.Default.MatchFile(filepath.Dir(path), filepath.Base(path)); err == nil && !ok {
-		return reasonBuildIgnored
-	}
 	return ""
+}
+
+// buildsForHost reports whether the build constraints of the Go file path (its name suffix and
+// `//go:build` line) include it on this host, so that go vet sees it; a file that cannot be read
+// counts as included. gofmt reads no build constraints.
+func buildsForHost(path string) bool {
+	ok, err := build.Default.MatchFile(filepath.Dir(path), filepath.Base(path))
+	return err != nil || ok
 }
 
 // finding is one gofmt or vet finding: file (as vet printed it, later the absolute path), line
@@ -145,6 +150,7 @@ func parseVet(r vetRun) (findings []finding, notCompiling bool, err error) {
 type lineSet struct {
 	lines map[int]bool
 	all   bool
+	late  bool // the lookup ran out of time
 }
 
 // empty reports whether nothing of the file changed.

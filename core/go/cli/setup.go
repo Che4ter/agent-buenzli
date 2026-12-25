@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -11,13 +12,15 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
-const setupUsage = `usage: buenzli setup decline <item> [--root DIR] [--data-dir DIR] [--project-dir DIR]
+const setupUsage = `usage: buenzli setup decline <item> [--root DIR] [--for vX.Y] [--data-dir DIR] [--project-dir DIR]
        buenzli setup reset [<item> [--root DIR]] [--data-dir DIR] [--project-dir DIR]
 
 decline records the user's no to a setup item, so the session-start setup check stops listing it:
-for the project folder --root (an absolute path) or, without it, for the whole machine. reset
+for the project folder --root (an absolute path) or, without it, for the whole machine; with
+--for only while the plugin has that minor version (v0.8), without it for good. reset
 forgets every recorded no (both stores); with an item only that item's records (every root), with an item and
 --root only its record for that root (--root alone is a usage error). Both write one file in the
 plugin data folder (--data-dir, else the folder the harness gives the plugin), creating the
@@ -25,7 +28,10 @@ folder. Without a data folder the no is kept in .claude/buenzli-setup-declines u
 folder (--project-dir, else the project root of the working directory), which a later session
 reads too; git-ignore that file (it holds local paths, and a committed machine record would
 silence that item for every clone). reset also clears that file always, so a reset leaves no
-recorded no behind. Exit 0, 2 on a usage or write error.
+recorded no behind. reset with --project-dir and without --data-dir is meant for the project file
+alone and leaves the plugin's store as it is. Otherwise, when no data folder is known (a
+terminal), reset cannot reach the plugin's store and says so on stderr. Exit 0, 2 on a usage or
+write error.
 `
 
 // setupConfig is the argument grammar of setup: no "--name=value" form, every other argument
@@ -34,6 +40,7 @@ var setupConfig = argparse.Config{
 	Options: []argparse.Option{
 		{Names: []string{"-h", "--help"}, Help: true},
 		{Names: []string{"--root"}, Value: true},
+		{Names: []string{"--for"}, Value: true},
 		{Names: []string{"--data-dir"}, Value: true},
 		{Names: []string{"--project-dir"}, Value: true},
 	},
@@ -68,13 +75,20 @@ func setupCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 0
 	}
 	root, _ := r.Value("--root")
+	minor, _ := r.Value("--for")
 	dataDir, _ := r.Value("--data-dir")
 	projectDir, _ := r.Value("--project-dir")
 	if verb != "decline" && verb != "reset" {
 		fmt.Fprint(stderr, setupUsage)
 		return 2
 	}
-	if dataDir == "" {
+	if r.Has("--for") && (verb == "reset" || !versions.IsMinorTag(minor)) {
+		return setupFail(stderr, "--for goes with decline and takes a minor version like v0.8, got %q\n%s", minor, setupUsage)
+	}
+	// The command printed for a damaged project file names that file's folder alone: it must not
+	// clear the plugin's store, nor tell the user how to.
+	projectNamed := verb == "reset" && projectDir != ""
+	if dataDir == "" && !projectNamed {
 		for _, h := range model.Harnesses() {
 			if dataDir = adapter.DataDir(h); dataDir != "" {
 				break
@@ -98,9 +112,9 @@ func setupCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 	}
 	if verb == "reset" {
-		return setupReset(r.Args, root, dataDir, projectDir, stdout, stderr)
+		return setupReset(r.Args, root, dataDir, projectDir, projectNamed, stdout, stderr)
 	}
-	return setupDecline(r.Args, root, dataDir, projectDir, stdout, stderr)
+	return setupDecline(r.Args, root, minor, dataDir, projectDir, stdout, stderr)
 }
 
 // setupFail prints a setup error line and returns exit 2.
@@ -121,8 +135,9 @@ func setupItemError(item, root string) string {
 	return ""
 }
 
-// setupReset is `buenzli setup reset [<item> [--root DIR]]`.
-func setupReset(positional []string, root, dataDir, projectDir string, stdout, stderr io.Writer) int {
+// setupReset is `buenzli setup reset [<item> [--root DIR]]`; projectNamed says that the user
+// gave --project-dir.
+func setupReset(positional []string, root, dataDir, projectDir string, projectNamed bool, stdout, stderr io.Writer) int {
 	if len(positional) > 1 || (root != "" && len(positional) == 0) {
 		return setupFail(stderr, "reset takes at most one item, and --root only with an item\n%s", setupUsage)
 	}
@@ -130,9 +145,12 @@ func setupReset(positional []string, root, dataDir, projectDir string, stdout, s
 		n, err := resetBoth(dataDir, projectDir, func(d string) (int, error) { return setup.Reset(d) },
 			func(p string) (int, error) { return setup.ResetFallback(p, "", "") })
 		if err != nil {
-			return setupFail(stderr, "buenzli setup reset: %v", err)
+			return storeFail(stderr, "reset", err, dataDir, projectDir)
 		}
 		fmt.Fprintf(stdout, "forgot %d declined %s\n", n, plural(n, "item"))
+		if !projectNamed {
+			noteDataStore(stderr, dataDir)
+		}
 		return 0
 	}
 	item := positional[0]
@@ -142,14 +160,17 @@ func setupReset(positional []string, root, dataDir, projectDir string, stdout, s
 	n, err := resetBoth(dataDir, projectDir, func(d string) (int, error) { return setup.ResetItem(d, item, root) },
 		func(p string) (int, error) { return setup.ResetFallback(p, item, root) })
 	if err != nil {
-		return setupFail(stderr, "buenzli setup reset: %v", err)
+		return storeFail(stderr, "reset", err, dataDir, projectDir)
 	}
 	fmt.Fprintf(stdout, "forgot %d declined %s of %s\n", n, plural(n, "record"), item)
+	if !projectNamed {
+		noteDataStore(stderr, dataDir)
+	}
 	return 0
 }
 
-// setupDecline is `buenzli setup decline <item> [--root DIR]`.
-func setupDecline(positional []string, root, dataDir, projectDir string, stdout, stderr io.Writer) int {
+// setupDecline is `buenzli setup decline <item> [--root DIR] [--for vX.Y]`.
+func setupDecline(positional []string, root, minor, dataDir, projectDir string, stdout, stderr io.Writer) int {
 	if len(positional) != 1 {
 		return setupFail(stderr, "decline takes exactly one item\n%s", setupUsage)
 	}
@@ -159,14 +180,17 @@ func setupDecline(positional []string, root, dataDir, projectDir string, stdout,
 	}
 	var err error
 	where := ""
+	if minor != "" {
+		where = ", while the plugin is " + minor
+	}
 	if dataDir != "" {
-		_, err = setup.Decline(dataDir, item, root)
+		_, err = setup.Decline(dataDir, item, root, minor)
 	} else {
-		_, err = setup.DeclineFallback(projectDir, item, root)
-		where = " (kept in " + filepath.Join(projectDir, filepath.FromSlash(setup.FallbackFile)) + "; add it to .gitignore)"
+		_, err = setup.DeclineFallback(projectDir, item, root, minor)
+		where += " (kept in " + filepath.Join(projectDir, filepath.FromSlash(setup.FallbackFile)) + "; add it to .gitignore)"
 	}
 	if err != nil {
-		return setupFail(stderr, "buenzli setup decline: %v", err)
+		return storeFail(stderr, "decline", err, dataDir, projectDir)
 	}
 	if root == "" {
 		fmt.Fprintf(stdout, "declined %s on this machine%s\n", item, where)
@@ -174,6 +198,30 @@ func setupDecline(positional []string, root, dataDir, projectDir string, stdout,
 		fmt.Fprintf(stdout, "declined %s for %s%s\n", item, root, where)
 	}
 	return 0
+}
+
+// noteDataStore says that a reset without a data folder left the plugin's own store as it was:
+// outside a hook or a printed command the folder is not known.
+func noteDataStore(stderr io.Writer, dataDir string) {
+	if dataDir == "" {
+		fmt.Fprintln(stderr, "buenzli setup reset: no plugin data folder is known here, so the plugin's own store was "+
+			"not touched; run it again with --data-dir DIR (a Decline command of the setup check carries it)")
+	}
+}
+
+// storeFail prints a store error and returns exit 2; for a decline file that cannot be read the
+// line ends with the command that clears it.
+func storeFail(stderr io.Writer, verb string, err error, dataDir, projectDir string) int {
+	var unreadable *setup.UnreadableError
+	if !errors.As(err, &unreadable) {
+		return setupFail(stderr, "buenzli setup %s: %v", verb, err)
+	}
+	if unreadable.File == setup.StoreFile {
+		projectDir = "" // the data store needs no project folder
+	} else {
+		dataDir = "" // a reset with --project-dir alone clears the project file
+	}
+	return setupFail(stderr, "buenzli setup %s: %v; to clear it, run: %s", verb, err, setup.ResetCommand(dataDir, projectDir))
 }
 
 // plural is word for one, word+"s" for any other count.
@@ -185,7 +233,8 @@ func plural(n int, word string) string {
 }
 
 // resetBoth runs the data store reset when there is a data folder and the fallback reset when
-// there is a project folder, and adds the counts.
+// there is a project folder, and adds the counts. A failing second reset says how many records the
+// first has already forgotten.
 func resetBoth(dataDir, projectDir string, data, fallback func(string) (int, error)) (int, error) {
 	n := 0
 	if dataDir != "" {
@@ -198,6 +247,9 @@ func resetBoth(dataDir, projectDir string, data, fallback func(string) (int, err
 	if projectDir != "" {
 		k, err := fallback(projectDir)
 		if err != nil {
+			if dataDir != "" {
+				return n, fmt.Errorf("%w (%d %s already forgotten in the plugin data folder)", err, n, plural(n, "record"))
+			}
 			return 0, err
 		}
 		n += k

@@ -6,7 +6,7 @@ paths:
 
 # Failure paths
 
-`(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision. Oban: `modules/oban.md`. Timeouts of calls and tasks: OTP-07.
+`(policy)`: a project decision, not an official doc; a project overlay may differ. Oban: `modules/oban.md`. Timeouts of calls and tasks: OTP-07.
 
 ## Return contracts
 
@@ -15,7 +15,7 @@ paths:
 
 ## `with`
 
-- **FP-03** `(policy)` A `with` whose head performs a write has no catch-all `else` (`_ ->`): drop `else` so errors pass through, or match each error shape. *prevents* a swallowed `{:error, %Ecto.Changeset{}}`. *(checks: NoCatchAllWithElse, CatchAllElse; generated auth code allow-listed, `modules/gen-auth-exceptions.md`)*
+- **FP-03** `(policy)` A `with` whose head performs a write has no catch-all `else` (`_ ->`): drop `else` so errors pass through, or match each error shape. *prevents* a swallowed `{:error, %Ecto.Changeset{}}`. *(checks: NoCatchAllWithElse (advisory), CatchAllElse; generated auth code allow-listed, `modules/gen-auth-exceptions.md`)*
 - **FP-04** Do not wrap step results in tagged tuples (`{:step, …}`) only to tell them apart in `else`; give each step a helper that returns its own error. *(check: Credo `Readability.WithCustomTaggedTuple`)*
 
 ## Rescue, catch, let it crash
@@ -29,6 +29,7 @@ paths:
 
 - **FP-08** `(policy)` In `handle_event`, no bang call and no `{:ok, _} =` on user input or on data another user can change: call the tuple-returning function, handle every branch, show a clear message and keep the user's input. Bangs stay for invariants. *prevents* lost input when another user deleted the row a moment ago. *(check: BangInEvent)*
 - **FP-09** A refusal that retrying cannot fix does not say "try again".
+- **FP-19** `(policy)` On a path that must survive a database outage, a write turns an unreachable database into a tagged error through the project's one outage wrapper, and the view keeps the user's input. *prevents* a crash that loses what the user typed.
 
 ## Multi-step writes
 
@@ -46,6 +47,6 @@ paths:
 
 ## Logging and telemetry
 
-- **FP-15** `(policy)` Log ids and error kinds, not values: never `inspect` a changeset, params, a request or response body, `conn`, `socket`, a database error (its detail carries row values) or a token or capability URL in a `Logger` call, and never `Exception.message/1`, `Exception.format/3`, `Exception.format_stacktrace/1` or `inspect` of a caught exception or its stacktrace (a `MatchError`'s message carries the term, a stacktrace the call's arguments); use the project's error-kind helper. Routes with a token in the path turn request logging off. *(check: NoRawErrorInLogger, advisory)*
+- **FP-15** `(policy)` Log ids and error kinds, not values: never `inspect` a changeset, params, a request or response body, `conn`, `socket`, a database error (its detail carries row values) or a token or capability URL in a `Logger` call, and never `Exception.message/1`, `Exception.format/3`, `Exception.format_stacktrace/1` or `inspect` of a caught exception or its stacktrace (a `MatchError`'s message carries the term, a stacktrace the call's arguments); use the project's error-kind helper. Routes with a token in the path turn request logging off. *(check: NoRawErrorInLogger)*
 - **FP-16** Wrap your own slow operations (LLM and HTTP calls, parsers, renders) in `:telemetry.span/3` named `[:my_app, :area, :op]`; metadata is ids and kinds (FP-15).
 - **FP-17** Attach telemetry handlers once at boot with a remote function capture (`&Mod.fun/4`), never an anonymous function, and make them unable to raise (a raising handler is detached).

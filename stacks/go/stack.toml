@@ -22,7 +22,7 @@ status = "Checking edited Go lines"
 
 # Advisory only: before a shell command that runs git commit, staticcheck on the packages holding Go
 # files changed against HEAD, reported on the changed lines. Detects from the working folder like
-# vet_changed; the hook stops at its 30 s budget and names the packages it did not check.
+# vet_changed, and from the folder of the commit; the hook stops at its 30 s budget and names the packages it did not check.
 [[hooks]]
 name = "staticcheck_commit"
 call = "go.staticcheck_commit"
@@ -39,7 +39,7 @@ id = "code_globs"
 detect = "go.code_globs"
 scope = "project"
 message = "Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md, core-fs.md, core-structure.md: {count} ({folders})."
-fix = "Ask the user; on a yes add {globs} to [code] go in buenzli.toml (ref v0.5.0-rc.8 or newer; also the plugin and the CI setup version); if buenzli.toml has [overrides.\"go-…md\"] paths for these folders, move the folders to [code] go and drop those overrides; run {buenzli} fetch-rules --root {root}, then propose the commit."
+fix = "Ask the user; on a yes add {globs} to [code] go in buenzli.toml; if buenzli.toml has [overrides.\"go-…md\"] paths for these folders, move the folders to [code] go and drop those overrides; run {buenzli} fetch-rules --root {root}, then propose the commit."
 options = { vars = ["count", "folders", "globs"] }
 
 # The module roots of the next two items: the folders of the go.mod files Git tracks (not below
@@ -52,8 +52,8 @@ options = { vars = ["count", "folders", "globs"] }
 id = "staticcheck_conf"
 detect = "go.staticcheck_conf"
 scope = "project"
-message = "No staticcheck.conf enables the checks the Go rules cite (ST1000, ST1003, ST1016, ST1020, ST1021, ST1022) for the module at {module}."
-fix = 'Ask the user; on a yes write staticcheck.conf at {module} with checks = ["inherit", "ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"] and initialisms = ["inherit"], then run staticcheck once and show the count of findings.'
+message = "The staticcheck configuration of the module at {module} does not enable all the checks the Go rules cite (ST1000, ST1003, ST1016, ST1020, ST1021, ST1022)."
+fix = 'Ask the user; on a yes add the missing checks to the staticcheck.conf at {module}, keeping its other entries, or create it there with checks = ["inherit", "ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"] and initialisms = ["inherit"]; then run staticcheck once and show the count of findings.'
 options = { vars = ["module"] }
 
 # The commit check (staticcheck_commit) finds no working staticcheck for a module root: no tool

@@ -4,7 +4,7 @@
 
 # Decisions
 
-One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.md) (in the project: the copy of the template). Numbers are unique, monotonic and never reused; gaps are allowed, and a withdrawn record stays with `status: rejected`. A number is final when it lands on the main branch. A changed decision gets a new record and the old one stays with `status: superseded by ADR-NNNN`, or `accepted; partly superseded by ADR-NNNN (<what>)` when only part of it changed; a clarification that keeps the decision is an `## Amendment (<date>, <who>)` section in the record. Reviewers read this index before reporting a finding: a finding that contradicts a record is not a finding unless it gives a "revisit if" reason.
+One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.md) (in the project: the copy of the template, listed in `docs/README.md`). Numbers are unique, monotonic and never reused; gaps are allowed, and a withdrawn record stays with `status: rejected`. A number is final when it lands on the main branch. A changed decision gets a new record and the old one stays with `status: superseded by ADR-NNNN`, or `accepted; partly superseded by ADR-NNNN (<what>)` when only part of it changed; a clarification that keeps the decision is an `## Amendment (<date>, <who>)` section in the record. Reviewers read this index before reporting a finding: a finding that contradicts a record is not a finding unless it gives a "revisit if" reason.
 
 | ADR | Title | Category | Status | Date | Revisit if (optional) | Answers (optional) |
 |---|---|---|---|---|---|---|

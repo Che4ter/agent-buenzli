@@ -14,6 +14,8 @@ defmodule Buenzli.Credo.Common.Anchors do
   # the text of a string or a `~H` template is not code, a marker above a function never
   # reaches into its template.
 
+  alias Buenzli.Credo.Common.LineMemo
+
   @slot_operators [:|>, :when, :->]
   @block_keys [:do, :else, :after, :rescue, :catch]
 
@@ -25,23 +27,11 @@ defmodule Buenzli.Credo.Common.Anchors do
   @spec anchor([{pos_integer(), String.t()}], pos_integer()) :: pos_integer() | nil
   def anchor(lines, line), do: lines |> anchors() |> Map.get(line)
 
-  # A file without any comment needs no parse. Otherwise the map of the last file is
-  # kept in the calling process: Credo runs checks concurrently, so each process that asks
-  # about a file parses it once.
+  # A file without any comment needs no parse.
   defp anchors(lines) do
-    # the full 32-bit hash range plus the line count, so two files rarely share a key
-    key = {length(lines), :erlang.phash2(lines, 4_294_967_296)}
-
-    case Process.get(__MODULE__) do
-      {^key, map} ->
-        map
-
-      _other ->
-        map = if marker_text?(lines), do: build(lines), else: %{}
-
-        Process.put(__MODULE__, {key, map})
-        map
-    end
+    LineMemo.fetch(lines, :anchors, fn lines ->
+      if marker_text?(lines), do: build(lines), else: %{}
+    end)
   end
 
   # Every marker (aliases included) is a comment: a file without `#` has none.

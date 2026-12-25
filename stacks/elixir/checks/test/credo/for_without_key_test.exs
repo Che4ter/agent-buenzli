@@ -3,6 +3,7 @@ defmodule Buenzli.Credo.ForWithoutKeyTest do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.ForWithoutKey
+  alias Credo.Execution.ExecutionIssues
 
   defp check(heex) do
     """
@@ -317,6 +318,40 @@ defmodule Buenzli.Credo.ForWithoutKeyTest do
       component("  attr :errors, :list", "<li :for={e <- @errors}>{e.text}</li>")
       |> assert_issue()
     end
+  end
+
+  test "an attr fed a slot with blanks around = is slot-fed" do
+    """
+    defmodule Sample do
+      use Phoenix.Component
+
+      attr :x, :list
+      defp helper(assigns), do: ~H"<li :for={e <- @x}>{render_slot(e)}</li>"
+
+      slot :col
+      def two(assigns), do: ~H"<.helper x = {@col} />"
+    end
+    """
+    |> to_source_file()
+    |> run_check(ForWithoutKey)
+    |> refute_issues()
+  end
+
+  test "a one-line ~H on its def line reads that function's slots and attrs" do
+    """
+    defmodule Sample do
+      use Phoenix.Component
+
+      slot :col
+      def t(assigns), do: ~H"<td :for={c <- @col}>x</td>"
+
+      attr :errors, :list
+      def e(assigns), do: ~H"<.error :for={msg <- @errors}>{msg}</.error>"
+    end
+    """
+    |> to_source_file()
+    |> run_check(ForWithoutKey)
+    |> refute_issues()
   end
 
   describe "marker placement" do
@@ -814,6 +849,647 @@ defmodule Buenzli.Credo.ForWithoutKeyTest do
       |> to_source_file()
       |> run_check(ForWithoutKey)
       |> assert_issue()
+    end
+  end
+
+  defp run_source(code, file),
+    do: code |> Credo.SourceFile.parse(file) |> run_check(ForWithoutKey)
+
+  test "a one-line ~H is reported on its own line, and the marker above it exempts" do
+    code = fn marker ->
+      """
+      defmodule Sample do
+      #{marker}  def list(assigns), do: ~H"<li :for={i <- @items}>x</li>"
+      end
+      """
+    end
+
+    run_source(code.(""), "lib/sample.ex")
+    |> assert_issue(fn issue -> assert issue.line_no == 2 end)
+
+    run_source(code.("  # for-key-ok: replaced as a whole\n"), "lib/sample.ex") |> refute_issues()
+  end
+
+  test "a .heex file is read, with its line and its markers" do
+    run_source("<ul>\n  <li :for={i <- @items}>x</li>\n</ul>\n", "lib/sample.html.heex")
+    |> assert_issue(fn issue -> assert issue.line_no == 2 end)
+
+    run_source(
+      "<%!-- for-key-ok: replaced as a whole --%>\n<li :for={i <- @items}>x</li>\n",
+      "lib/sample.html.heex"
+    )
+    |> refute_issues()
+  end
+
+  test "a :for that is not rendered is not read" do
+    check(~s|<!-- <li :for={i <- @items}>x</li> -->|) |> refute_issues()
+    check(~s|<%!-- <li :for={i <- @items}>x</li> --%>|) |> refute_issues()
+
+    run_source("<!-- <li :for={i <- @items}>x</li> -->\n", "lib/sample.html.heex")
+    |> refute_issues()
+
+    ~S'''
+    defmodule Sample do
+      @moduledoc """
+      <li :for={i <- @items}>x</li>
+      """
+      # <li :for={i <- @items}>x</li>
+    end
+    '''
+    |> run_source("lib/sample.ex")
+    |> refute_issues()
+  end
+
+  test "blanks around = are read like the formatted form" do
+    check(~s|<li :for = {i <- @items}>x</li>|) |> assert_issue()
+    check(~s|<li :for= {i <- @items} :key = {i.id}>x</li>|) |> refute_issues()
+
+    check(~s|<ul phx-update = "stream"><li :for={i <- @items} id = {i.id}>x</li></ul>|)
+    |> refute_issues()
+  end
+
+  test "a template only a controller renders needs no key, one a live view renders does" do
+    html = """
+    defmodule MyAppWeb.PageHTML do
+      use MyAppWeb, :html
+
+      embed_templates "page_html/*"
+
+      def rows(assigns), do: ~H|<li :for={x <- @xs}>{x}</li>|
+    end
+    """
+
+    files = [
+      to_source_file("defmodule MyAppWeb.PageController do\nend\n", "lib/page_controller.ex"),
+      to_source_file(html, "lib/page_html.ex")
+    ]
+
+    live =
+      to_source_file(
+        "defmodule MyAppWeb.PageLive do\n  def render(a), do: MyAppWeb.PageHTML.rows(a)\nend\n",
+        "lib/page_live.ex"
+      )
+
+    assert [] == run_check(files, ForWithoutKey)
+    assert [_] = run_check([live | files], ForWithoutKey)
+  end
+
+  describe "what names a controller-only module" do
+    @html """
+    defmodule MyAppWeb.PageHTML do
+      use MyAppWeb, :html
+
+      embed_templates "page_html/*"
+
+      def rows(assigns), do: ~H|<li :for={x <- @xs}>{x}</li>|
+    end
+    """
+
+    defp page(extra, html_path \\ "lib/page_html.ex") do
+      [
+        to_source_file("defmodule MyAppWeb.PageController do\nend\n", "lib/page_controller.ex"),
+        to_source_file(@html, html_path)
+      ] ++ extra
+    end
+
+    defp live(heex) do
+      to_source_file(
+        "defmodule MyAppWeb.PageLive do\n  def render(assigns), do: ~H|#{heex}|\nend\n",
+        "lib/page_live.ex"
+      )
+    end
+
+    for {name, heex} <- [
+          tag: "<MyAppWeb.PageHTML.rows xs={@xs} />",
+          alias_tag: "<PageHTML.rows xs={@xs} />",
+          expression: "{MyAppWeb.PageHTML.rows(assigns)}",
+          spread: "<div {MyAppWeb.PageHTML.attrs()}></div>"
+        ] do
+      test "a ~H of another module: #{name}" do
+        assert [_] = run_check(page([live(unquote(heex))]), ForWithoutKey)
+      end
+    end
+
+    test "a namespace prefix in an expression names no module" do
+      assert [] == run_check(page([live("{PageHTML.Rows.all()}")]), ForWithoutKey)
+    end
+
+    test "a tag in a comment or plain text names nothing" do
+      heex = "<%!-- <PageHTML.rows /> --%><!-- <PageHTML.rows /> --><p>PageHTML</p>"
+      assert [] == run_check(page([live(heex)]), ForWithoutKey)
+    end
+
+    test "a ~H of a controller names nothing that counts" do
+      controller =
+        to_source_file(
+          "defmodule MyAppWeb.OtherController do\n  def x(assigns), do: ~H|<PageHTML.rows />|\nend\n",
+          "lib/other_controller.ex"
+        )
+
+      assert [] == run_check(page([controller]), ForWithoutKey)
+    end
+
+    @tag :tmp_dir
+    test "a .heex file the module does not embed keeps the hit", %{tmp_dir: dir} do
+      File.mkdir_p!(Path.join(dir, "web/layouts"))
+      File.mkdir_p!(Path.join(dir, "web/page_html"))
+      root = to_source_file("defmodule MyAppWeb do\nend\n", Path.join(dir, "web.ex"))
+      files = page([root], Path.join(dir, "web/page_html.ex"))
+
+      # the module's own template may name it
+      File.write!(Path.join(dir, "web/page_html/show.html.heex"), "<PageHTML.rows xs={@xs} />")
+      assert [] == run_check(files, ForWithoutKey)
+
+      layout = Path.join(dir, "web/layouts/app.html.heex")
+      File.write!(layout, "<%!-- <PageHTML.rows /> --%>")
+      assert [] == run_check(files, ForWithoutKey)
+
+      File.write!(layout, "<MyAppWeb.PageHTML.rows xs={@xs} />")
+      assert [_] = run_check(files, ForWithoutKey)
+
+      File.write!(layout, "<%= PageHTML.rows(assigns) %>")
+      assert [_] = run_check(files, ForWithoutKey)
+    end
+
+    @tag :tmp_dir
+    test "glob characters in the project path are read as written", %{tmp_dir: dir} do
+      web = Path.join(dir, "w[e]{b}*")
+      File.mkdir_p!(Path.join(web, "layouts"))
+      files = page([], Path.join(web, "page_html.ex"))
+      assert [] == run_check(files, ForWithoutKey)
+
+      File.write!(Path.join(web, "layouts/app.html.heex"), "<PageHTML.rows xs={@xs} />")
+      assert [_] = run_check(files, ForWithoutKey)
+    end
+
+    test "a .heex file of the run is read from the run" do
+      layout =
+        Credo.SourceFile.parse("<PageHTML.rows xs={@xs} />", "lib/layouts/app.html.heex")
+
+      assert [_] = run_check(page([layout]), ForWithoutKey)
+    end
+
+    test "a nested *HTML module is found beside its controller by full name" do
+      html = """
+      defmodule MyAppWeb.Admin do
+        defmodule PageHTML do
+          embed_templates "page_html/*"
+        end
+      end
+      """
+
+      template =
+        Credo.SourceFile.parse("<li :for={x <- @xs}>{x}</li>", "lib/page_html/a.html.heex")
+
+      controller = fn name ->
+        to_source_file("defmodule #{name} do\nend\n", "lib/admin_controller.ex")
+      end
+
+      files = [to_source_file(html, "lib/admin_html.ex"), template]
+
+      assert [] ==
+               run_check([controller.("MyAppWeb.Admin.PageController") | files], ForWithoutKey)
+
+      assert [_] = run_check([controller.("MyAppWeb.PageController") | files], ForWithoutKey)
+    end
+
+    test "an embed of a nested module is not the outer module's" do
+      outer = """
+      defmodule MyAppWeb.PageHTML do
+        defmodule Mail do
+          embed_templates "mail/*"
+        end
+      end
+      """
+
+      template = Credo.SourceFile.parse("<li :for={x <- @xs}>{x}</li>", "lib/mail/a.html.heex")
+
+      files = [
+        to_source_file("defmodule MyAppWeb.PageController do\nend\n", "lib/page_controller.ex"),
+        to_source_file(outer, "lib/page_html.ex"),
+        template
+      ]
+
+      assert [_] = run_check(files, ForWithoutKey)
+    end
+
+    test "a __MODULE__ alias in the run does not crash" do
+      nested =
+        to_source_file(
+          "defmodule MyAppWeb.A do\n  defmodule __MODULE__.B do\n  end\n\n  alias __MODULE__.C\nend\n",
+          "lib/a.ex"
+        )
+
+      assert [] == run_check(page([nested]), ForWithoutKey)
+    end
+
+    # Credo hands a check the files its `files:` filter passes and keeps the whole run in `exec`
+    test "a caller outside the check's files: is seen" do
+      caller = live("<PageHTML.rows />")
+      [_, html] = passed = page([])
+      exec = Credo.Execution.put_source_files(Credo.Execution.build(), [caller | passed])
+
+      :ok = ForWithoutKey.run_on_all_source_files(exec, passed, [])
+
+      assert [_] = ExecutionIssues.get(exec, html)
+    end
+  end
+end
+
+defmodule Buenzli.Credo.ForWithoutKeyProjectRootTest do
+  # changes the working directory
+  use Credo.Test.Case, async: false
+
+  alias Buenzli.Credo.ForWithoutKey
+
+  @tag :tmp_dir
+  test "the project root is read flat, so deps/ is left alone", %{tmp_dir: dir} do
+    html =
+      "defmodule PageHTML do\n  embed_templates \"page_html/*\"\n  def r(assigns), do: ~H|<li :for={x <- @xs}>{x}</li>|\nend\n"
+
+    File.cd!(dir, fn ->
+      files = [
+        to_source_file("defmodule PageController do\nend\n", "lib/page_controller.ex"),
+        to_source_file(html, "lib/page_html.ex"),
+        to_source_file("defmodule Sample.MixProject do\nend\n", "mix.exs")
+      ]
+
+      File.mkdir_p!("deps/other")
+      File.write!("deps/other/a.html.heex", "<PageHTML.r />")
+      assert [] == run_check(files, ForWithoutKey)
+
+      File.write!("root.html.heex", "<PageHTML.r />")
+      assert [_] = run_check(files, ForWithoutKey)
+
+      # a link that leads nowhere is skipped
+      File.rm!("root.html.heex")
+      File.ln_s!("gone", "root.html.heex")
+      assert [] == run_check(files, ForWithoutKey)
+    end)
+  end
+
+  describe "a component module only controllers and their views render" do
+    @web """
+    defmodule AppWeb do
+      def view do
+        quote do
+          use Phoenix.View, root: "lib/app_web/templates", namespace: AppWeb
+          alias AppWeb.Router
+        end
+      end
+
+      def live_view do
+        quote do
+          use Phoenix.LiveView, layout: {AppWeb.LayoutView, :app}
+          unquote(helpers())
+        end
+      end
+
+      def router do
+        quote do
+          use Phoenix.Router
+        end
+      end
+
+      defp helpers do
+        quote do
+          import AppWeb.Components.Buttons
+        end
+      end
+
+      defmacro __using__(which) when is_atom(which), do: apply(__MODULE__, which, [])
+    end
+    """
+
+    @lookup """
+    defmodule AppWeb.Components.Lookup do
+      def list(assigns), do: ~H|<li :for={x <- @xs}>{x}</li>|
+    end
+    """
+
+    defp controller_only(extra \\ [], override \\ %{}) do
+      %{
+        "web.ex" => @web,
+        "components/lookup.ex" => @lookup,
+        "controllers/admin_controller.ex" => "defmodule AppWeb.AdminController do\nend\n",
+        "views/admin_view.ex" =>
+          "defmodule AppWeb.AdminView do\n  use AppWeb, :view\n  import AppWeb.Components.Lookup\nend\n",
+        "views/layout_view.ex" => "defmodule AppWeb.LayoutView do\n  use AppWeb, :view\nend\n",
+        "live/home_live.ex" => home(""),
+        "router.ex" =>
+          "defmodule AppWeb.Router do\n  use AppWeb, :router\n  live \"/\", AppWeb.HomeLive\n  get \"/a\", AppWeb.AdminController, :index\n  def views, do: AppWeb.AdminView\nend\n"
+      }
+      |> Map.merge(override)
+      |> Map.merge(Map.new(extra))
+      |> Enum.reject(fn {_, code} -> is_nil(code) end)
+      |> Enum.map(fn {name, code} ->
+        path = "lib/app_web/" <> name
+
+        if String.ends_with?(name, ".heex"),
+          do: Credo.SourceFile.parse(code, path),
+          else: to_source_file(code, path)
+      end)
+      |> run_check(ForWithoutKey)
+    end
+
+    defp home(body),
+      do: "defmodule AppWeb.HomeLive do\n  use AppWeb, :live_view\n  #{body}\nend\n"
+
+    test "is not diffed, so it needs no key" do
+      assert [] == controller_only()
+    end
+
+    for {name, body} <- [
+          import: "import AppWeb.Components.Lookup",
+          multi_alias: "alias AppWeb.Components.{Lookup}",
+          remote_tag: "def render(assigns), do: ~H|<AppWeb.Components.Lookup.list xs={@xs} />|",
+          short_tag: "def render(assigns), do: ~H|<Lookup.list xs={@xs} />|",
+          expression: "def render(assigns), do: ~H|{Lookup.list(assigns)}|",
+          in_a_list: "def render(assigns), do: ~H|<div {[Lookup]}></div>|",
+          renders_the_view: "def x(a), do: Phoenix.View.render(AppWeb.AdminView, \"x\", a)"
+        ] do
+      test "one a LiveView reaches stays reported: #{name}" do
+        assert [_] = controller_only([], %{"live/home_live.ex" => home(unquote(body))})
+      end
+    end
+
+    for {name, files} <- [
+          through_another_module: [
+            {"live/home_live.ex", "import AppWeb.Components.Wrapper"},
+            {"components/wrapper.ex",
+             "defmodule AppWeb.Components.Wrapper do\n  import AppWeb.Components.Lookup\nend\n"}
+          ],
+          quote_of_the_used_module: [
+            {"components/buttons.ex",
+             "defmodule AppWeb.Components.Buttons do\n  import AppWeb.Components.Lookup\nend\n"}
+          ],
+          use_without_a_selector: [
+            {"live/home_live.ex", "use AppWeb.Shared"},
+            {"shared.ex",
+             "defmodule AppWeb.Shared do\n  defmacro __using__(_) do\n    quote do: import(AppWeb.Components.Lookup)\n  end\nend\n"}
+          ],
+          live_component: [
+            {"live/x.ex",
+             "defmodule AppWeb.X do\n  use Phoenix.LiveComponent\n  import AppWeb.Components.Lookup\nend\n"}
+          ],
+          live_layout: [
+            {"views/layout_view.ex",
+             "defmodule AppWeb.LayoutView do\n  use AppWeb, :view\n  import AppWeb.Components.Lookup\nend\n"}
+          ],
+          layout_of_a_live_session: [
+            {"session.ex",
+             "defmodule AppWeb.Session do\n  def opts, do: [layout: {AppWeb.BareView, :app}]\nend\n"},
+            {"views/bare_view.ex",
+             "defmodule AppWeb.BareView do\n  import AppWeb.Components.Lookup\nend\n"}
+          ],
+          template_of_the_live_layout: [
+            {"templates/layout/app.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+          ],
+          colocated_template: [
+            {"live/home_live.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+          ],
+          embedded_template: [
+            {"live/home_live.ex", "embed_templates \"parts/*\""},
+            {"live/parts/a.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+          ],
+          template_of_no_known_module: [
+            {"other/a.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+          ]
+        ] do
+      test "one a LiveView reaches stays reported: #{name}" do
+        files =
+          Enum.map(unquote(Macro.escape(files)), fn
+            {"live/home_live.ex", body} -> {"live/home_live.ex", home(body)}
+            file -> file
+          end)
+
+        assert [_] = controller_only(files)
+      end
+    end
+
+    for {name, {head, use}} <- [
+          default_argument: {"def live_view(opts \\\\ [])", "use AppWeb, :live_view"},
+          keyword_form: {"def live_view(_opts)", "use AppWeb, live_view: :bare"}
+        ] do
+      test "a selector with options brings in its own quote only: #{name}" do
+        {head, use} = unquote(Macro.escape({head, use}))
+        web = String.replace(@web, "def live_view do", head <> " do")
+
+        # no live layout: only a whole-module reading would bring in the view quote
+        narrow =
+          web
+          |> String.replace(", layout: {AppWeb.LayoutView, :app}", "")
+          |> String.replace("alias AppWeb.Router\n", "import AppWeb.Components.Lookup\n",
+            global: false
+          )
+
+        live =
+          "defmodule AppWeb.HomeLive do\n  #{use}\n  import AppWeb.Components.Wrapper\nend\n"
+
+        wrapper =
+          "defmodule AppWeb.Components.Wrapper do\n  import AppWeb.Components.Lookup\nend\n"
+
+        assert [_] =
+                 controller_only([{"components/wrapper.ex", wrapper}], %{
+                   "web.ex" => web,
+                   "live/home_live.ex" => live
+                 })
+
+        assert [] == controller_only([], %{"web.ex" => web, "live/home_live.ex" => live})
+        assert [] == controller_only([], %{"web.ex" => narrow, "live/home_live.ex" => live})
+      end
+    end
+
+    test "a template of a view without a namespace is that view's" do
+      assert [] ==
+               controller_only([
+                 {"views/admin_view.ex", "defmodule AdminView do\n  use AppWeb, :view\nend\n"},
+                 {"templates/admin/a.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+               ])
+    end
+
+    test "a use of the whole web module does not make its user a router" do
+      live = """
+      defmodule AppWeb.HomeLive do
+        use Phoenix.LiveView
+        use AppWeb
+        import AppWeb.Components.Wrapper
+      end
+      """
+
+      wrapper =
+        "defmodule AppWeb.Components.Wrapper do\n  import AppWeb.Components.Lookup\nend\n"
+
+      assert [_] =
+               controller_only([{"components/wrapper.ex", wrapper}], %{
+                 "live/home_live.ex" => live
+               })
+    end
+
+    test "a tag in a comment names nothing" do
+      live =
+        home("def render(a), do: ~H|<%!-- <Lookup.list /> --%><!-- <Lookup.list /> --><p></p>|")
+
+      assert [] == controller_only([], %{"live/home_live.ex" => live})
+    end
+
+    for {name, files} <- [
+          controller: [
+            {"controllers/page_controller.ex",
+             "defmodule AppWeb.PageController do\n  import AppWeb.Components.Lookup\nend\n"}
+          ],
+          html_module: [
+            {"controllers/page_html.ex",
+             "defmodule AppWeb.PageHTML do\n  import AppWeb.Components.Lookup\nend\n"}
+          ],
+          colocated_template_of_a_view: [
+            {"views/admin_view.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+          ],
+          embedded_template_of_a_view: [
+            {"views/admin_view.ex",
+             "defmodule AppWeb.AdminView do\n  embed_templates \"parts/*\"\nend\n"},
+            {"views/parts/a.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+          ],
+          view_folder_of_two_words: [
+            {"views/user_admin_view.ex", "defmodule AppWeb.UserAdminView do\nend\n"},
+            {"templates/user_admin/a.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+          ]
+        ] do
+      test "dead through a #{name} alone" do
+        view = "defmodule AppWeb.AdminView do\nend\n"
+
+        assert [] ==
+                 controller_only(
+                   unquote(Macro.escape(files))
+                   |> with_default("views/admin_view.ex", view)
+                 )
+      end
+    end
+
+    defp with_default(files, name, code),
+      do: if(List.keymember?(files, name, 0), do: files, else: [{name, code} | files])
+
+    test "a nested module does not lend the outer one what it is" do
+      view = """
+      defmodule AppWeb.AdminView do
+        use AppWeb, :view
+        import AppWeb.Components.Lookup
+
+        defmodule Inner do
+          use Phoenix.LiveView
+        end
+      end
+      """
+
+      assert [] == controller_only([], %{"views/admin_view.ex" => view})
+    end
+
+    test "a used module's own code counts, whatever its use quotes" do
+      shared = """
+      defmodule AppWeb.Shared do
+        defmacro __using__(_), do: nil
+        def x(a), do: AppWeb.Components.Lookup.list(a)
+      end
+      """
+
+      assert [_] =
+               controller_only([{"shared.ex", shared}], %{
+                 "live/home_live.ex" => home("use AppWeb.Shared")
+               })
+    end
+
+    test "a used module is reached itself, with its templates" do
+      shared = "defmodule AppWeb.Shared do\n  defmacro __using__(_), do: nil\nend\n"
+      template = "<AppWeb.Components.Lookup.list xs={@xs} />"
+
+      assert [_] =
+               controller_only([{"shared.ex", shared}, {"shared.html.heex", template}], %{
+                 "live/home_live.ex" => home("use AppWeb.Shared")
+               })
+    end
+
+    test "a quote after a use is no part of the module" do
+      live = home("def q, do: quote(do: AppWeb.Components.Lookup)")
+      assert [] == controller_only([], %{"live/home_live.ex" => live})
+    end
+
+    test "a use or a quoted helper that brings in itself ends" do
+      shared = """
+      defmodule AppWeb.Shared do
+        defmacro __using__(_) do
+          quote do: use(AppWeb.Shared)
+        end
+      end
+      """
+
+      web = String.replace(@web, "import AppWeb.Components.Buttons", "unquote(helpers())")
+
+      assert [] ==
+               controller_only([{"shared.ex", shared}], %{
+                 "web.ex" => web,
+                 "live/home_live.ex" => home("use AppWeb.Shared")
+               })
+    end
+
+    test "a nested *HTML module owns the templates it embeds, under its full name" do
+      html = """
+      defmodule AppWeb.Admin do
+        defmodule PageHTML do
+          embed_templates "parts/*"
+        end
+      end
+      """
+
+      assert [] ==
+               controller_only([
+                 {"controllers/admin_page_controller.ex",
+                  "defmodule AppWeb.Admin.PageController do\nend\n"},
+                 {"views/page_html.ex", html},
+                 {"views/parts/a.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+               ])
+    end
+
+    test "a template of a controller view and a component it names are dead" do
+      files = [
+        {"views/admin_view.ex", "defmodule AppWeb.AdminView do\n  use AppWeb, :view\nend\n"},
+        {"templates/admin/index.html.heex", "<AppWeb.Components.Lookup.list xs={@xs} />"}
+      ]
+
+      assert [] == controller_only(files)
+    end
+
+    for {name, body} <- [
+          router: "alias AppWeb.Router",
+          controller: "alias AppWeb.AdminController",
+          namesake: "alias App.Accounts.Lookup\n  def x, do: Lookup.get()"
+        ] do
+      test "a LiveView reaches nothing through a #{name}" do
+        controller =
+          "defmodule AppWeb.AdminController do\n  def v, do: AppWeb.AdminView\nend\n"
+
+        assert [] ==
+                 controller_only([], %{
+                   "live/home_live.ex" => home(unquote(body)),
+                   "controllers/admin_controller.ex" => controller
+                 })
+      end
+    end
+
+    test "no controller, no LiveView or no renderer at all: nothing is known" do
+      assert [_] = controller_only([], %{"controllers/admin_controller.ex" => nil})
+      assert [_] = controller_only([], %{"live/home_live.ex" => nil})
+
+      assert [_] =
+               controller_only([], %{
+                 "views/admin_view.ex" => "defmodule AppWeb.AdminView do\nend\n",
+                 "router.ex" => nil
+               })
+    end
+
+    test "a file that also holds a module no controller reaches stays reported" do
+      both = @lookup <> "defmodule AppWeb.Components.Other do\nend\n"
+
+      assert [_] = controller_only([], %{"components/lookup.ex" => both})
     end
   end
 end

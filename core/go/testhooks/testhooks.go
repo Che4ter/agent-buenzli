@@ -202,7 +202,7 @@ type options struct {
 	printChild *string // test.record: let a child print this line
 	mark       *string // test.sleep: write this file first
 	text       *string // test.block, test.context: the text
-	repeat     int     // test.block, test.context: the text's count, an int64-range JSON integer; else 1
+	repeat     int     // test.block, test.context: the text's count, a JSON integer; else 1
 }
 
 func readOptions(o model.Options) options {
@@ -213,7 +213,7 @@ func readOptions(o model.Options) options {
 		return nil
 	}
 	return options{record: str("record"), print: str("print"), printChild: str("print_child"), mark: str("mark"),
-		text: str("text"), repeat: o.IntInRange("repeat", 1)}
+		text: str("text"), repeat: o.Int("repeat", 1)}
 }
 
 // repeated is options.text repeated options.repeat times (default once); "" when text is not a string.

@@ -6,15 +6,20 @@ defmodule Buenzli.Credo.Common.Calls do
   alias Buenzli.Credo.Common.ProjectIndex
 
   @doc """
-  Every `def`/`defp` (also `defmacro`) clause of the source, keyed by `{name, arity}`.
-  Each clause is `%{kind:, name:, args:, guard:, body:, line:, end_line:}`.
+  Every `def`/`defp` clause with a body, keyed by `{name, arity}`. Each clause is
+  `%{kind:, name:, args:, guard:, body:, line:, end_line:, defaults:, default_values:}`;
+  `defaults` is the number of default arguments of the definition, also when a head without a
+  body declares them, and `default_values` their values, in argument order.
   """
   def functions(ast) do
-    {_ast, acc} =
-      Macro.prewalk(ast, %{}, fn
-        {kind, meta, [head, body]} = node, acc when kind in [:def, :defp] ->
+    {_ast, {clauses, defaults}} =
+      Macro.prewalk(ast, {%{}, %{}}, fn
+        {kind, _, [head]} = node, {clauses, defaults} when kind in [:def, :defp] ->
+          {node, {clauses, put_defaults(defaults, split_head(head))}}
+
+        {kind, meta, [head, body]} = node, {clauses, defaults} = acc when kind in [:def, :defp] ->
           case split_head(head) do
-            {name, args, guard} when is_atom(name) and is_list(args) ->
+            {name, args, guard} = split when is_atom(name) and is_list(args) ->
               clause = %{
                 kind: kind,
                 name: name,
@@ -25,7 +30,9 @@ defmodule Buenzli.Credo.Common.Calls do
                 end_line: end_line(meta, body)
               }
 
-              {node, Map.update(acc, {name, length(args)}, [clause], &(&1 ++ [clause]))}
+              {node,
+               {Map.update(clauses, {name, length(args)}, [clause], &(&1 ++ [clause])),
+                put_defaults(defaults, split)}}
 
             _ ->
               {node, acc}
@@ -35,7 +42,28 @@ defmodule Buenzli.Credo.Common.Calls do
           {node, acc}
       end)
 
-    acc
+    Map.new(clauses, fn {key, list} ->
+      values = Map.fetch!(defaults, key)
+      {key, Enum.map(list, &Map.merge(&1, %{defaults: length(values), default_values: values}))}
+    end)
+  end
+
+  defp put_defaults(defaults, {name, args, _guard}) do
+    values = for {:\\, _, [_arg, value]} <- args, do: value
+    Map.update(defaults, {name, length(args)}, values, &if(&1 == [], do: values, else: &1))
+  end
+
+  defp put_defaults(defaults, _head), do: defaults
+
+  @doc """
+  The definitions in `funs` (from `functions/1`) a call `name/arity` can reach: the one of that
+  arity, and each larger one whose default arguments the call can leave out.
+  """
+  @spec reachable(map(), atom(), arity()) :: [{atom(), arity()}]
+  def reachable(funs, name, arity) do
+    for {{^name, n} = key, [%{defaults: defaults} | _]} <- funs,
+        n >= arity and n - defaults <= arity,
+        do: key
   end
 
   defp split_head({:when, _, [head, guard]}), do: head |> split_head() |> put_guard(guard)
@@ -96,6 +124,8 @@ defmodule Buenzli.Credo.Common.Calls do
   Every call reached from `body`: remote calls `{:remote, "Mod.Name", fun, arity, origin_line}`,
   following local calls into `funs` (from `functions/1`) up to `depth` levels, cycle safe.
   `origin_line` is the line of the call in `body` itself (where a marker would go).
+  A call of the own module by its name (`__MODULE__.load(s)`, `MyApp.Page.load(s)`) is
+  listed twice, as the local call it is and under the full name, which a pattern may name.
 
   Options: `prune: fun` rewrites every walked body first (return `nil` for a subtree
   that is not walked, e.g. a guarded branch); `skip_function: fun` gets the clause
@@ -138,57 +168,78 @@ defmodule Buenzli.Credo.Common.Calls do
       |> unpipe()
       |> Macro.prewalk(ctx.prune)
       |> Macro.prewalk([], fn node, acc ->
-        walk_node(node, acc, call_of(node, ctx.aliases), ctx)
+        call = call_of(node, ctx.aliases)
+        {walk_into(node, call), walk_node(node, call, ctx) ++ acc}
       end)
 
     acc
   end
 
-  defp walk_node(node, acc, {:remote, mod, fun, arity, line}, ctx) do
+  @doc """
+  The node a walk goes on into after it read `call` (or nil) from `node`. The function a
+  capture `&Mod.fun/1` names is read with the capture: walked again, it would be a call
+  `Mod.fun()`.
+  """
+  def walk_into({:&, meta, _}, call) when call != nil, do: {:&, meta, []}
+  def walk_into(node, _call), do: node
+
+  defp walk_node(_node, {:remote, mod, fun, arity, line}, ctx) do
     call = {:remote, mod, fun, arity, ctx.origin || line}
 
     case remote_target(ctx, mod, fun, arity) do
-      {:ok, entry} -> {node, [call | followed_remote(entry, {mod, fun, arity}, line, ctx)] ++ acc}
-      :error -> {node, [call | acc]}
+      {:ok, entry, keys} -> [call | followed_remote(entry, mod, keys, line, ctx)]
+      :error -> [call]
     end
   end
 
-  defp walk_node(node, acc, {:local, name, arity, line}, ctx) do
-    call = {:local, name, arity, ctx.origin || line}
+  defp walk_node(node, {:local, name, arity, line}, ctx) do
+    [{:local, name, arity, ctx.origin || line} | own_name(node, line, ctx)] ++
+      followed_calls(followable(name, arity, ctx), line, ctx)
+  end
 
-    if followable?({name, arity}, ctx) do
-      {node, [call | followed_calls({name, arity}, line, ctx)] ++ acc}
-    else
-      {node, [call | acc]}
+  defp walk_node(_node, nil, _ctx), do: []
+
+  defp own_name(node, line, ctx) do
+    case named_call(node, ctx.aliases) do
+      {:remote, mod, fun, arity, _line} -> [{:remote, mod, fun, arity, ctx.origin || line}]
+      nil -> []
     end
   end
 
-  defp walk_node(node, acc, nil, _ctx), do: {node, acc}
+  defp followable(_name, _arity, %{depth: 0}), do: []
 
-  defp followable?(key, ctx) do
-    ctx.depth > 0 and Map.has_key?(ctx.funs, key) and
-      not MapSet.member?(ctx.seen, seen_key(ctx, key)) and
-      not ctx.skip.(Map.fetch!(ctx.funs, key))
+  defp followable(name, arity, ctx) do
+    for key <- reachable(ctx.funs, name, arity),
+        not MapSet.member?(ctx.seen, seen_key(ctx.module, key)),
+        not ctx.skip.(Map.fetch!(ctx.funs, key)),
+        do: key
   end
 
-  defp seen_key(ctx, {name, arity}), do: {ctx.module, name, arity}
+  defp seen_key(module, {name, arity}), do: {module, name, arity}
 
-  defp followed_calls(key, line, ctx) do
-    seen = MapSet.put(ctx.seen, seen_key(ctx, key))
+  defp seen_keys(seen, module, keys),
+    do: Enum.reduce(keys, seen, &MapSet.put(&2, seen_key(module, &1)))
 
-    ctx.funs
-    |> Map.fetch!(key)
-    |> Enum.reject(ctx.skip_clause)
-    |> Enum.flat_map(fn c ->
-      walk_calls(c.body, %{ctx | depth: ctx.depth - 1, seen: seen, origin: ctx.origin || line})
-    end)
+  defp followed_calls(keys, line, ctx) do
+    seen = seen_keys(ctx.seen, ctx.module, keys)
+    ctx = %{ctx | depth: ctx.depth - 1, seen: seen, origin: ctx.origin || line}
+    walk_clauses(keys, ctx)
+  end
+
+  defp walk_clauses(keys, ctx) do
+    for key <- keys,
+        clause <- Map.fetch!(ctx.funs, key),
+        not ctx.skip_clause.(clause),
+        call <- walk_calls(clause.body, ctx),
+        do: call
   end
 
   defp remote_target(%{remote_depth: n} = ctx, mod, fun, arity) when is_integer(n) and n > 0 do
     with false <- ctx.stop_remote.(mod, fun),
-         false <- MapSet.member?(ctx.seen, {mod, fun, arity}),
-         {:ok, _entry} = found <- ProjectIndex.public_function(ctx.index, mod, {fun, arity}) do
-      found
+         {:ok, entry} <- ProjectIndex.public_function(ctx.index, mod, {fun, arity}),
+         keys = reachable(entry.funs, fun, arity),
+         [_ | _] = keys <- Enum.reject(keys, &MapSet.member?(ctx.seen, seen_key(mod, &1))) do
+      {:ok, entry, keys}
     else
       _ -> :error
     end
@@ -198,51 +249,103 @@ defmodule Buenzli.Credo.Common.Calls do
 
   # The callee's clauses, walked with its own funs and aliases; only its own `skip` set filters
   # them, and the hop budget drops by one.
-  defp followed_remote(entry, {mod, fun, arity} = key, line, ctx) do
-    callee = %{
+  defp followed_remote(entry, mod, keys, line, ctx) do
+    walk_clauses(keys, %{
       ctx
       | funs: entry.funs,
         aliases: entry.aliases,
         depth: ctx.max_depth,
-        seen: MapSet.put(ctx.seen, key),
+        seen: seen_keys(ctx.seen, mod, keys),
         origin: ctx.origin || line,
         module: mod,
         skip_clause: &MapSet.member?(entry.skip, {&1.name, &1.line}),
         remote_depth: ctx.remote_depth - 1
-    }
-
-    entry.funs
-    |> Map.fetch!({fun, arity})
-    |> Enum.reject(callee.skip_clause)
-    |> Enum.flat_map(&walk_calls(&1.body, callee))
+    })
   end
 
-  @doc "Classifies one AST node as a remote call, a local call (or capture), or nil."
-  def call_of({{:., _, [{:__aliases__, ameta, parts}, fun]}, meta, args}, aliases)
-      when is_atom(fun) and is_list(args),
-      do:
-        {:remote, Aliases.full_name(parts, aliases, ameta[:line]), fun, length(args), meta[:line]}
-
-  def call_of({{:., _, [mod, fun]}, meta, args}, _aliases)
-      when is_atom(mod) and is_atom(fun) and is_list(args),
-      do: {:remote, inspect(mod), fun, length(args), meta[:line]}
+  @doc """
+  Classifies one AST node as a remote call, a local call, or nil; a capture `&fun/1` or
+  `&Mod.fun/1` is the call it names. A call of the own module by its name (`__MODULE__.fun()`,
+  or the full name of the module around the line) is a local call; a check that matches
+  names against patterns reads it through `named_call/2`. A remote call on a module whose name
+  cannot be known (`unquote(mod).Store.get()`) is nil: no pattern names it.
+  """
+  def call_of({{:., _, [{:__MODULE__, _, ctx}, fun]}, meta, args}, _aliases)
+      when is_atom(ctx) and is_atom(fun) and is_list(args),
+      do: {:local, fun, length(args), meta[:line]}
 
   def call_of(
-        {:&, meta, [{:/, _, [{{:., _, [{:__aliases__, ameta, parts}, fun]}, _, _}, arity]}]},
-        aliases
+        {:&, meta, [{:/, _, [{{:., _, [{:__MODULE__, _, ctx}, fun]}, _, []}, arity]}]},
+        _aliases
       )
-      when is_integer(arity),
-      do: {:remote, Aliases.full_name(parts, aliases, ameta[:line]), fun, arity, meta[:line]}
+      when is_atom(ctx) and is_atom(fun) and is_integer(arity),
+      do: {:local, fun, arity, meta[:line]}
 
   def call_of({:&, meta, [{:/, _, [{name, _, ctx}, arity]}]}, _aliases)
       when is_atom(name) and is_atom(ctx) and is_integer(arity),
       do: {:local, name, arity, meta[:line]}
 
-  def call_of({name, meta, args}, _aliases) when is_atom(name) and is_list(args) do
+  def call_of({name, meta, args}, _aliases)
+      when is_atom(name) and name != :& and is_list(args) do
     if special?(name), do: nil, else: {:local, name, length(args), meta[:line]}
   end
 
-  def call_of(_node, _aliases), do: nil
+  def call_of(node, aliases) do
+    with {:remote, mod, fun, arity, line} = call <- named_call(node, aliases) do
+      if mod == Aliases.full_name([{:__MODULE__, [line: line], nil}], aliases),
+        do: {:local, fun, arity, line},
+        else: call
+    end
+  end
+
+  @doc """
+  The call or capture `Mod.fun` under its full name, `{:remote, "Mod", fun, arity, line}`, the
+  own module and `__MODULE__` included; nil for any other node and for an unknown name.
+  """
+  def named_call({{:., _, [mod, fun]}, meta, args}, aliases) when is_atom(fun) and is_list(args),
+    do: remote(module_name(mod, aliases), fun, length(args), meta[:line])
+
+  # `&:erlang.fun/1` is left to its inner node.
+  def named_call({:&, meta, [{:/, _, [{{:., _, [mod, fun]}, _, []}, arity]}]}, aliases)
+      when is_tuple(mod) and is_atom(fun) and is_integer(arity),
+      do: remote(module_name(mod, aliases), fun, arity, meta[:line])
+
+  def named_call(_node, _aliases), do: nil
+
+  @doc """
+  `{module, fun}` of a remote call `Mod.fun(...)` under the module's full name (`"Logger"`,
+  `":timer"`), nil for any other node, a capture's `&` included. A check that names a module
+  matches this, never the written `__aliases__`: a renamed alias is the module it names, and
+  an alias that shadows the name is another one.
+  """
+  def target({{:., _, [_, _]}, _, _} = node, aliases) do
+    with {:remote, mod, fun, _arity, _line} <- named_call(node, aliases), do: {mod, fun}
+  end
+
+  def target(_node, _aliases), do: nil
+
+  @doc "The full name of the module a node names (an alias, `__MODULE__`, an atom), else nil."
+  def module_name({:__aliases__, meta, parts}, aliases),
+    do: Aliases.full_name(parts, aliases, meta[:line])
+
+  def module_name({:__MODULE__, _, ctx} = own, aliases) when is_atom(ctx),
+    do: Aliases.full_name([own], aliases)
+
+  def module_name(mod, _aliases) when is_atom(mod), do: inspect(mod)
+  def module_name(_node, _aliases), do: nil
+
+  @doc """
+  The calls a node can be matched as, for a check that names functions by module and by bare
+  name: `named_call/2` and `call_of/2`, which differ for a call of the own module by its name.
+  """
+  def readings(node, aliases) do
+    [named_call(node, aliases), call_of(node, aliases)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
+
+  defp remote(nil, _fun, _arity, _line), do: nil
+  defp remote(mod, fun, arity, line), do: {:remote, mod, fun, arity, line}
 
   @special ~w(def defp defmodule defmacro defmacrop defstruct defimpl defprotocol defdelegate
               alias import require use quote unquote case cond if unless with for fn try receive
@@ -282,15 +385,20 @@ defmodule Buenzli.Credo.Common.Calls do
 
   def call_matches?(_mod, _fun, _patterns), do: false
 
-  @doc "True when the module source has `use <Mod>, :<kind>` (e.g. `use MyAppWeb, :live_view`)."
-  def uses?(ast, kinds) do
+  @doc """
+  True when `ast` has `use <Mod>, :<kind>` (e.g. `use MyAppWeb, :live_view`) for an atom of
+  `kinds`, or `use <Mod>` of a module named in `kinds`. `aliases` is the file's table.
+  """
+  def uses?(ast, kinds, aliases) do
+    names = Enum.map(kinds, &to_string/1)
+
     {_ast, found} =
       Macro.prewalk(ast, false, fn
         {:use, _, [_mod, kind | _]} = node, acc when is_atom(kind) ->
           {node, acc or kind in kinds}
 
-        {:use, _, [{:__aliases__, _, parts} | _]} = node, acc ->
-          {node, acc or Enum.join(parts, ".") in Enum.map(kinds, &to_string/1)}
+        {:use, _, [{:__aliases__, meta, parts} | _]} = node, acc ->
+          {node, acc or Aliases.full_name(parts, aliases, meta[:line]) in names}
 
         node, acc ->
           {node, acc}
@@ -356,6 +464,39 @@ defmodule Buenzli.Credo.Common.Calls do
       end)
 
     found
+  end
+
+  @doc """
+  `%{name:, body:}` per `defmodule` with a block body, nested ones included, under its full
+  name (`aliases` is the file's table); a module whose name cannot be known is left out.
+  """
+  def modules(ast, aliases) do
+    {_ast, found} =
+      Macro.prewalk(ast, [], fn
+        {:defmodule, meta, [_, [do: body]]} = node, acc ->
+          case module_name({:__MODULE__, meta, nil}, aliases) do
+            nil -> {node, acc}
+            name -> {node, [%{name: name, body: body} | acc]}
+          end
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    Enum.reverse(found)
+  end
+
+  @doc """
+  A module's own code: `body` with every nested `defmodule` replaced by nil, and every node of
+  the other forms in `also` (`:quote`).
+  """
+  def own_body(body, also \\ []) do
+    left_out = [:defmodule | also]
+
+    Macro.prewalk(body, fn
+      {form, _, _} = node -> if form in left_out, do: nil, else: node
+      node -> node
+    end)
   end
 
   @doc "The body of every `defmodule` in the AST (nested modules also appear in their parent's body)."

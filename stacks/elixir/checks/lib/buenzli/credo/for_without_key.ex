@@ -5,6 +5,9 @@ defmodule Buenzli.Credo.ForWithoutKey do
     param_defaults: [message_components: ["error", "errors"]],
     explanations: [
       check: """
+      Reads the `~H` sigils of `.ex` files; comments are not read. Credo reads no `.heex` template,
+      so none has a finding (the `for_without_key` ratchet of `Buenzli.Ratchets` counts there).
+
       A HEEx comprehension over an assign (`:for={x <- @items}`) without `:key` makes
       LiveView diff by index: a prepend or removal re-sends every following row. Add
       `:key={x.id}` (or stream the list). Streams (`@streams.name`) never need a key.
@@ -19,6 +22,13 @@ defmodule Buenzli.Credo.ForWithoutKey do
       are not (a call such as `Enum.with_index(@rows)` is still index-diffed unless it
       carries `:key`). So an inner `:for` over the outer loop's variable is not checked,
       and a marked outer block hides it.
+
+      Templates only a controller renders are never diffed and are accepted: the `~H` of a
+      `*HTML` module that calls `embed_templates`, when its
+      `*Controller` is in the run and nothing but a controller names it: no other module, in
+      code or in HEEx, and no `.heex` file the module does not embed (the `.heex` files beside
+      and below the folders of the run's source files are read for this).
+      See "Credo on changed files only" in the package README.
 
       Accepted without a marker: a stream (`@streams.name`, or `{dom_id, row} <- @rows`),
       a slot entry (`<:name :for>` or `:for={entry <- @name}` where the module declares
@@ -60,16 +70,32 @@ defmodule Buenzli.Credo.ForWithoutKey do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.ControllerTemplates
   alias Buenzli.Credo.Common.Heex
   alias Buenzli.Credo.Common.Slots
   alias Credo.Check.Params
   alias Credo.IssueMeta
 
-  @for_start ~r/:for=\{/
+  # HEEx allows blanks and line breaks around `=`
+  @for_start ~r/:for\s*=\s*\{/
 
   @impl true
-  def run(%Credo.SourceFile{} = source_file, params \\ []) do
+  def run_on_all_source_files(exec, source_files, params),
+    do:
+      ControllerTemplates.with_templates(
+        exec,
+        source_files,
+        params,
+        &super(exec, source_files, &1)
+      )
+
+  @impl true
+  def run(%Credo.SourceFile{} = source_file, params \\ []),
+    do: ControllerTemplates.run_unless_only(params, source_file, &scan/2)
+
+  defp scan(source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
     marker_lines = Credo.SourceFile.lines(source_file)
 
@@ -83,54 +109,45 @@ defmodule Buenzli.Credo.ForWithoutKey do
     }
 
     source_file
-    |> Credo.Code.prewalk(&walk(&1, &2, issue_meta, ctx))
+    |> Common.heex_texts()
+    |> Enum.flat_map(fn {first, text} -> issues(first, text, issue_meta, ctx) end)
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
-  defp walk({:sigil_H, meta, [{:<<>>, _, [text]}, _]} = ast, issues, issue_meta, ctx)
-       when is_binary(text) do
-    # The heredoc body starts on the line after the opening delimiter.
-    first_line = (meta[:line] || 1) + 1
-    text = Heex.blank_heex_comments(text)
-    decl = Slots.declarations_at(ctx.decls, meta[:line] || 1)
+  defp issues(first, text, issue_meta, ctx) do
+    decl = Slots.declarations_at(ctx.decls, first)
 
-    found =
-      text
-      |> flagged_offsets(decl, ctx)
-      |> Enum.map(fn {for_at, tag_at} ->
-        {first_line + line_count_before(text, for_at),
-         first_line + line_count_before(text, tag_at)}
-      end)
-      |> Enum.reject(fn {for_line, tag_line} ->
-        Common.marked?(ctx.marker_lines, tag_line, ["for-key"], previous_line: false) or
-          Common.marked?(ctx.marker_lines, for_line, ["for-key"], previous_line: false)
-      end)
-      |> Enum.map(fn {line_no, _tag_line} ->
-        format_issue(issue_meta,
-          message:
-            "`:for` over an assign without `:key`: add `:key={row.id}` (a unique row id, never a " <>
-              "label or content: a duplicate raises at render), stream the list, or mark it when no " <>
-              "unique id exists: `<%!-- for-key-ok: <reason> --%>`.",
-          trigger: ":for",
-          line_no: line_no
-        )
-      end)
-
-    {ast, Enum.reverse(found, issues)}
+    text
+    |> flagged_offsets(decl, ctx)
+    |> Enum.map(fn {for_at, tag_at} ->
+      {Heex.heex_line_at(first, text, for_at), Heex.heex_line_at(first, text, tag_at)}
+    end)
+    |> Enum.reject(fn {for_line, tag_line} ->
+      Common.marked?(ctx.marker_lines, tag_line, ["for-key"], previous_line: false) or
+        Common.marked?(ctx.marker_lines, for_line, ["for-key"], previous_line: false)
+    end)
+    |> Enum.map(fn {line_no, _tag_line} ->
+      format_issue(issue_meta,
+        message:
+          "`:for` over an assign without `:key`: add `:key={row.id}` (a unique row id, never a " <>
+            "label or content: a duplicate raises at render), stream the list, or mark it when no " <>
+            "unique id exists: `<%!-- for-key-ok: <reason> --%>`.",
+        trigger: ":for",
+        line_no: line_no
+      )
+    end)
   end
-
-  defp walk(ast, issues, _issue_meta, _ctx), do: {ast, issues}
 
   # Byte offsets of each `:for={…}` over an assign whose tag has no `:key`.
   defp flagged_offsets(text, decl, ctx) do
     @for_start
     |> Regex.scan(text, return: :index)
-    |> Enum.flat_map(fn [{start, _}] ->
+    |> Enum.flat_map(fn [{start, len}] ->
       tag_at = tag_start(text, start)
       tag = tag_from(text, tag_at)
-      expr = for_expression(text, start)
+      expr = for_expression(text, start + len)
 
-      if over_assign?(expr) and not slot_tag?(tag) and not String.contains?(tag, ":key=") and
+      if over_assign?(expr) and not slot_tag?(tag) and not Regex.match?(~r/:key\s*=/, tag) and
            not Slots.slot_source?(expr, decl.slots) and
            not (stream_row?(tag) and stream_container?(enclosing_tag(text, tag_at))) and
            not message_list?(expr, tag, decl, ctx.messages) and
@@ -151,11 +168,11 @@ defmodule Buenzli.Credo.ForWithoutKey do
   end
 
   # A row with its own DOM id is a stream row when its parent is a stream container.
-  defp stream_row?(tag), do: Regex.match?(~r/\sid=/, tag)
+  defp stream_row?(tag), do: Regex.match?(~r/\sid\s*=/, tag)
 
   # `phx-update="stream"` or a dynamic `phx-update={...}` (`ignore`, `append` are not).
   defp stream_container?(nil), do: false
-  defp stream_container?(tag), do: Regex.match?(~r/\sphx-update=("stream"|\{)/, tag)
+  defp stream_container?(tag), do: Regex.match?(~r/\sphx-update\s*=\s*("stream"|\{)/, tag)
 
   # `<.error :for={msg <- @errors}>` (a listed message component), or a `:for` over `@errors`
   # in the body of a listed one: the function declares `attr :errors, :list`.
@@ -202,7 +219,7 @@ defmodule Buenzli.Credo.ForWithoutKey do
 
     ast = Credo.Code.ast(source_file)
 
-    if candidates == %{} or Common.external_templates?(ast) do
+    if candidates == %{} or Common.external_templates?(ast, Aliases.aliases(ast)) do
       %{}
     else
       uses =
@@ -222,7 +239,7 @@ defmodule Buenzli.Credo.ForWithoutKey do
     do: attrs |> Enum.filter(fn a -> Enum.all?(uses, &feeds_slot?(&1, a)) end) |> MapSet.new()
 
   defp feeds_slot?({:tag, tag, slots}, attr) do
-    case Regex.run(~r/\s#{attr}=\{\s*@([a-z_][a-zA-Z0-9_]*)\s*\}/, tag) do
+    case Regex.run(~r/\s#{attr}\s*=\s*\{\s*@([a-z_][a-zA-Z0-9_]*)\s*\}/, tag) do
       [_, slot] -> Enum.any?(slots, &(Atom.to_string(&1) == slot))
       _ -> false
     end
@@ -414,9 +431,8 @@ defmodule Buenzli.Credo.ForWithoutKey do
     end
   end
 
-  # The expression inside `:for={ … }`.
-  defp for_expression(text, pos) do
-    start = pos + byte_size(":for={")
+  # The code between the braces that open just before `start`.
+  defp for_expression(text, start) do
     rest = binary_part(text, start, byte_size(text) - start)
     len = brace_end(rest, 0, 1, byte_size(rest))
     binary_part(rest, 0, len)
@@ -455,9 +471,5 @@ defmodule Buenzli.Credo.ForWithoutKey do
       [] -> nil
       matches -> matches |> List.last() |> elem(0)
     end
-  end
-
-  defp line_count_before(text, offset) do
-    text |> binary_part(0, offset) |> :binary.matches("\n") |> length()
   end
 end

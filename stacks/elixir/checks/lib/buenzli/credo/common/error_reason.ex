@@ -123,10 +123,8 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   defp error_pair?({:=, _, [l, r]}, name), do: error_pair?(l, name) or error_pair?(r, name)
   defp error_pair?(_pattern, _name), do: false
 
-  defp safe_call?({:|>, _, [_lhs, rhs]}, modules, aliases), do: safe_call?(rhs, modules, aliases)
-
   defp safe_call?(call, modules, aliases) do
-    case Calls.call_of(call, aliases) do
+    case Calls.named_call(call, aliases) do
       {:remote, module, fun, _arity, _line} when is_binary(module) ->
         Enum.any?(modules, &safe_entry?(&1, module, fun))
 

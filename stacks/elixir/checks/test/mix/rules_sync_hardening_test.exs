@@ -298,6 +298,8 @@ defmodule Buenzli.RulesSyncHardeningTest do
         assert message =~ ":paths"
       end
 
+      File.mkdir_p!(Path.join(root, "lib"))
+      File.write!(Path.join(root, "lib/w.ex"), "defmodule W do\n  use Oban.Worker\nend\n")
       config = [files: [{"testing.md", sources: ["rules/testing.md"], paths: [:oban_workers]}]]
       assert {:ok, _} = RulesSync.build(opts(root, config))
     end

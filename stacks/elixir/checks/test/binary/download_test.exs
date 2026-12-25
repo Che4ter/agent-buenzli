@@ -155,7 +155,9 @@ defmodule Buenzli.Binary.DownloadTest do
 
     test "a request that outlives the timeout is a network error and is cancelled" do
       {srv, port} = serve(%{"/slow" => {200, [], {:await_hangup, "late"}}})
-      assert {:error, {:network, "timed out"}} = get(port, "/slow", timeout: 300)
+      # the deadline must leave time to send the request: a client that gives up before the server
+      # has read it leaves no hangup to record. Under the server's 5 s wait for that close.
+      assert {:error, {:network, "timed out"}} = get(port, "/slow", timeout: 2_000)
       assert :ok = ReleaseServer.await(srv, {:hangup, "/slow"})
     end
   end

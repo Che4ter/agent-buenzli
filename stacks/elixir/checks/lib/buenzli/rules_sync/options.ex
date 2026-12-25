@@ -14,6 +14,12 @@ defmodule Buenzli.RulesSync.Options do
   @stack_dir "stacks/elixir"
 
   @doc false
+  def default_house_dir, do: @default_house_dir
+
+  @doc false
+  def default_edits_file, do: @default_edits_file
+
+  @doc false
   # The dependency name of the playbook; its `mix.lock` entry pins the sha.
   def playbook_repo, do: @default_playbook_name
 
@@ -73,13 +79,13 @@ defmodule Buenzli.RulesSync.Options do
          house_dir = config |> Keyword.get(:house_dir, @default_house_dir) |> normalize_dir(root),
          :ok <- house_inside_root(house_dir),
          out_dir = @out_dir,
-         edits_file = Keyword.get(config, :edits_file, @default_edits_file),
-         edits = Map.get_lazy(opts, :edits, fn -> load_edits(root, edits_file) end),
+         {:ok, edits} <- fetch_edits(opts, config, root),
          :ok <- validate_edits(edits) do
       deps_paths = Map.get_lazy(opts, :deps_paths, &mix_deps_paths/0)
       playbook = root |> playbook(deps_paths) |> normalize_dir(root)
 
-      with :ok <- out_clear_of_sources(out_dir, [house_dir, playbook, "deps"]) do
+      with :ok <- out_clear_of_sources(out_dir, [house_dir, playbook, "deps"]),
+           :ok <- house_exists(config, house_dir, root) do
         {:ok,
          %{
            root: root,
@@ -121,6 +127,19 @@ defmodule Buenzli.RulesSync.Options do
     if Path.type(house_dir) == :absolute,
       do: bad(":house_dir must lie inside the project, got #{inspect(house_dir)}"),
       else: :ok
+  end
+
+  # A configured overlay folder must exist, the default one may be missing (no overlays).
+  defp house_exists(config, house_dir, root) do
+    case Keyword.fetch(config, :house_dir) do
+      {:ok, written} ->
+        if File.dir?(Path.expand(house_dir, root)),
+          do: :ok,
+          else: bad(":house_dir #{inspect(written)} is not a folder")
+
+      :error ->
+        :ok
+    end
   end
 
   @config_keys [:house_dir, :edits_file, :files]
@@ -334,14 +353,25 @@ defmodule Buenzli.RulesSync.Options do
 
   defp edit_problem(_), do: "must be a map"
 
-  defp load_edits(root, edits_file) do
-    path = Path.join(root, edits_file)
+  # The upstream edits of `opts`, else of the edits file: the configured one must be a file, the
+  # default one may be missing (no edits).
+  defp fetch_edits(%{edits: edits}, _config, _root), do: {:ok, edits}
 
-    if File.exists?(path) do
-      {edits, _} = Code.eval_file(path)
-      edits
-    else
-      []
+  defp fetch_edits(_opts, config, root) do
+    configured = Keyword.get(config, :edits_file)
+    name = configured || @default_edits_file
+    path = Path.join(root, name)
+
+    cond do
+      File.regular?(path) ->
+        {edits, _} = Code.eval_file(path)
+        {:ok, edits}
+
+      configured || File.exists?(path) ->
+        bad(":edits_file #{inspect(name)} does not exist or is not a file")
+
+      true ->
+        {:ok, []}
     end
   end
 

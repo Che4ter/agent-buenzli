@@ -114,7 +114,7 @@ def test_a_version_input_must_equal_the_checkouts_version():
 
 def test_ci_setup_scripts_job_calls_the_fixture_action_on_all_three_oses():
     job = re.search(r"^  setup-scripts:\n(?:(?:    .*|)\n)*", CI, re.M).group(0)
-    assert re.search(r"os:\s*\[ubuntu-24\.04,\s*macos-15,\s*windows-latest\]", job)
+    assert re.search(r"os:\s*\[ubuntu-26\.04,\s*macos-26,\s*windows-latest\]", job)
     assert "uses: ./.fixture/setup-action/setup" in job
     assert 'verify-attestation: "false"' in job
     assert "repository: Che4ter/agent-buenzli" in job

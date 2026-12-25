@@ -44,6 +44,8 @@ defmodule Buenzli.Credo.StreamResetPlacement do
       A marker whose reason text starts with one of `reach_exempt_reasons:` (for example
       `"position unknown:"`, for a row whose position only the list sort can decide)
       keeps the reset exempt.
+
+      Advisory: not in the example config (no classified public hit for the default).
       """,
       params: [
         allowed_functions: "Functions where a reset is always fine.",
@@ -87,7 +89,8 @@ defmodule Buenzli.Credo.StreamResetPlacement do
             message(
               name,
               stream,
-              {paths(key, reached, from_info, reach), append_shape?(rows, clause.body, line)},
+              {paths(key, reached, from_info, reach),
+               append_shape?(rows, clause.body, line, aliases)},
               lines,
               line,
               {allowed, parts, reach}
@@ -177,11 +180,13 @@ defmodule Buenzli.Credo.StreamResetPlacement do
   # read (`socket.assigns.key`, `assigns.key`, `socket.assigns[:key]`, `Map.get(assigns, :key)`)
   # or a variable bound directly to one earlier in the clause. A re-fetch that only takes the
   # assigns as an argument (`Items.list(socket.assigns.scope)`) is not the shape.
-  defp append_shape?(rows, body, line) do
-    bound = assigns_bindings(body, line)
+  defp append_shape?(rows, body, line, aliases) do
+    bound = {assigns_bindings(body, line, aliases), aliases}
 
-    case rows do
-      {{:., _, [{:__aliases__, _, [:Enum]}, :take]}, _, [inner, _n]} -> append?(inner, bound)
+    with {_, _, [inner, _n]} <- rows,
+         {"Enum", :take} <- Calls.target(rows, aliases) do
+      append?(inner, bound)
+    else
       _ -> append?(rows, bound)
     end
   end
@@ -190,20 +195,22 @@ defmodule Buenzli.Credo.StreamResetPlacement do
   defp append?({:++, _, [rest, [_item]]}, bound), do: from_assigns?(rest, bound)
   defp append?(_other, _bound), do: false
 
-  defp from_assigns?({name, _, ctx}, bound) when is_atom(name) and is_atom(ctx),
+  defp from_assigns?({name, _, ctx}, {bound, _aliases}) when is_atom(name) and is_atom(ctx),
     do: MapSet.member?(bound, name)
 
-  defp from_assigns?(expr, _bound), do: assigns_read?(expr)
+  defp from_assigns?(expr, {_bound, aliases}), do: assigns_read?(expr, aliases)
 
-  defp assigns_read?({{:., _, [node, key]}, _, []}) when is_atom(key), do: assigns_node?(node)
-
-  # `socket.assigns[:key]` parses to `Access.get` with the bare module atom
-  defp assigns_read?({{:., _, [Access, :get]}, _, [node, _key | _]}), do: assigns_node?(node)
-
-  defp assigns_read?({{:., _, [{:__aliases__, _, [:Map]}, :get]}, _, [node, _key | _]}),
+  defp assigns_read?({{:., _, [node, key]}, _, []}, _aliases) when is_atom(key),
     do: assigns_node?(node)
 
-  defp assigns_read?(_expr), do: false
+  # `socket.assigns[:key]` parses to `Access.get` with the bare module atom
+  defp assigns_read?({{:., _, [Access, :get]}, _, [node, _key | _]}, _aliases),
+    do: assigns_node?(node)
+
+  defp assigns_read?({_, _, [node, _key | _]} = expr, aliases),
+    do: Calls.target(expr, aliases) == {"Map", :get} and assigns_node?(node)
+
+  defp assigns_read?(_expr, _aliases), do: false
 
   defp assigns_node?({{:., _, [_socket, :assigns]}, _, []}), do: true
   defp assigns_node?({:assigns, _, ctx}) when is_atom(ctx), do: true
@@ -211,11 +218,11 @@ defmodule Buenzli.Credo.StreamResetPlacement do
 
   # Variables bound straight to an assigns read by a `name = ...` before the stream call's
   # line; a later rebinding to anything else drops the name again.
-  defp assigns_bindings(body, line) do
+  defp assigns_bindings(body, line, aliases) do
     {_, names} =
       Macro.prewalk(body, MapSet.new(), fn
         {:=, meta, [{name, _, ctx}, value]} = node, acc when is_atom(name) and is_atom(ctx) ->
-          {node, bind(acc, name, value, (meta[:line] || 0) < line)}
+          {node, bind(acc, name, value, {(meta[:line] || 0) < line, aliases})}
 
         node, acc ->
           {node, acc}
@@ -224,10 +231,10 @@ defmodule Buenzli.Credo.StreamResetPlacement do
     names
   end
 
-  defp bind(acc, _name, _value, false), do: acc
+  defp bind(acc, _name, _value, {false, _aliases}), do: acc
 
-  defp bind(acc, name, value, true) do
-    if assigns_read?(value), do: MapSet.put(acc, name), else: MapSet.delete(acc, name)
+  defp bind(acc, name, value, {true, aliases}) do
+    if assigns_read?(value, aliases), do: MapSet.put(acc, name), else: MapSet.delete(acc, name)
   end
 
   # With no exempt reasons configured, no marker silences a reached reset: name the params.
@@ -271,7 +278,8 @@ defmodule Buenzli.Credo.StreamResetPlacement do
           clause <- Map.fetch!(funs, key),
           {:local, name, arity, _line} <-
             Calls.reached_calls(clause.body, funs, aliases, max(hops - 1, 0)),
-          do: {name, arity}
+          key <- Calls.reachable(funs, name, arity),
+          do: key
 
     MapSet.new(starts ++ callees)
   end

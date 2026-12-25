@@ -238,5 +238,29 @@ defmodule Buenzli.Credo.InfinityNeedsReasonTest do
       |> run_check(InfinityNeedsReason, timeout_keyword: true)
       |> assert_issue(fn issue -> assert issue.line_no == 2 end)
     end
+
+    test "flags a call of the own module by its name like one of another module" do
+      for mod <- ["Acme.Clock", "__MODULE__", "Acme.Other"] do
+        """
+        defmodule Acme.Clock do
+          def run(x), do: #{mod}.go(x, timeout: :infinity)
+        end
+        """
+        |> run(timeout_keyword: true)
+        |> assert_issue(fn issue -> assert issue.line_no == 2 end)
+      end
+    end
+
+    test "does not read a tag, a function head or a bare call" do
+      """
+      defmodule Sample do
+        @tag timeout: :infinity
+        def go(x, timeout: :infinity), do: x
+        def run(x), do: go(x, timeout: :infinity)
+      end
+      """
+      |> run(timeout_keyword: true)
+      |> refute_issues()
+    end
   end
 end

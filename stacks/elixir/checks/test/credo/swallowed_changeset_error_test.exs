@@ -342,6 +342,35 @@ defmodule Buenzli.Credo.SwallowedChangesetErrorTest do
   end
 
   describe "stale_calls (opt-in)" do
+    test "is not judged on the caller of a transaction: a wrapper sits inside it" do
+      """
+      defmodule Sample do
+        alias MyApp.Projects
+        alias MyApp.Repo
+
+        def form(cs), do: to_form(cs)
+
+        def handle_event("save", params, socket) do
+          case Repo.transaction(fn ->
+                 case Stale.to_not_found(Projects.update_item(params)) do
+                   {:ok, item} -> item
+                   {:error, cs} -> Repo.rollback(cs)
+                 end
+               end) do
+            {:ok, _} -> {:noreply, socket}
+            {:error, %Ecto.Changeset{} = cs} -> {:noreply, assign(socket, :form, to_form(cs))}
+          end
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(SwallowedChangesetError,
+        placeholders: :allow,
+        stale_calls: [{MyApp.Projects, :update_item}]
+      )
+      |> refute_issues()
+    end
+
     @stale """
     defmodule Sample do
       alias MyApp.Projects
@@ -647,11 +676,11 @@ defmodule Buenzli.Credo.SwallowedChangesetErrorTest do
       |> assert_issue(fn issue -> assert issue.line_no == 19 end)
     end
 
-    test "is off by default" do
+    test "is on by default" do
       "@spec delete_link(map()) :: {:ok, integer()} | {:error, :not_found | :forbidden}"
       |> spec_source()
       |> check()
-      |> assert_issue()
+      |> refute_issues()
     end
 
     test "trust_specs: false ignores the spec" do
@@ -765,11 +794,11 @@ defmodule Buenzli.Credo.SwallowedChangesetErrorTest do
     test "trust_specs off: unchanged, and no index is built" do
       live = live_file()
       ctx = context_file("@spec delete_link(map()) :: :ok | {:error, :not_found}")
-      assert run_all([live, ctx], live, []) == [6]
+      assert run_all([live, ctx], live, trust_specs: false) == [6]
       assert run_all([live, ctx], live, trust_specs: false) == [6]
 
       exec = Execution.build() |> Execution.put_source_files([live, ctx])
-      params = [placeholders: :allow]
+      params = [placeholders: :allow, trust_specs: false]
       assert SwallowedChangesetError.with_spec_index(exec, [live], params, & &1) == params
     end
 
@@ -861,7 +890,7 @@ defmodule Buenzli.Credo.SwallowedChangesetErrorTest do
     test "trust_specs off: a defdelegate facade is flagged" do
       live = live_file()
       facade = facade_file("defdelegate delete_link(params), to: Links")
-      assert run_all([live, facade, links_file(@safe)], live, []) == [6]
+      assert run_all([live, facade, links_file(@safe)], live, trust_specs: false) == [6]
     end
 
     test "a defdelegate facade whose target file is not in the run is flagged" do
@@ -893,5 +922,476 @@ defmodule Buenzli.Credo.SwallowedChangesetErrorTest do
   test "the explain text places the changeset-ok marker above the case/with line" do
     [check: text] = Keyword.take(SwallowedChangesetError.explanations(), [:check])
     assert text =~ "directly above the `case`/`with` line that calls the function"
+  end
+
+  describe "forms of the handling clauses" do
+    defp form_case(clauses, head \\ "") do
+      """
+      defmodule Sample do
+        alias MyApp.Projects
+        alias Phoenix.Component
+        #{head}
+        def form(cs), do: to_form(cs)
+
+        def handle_event("save", params, socket) do
+          case Projects.update_project(params) do
+            {:ok, s} -> s
+      #{clauses}
+          end
+        end
+      end
+      """
+    end
+
+    test "a qualified to_form of Phoenix.Component hands the changeset back" do
+      for call <- [
+            "Phoenix.Component.to_form(c)",
+            "Component.to_form(c, action: :validate)",
+            "c |> Component.to_form()"
+          ] do
+        "      {:error, c} -> #{call}"
+        |> form_case()
+        |> check()
+        |> refute_issues()
+      end
+    end
+
+    test "a to_form of another module does not count" do
+      "      {:error, c} -> MyApp.Other.to_form(c)"
+      |> form_case()
+      |> check()
+      |> assert_issue()
+    end
+
+    test "a module whose only to_form is qualified is a form module" do
+      """
+      defmodule Sample do
+        alias MyApp.Projects
+        def mount(_, _, s), do: {:ok, assign(s, :form, Phoenix.Component.to_form(%{}))}
+
+        def handle_event("save", params, _socket) do
+          case Projects.update_project(params) do
+            {:ok, s} -> s
+            {:error, _} -> :error
+          end
+        end
+      end
+      """
+      |> check()
+      |> assert_issue()
+    end
+
+    test "a guarded changeset clause handles the changeset" do
+      for clause <- [
+            "{:error, %Ecto.Changeset{} = c} when is_map(c) -> form(c)",
+            "{:error, c} when is_struct(c, Ecto.Changeset) -> form(c)"
+          ] do
+        "      #{clause}\n      {:error, _} -> :error"
+        |> form_case()
+        |> check()
+        |> refute_issues()
+      end
+    end
+
+    test "a guarded generic clause that can match a changeset is reported" do
+      for guard <- [
+            "is_map(r)",
+            "is_struct(r)",
+            "r != :stale",
+            "is_atom(r) or is_map(r)",
+            "r == other",
+            "r in [a, b]",
+            "r in known_reasons()",
+            "is_struct(r, Ecto.Changeset) or is_atom(r)",
+            "is_struct(r, mod)",
+            "not is_atom(r)",
+            "not is_struct(r, DBConnection.ConnectionError)",
+            "is_map_key(r, :errors)",
+            "is_map_key(r, key)"
+          ] do
+        report =
+          "      {:error, r} when #{guard} -> :error"
+          |> form_case()
+          |> check()
+
+        assert [_] = report, "not reported behind `#{guard}`"
+      end
+    end
+
+    test "a guard on a struct that is no changeset leaves a bare clause to be reported" do
+      "      {:error, c} when is_struct(c, MyApp.Other) -> form(c)\n      {:error, _} -> :error"
+      |> form_case()
+      |> check()
+      |> assert_issue()
+    end
+
+    test "is_struct with Ecto.Changeset inside an `and` handles the changeset" do
+      for op <- ["and", "&&"] do
+        clause =
+          "{:error, c} when is_struct(c, Ecto.Changeset) #{op} c.valid? == false -> form(c)"
+
+        "      #{clause}\n      {:error, _} -> :error"
+        |> form_case()
+        |> check()
+        |> refute_issues()
+      end
+    end
+
+    test "a guard that no changeset passes leaves the changeset to the other clauses" do
+      for guard <- [
+            "is_atom(r)",
+            "is_binary(r)",
+            "is_atom(r) or is_binary(r)",
+            "r in [:stale, :gone]",
+            "is_atom(r) and r != :stale",
+            "is_atom(r) && r != :stale",
+            "is_atom(r) || is_binary(r)",
+            "is_atom(r) when is_binary(r)",
+            "r == :stale",
+            ":stale === r",
+            "is_function(r, 1)",
+            "is_exception(r)",
+            "is_exception(r, DBConnection.ConnectionError)",
+            "is_struct(r, DBConnection.ConnectionError)",
+            "is_struct(r, Mint.HTTPError)",
+            "not is_map(r)",
+            "not is_struct(r)",
+            "not is_struct(r, Ecto.Changeset)",
+            "not is_struct(r, CS)",
+            "r in ~w(stale gone)a",
+            "r in @known",
+            "r in 400..499",
+            "is_map_key(r, :reason)"
+          ] do
+        report =
+          "      {:error, r} when #{guard} -> :error\n      {:error, cs} -> to_form(cs)"
+          |> form_case("alias Ecto.Changeset, as: CS")
+          |> check()
+
+        assert [] = report, "reported behind `#{guard}`"
+      end
+    end
+  end
+
+  for {name, attribute} <- [
+        blanks: "phx-submit = \"send\"",
+        "a line break": "phx-submit=\n      \"send\""
+      ] do
+    test "reads phx-submit with #{name} around =" do
+      """
+      defmodule Sample do
+        alias MyApp.Projects
+
+        def render(assigns) do
+          ~H'''
+          <div
+            #{unquote(attribute)}
+          />
+          '''
+        end
+
+        def handle_event("send", params, socket) do
+          case Projects.update_project(socket.assigns.project, params) do
+            {:ok, _} -> {:noreply, socket}
+            {:error, _reason} -> {:noreply, socket}
+          end
+        end
+      end
+      """
+      |> check()
+      |> assert_issue()
+    end
+  end
+
+  describe "a changeset that is passed on is not swallowed" do
+    # A submit handler that runs `body`; `helpers` are local functions of the module.
+    defp submit(body, helpers \\ "") do
+      """
+      defmodule Sample do
+        alias MyApp.Projects
+        alias MyApp.Repo
+
+        def form(cs), do: to_form(cs)
+
+        def handle_event("save", params, socket) do
+          #{body}
+        end
+
+        #{helpers}
+      end
+      """
+    end
+
+    defp error_case(subject, clause) do
+      """
+      case #{subject} do
+        {:ok, _} -> {:noreply, socket}
+        #{clause}
+      end
+      """
+    end
+
+    defp clean(code), do: assert(check(code) == [], "reported:\n#{code}")
+    defp flagged(code), do: assert(length(check(code)) == 1, "not reported once:\n#{code}")
+
+    # Reported once, on the `case` of the write inside the transaction.
+    defp inner(code) do
+      assert [%{trigger: "MyApp.Projects.update_project", line_no: line}] = check(code)
+      assert Enum.at(String.split(code, "\n"), line - 1) =~ "case Projects.update_project"
+    end
+
+    @update "Projects.update_project(params)"
+
+    test "through Repo.rollback/1; a bare atom or a logged changeset is still swallowed" do
+      for {ok?, clause} <- [
+            {true, "{:error, cs} -> Repo.rollback(cs)"},
+            {true, "{:error, cs} -> Repo.rollback(Map.put(cs, :action, :update))"},
+            {true, "{:error, cs} -> MyApp.ReadRepo.rollback(cs)"},
+            {false, "{:error, _} -> Repo.rollback(:failed)"},
+            {false, "{:error, cs} -> Repo.rollback({:failed, inspect(cs)})"},
+            {false, "{:error, cs} -> Projects.rollback(cs)"},
+            {false, "{:error, cs} -> Logger.error(inspect(cs))"}
+          ] do
+        transaction = "Repo.transaction(fn ->\n" <> error_case(@update, clause) <> "end)"
+
+        code =
+          submit(error_case(transaction, "{:error, cs} -> assign(socket, form: to_form(cs))"))
+
+        if ok?, do: clean(code), else: flagged(code)
+      end
+    end
+
+    test "the caller of the rolled back transaction is judged instead" do
+      rollback = error_case(@update, "{:error, cs} -> Repo.rollback(cs)")
+      transaction = "Repo.transaction(fn ->\n#{rollback}end)"
+      piped = "fn ->\n#{rollback}end |> Repo.transact()"
+      swallow = "{:error, _reason} -> {:noreply, socket}"
+      form = "{:error, cs} -> {:noreply, assign(socket, form: to_form(cs))}"
+
+      for subject <- [transaction, piped] do
+        flagged(submit(error_case(subject, swallow)))
+        clean(submit(error_case(subject, form)))
+        flagged(submit("result = #{subject}\n" <> error_case("result", swallow)))
+      end
+
+      helper = "defp persist(params) do\n#{transaction}\nend"
+      flagged(submit(error_case("persist(params)", swallow), helper))
+
+      steps = "defp persist(params) do\n#{rollback}end"
+      flagged(submit(error_case("Repo.transaction(fn -> persist(params) end)", swallow), steps))
+      bound = "result = Repo.transaction(fn -> persist(params) end)\n"
+      flagged(submit(bound <> error_case("result", swallow), steps))
+
+      flagged(
+        submit("""
+        with {:ok, project} <- #{transaction} do
+          {:noreply, assign(socket, project: project)}
+        else
+          #{swallow}
+        end
+        """)
+      )
+    end
+
+    test "a transaction that rolls back no changeset, or writes nothing, is none" do
+      swallow = "{:error, _reason} -> {:noreply, socket}"
+
+      for body <- [
+            "Projects.get_project(params) || Repo.rollback(params)",
+            error_case(@update, "{:error, %Ecto.Changeset{} = cs} -> Repo.rollback(inspect(cs))"),
+            error_case(@update, "{:error, %Ecto.Changeset{}} -> Repo.rollback(:invalid)")
+          ] do
+        clean(submit(error_case("Repo.transaction(fn ->\n#{body}\nend)", swallow)))
+      end
+
+      rollback = error_case(@update, "{:error, cs} -> Repo.rollback(cs)")
+      transaction = "Repo.transaction(fn ->\n#{rollback}end)"
+
+      # the helper does not end in its transaction; `Cache` is no repo: the outer `case` is
+      # not judged, the clause that rolls back is
+      helper = "defp persist(params) do\n#{transaction}\n:error\nend"
+      inner(submit(error_case("persist(params)", swallow), helper))
+      cache = "Cache.transaction(fn ->\n#{rollback}end)"
+      inner(submit(error_case(cache, swallow)))
+    end
+
+    test "only a write's changeset makes a rolled back transaction one to judge" do
+      swallow = "{:error, _reason} -> {:noreply, socket}"
+      transaction = &error_case("Repo.transaction(fn ->\n#{&1}\nend)", swallow)
+
+      # the rollback carries what the limit check said; the only write raises
+      limit = """
+      case Projects.check_limit(params) do
+        :ok -> Projects.create_item!(params)
+        {:error, reason} -> Repo.rollback(reason)
+      end
+      """
+
+      clean(submit(transaction.(limit)))
+
+      bang = error_case("Projects.create_item!(params)", "{:error, cs} -> Repo.rollback(cs)")
+      clean(submit(transaction.(bang)))
+
+      flagged(
+        submit(
+          transaction.("""
+          with :ok <- Projects.check_limit(params),
+               {:ok, item} <- Projects.create_item(params) do
+            item
+          else
+            {:error, reason} -> Repo.rollback(reason)
+          end
+          """)
+        )
+      )
+
+      for body <- [
+            "result = Projects.update_project(params)\n" <>
+              error_case("result", "{:error, cs} -> Repo.rollback(cs)"),
+            error_case("update(params)", "{:error, cs} -> Repo.rollback(cs)"),
+            error_case(@update, "{:error, %Ecto.Changeset{} = cs} -> abort(cs)")
+          ] do
+        helpers =
+          "defp update(params), do: Projects.update_project(params)\n" <>
+            "defp abort(cs), do: Repo.rollback(cs)"
+
+        flagged(submit(transaction.(body), helpers))
+      end
+    end
+
+    test "a rollback counts only when a case or with reads the transaction's result" do
+      rollback = error_case(@update, "{:error, cs} -> Repo.rollback(cs)")
+      run = "Repo.transaction(fn ->\n#{rollback}end)"
+      swallow = "{:error, _} -> {:noreply, socket}"
+
+      for {subject, helper} <- [
+            {"persist(params)", "defp persist(params) do\nresult = #{run}\nresult\nend"},
+            {"persist(params)", "defp persist(params), do: #{run} |> after_commit()"},
+            {"#{run} |> after_commit()", ""}
+          ] do
+        inner(submit(error_case(subject, swallow), helper))
+      end
+
+      # ignored, only matched on success, or read without an `{:error, _}` clause
+      flagged(submit("#{run}\n{:noreply, socket}"))
+      flagged(submit("with {:ok, _} <- #{run} do\n{:noreply, socket}\nend"))
+      flagged(submit("case #{run} do\n{:ok, _} -> socket\nother -> other\nend"))
+
+      with_else =
+        "with {:ok, _} <- #{run} do\nsocket\nelse\n{:error, cs} -> assign(socket, form: to_form(cs))\nend"
+
+      clean(submit(with_else))
+    end
+
+    test "only the transaction a reader reads is judged by its caller" do
+      rollback = error_case(@update, "{:error, cs} -> Repo.rollback(cs)")
+      run = "Repo.transaction(fn ->\n#{rollback}end)"
+      swallow = "{:error, _} -> {:noreply, socket}"
+
+      # another variable holds the transaction: the one the `case` reads does not
+      body = "_done = #{run}\nresult = Projects.fetch(params)\n" <> error_case("result", swallow)
+      inner(submit(body))
+
+      # two helpers of the same shape: one result is read, the other ignored
+      helpers =
+        "defp persist(params) do\n#{run}\nend\n" <>
+          "defp fire(params) do\nRepo.transaction(fn ->\n" <>
+          error_case("Projects.delete_project(params)", "{:error, cs} -> Repo.rollback(cs)") <>
+          "end)\nend"
+
+      form = "{:error, cs} -> assign(socket, form: to_form(cs))"
+      code = submit("fire(params)\n" <> error_case("persist(params)", form), helpers)
+      assert [%{trigger: "MyApp.Projects.delete_project"}] = check(code)
+    end
+
+    test "only an error clause makes the rolled back value the write's changeset" do
+      body = """
+      case Projects.update_project(params) do
+        {:ok, project} -> Repo.rollback(project)
+        {:error, %Ecto.Changeset{}} -> :error
+      end
+      """
+
+      transaction = "Repo.transaction(fn ->\n#{body}end)"
+      clean(submit(error_case(transaction, "{:error, _} -> {:noreply, socket}")))
+    end
+
+    test "a helper that calls itself is read once" do
+      helper = "defp persist(params), do: persist(params)"
+      clean(submit(error_case("persist(params)", "{:error, _} -> socket"), helper))
+    end
+
+    test "an assign that only ends like a form, or a later argument of to_form, is none" do
+      for value <- ["assign(socket, platform: cs)", "assign(socket, form: to_form(params, cs))"] do
+        flagged(submit(error_case(@update, "{:error, cs} -> {:noreply, #{value}}")))
+      end
+    end
+
+    test "a changeset changed by Map.replace or put_change is still the changeset" do
+      for value <- ["Map.replace(cs, :action, :insert)", "Ecto.Changeset.put_change(cs, :a, 1)"] do
+        clause = "{:error, cs} -> {:noreply, assign(socket, form: to_form(#{value}))}"
+        clean(submit(error_case(@update, clause)))
+      end
+    end
+
+    test "a helper of several expressions that ends in the transaction is followed" do
+      rollback = error_case(@update, "{:error, cs} -> Repo.rollback(cs)")
+      helper = "defp persist(params) do\nflush()\nRepo.transaction(fn ->\n#{rollback}end)\nend"
+
+      flagged(submit(error_case("persist(params)", "{:error, _reason} -> socket"), helper))
+    end
+
+    test "to the form or an assign of the same case" do
+      for value <- [
+            "assign(socket, form: to_form(Map.put(cs, :action, :validate)))",
+            "assign(socket, form: to_form(%{cs | action: :validate}))",
+            "assign(socket, form: to_form(Ecto.Changeset.add_error(cs, :name, \"taken\")))",
+            "assign(socket, changeset: cs)",
+            "assign(socket, :user_changeset, Map.replace!(cs, :action, :insert))",
+            "socket |> assign(:form, cs)"
+          ] do
+        clean(submit(error_case(@update, "{:error, cs} -> {:noreply, #{value}}")))
+      end
+
+      for value <- [
+            "assign(socket, error: cs)",
+            "assign(socket, changeset: Projects.change_project(params))",
+            "assign(socket, form: to_form(cs.params))",
+            "assign(socket, form: to_form(Map.get(cs, :changes)))",
+            "assign(socket, form: to_form(inspect(cs)))"
+          ] do
+        flagged(submit(error_case(@update, "{:error, cs} -> {:noreply, #{value}}")))
+      end
+    end
+
+    test "through a local helper that hands it to the form" do
+      clause = "{:error, cs} -> {:noreply, assign_form(socket, cs)}"
+
+      for helper <- [
+            "defp assign_form(socket, %Ecto.Changeset{} = cs), do: assign(socket, form: to_form(cs))",
+            "defp assign_form(socket, cs), do: put_form(socket, cs)\n" <>
+              "defp put_form(socket, changeset), do: assign(socket, :changeset, changeset)"
+          ] do
+        clean(submit(error_case(@update, clause), helper))
+      end
+
+      for helper <- [
+            "defp assign_form(socket, _cs), do: socket",
+            "defp assign_form(socket, cs), do: put_flash(socket, :error, inspect(cs))",
+            "defp assign_form(cs, socket), do: assign(socket, form: to_form(cs))",
+            "defp assign_form(socket, cs), do: assign_form(socket, cs)"
+          ] do
+        flagged(submit(error_case(@update, clause), helper))
+      end
+    end
+
+    test "the marker still exempts the caller of a transaction" do
+      rollback = error_case(@update, "{:error, cs} -> Repo.rollback(cs)")
+
+      outer =
+        error_case("Repo.transaction(fn ->\n#{rollback}end)", "{:error, _} -> {:noreply, socket}")
+
+      clean(submit("# changeset-ok: the form shows no field errors\n" <> outer))
+    end
   end
 end

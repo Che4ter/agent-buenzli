@@ -60,10 +60,15 @@ Usage:
                                          host without a dot before `:` or `/`,
                                          private repo names also with `_` or no
                                          separator, any
-                                         `<name>-private` name, non-GitHub ssh
+                                         `<name>-private` name (not cargo-hack's
+                                         option --ignore-private), non-GitHub ssh
                                          remotes and `Host` lines and, in a PATH
                                          folder, relative Markdown links to files
-                                         it does not hold). Components named
+                                         it does not hold). The dead-link rule
+                                         reads no link inside a fenced code block
+                                         (scripts/md_fence.py, required next to
+                                         the scan); every other rule reads
+                                         fences. Components named
                                          `evidence*` in any case are refused.
                                          PATH is the staged copy
                                          (scripts/export-stage); without it, the
@@ -85,6 +90,7 @@ Exit 0 clean, 1 hits, 2 setup error or any unexpected exception.
 """
 
 import fnmatch
+import importlib
 import ipaddress
 import os
 import posixpath
@@ -257,7 +263,11 @@ def export_rules(names, public_email):
             "export rule, home path",
         ),
         (re.compile("|".join(TOKEN_RX)), "export rule, token or key"),
-        (re.compile(r"(?<![\w-])[\w-]+-" + "private" + r"\b", re.IGNORECASE), "export rule, private-suffixed name"),
+        (
+            # Exempt, as a whole word only: the cargo-hack option that RS-42 names. Another option needs its own entry.
+            re.compile(r"(?<![\w-])(?!(?-i:--ignore-private)(?![\w-]))[\w-]+-" + "private" + r"\b", re.IGNORECASE),
+            "export rule, private-suffixed name",
+        ),
         (
             Rule(
                 re.compile(
@@ -290,6 +300,7 @@ def private_names(root):
 # A relative Markdown link in a staged copy must point at a staged file.
 # Templates link to files of the project that copies them, so they are exempt.
 LINK = re.compile(r"\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+BACKTICKS = re.compile(r"`+")
 # The md_links fixtures hold broken links on purpose (this one rule only).
 LINK_EXEMPT = ["core/templates/*", "scripts/test/fixtures/md_links/*"]
 
@@ -415,6 +426,31 @@ def walk(target, export):
             yield os.path.join(d, f), "file"
 
 
+def blank_code_spans(line):
+    """`line` with every code span (a backtick run, the text, a run of the same length) blanked: a generic
+    call such as `Name[T](arg)` in one is no link. An unclosed run and an escaped backtick stay as written.
+    Read per line, so a span over two lines is not seen and can only report too much."""
+    out, at, runs = [], 0, list(BACKTICKS.finditer(line))
+    i = 0
+    while i < len(runs):
+        start, end = runs[i].start(), runs[i].end()
+        if (start - len(line[:start].rstrip("\\"))) % 2:  # the first backtick is escaped, so it opens nothing
+            start += 1
+        length = end - start
+        close = next((j for j in range(i + 1, len(runs)) if len(runs[j].group()) == length), None)
+        if length == 0 or close is None:
+            i += 1
+            continue
+        out += [line[at:start], " " * (runs[close].end() - start)]
+        at, i = runs[close].end(), close + 1
+    return "".join(out) + line[at:]
+
+
+def link_targets(line):
+    """The link targets of one Markdown line, code spans aside."""
+    return LINK.findall(blank_code_spans(line))
+
+
 def dead_link(path, target, stage):
     """True when a relative link in the staged file `path` does not resolve to a
     file or folder inside the staging root `stage`."""
@@ -452,9 +488,11 @@ def scan_data(data, shown, pats, rel=None, links=None):
             hits.append((None, "non-text file outside the binary allow-list"))
         return hits
     lines = text.splitlines()
+    # only the dead-link rule skips fenced code (a generic call reads as a link there); every other rule reads it
+    linked = sibling("md_fence").unfenced(lines) if links else set()
     for n, line in enumerate(lines, 1):
         label = next((label for rx, label in active if rx.search(line)), None)
-        if label is None and links and any(dead_link(links[0], t, links[1]) for t in LINK.findall(line)):
+        if label is None and n in linked and any(dead_link(links[0], t, links[1]) for t in link_targets(line)):
             label = "export rule, link to a file not in the export"
         if label:
             hits.append((n, label))
@@ -505,20 +543,27 @@ def scan_file(path, shown, pats, export, stage=None):
 _KEPT = {}
 
 
+def sibling(name, refusal="export refused"):
+    """The module scripts/<name>.py. Fail closed: a module that cannot be loaded ends the run in one line."""
+    sys.dont_write_bytecode = True  # a run inside a clone must leave no __pycache__
+    folder = os.path.dirname(os.path.abspath(__file__))
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    try:
+        return importlib.import_module(name)
+    except Exception as e:
+        raise SetupError(f"scripts/{name}.py cannot be loaded ({type(e).__name__}); {refusal}") from e
+
+
 def inside_kept(rel, stage):
     """True for a path inside a kept old plugin folder of the staged export: while the pin is the placeholder,
     export-stage copies the public clone's catalogue and its local plugin folders byte for byte from the clone's
     HEAD (core/process/public-release.md section 5). Their links point into the public tree they came from, so
     the dead-link rule does not apply there; every other rule does. The folders come from scripts/held_back.py."""
+    held_back = sibling("held_back")
     if stage not in _KEPT:
-        sys.dont_write_bytecode = True  # a run inside a clone must leave no __pycache__
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        try:
-            import held_back  # noqa: PLC0415  # reason: loaded only for an --export scan of a staged folder
-        except Exception as e:  # fail closed: without the list no folder is exempt, the scan refuses
-            raise SetupError(f"scripts/held_back.py cannot be loaded ({type(e).__name__}); export refused") from e
-        _KEPT[stage] = (held_back, held_back.held_back_folders(stage))
-    held_back, folders = _KEPT[stage]
+        _KEPT[stage] = held_back.held_back_folders(stage)
+    folders = _KEPT[stage]
     return held_back.inside(rel.replace(os.sep, "/"), folders)
 
 
@@ -708,7 +753,14 @@ def public_repo(root, path, pats):
     return hits
 
 
+def leave_hook_repository():
+    """Each `git -C <folder>` below works on that folder, also in a git hook (scripts/git_env.py)."""
+    # fail closed: a hook's GIT_DIR would have another repository scanned
+    sibling("git_env", "scan refused").leave_hook_repository()
+
+
 def main(argv):
+    leave_hook_repository()
     root = find_root()
     mode = "paths"
     if argv and argv[0] in ("--tree", "--export", "--public-repo"):

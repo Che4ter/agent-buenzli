@@ -100,10 +100,10 @@ func TestStackDigestsSortedBytewise(t *testing.T) {
 	for _, n := range []string{"a-digest.md", "B-digest.md", "digest.md", "zz-digest.md", "testing.md", "é-digest.md", "Z-digest.md"} {
 		write(t, filepath.Join(rules, n), n+"\n")
 	}
-	got := names(Select(filepath.Join(base, "mixed"), ""))
+	got := names(Select(t.Context(), filepath.Join(base, "mixed"), ""))
 	want := []string{"B-digest.md", "Z-digest.md", "a-digest.md", "digest.md", "zz-digest.md", "é-digest.md"}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("names(Select(mixed folder)) mismatch (-want +got):\n%s", diff)
+		t.Errorf("names(Select(t.Context(), mixed folder)) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -119,12 +119,12 @@ func TestHiddenFileAndDanglingLinkAreNoDigest(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(rules, "dir-digest.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got := names(Select(filepath.Join(base, "proj"), ""))
+	got := names(Select(t.Context(), filepath.Join(base, "proj"), ""))
 	if diff := cmp.Diff([]string{"digest.md"}, got); diff != "" {
-		t.Errorf("names(Select(proj)) mismatch (-want +got):\n%s", diff)
+		t.Errorf("names(Select(t.Context(), proj)) mismatch (-want +got):\n%s", diff)
 	}
 	write(t, filepath.Join(base, "hidden-only", ".claude", "rules", ".digest.md"), "HIDDEN\n")
-	if got := Select(filepath.Join(base, "hidden-only"), ""); len(got) != 0 {
+	if got := Select(t.Context(), filepath.Join(base, "hidden-only"), ""); len(got) != 0 {
 		t.Errorf("hidden-only: %v", got)
 	}
 }
@@ -134,9 +134,9 @@ func TestOverrideWinsAndMissingOverrideIsEmpty(t *testing.T) {
 	write(t, filepath.Join(base, "proj", ".claude", "rules", "digest.md"), "PROJECT\n")
 	explicit := write(t, filepath.Join(base, "explicit.md"), "EXPLICIT\n")
 	t.Setenv("BUENZLI_DIGEST", explicit)
-	got := Select(filepath.Join(base, "proj"), "")
+	got := Select(t.Context(), filepath.Join(base, "proj"), "")
 	if diff := cmp.Diff([]string{pycompat.Path(explicit)}, got); diff != "" {
-		t.Errorf("Select(proj, explicit folder) mismatch (-want +got):\n%s", diff)
+		t.Errorf("Select(t.Context(), proj, explicit folder) mismatch (-want +got):\n%s", diff)
 	}
 	// a start folder that no longer exists still gets the explicit digest
 	out := text(t, handled(t)(Handle(context.Background(), event(filepath.Join(base, "deleted-worktree"), ""), coreEnv("mix.exs"))))
@@ -144,15 +144,15 @@ func TestOverrideWinsAndMissingOverrideIsEmpty(t *testing.T) {
 		t.Errorf("out = %q", out)
 	}
 	t.Setenv("BUENZLI_DIGEST", filepath.Join(base, "missing.md"))
-	if got := Select(filepath.Join(base, "proj"), ""); len(got) != 0 {
+	if got := Select(t.Context(), filepath.Join(base, "proj"), ""); len(got) != 0 {
 		t.Errorf("missing override selected %v", got)
 	}
 	// ~ in the override is the home folder
 	t.Setenv("HOME", base)
 	t.Setenv("BUENZLI_DIGEST", "~/explicit.md")
-	got = Select(filepath.Join(base, "proj"), "")
+	got = Select(t.Context(), filepath.Join(base, "proj"), "")
 	if diff := cmp.Diff([]string{pycompat.Path(explicit)}, got); diff != "" {
-		t.Errorf("Select(proj, tilde folder) mismatch (-want +got):\n%s", diff)
+		t.Errorf("Select(t.Context(), proj, tilde folder) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -163,21 +163,21 @@ func TestWorktreeFallbackOnlyWithoutDigest(t *testing.T) {
 	write(t, filepath.Join(wt, "digest.md"), "FROM WORKTREE\n")
 	write(t, filepath.Join(wt, "android-digest.md"), "WORKTREE ANDROID\n")
 	write(t, filepath.Join(main, ".worktrees", ".hidden", ".claude", "rules", "digest.md"), "HIDDEN WORKTREE\n")
-	got := names(Select(main, ""))
+	got := names(Select(t.Context(), main, ""))
 	if diff := cmp.Diff([]string{"android-digest.md", "digest.md"}, got); diff != "" {
-		t.Errorf("names(Select(main)) mismatch (-want +got):\n%s", diff)
+		t.Errorf("names(Select(t.Context(), main)) mismatch (-want +got):\n%s", diff)
 	}
 	write(t, filepath.Join(main, ".claude", "rules", "digest.md"), "OWN CWD\n")
-	got = Select(main, "")
+	got = Select(t.Context(), main, "")
 	if diff := cmp.Diff([]string{filepath.Join(main, ".claude", "rules", "digest.md")}, got); diff != "" {
-		t.Errorf("Select(main, own folder) mismatch (-want +got):\n%s", diff)
+		t.Errorf("Select(t.Context(), main, own folder) mismatch (-want +got):\n%s", diff)
 	}
 	// the older layout .claude/worktrees/* is a fallback too
 	old := filepath.Join(base, "old-layout")
 	write(t, filepath.Join(old, ".claude", "worktrees", "b", ".claude", "rules", "digest.md"), "OLD LAYOUT\n")
-	got = Select(old, "")
+	got = Select(t.Context(), old, "")
 	if diff := cmp.Diff([]string{filepath.Join(old, ".claude", "worktrees", "b", ".claude", "rules", "digest.md")}, got); diff != "" {
-		t.Errorf("Select(old, old layout) mismatch (-want +got):\n%s", diff)
+		t.Errorf("Select(t.Context(), old, old layout) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -194,9 +194,9 @@ func TestNewestWorktreeWithoutDigestSkippedAndTiesByPathBytewise(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := Select(wt, "")
+	got := Select(t.Context(), wt, "")
 	if diff := cmp.Diff([]string{filepath.Join(rules("middle"), "digest.md")}, got); diff != "" {
-		t.Errorf("Select(wt, middle folder) mismatch (-want +got):\n%s", diff)
+		t.Errorf("Select(t.Context(), wt, middle folder) mismatch (-want +got):\n%s", diff)
 	}
 	// equal mtimes: the path decides, bytewise ("B" < "a")
 	tie := filepath.Join(base, "tie")
@@ -207,9 +207,9 @@ func TestNewestWorktreeWithoutDigestSkippedAndTiesByPathBytewise(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got = Select(tie, "")
+	got = Select(t.Context(), tie, "")
 	if diff := cmp.Diff([]string{filepath.Join(tie, ".worktrees", "B", ".claude", "rules", "digest.md")}, got); diff != "" {
-		t.Errorf("Select(tie, tie) mismatch (-want +got):\n%s", diff)
+		t.Errorf("Select(t.Context(), tie, tie) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -238,9 +238,9 @@ func TestWalkStopsAtRoot(t *testing.T) {
 	}
 	write(t, filepath.Join(base, "outer", ".claude", "rules", "digest.md"), "ABOVE THE REPO\n")
 	write(t, filepath.Join(repo, ".claude", "rules", "digest.md"), "TOPLEVEL\n")
-	got = Select(sub, repo)
+	got = Select(t.Context(), sub, repo)
 	if diff := cmp.Diff([]string{filepath.Join(repo, ".claude", "rules", "digest.md")}, got); diff != "" {
-		t.Errorf("Select(sub, repo) mismatch (-want +got):\n%s", diff)
+		t.Errorf("Select(t.Context(), sub, repo) mismatch (-want +got):\n%s", diff)
 	}
 	root := string(filepath.Separator)
 	if runtime.GOOS != "windows" {
@@ -258,21 +258,21 @@ func TestBundledOnlyWithMarkerAndNoProjectDigest(t *testing.T) {
 	if err := os.MkdirAll(plain, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := Bundled(plain, "", "mix.exs", file); len(got) != 0 {
+	if got := Bundled(t.Context(), plain, "", "mix.exs", file); len(got) != 0 {
 		t.Errorf("no marker: %v", got)
 	}
 	write(t, filepath.Join(base, "mixapp", "mix.exs"), "")
 	mixapp := filepath.Join(base, "mixapp")
-	got := Bundled(mixapp, "", "mix.exs", file)
+	got := Bundled(t.Context(), mixapp, "", "mix.exs", file)
 	if diff := cmp.Diff([]string{file}, got); diff != "" {
-		t.Errorf("Bundled(mixapp, marker) mismatch (-want +got):\n%s", diff)
+		t.Errorf("Bundled(t.Context(), mixapp, marker) mismatch (-want +got):\n%s", diff)
 	}
 	write(t, filepath.Join(mixapp, ".claude", "rules", "digest.md"), "PROJECT\n")
-	if got := Bundled(mixapp, "", "mix.exs", file); len(got) != 0 {
+	if got := Bundled(t.Context(), mixapp, "", "mix.exs", file); len(got) != 0 {
 		t.Errorf("project digest: %v", got)
 	}
 	t.Setenv("BUENZLI_DIGEST", filepath.Join(base, "missing.md"))
-	if got := Bundled(filepath.Join(base, "mixapp"), "", "mix.exs", file); len(got) != 0 {
+	if got := Bundled(t.Context(), filepath.Join(base, "mixapp"), "", "mix.exs", file); len(got) != 0 {
 		t.Errorf("override: %v", got)
 	}
 }
@@ -485,9 +485,9 @@ func TestNoGitOnPathNeedsNoGit(t *testing.T) {
 		t.Fatal("git is still on PATH")
 	}
 	file := write(t, filepath.Join(base, "proj", ".claude", "rules", "digest.md"), "X\n")
-	got := Select(filepath.Join(base, "proj"), "")
+	got := Select(t.Context(), filepath.Join(base, "proj"), "")
 	if diff := cmp.Diff([]string{file}, got); diff != "" {
-		t.Errorf("Select(proj, file) mismatch (-want +got):\n%s", diff)
+		t.Errorf("Select(t.Context(), proj, file) mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -574,6 +574,57 @@ func TestDigestOverTheCapIsSkippedAndLogged(t *testing.T) {
 	}
 }
 
+// TestUnreadableDigestLogged: a digest, or a rules folder, that cannot be read is one hook log
+// line with its kind, never a silent drop.
+func TestUnreadableDigestLogged(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a file mode that denies the read")
+	}
+	for _, c := range []struct{ name, locked string }{
+		{"digest file", filepath.Join(".claude", "rules", "go-digest.md")},
+		{"rules folder", filepath.Join(".claude", "rules")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base := sandbox(t)
+			logPath := filepath.Join(base, "hook.log")
+			t.Setenv("BUENZLI_CREDO_LOG", logPath)
+			write(t, filepath.Join(base, ".claude", "rules", "digest.md"), "A\n")
+			write(t, filepath.Join(base, ".claude", "rules", "go-digest.md"), "B\n")
+			locked := filepath.Join(base, c.locked)
+			info, err := os.Stat(locked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(locked, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(locked, info.Mode().Perm()) }) // for TempDir's removal
+			handled(t)(Handle(t.Context(), event(base, ""), coreEnv()))
+			data, err := os.ReadFile(logPath)
+			if err != nil || strings.Count(string(data), "\n") != 1 || !strings.Contains(string(data), `"error":"permission"`) || !strings.Contains(string(data), jsonString(locked)) {
+				t.Errorf("hook log = %q, %v; want one line with \"error\":\"permission\" naming %s", data, err, locked)
+			}
+		})
+	}
+}
+
+// A folder on the walk without .claude/rules is no read error: nothing is logged for it.
+func TestWalkWithoutRulesFoldersLogsNothing(t *testing.T) {
+	base := sandbox(t)
+	logPath := filepath.Join(base, "hook.log")
+	t.Setenv("BUENZLI_CREDO_LOG", logPath)
+	repo := filepath.Join(base, "repo")
+	start := filepath.Join(repo, "sub", "dir")
+	if err := os.MkdirAll(start, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(repo, ".claude", "rules", "digest.md"), "A\n")
+	handled(t)(Handle(t.Context(), event(start, repo), coreEnv()))
+	if data, err := os.ReadFile(logPath); !os.IsNotExist(err) {
+		t.Errorf("hook log = %q, %v; want none", data, err)
+	}
+}
+
 // handled is the decision of a handler call; a handler error fails the test.
 func handled(t *testing.T) func(model.Decision, error) model.Decision {
 	t.Helper()
@@ -603,7 +654,86 @@ func TestWalkThroughALinkReachesTheRoot(t *testing.T) {
 	if diff := cmp.Diff([]string{start, filepath.Join(link, "sub"), link}, walk(start, repo)); diff != "" {
 		t.Errorf("walk(start through the link, repo) mismatch (-want +got):\n%s", diff)
 	}
-	if diff := cmp.Diff([]string{filepath.Join(link, ".claude", "rules", "digest.md")}, Select(start, repo)); diff != "" {
-		t.Errorf("Select(start through the link, repo) mismatch (-want +got):\n%s", diff)
+	if diff := cmp.Diff([]string{filepath.Join(link, ".claude", "rules", "digest.md")}, Select(t.Context(), start, repo)); diff != "" {
+		t.Errorf("Select(t.Context(), start through the link, repo) mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestUnreadableWorktreesLogged: a worktree folder that cannot be listed or looked into is one
+// hook log line.
+func TestUnreadableWorktreesLogged(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs a folder mode that denies the read")
+	}
+	for _, c := range []struct{ name, locked, logged string }{
+		{"worktrees folder", ".worktrees", ".worktrees"},
+		{"old worktrees folder", filepath.Join(".claude", "worktrees"), filepath.Join(".claude", "worktrees")},
+		{"one worktree", filepath.Join(".worktrees", "a"), filepath.Join(".worktrees", "a", ".claude", "rules")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base := sandbox(t)
+			logPath := filepath.Join(base, "hook.log")
+			t.Setenv("BUENZLI_CREDO_LOG", logPath)
+			locked := filepath.Join(base, c.locked)
+			if err := os.MkdirAll(locked, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(locked, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o755) }) // for TempDir's removal
+			Select(t.Context(), base, "")
+			data, err := os.ReadFile(logPath)
+			logged := filepath.Join(base, c.logged)
+			if err != nil || strings.Count(string(data), "\n") != 1 || !strings.Contains(string(data), `"error":"permission"`) || !strings.Contains(string(data), jsonString(logged)) {
+				t.Errorf("hook log = %q, %v; want one line with \"error\":\"permission\" naming %s", data, err, logged)
+			}
+		})
+	}
+}
+
+// A digest that cannot be looked at (a link to itself) is one hook log line.
+func TestDigestLinkLoopLogged(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs symlinks")
+	}
+	base := sandbox(t)
+	logPath := filepath.Join(base, "hook.log")
+	t.Setenv("BUENZLI_CREDO_LOG", logPath)
+	rules := filepath.Join(base, ".claude", "rules")
+	write(t, filepath.Join(rules, "digest.md"), "A\n")
+	loop := filepath.Join(rules, "go-digest.md")
+	if err := os.Symlink("go-digest.md", loop); err != nil {
+		t.Fatal(err)
+	}
+	Select(t.Context(), base, "")
+	data, err := os.ReadFile(logPath)
+	if err != nil || strings.Count(string(data), "\n") != 1 || !strings.Contains(string(data), jsonString(loop)) {
+		t.Errorf("hook log = %q, %v; want one line naming %s", data, err, loop)
+	}
+}
+
+// What is not there is no read error: no worktree folders, a plain file among them, a worktree
+// without rules or with a file in their place, a dangling digest link.
+func TestMissingWorktreeRulesLogNothing(t *testing.T) {
+	base := sandbox(t)
+	logPath := filepath.Join(base, "hook.log")
+	t.Setenv("BUENZLI_CREDO_LOG", logPath)
+	Select(t.Context(), base, "")
+	write(t, filepath.Join(base, ".worktrees", "notes.txt"), "x")
+	write(t, filepath.Join(base, ".worktrees", "odd", ".claude", "rules"), "x")
+	if err := os.MkdirAll(filepath.Join(base, ".worktrees", "bare"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rules := filepath.Join(base, ".claude", "rules")
+	if err := os.MkdirAll(rules, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("nowhere", filepath.Join(rules, "digest.md")); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+	Select(t.Context(), base, "")
+	if data, err := os.ReadFile(logPath); !os.IsNotExist(err) {
+		t.Errorf("hook log = %q, %v; want none", data, err)
 	}
 }

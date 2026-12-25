@@ -1,0 +1,124 @@
+{
+  "name": "rust-nested-workspaces",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "bin": "cargo",
+      "script": "#!/bin/sh\ncase \"$1\" in\n--version)\necho ran >>@HOME@/cargo-version\necho 'cargo 1.100.1 (0000000 2026-11-05)'\n;;\nmetadata)\necho \"$PWD\" >>@HOME@/cargo-metadata\ncase \"$PWD\" in\n*/a)\ncat <<'EOF'\n{\"packages\": [{\"name\": \"a\", \"version\": \"0.1.0\", \"id\": \"path+file://@PROJECT@/a#a@0.1.0\", \"manifest_path\": \"@PROJECT@/a/Cargo.toml\", \"edition\": \"2024\", \"dependencies\": [], \"features\": {}, \"targets\": [{\"kind\": [\"lib\"], \"name\": \"a\", \"src_path\": \"@PROJECT@/a/src/lib.rs\", \"test\": true}]}], \"workspace_root\": \"@PROJECT@/a\", \"version\": 1}\nEOF\n;;\n*/b)\ncat <<'EOF'\n{\"packages\": [{\"name\": \"b\", \"version\": \"0.1.0\", \"id\": \"path+file://@PROJECT@/b#b@0.1.0\", \"manifest_path\": \"@PROJECT@/b/Cargo.toml\", \"edition\": \"2024\", \"dependencies\": [], \"features\": {}, \"targets\": [{\"kind\": [\"lib\"], \"name\": \"b\", \"src_path\": \"@PROJECT@/b/src/lib.rs\", \"test\": true}]}], \"workspace_root\": \"@PROJECT@/b\", \"version\": 1}\nEOF\n;;\nesac\n;;\n*)\nexit 1\n;;\nesac\n"
+    },
+    {
+      "path_only": [
+        "git",
+        "cat"
+      ]
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = [\"rust\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/rust-errors.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{\"rust-errors.md\": [\"/*.rs\", \"**/src/**/*.rs\"]}\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: buenzli fetch-rules --check\n"
+    },
+    {
+      "write": "@PROJECT@/a/Cargo.toml",
+      "text": "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "@PROJECT@/a/src/lib.rs",
+      "text": ""
+    },
+    {
+      "write": "@PROJECT@/b/Cargo.toml",
+      "text": "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "@PROJECT@/b/src/lib.rs",
+      "text": ""
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "project_unchanged": true,
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli setup check for @PROJECT@: 2 missing. Ask the user before each item that changes something (one yes per item, or one yes for all if the user offers it). On a no, change nothing and run the item's decline command, so the check stops listing it (it writes the plugin's data folder or, without one, .claude/ in the project, so the shell may ask for permission). Items that need a restart apply from the next session.\n1. The Cargo workspace at @PROJECT@/a has no lint table, or members do not inherit it (not inheriting: a). Fix: Ask the user; the state is missing. When it is not_inherited, on a yes only write [lints] workspace = true into a and never touch the project's table. When it is missing, offer the library table and clippy.toml from https://github.com/Che4ter/agent-buenzli/blob/main/stacks/rust/README.md#lint-profile; on a yes copy both into the workspace at @PROJECT@/a, leave avoid-breaking-exported-api out where a crate has callers outside the workspace, repeat the keys of a member's own clippy.toml, add the library line to the libraries beside a binary (here none). Only when the table is binary, ask whether each binary prints its result or is a service, and for a service add the service line to its crate root. Then add the test lines to crate roots with tests and to crate roots below tests/ and benches/ and, with the library table, the expect of a printing example, run cargo fmt, run Clippy once, move each lint with findings into the dated block and show the count per lint. A list that ends in \"and <n> more\" is not complete: find the rest with cargo metadata. Decline: @LAUNCHER_Q@ setup decline rust.lints_table --root '@PROJECT@/a' --data-dir @DATA_Q@\n2. Cargo at @PROJECT@ takes dependency versions of any age: registry.global-min-publish-age is not set. Fix: Ask the user; on a yes first run cargo update --dry-run --config 'registry.global-min-publish-age=\"3 days\"' in the folder of each Cargo workspace of the repository (here a, b, relative to @PROJECT@; a list that ends in \"and <n> more\" is not complete). It needs the network and writes nothing but a missing Cargo.lock. If cargo says that a version \"is too new\", name the crate and write nothing; if it fails for another reason, report that error and write nothing. Else write global-min-publish-age = \"3 days\" under [registry], with the unit, in .cargo/config.toml of @PROJECT@, or in .cargo/config where that file exists, because cargo then ignores the other one. Say that a cargo before 1.100 on another machine gets no protection from the key (1.98 and 1.99 only warn, older ones ignore it). Decline: @LAUNCHER_Q@ setup decline rust.min_publish_age --root @PROJECT_Q@ --data-dir @DATA_Q@\nSilence this check: BUENZLI_SETUP_CHECK=off, or an empty file .claude/buenzli-setup-check-off."
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "rust.lints_table",
+        "--root",
+        "@PROJECT@/a",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined rust.lints_table for @PROJECT@/a\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "project_unchanged": true,
+        "context": {
+          "event": "SessionStart",
+          "equals": "agent-buenzli setup check for @PROJECT@: 1 missing. Ask the user before each item that changes something (one yes per item, or one yes for all if the user offers it). On a no, change nothing and run the item's decline command, so the check stops listing it (it writes the plugin's data folder or, without one, .claude/ in the project, so the shell may ask for permission). Items that need a restart apply from the next session.\n1. Cargo at @PROJECT@ takes dependency versions of any age: registry.global-min-publish-age is not set. Fix: Ask the user; on a yes first run cargo update --dry-run --config 'registry.global-min-publish-age=\"3 days\"' in the folder of each Cargo workspace of the repository (here a, b, relative to @PROJECT@; a list that ends in \"and <n> more\" is not complete). It needs the network and writes nothing but a missing Cargo.lock. If cargo says that a version \"is too new\", name the crate and write nothing; if it fails for another reason, report that error and write nothing. Else write global-min-publish-age = \"3 days\" under [registry], with the unit, in .cargo/config.toml of @PROJECT@, or in .cargo/config where that file exists, because cargo then ignores the other one. Say that a cargo before 1.100 on another machine gets no protection from the key (1.98 and 1.99 only warn, older ones ignore it). Decline: @LAUNCHER_Q@ setup decline rust.min_publish_age --root @PROJECT_Q@ --data-dir @DATA_Q@\nSilence this check: BUENZLI_SETUP_CHECK=off, or an empty file .claude/buenzli-setup-check-off."
+        }
+      }
+    }
+  ]
+}

@@ -3,6 +3,7 @@ package fileio
 import (
 	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -48,4 +49,72 @@ func cleanFor(goos, p string) (volume, rest string) {
 		}
 	}
 	return volume, path.Clean(p)
+}
+
+// maxLinks bounds the symlinks Lenient follows (like the kernel's limit).
+const maxLinks = 40
+
+// Lenient resolves path without requiring it to exist: symlinks of the existing prefix are followed, the missing tail is appended (with ".." handled lexically). A relative path is
+// taken against the working directory; a symlink loop falls back to the cleaned absolute path.
+//
+// On POSIX the result is kept byte-identical with 0.4.0 output. On Windows a path is walked from its
+// volume ("C:" or a UNC share) and both slash forms separate segments. A rooted path without a
+// volume (`\dir`) is not absolute there (filepath.IsAbs) and is taken against the working
+// directory; the 8.3 short names, junction semantics and case folding of a full Windows resolver
+// are not reproduced.
+func Lenient(path string) string {
+	if path == "" {
+		path = "."
+	}
+	if !filepath.IsAbs(path) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return filepath.Clean(path)
+		}
+		path = filepath.Join(wd, path)
+	}
+	path = filepath.FromSlash(path)
+	fallback := filepath.Clean(path)
+	volume := filepath.VolumeName(path)
+	rest := splitPath(path[len(volume):])
+	cur := volume + string(filepath.Separator)
+	links := 0
+	for len(rest) > 0 {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, part)
+		info, err := os.Lstat(next)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		links++
+		if links > maxLinks {
+			return fallback
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			cur = next
+			continue
+		}
+		target = filepath.FromSlash(target)
+		if filepath.IsAbs(target) {
+			volume = filepath.VolumeName(target)
+			cur = volume + string(filepath.Separator)
+			target = target[len(volume):]
+		}
+		rest = append(splitPath(target), rest...)
+	}
+	return cur
+}
+
+func splitPath(p string) []string {
+	return strings.Split(p, string(filepath.Separator))
 }

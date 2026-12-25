@@ -334,6 +334,43 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTestsTest do
   end
 
   describe "restore shapes" do
+    test "an :application set_env in a helper restores a value read with :application.get_env" do
+      assert [%{line_no: 8}, %{line_no: 12}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   saved = :application.get_env(:my_app, :mode)
+                   on_exit(fn -> set_mode(saved) end)
+                 end
+
+                 test "sets" do
+                   :application.set_env(:my_app, :mode, :fast)
+                 end
+
+                 defp set_mode({:ok, v}), do: :application.set_env(:my_app, :mode, v)
+                 defp set_mode(v), do: :application.set_env(:my_app, :other, v)
+               end
+               """)
+    end
+
+    test "an :application unset_env in a helper undoes a key the module puts, no other" do
+      assert [%{line_no: 4}, %{line_no: 9}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   on_exit(fn -> drop() end)
+                   :application.set_env(:my_app, :mode, :fast)
+                 end
+
+                 defp drop do
+                   :application.unset_env(:my_app, :mode)
+                   :application.unset_env(:my_app, :other)
+                 end
+               end
+               """)
+               |> Enum.sort_by(& &1.line_no)
+    end
+
     test "a restore in a local defp called from on_exit is not reported" do
       assert [%{line_no: 10}] =
                run("""
@@ -534,6 +571,60 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTestsTest do
                defmodule MyApp.ThingTest do
                  setup do
                    on_exit(fn -> Application.delete_env(:my_app, :key) end)
+                 end
+               end
+               """)
+    end
+  end
+
+  describe "the Erlang :application calls as the undo of a write" do
+    defp erlang_undo(save, undo) do
+      run("""
+      defmodule MyApp.ThingTest do
+        setup do
+          #{save}
+          :application.set_env(:my_app, :key, 1)
+          on_exit(fn -> #{undo} end)
+        end
+      end
+      """)
+    end
+
+    test "a restore of the saved value is accepted, only the write is reported" do
+      for {save, undo} <- [
+            {"old = Application.get_env(:my_app, :key)",
+             ":application.set_env(:my_app, :key, old)"},
+            {"{:ok, old} = :application.get_env(:my_app, :key)",
+             ":application.set_env(:my_app, :key, old)"},
+            {"old = :application.get_env(:my_app, :key, nil)",
+             "Application.put_env(:my_app, :key, old)"},
+            {"", ":application.unset_env(:my_app, :key)"},
+            {"", "Application.delete_env(:my_app, :key)"}
+          ] do
+        assert [%{line_no: 4}] = erlang_undo(save, undo), "#{save} / #{undo}"
+      end
+    end
+
+    test "a restore of another key, or of a value not saved from a read, is reported" do
+      for {save, undo} <- [
+            {"old = Application.get_env(:my_app, :other)",
+             ":application.set_env(:my_app, :key, old)"},
+            {"old = Keyword.get([], :key)", ":application.set_env(:my_app, :key, old)"},
+            {"", ":application.unset_env(:my_app, :other)"},
+            {"", ":application.set_env(:my_app, :key, 2)"}
+          ] do
+        assert [_, _] = erlang_undo(save, undo), "#{save} / #{undo}"
+      end
+    end
+
+    test "a piped read and a piped restore are read like the direct calls" do
+      assert [%{line_no: 4}] =
+               run("""
+               defmodule MyApp.ThingTest do
+                 setup do
+                   old = :my_app |> Application.get_env(:key)
+                   :my_app |> Application.put_env(:key, 1)
+                   on_exit(fn -> :my_app |> Application.put_env(:key, old) end)
                  end
                end
                """)

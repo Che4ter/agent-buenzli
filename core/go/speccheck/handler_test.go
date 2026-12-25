@@ -98,6 +98,44 @@ func TestHandleBundledRulesOncePerSession(t *testing.T) {
 	}
 }
 
+// TestBundledRulesFollowUI: the bundled text is the one for the project's [spec] ui, a changed
+// setting sends the other text in the same session, and malformed markers never stop the rules.
+func TestBundledRulesFollowUI(t *testing.T) {
+	const source = "# Specs\n<!-- ui:begin -->\nscreen text\n<!-- ui:end -->\n<!-- no-ui:begin -->\nunit text\n<!-- no-ui:end -->\n"
+	const preamble = "Spec-phase rules (bundled; this project has no .claude/rules/core-spec.md), binding:\n"
+	o := &Options{}
+	p := newHookProject(t)
+	put(t, p.plugin, "core-spec.md", source)
+	put(t, p.root, "docs/specs/a.md", hookBadSpec)
+	rules := func() string {
+		t.Helper()
+		d := handled(t)(o.Handle(t.Context(), p.event("s", "docs/specs/a.md"), p.env()))
+		for _, c := range d.Context {
+			if text, ok := strings.CutPrefix(c, preamble); ok {
+				return text
+			}
+		}
+		return ""
+	}
+	if got, want := rules(), "# Specs\nscreen text"; got != want {
+		t.Errorf("Handle(no [spec]) rules = %q, want %q", got, want)
+	}
+	put(t, p.root, "buenzli.toml", "[spec]\nui = false\n")
+	if got, want := rules(), "# Specs\nunit text"; got != want {
+		t.Errorf("Handle(ui = false) rules = %q, want %q", got, want)
+	}
+	if got := rules(); got != "" {
+		t.Errorf("Handle(ui = false, again) rules = %q, want none", got)
+	}
+	put(t, p.plugin, "core-spec.md", strings.Replace(source, "<!-- ui:end -->\n", "", 1))
+	if got, want := rules(), "# Specs\nscreen text\nunit text"; got != want {
+		t.Errorf("Handle(unclosed block) rules = %q, want %q", got, want)
+	}
+	if log, err := os.ReadFile(p.log); err != nil || !strings.Contains(string(log), `"file":"core-spec.md"`) {
+		t.Errorf("Handle(unclosed block) log = %q, %v; want a line naming core-spec.md", log, err)
+	}
+}
+
 func TestHandleNoDataDirSendsEachTime(t *testing.T) {
 	o := &Options{}
 	p := newHookProject(t)
@@ -134,6 +172,22 @@ func TestHandleUnreadableSkippedAndLogged(t *testing.T) {
 	}
 }
 
+// A buenzli.toml with a key of 33 parts is not decoded: the hook goes on with the default globs and
+// one log line.
+func TestHandleDeepConfigFailsOpen(t *testing.T) {
+	p := newHookProject(t)
+	put(t, p.root, "buenzli.toml", strings.Repeat("a.", 32)+"a = 1\n")
+	put(t, p.root, "docs/specs/a.md", hookBadSpec)
+	d := handled(t)((&Options{}).Handle(t.Context(), p.event("s", "docs/specs/a.md"), p.env()))
+	raw, _ := os.ReadFile(p.log)
+	if n := strings.Count(string(raw), `"file":"buenzli.toml"`); n != 1 || !strings.Contains(string(raw), `"error":"refused"`) {
+		t.Errorf("log = %s, want one line with the refusal", raw)
+	}
+	if !strings.Contains(ctxText(d), "SPEC-01: ") {
+		t.Errorf("Handle(a config of 33 parts) = %v, want the findings of the default globs", d)
+	}
+}
+
 func TestHandleNeverBlocks(t *testing.T) {
 	o := &Options{}
 	p := newHookProject(t)
@@ -151,6 +205,21 @@ func TestHandleCleanSpecSilentWithGeneratedCopy(t *testing.T) {
 	put(t, p.root, "docs/specs/a.md", "Screens, actors and data flow: not applicable: a refactor\n")
 	if d := handled(t)(o.Handle(context.Background(), p.event("s", "docs/specs/a.md"), p.env())); len(d.Context) != 0 {
 		t.Fatalf("%v", d)
+	}
+}
+
+// TestHandlePlanUsesProjectGlobs: the hook gives the plan checker the project's [spec] table, so
+// with ui = false a plan whose spec has no flow table gets no note.
+func TestHandlePlanUsesProjectGlobs(t *testing.T) {
+	o := &Options{}
+	p := newHookProject(t)
+	put(t, p.root, ".claude/rules/core-spec.md", "generated")
+	put(t, p.root, "buenzli.toml", "[spec]\nui = false\n")
+	put(t, p.root, "docs/specs/a.md", structureNA)
+	put(t, p.root, "docs/plans/p.md", planDoc("### Task 1: x\n"))
+	d := handled(t)(o.Handle(t.Context(), p.event("s", "docs/plans/p.md"), p.env()))
+	if got := ctxText(d); got != "" {
+		t.Errorf("Handle(plan, ui = false) context = %q, want none", got)
 	}
 }
 

@@ -39,10 +39,17 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       honoured at the caller, and `defdelegate`d and imported functions are not followed. Modules outside the run (dependencies, files left out of a partial
       run such as the one-file hook) are never followed; the runtime query budgets,
       `Buenzli.QueryBudget`, cover those.
+      See "Credo on changed files only" in the package README.
       The page callbacks `derive/1` and `tick/1` of a module that declares
       `@behaviour` one of `page_behaviours:` (a shared page module that calls them
       after every relevant refresh and every tick) are handlers
       too; so are the public `derive/1,2` clauses of a module in `derive_modules:`.
+      A tag of `messages:` that the file sends to its own process (`send(self(), …)`,
+      `Process.send/3` or `send_after` with `self()`, also in a `~H` template) is no
+      broadcast and its handler is not watched, unless a call named `*broadcast*` carries the
+      same tag in any file of the run (the one-file hook sees only that file). A tag that
+      reaches the process another way only (a broadcast wrapper with another name, a message
+      held in a variable) is missed when the file also sends it to itself.
       Recovery paths are not per-event work and are not followed: a `case` clause
       for an error or absence (`{:error, _}`, `:error`, `:not_found`, `nil`), and a
       clause of a local function whose head matches a `nil` field
@@ -51,6 +58,8 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       presence (`def refresh(%{assigns: %{content: _}} = s)` then `def refresh(s)`:
       the key is absent, the same degraded mount).
       Marker: `# broadcast-read-ok: <reason>` on the handler line or the call line.
+      Advisory: not in the example config (below 80%: a re-read of process or cache state that a
+      `forbidden:` pattern matches is reported; `allow:` takes such a call).
 
       `messages:` defaults to `[]`, which watches no handler and reports one issue per run
       (on the first file whose Credo config comments do not drop it (for example a
@@ -59,7 +68,8 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       passes no file) until it is set;
       list only messages that carry data; never list `{event, ids}` pings
       (PING-01: the re-read there is required, so the check stays off for ping topics). A project
-      whose broadcasts are all pings switches the check off with `{Buenzli.Credo.NoReadInBroadcastHandler, false}`.
+      whose broadcasts are all pings does not add the check; where a copied config still has it,
+      `{Buenzli.Credo.NoReadInBroadcastHandler, false}` switches it off.
       """,
       params: [
         messages:
@@ -70,7 +80,8 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
           "Calls that forbidden: matches but that read no database (a read of cached GenServer state); never reported.",
         page_behaviours: "Behaviours whose page callbacks run per broadcast and tick.",
         page_callbacks: "Callbacks (name: arity) treated as handlers in such a page.",
-        derive_modules: "Modules whose public derive/1,2 run per broadcast.",
+        derive_modules:
+          "Modules (full names, a nested one too) whose public derive/1,2 run per broadcast.",
         depth: "How many local call levels to follow.",
         remote_depth:
           "How many module hops to follow into the project's own modules; 0 (the default) follows none."
@@ -80,6 +91,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.Heex
   alias Buenzli.Credo.Common.ProjectIndex
   alias Credo.IssueMeta
 
@@ -117,6 +129,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
         Common.unconfigured(params, __MODULE__, [:forbidden])
 
     Common.once_per_run(exec, source_files, params, __MODULE__, problem || nil, fn run_params ->
+      run_params = [{:broadcast_tags, broadcast_tags(exec, source_files)} | run_params]
       with_project_index(exec, source_files, run_params, &super(exec, source_files, &1))
     end)
   end
@@ -152,7 +165,6 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
 
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
-    messages = Params.get(params, :messages, __MODULE__)
     forbidden = Params.get(params, :forbidden, __MODULE__)
     allow = Params.get(params, :allow, __MODULE__)
     depth = Params.get(params, :depth, __MODULE__)
@@ -165,13 +177,20 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
     aliases = Aliases.aliases(ast)
+
+    broadcast =
+      Keyword.get_lazy(params, :broadcast_tags, fn -> broadcast_tags([source_file]) end)
+
+    own = MapSet.difference(self_sent(source_file, ast, aliases), broadcast)
+    messages = Enum.reject(Params.get(params, :messages, __MODULE__), &(&1 in own))
     funs = Calls.functions(ast)
     recovery = recovery_clauses(funs)
 
     walk = [
       prune: &prune_recovery/1,
       skip_clause: &MapSet.member?(recovery, {&1.name, &1.line}),
-      module: own_module(ast),
+      # the first module of the file: the name a fully qualified self-call resolves to
+      module: Aliases.full_name([{:__MODULE__, [], nil}], aliases),
       index: index,
       remote_depth: remote_depth,
       stop_remote: &read?(&1, &2, forbidden, allow)
@@ -206,18 +225,67 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
     Common.finish(issues, __MODULE__, source_file, issue_meta)
   end
 
-  # The first `defmodule` of the file: the name a fully qualified self-call resolves to.
-  defp own_module(ast) do
-    {_ast, name} =
-      Macro.prewalk(ast, nil, fn
-        {:defmodule, _, [{:__aliases__, _, parts} | _]} = node, nil ->
-          {node, if(Enum.all?(parts, &is_atom/1), do: Enum.join(parts, "."))}
+  # The message keys of every run file's `*broadcast*` calls. The publisher is usually a
+  # context, outside the check's `files:`.
+  defp broadcast_tags(exec, source_files),
+    do: broadcast_tags(Enum.uniq(Credo.Execution.get_source_files(exec) ++ source_files))
 
-        node, acc ->
-          {node, acc}
+  defp broadcast_tags(source_files) do
+    for source_file <- source_files, reduce: MapSet.new() do
+      tags ->
+        source_file
+        |> Credo.SourceFile.ast()
+        |> Calls.unpipe()
+        |> collect(tags, fn
+          {{:., _, [_, fun]}, _, args} -> broadcast_args(fun, args)
+          {fun, _, args} -> broadcast_args(fun, args)
+          _node -> []
+        end)
+    end
+  end
+
+  defp broadcast_args(fun, args) when is_atom(fun) and is_list(args) do
+    if Atom.to_string(fun) =~ "broadcast", do: Enum.map(args, &Calls.message_key/1), else: []
+  end
+
+  defp broadcast_args(_fun, _args), do: []
+
+  # The message keys the file sends to its own process, `~H` expressions included.
+  defp self_sent(source_file, ast, aliases) do
+    templates =
+      for {_line, text} <- Heex.heex_texts(source_file),
+          {_offset, kind, code} <- Heex.heex_expressions(text),
+          do: Heex.expression_ast(kind, code)
+
+    collect(Calls.unpipe([ast | templates]), MapSet.new(), fn node ->
+      case self_message(node, aliases) do
+        nil -> []
+        message -> [Calls.message_key(message)]
+      end
+    end)
+  end
+
+  defp self_message({:send, _, [{:self, _, []}, message]}, _aliases), do: message
+
+  defp self_message({_, _, [{:self, _, []}, message | _]} = node, aliases) do
+    if Calls.target(node, aliases) in [
+         {"Kernel", :send},
+         {"Process", :send},
+         {"Process", :send_after}
+       ],
+       do: message
+  end
+
+  defp self_message(_node, _aliases), do: nil
+
+  # `acc` plus the keys `keys_of` reads at each node of `ast`.
+  defp collect(ast, acc, keys_of) do
+    {_ast, acc} =
+      Macro.prewalk(ast, acc, fn node, acc ->
+        {node, node |> keys_of.() |> Enum.into(acc)}
       end)
 
-    name
+    acc
   end
 
   defp handler_label({:handle_info, 2}, clause, messages, _page_keys) do
@@ -237,8 +305,8 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
         {:@, _, [{:behaviour, _, [{:__aliases__, ameta, parts}]}]} = node, {b, m} ->
           {node, {[Aliases.full_name(parts, aliases, ameta[:line]) | b], m}}
 
-        {:defmodule, _, [{:__aliases__, _, parts} | _]} = node, {b, m} ->
-          {node, {b, [Enum.join(parts, ".") | m]}}
+        {:defmodule, meta, [_ | _]} = node, {b, m} ->
+          {node, {b, [Aliases.full_name([{:__MODULE__, meta, nil}], aliases) | m]}}
 
         node, acc ->
           {node, acc}

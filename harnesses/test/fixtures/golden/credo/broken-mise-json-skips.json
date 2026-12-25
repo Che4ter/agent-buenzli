@@ -47,7 +47,11 @@
             "outcome": "skipped",
             "reason": "mise cannot resolve mix"
           }
-        ]
+        ],
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Not checked (mise cannot resolve mix): lib/demo_app/a.ex"
+        }
       }
     }
   ]

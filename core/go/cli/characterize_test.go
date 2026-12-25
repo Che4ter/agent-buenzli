@@ -58,8 +58,8 @@ type charCase struct {
 var charTokens = []struct{ token, text string }{
 	{"<FETCH_HELP>", fetchHelp},
 	{"<FETCH_USAGE>", fetchUsage},
-	{"<SPEC_USAGE>", speccheck.Usage},
-	{"<DOCS_USAGE>", docs.Usage},
+	{"<SPEC_USAGE>", speccheck.Usage()},
+	{"<DOCS_USAGE>", docs.Usage()},
 	{"<RULES_USAGE>", rulecompare.Usage},
 	{"<SETUP_USAGE>", setupUsage},
 }
@@ -140,7 +140,7 @@ func TestCharacterizeSpecCheck(t *testing.T) {
 		{name: "unknown option", args: []string{"spec-check", "--bogus"}, code: 2, stderr: "buenzli spec-check: unknown option --bogus\n<SPEC_USAGE>"},
 		{name: "missing --root value", args: []string{"spec-check", "--root"}, code: 2, stderr: "buenzli spec-check: --root needs a folder\n<SPEC_USAGE>"},
 		{name: "missing --plan value", args: []string{"spec-check", "--plan"}, code: 2, stderr: "buenzli spec-check: --plan needs a plan file\n<SPEC_USAGE>"},
-		{name: "an option is a value", args: []string{"spec-check", "--root", "--staged"}, code: 2, stderr: "buenzli spec-check: no spec given\n<SPEC_USAGE>"},
+		{name: "an option is a value", args: []string{"spec-check", "--root", "--staged"}, code: 2, stderr: "buenzli spec-check: no paths given (use --staged or list spec files)\n<SPEC_USAGE>"},
 		{name: "empty value", args: []string{"spec-check", "--root=", "missing.md"}, code: 2, stderr: "buenzli spec-check: no such spec: missing.md\n<SPEC_USAGE>"},
 		{name: "boolean with a value", args: []string{"spec-check", "--staged=x"}, code: 2, stderr: "buenzli spec-check: unknown option --staged=x\n<SPEC_USAGE>"},
 		{name: "repeated --plan", args: []string{"spec-check", "--plan", "a.md", "--plan", "b.md"}, code: 2, stderr: "buenzli spec-check: --plan takes one plan\n<SPEC_USAGE>"},

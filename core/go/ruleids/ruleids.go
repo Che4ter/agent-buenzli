@@ -41,6 +41,7 @@ var prefixes = map[string]string{
 	"KT": "android", "KTCORO": "android", "KTTEST": "android", "AND": "android", "ANDUI": "android",
 	"ANDA11Y": "android", "ANDDATA": "android", "ANDARCH": "android", "ANDSEC": "android", "GRADLE": "android",
 	"GO": "go", "GOERR": "go", "GOCONC": "go", "GOTEST": "go", "GODEP": "go", "GOSEC": "go", "GODESIGN": "go",
+	"RS": "rust", "RSERR": "rust", "RSASYNC": "rust", "RSTEST": "rust", "RSDEP": "rust", "RSSEC": "rust", "RSDESIGN": "rust",
 }
 
 // Registered reports whether prefix is a registered rule-id prefix.

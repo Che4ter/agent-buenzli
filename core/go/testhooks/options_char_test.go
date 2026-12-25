@@ -64,7 +64,8 @@ func filesIn(t *testing.T, dir string) []string {
 }
 
 // TestOptionCoercionTextAndRepeat pins options.text (a string, else no output) and options.repeat
-// (a JSON integer in the int64 range, else once; a negative count panics, which dispatch logs).
+// (a JSON integer, saturated at the int range, else once; a negative or overflowing count panics,
+// which dispatch logs).
 func TestOptionCoercionTextAndRepeat(t *testing.T) {
 	run := func(raw map[string]any) (out string) {
 		defer func() {
@@ -84,7 +85,7 @@ func TestOptionCoercionTextAndRepeat(t *testing.T) {
 			t.Errorf("repeated(text=%s) (-want +got):\n%s", v, diff)
 		}
 	}
-	repeats := map[string]string{`-1`: "panic", `0`: "[]", `3`: "[ababab]", `99999999999999999999`: "[ab]", `1e1`: "[ab]"}
+	repeats := map[string]string{`-1`: "panic", `0`: "[]", `3`: "[ababab]", `99999999999999999999`: "panic", `1e1`: "[ab]"}
 	values := append([]string{`3`, `99999999999999999999`, `1e1`}, optionValues...)
 	for _, v := range values {
 		want, ok := repeats[v]

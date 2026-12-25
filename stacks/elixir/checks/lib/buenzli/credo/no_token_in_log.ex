@@ -15,7 +15,10 @@ defmodule Buenzli.Credo.NoTokenInLog do
 
       Flags a `Logger` call whose arguments (including string interpolation, `inspect`
       and metadata keywords) reference a variable, a field (`x.token`) or a keyword key
-      whose name matches `patterns:` and not `except:`.
+      whose name matches `patterns:` and not `except:`. In a field access the last field
+      decides: `user.api_key` is reported, `api_key.id` and an `except:` name of it are not,
+      any other field of a secret value (`api_key.value`) is. A module attribute that the file
+      sets to a literal string only (`@bucket_key "names.csv"`) holds a name, not a secret.
       Marker: `# token-log-ok: <reason>` (e.g. a name that only looks like a secret).
       """,
       params: [
@@ -25,6 +28,8 @@ defmodule Buenzli.Credo.NoTokenInLog do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @levels [
@@ -41,31 +46,52 @@ defmodule Buenzli.Credo.NoTokenInLog do
     :metadata
   ]
 
+  @regex_keys [:patterns, :except]
+
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
     issue_meta = IssueMeta.for(source_file, params)
-    patterns = params |> Params.get(:patterns, __MODULE__) |> Enum.map(&Regex.compile!/1)
-    except = params |> Params.get(:except, __MODULE__) |> Enum.map(&Regex.compile!/1)
+
+    case Common.regex_list_problem(params, __MODULE__, @regex_keys) do
+      nil -> check(source_file, params, issue_meta)
+      problem -> [Common.issue(issue_meta, __MODULE__, problem, 1)]
+    end
+  end
+
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    problem = Common.regex_list_problem(params, __MODULE__, @regex_keys)
+
+    Common.once_per_run(
+      exec,
+      source_files,
+      params,
+      __MODULE__,
+      problem,
+      &super(exec, source_files, &1)
+    )
+  end
+
+  defp check(source_file, params, issue_meta) do
+    {:ok, patterns} = Common.regex_list(params, __MODULE__, :patterns)
+    {:ok, except} = Common.regex_list(params, __MODULE__, :except)
     lines = Credo.SourceFile.lines(source_file)
 
-    {_ast, issues} =
-      source_file
-      |> Credo.SourceFile.ast()
-      |> Macro.prewalk([], fn
-        {{:., _, [{:__aliases__, _, [:Logger]}, level]}, meta, args} = node, acc
-        when level in @levels and is_list(args) ->
-          found =
-            for name <- secret_names(args, patterns, except),
-                not Common.marked?(lines, meta[:line], ["token-log"]) do
-              Common.issue(
-                issue_meta,
-                __MODULE__,
-                "Logger.#{level} logs `#{name}`: never log tokens or secrets.",
-                meta[:line],
-                to_string(name)
-              )
-            end
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
+    aliases = Aliases.aliases(ast)
 
+    rules = %{
+      patterns: patterns,
+      except: except,
+      names: name_attributes(ast),
+      lines: lines,
+      issue_meta: issue_meta
+    }
+
+    {_ast, issues} =
+      Macro.prewalk(ast, [], fn
+        {_, meta, args} = node, acc ->
+          found = logged(Calls.target(node, aliases), args, meta[:line], rules)
           {node, found ++ acc}
 
         node, acc ->
@@ -75,29 +101,65 @@ defmodule Buenzli.Credo.NoTokenInLog do
     Common.finish(issues, __MODULE__, source_file, issue_meta)
   end
 
-  defp secret_names(args, patterns, except) do
-    {_ast, names} =
-      Macro.prewalk(args, [], fn
-        {{:., _, [_receiver, field]}, _, []} = node, acc when is_atom(field) ->
-          {node, [field | acc]}
+  defp logged({"Logger", level}, args, line, rules) when level in @levels do
+    for name <- secret_names(args, rules),
+        not Common.marked?(rules.lines, line, ["token-log"]) do
+      Common.issue(
+        rules.issue_meta,
+        __MODULE__,
+        "Logger.#{level} logs `#{name}`: never log tokens or secrets.",
+        line,
+        to_string(name)
+      )
+    end
+  end
 
-        {name, _, ctx} = node, acc when is_atom(name) and is_atom(ctx) ->
-          {node, [name | acc]}
+  defp logged(_target, _args, _line, _rules), do: []
 
-        {key, _value} = node, acc when is_atom(key) ->
-          {node, [key | acc]}
+  defp secret_names(args, rules) do
+    {_ast, names} = Macro.prewalk(args, [], &named(&1, &2, rules))
+
+    names |> Enum.uniq() |> Enum.filter(&secret?(&1, rules))
+  end
+
+  # A field access: the last field decides, else the receiver is read.
+  defp named({{:., _, [_receiver, field]}, _, []} = node, acc, rules) when is_atom(field) do
+    cond do
+      secret?(field, rules) -> {nil, [field | acc]}
+      field == :id or matches?(field, rules.except) -> {nil, acc}
+      true -> {node, acc}
+    end
+  end
+
+  defp named({:@, _, [{name, _, _}]} = node, acc, rules) do
+    if MapSet.member?(rules.names, name), do: {nil, acc}, else: {node, acc}
+  end
+
+  defp named({name, _, ctx} = node, acc, _rules) when is_atom(name) and is_atom(ctx),
+    do: {node, [name | acc]}
+
+  defp named({key, _value} = node, acc, _rules) when is_atom(key), do: {node, [key | acc]}
+  defp named(node, acc, _rules), do: {node, acc}
+
+  defp secret?(name, rules),
+    do: matches?(name, rules.patterns) and not matches?(name, rules.except)
+
+  defp matches?(name, regexes) do
+    text = Atom.to_string(name)
+    Enum.any?(regexes, &Regex.match?(&1, text))
+  end
+
+  # The attributes that every definition in the file sets to a literal string.
+  defp name_attributes(ast) do
+    {_ast, literal} =
+      Macro.prewalk(ast, %{}, fn
+        {:@, _, [{name, _, [value]}]} = node, acc ->
+          {node, Map.update(acc, name, is_binary(value), &(&1 and is_binary(value)))}
 
         node, acc ->
           {node, acc}
       end)
 
-    names
-    |> Enum.uniq()
-    |> Enum.filter(fn name ->
-      text = Atom.to_string(name)
-
-      Enum.any?(patterns, &Regex.match?(&1, text)) and
-        not Enum.any?(except, &Regex.match?(&1, text))
-    end)
+    for {name, true} <- literal, into: MapSet.new(), do: name
   end
 end

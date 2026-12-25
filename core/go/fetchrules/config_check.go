@@ -13,9 +13,10 @@ import (
 )
 
 var (
-	topKeys         = []string{"repo", "ref", "stacks", "core", "otp_app", "modules", "overrides", "code", "elixir", "spec", "docs"}
+	topKeys         = []string{"repo", "ref", "stacks", "core", "otp_app", "modules", "overrides", "code", "elixir", "spec", "docs", "refresh"}
 	specKeys        = []string{"specs", "plans", "gate_allow", "ui", "choice", "format"}
 	docsKeys        = []string{"choice", "format"}
+	refreshKeys     = []string{"auto"}
 	elixirKeys      = []string{"house_dir", "edits_file", "files"}
 	elixirFileKeys  = []string{"name", "sources", "paths", "house"}
 	pathsShorthands = []string{":oban_workers"}
@@ -173,6 +174,11 @@ func validate(cfg map[string]any, keys []toml.Key) error {
 	}
 	if raw, ok := cfg["docs"]; ok {
 		if err := checkDocs(raw); err != nil {
+			return err
+		}
+	}
+	if raw, ok := cfg["refresh"]; ok {
+		if err := checkRefresh(raw); err != nil {
 			return err
 		}
 	}
@@ -391,6 +397,23 @@ func checkDocs(raw any) error {
 		return errf("%s: [docs]: unknown key(s) %s; allowed: %s", ConfigName, reprList(unknown), sortedAllowed(docsKeys))
 	}
 	return checkChoice("docs", table)
+}
+
+// checkRefresh checks the [refresh] table: its one key `auto`.
+func checkRefresh(raw any) error {
+	table, ok := raw.(map[string]any)
+	if !ok {
+		return errf("%s: `refresh` must be the [refresh] table", ConfigName)
+	}
+	if unknown := unknownKeys(table, refreshKeys); len(unknown) > 0 {
+		return errf("%s: [refresh]: unknown key(s) %s; allowed: %s", ConfigName, reprList(unknown), sortedAllowed(refreshKeys))
+	}
+	if v, ok := table["auto"]; ok {
+		if _, isBool := v.(bool); !isBool {
+			return errf("%s: [refresh]: auto must be true or false", ConfigName)
+		}
+	}
+	return nil
 }
 
 // checkChoice checks `choice` and `format` of a table whose unknown keys were already refused.

@@ -5,6 +5,7 @@ defmodule Buenzli.RulesSync.Render do
   Internal to `Buenzli.RulesSync`; not a public API.
   """
 
+  alias Buenzli.Files
   alias Buenzli.RulesSync
   alias Buenzli.RulesSync.Options
   alias Buenzli.RulesSync.Sources
@@ -26,10 +27,12 @@ defmodule Buenzli.RulesSync.Render do
 
   defp render_file(opts, lock, name, spec) do
     sources = Keyword.fetch!(spec, :sources)
-    paths = spec |> Keyword.get(:paths, []) |> expand_paths(opts.root)
+    configured = Keyword.get(spec, :paths, [])
+    paths = expand_paths(configured, opts.root)
 
-    with {:ok, parts} <- Sources.read_sources(opts, lock, sources),
-         {:ok, house} <- Sources.read_house(opts, Keyword.get(spec, :house, name)) do
+    with :ok <- require_matches(name, configured, paths),
+         {:ok, parts} <- Sources.read_sources(opts, lock, sources),
+         {:ok, house} <- Sources.read_house(opts, name, spec[:house]) do
       parts = parts ++ house
       header = header(Enum.map(parts, & &1.origin), opts.house_dir)
       body = Enum.map_join(parts, "\n", & &1.text)
@@ -58,14 +61,42 @@ defmodule Buenzli.RulesSync.Render do
     end)
   end
 
+  # The names of the files that hold `:oban_workers` although it finds no file. After a build
+  # they all have globs: a file with the token alone is refused by `require_matches/3`.
+  @doc false
+  def empty_tokens(opts) do
+    named =
+      for {name, spec} <- opts.files, :oban_workers in Keyword.get(spec, :paths, []), do: name
+
+    # `lib/` is read only when a file uses the token
+    if named != [] and oban_workers(opts.root) == [], do: named, else: []
+  end
+
+  @doc false
+  def no_worker,
+    do: "finds no file with `use Oban.Worker` or `use Oban.Pro.Worker`"
+
   defp oban_workers(root) do
-    root
-    |> Path.join("lib/**/*.ex")
-    |> Path.wildcard()
-    |> Enum.filter(&(File.read!(&1) =~ ~r/^\s*use Oban\.Worker\b/m))
-    |> Enum.map(&Path.relative_to(&1, root))
+    # the second glob is the lib folders of an umbrella
+    ["lib/**/*.ex", "apps/*/lib/**/*.ex"]
+    |> Enum.flat_map(&Files.list(root, &1))
+    |> Enum.filter(&(File.read!(Path.join(root, &1)) =~ ~r/^\s*use Oban(?:\.Pro)?\.Worker\b/m))
     |> Enum.sort()
   end
+
+  # A file without `paths:` loads in every session, so scoped paths that match nothing must
+  # never be written that way. Only a token can expand to nothing.
+  defp require_matches(name, [_ | _] = configured, []) do
+    tokens = Enum.map_join(configured, ", ", &inspect(":#{&1}"))
+
+    {:error,
+     {:bad_config,
+      "the `paths` of #{inspect(name)} match no file: #{tokens} #{no_worker()} " <>
+        "under lib/ or apps/*/lib/. Add a glob, or leave the entry out " <>
+        "until the first worker exists"}}
+  end
+
+  defp require_matches(_name, _configured, _paths), do: :ok
 
   # Pretty JSON by hand: the stdlib encoder does not keep key order.
   @doc false

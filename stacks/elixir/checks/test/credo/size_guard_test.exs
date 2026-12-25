@@ -222,6 +222,46 @@ defmodule Buenzli.Credo.SizeGuardTest do
     |> assert_issue(&assert(&1.message =~ "context"))
   end
 
+  # A module of exactly `lines` lines: `defmodule`, `use`, the padding and `end`.
+  defp module_of(lines, use_line),
+    do: "defmodule Sample do\n  #{use_line}\n#{String.duplicate("  @a 1\n", lines - 3)}end"
+
+  defp file_of(lines), do: Enum.map_join(1..lines, "\n", &"# line #{&1}")
+
+  # one row per side of each limit of the defaults
+  for {name, path, params, lines, message} <- [
+        {"max_live_view", "lib/my_app_web/live/a.ex", [max_file: false], 800, nil},
+        {"max_live_view", "lib/my_app_web/live/a.ex", [max_file: false], 801, "web module"},
+        {"max_context", "lib/my_app/a.ex", [max_file: false], 1000, nil},
+        {"max_context", "lib/my_app/a.ex", [max_file: false], 1001, "context module"},
+        {"max_file", "lib/other/a.ex", [], 800, nil},
+        {"max_file", "lib/other/a.ex", [], 801, "file has 801 lines"}
+      ] do
+    test "#{name}: #{lines} lines in #{path} reported: #{message != nil}" do
+      lines = unquote(lines)
+
+      source =
+        if unquote(name) == "max_file",
+          do: file_of(lines),
+          else: module_of(lines, "use MyAppWeb, :live_view")
+
+      issues =
+        source
+        |> to_source_file(unquote(path))
+        |> run_check(SizeGuard, [placeholders: :allow, allowlist: []] ++ unquote(params))
+        |> List.wrap()
+
+      case unquote(message) do
+        nil ->
+          assert issues == []
+
+        message ->
+          assert [%{message: found}] = issues
+          assert found =~ message
+      end
+    end
+  end
+
   test "an unmatched duplicate entry is flagged as stale" do
     entry = {"lib/my_app/a.ex", :long}
 
@@ -305,5 +345,18 @@ defmodule Buenzli.Credo.SizeGuardTest do
       assert [issue] = source |> check("lib/my_app_web/big_live.ex") |> List.wrap()
       assert issue.trigger == "module"
     end
+  end
+
+  test "the web module is read through the file's aliases, and a `__MODULE__`-led `use` is another module" do
+    # Above both limits: the module limit reports a screen, the file limit anything else.
+    trigger = fn lines ->
+      source = "defmodule MyAppWeb.Page do\n  #{lines}\n#{String.duplicate("  @a 1\n", 900)}end\n"
+      [issue] = check(source, "lib/my_app_web/a.ex")
+      issue.trigger
+    end
+
+    assert trigger.("use MyAppWeb, :html") == "module"
+    assert trigger.("alias MyAppWeb, as: Web\n  use Web, :html") == "module"
+    assert trigger.("use __MODULE__.Base, :html") == "file"
   end
 end

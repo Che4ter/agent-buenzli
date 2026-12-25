@@ -24,7 +24,7 @@ b="<!-- $mp:begin -->"; e="<!-- $mp:end -->"
 
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/$ev/denylist" "$repo/export" "$repo/docs"
-cp "$here/denylist-scan" "$here/export-stage" "$here/held_back.py" "$repo/scripts/"
+cp "$here/denylist-scan" "$here/export-stage" "$here/git_env.py" "$here/held_back.py" "$here/md_fence.py" "$repo/scripts/"
 git -C "$repo" init -q
 git -C "$repo" config user.name "Test Author"
 git -C "$repo" config user.email "test@example.invalid"
@@ -78,6 +78,12 @@ if tail -1 "$exlog" | grep -q "$want"; then ok "the logged tree equals the publi
 git -C "$pub" rm -rq --ignore-unmatch .
 stage "$pub" >/dev/null 2>&1; rc=$?
 if [ "$rc" = 0 ]; then ok "a clone at the last exported tree is accepted"; else bad "second export: $rc"; fi
+# in a git hook the variables name another repository: the clone given as DEST is still the one read
+hooked="$tmp/hooked"; git init -q "$hooked"; echo own > "$hooked/own.md"; git -C "$hooked" add own.md
+git -C "$hooked" -c user.name=x -c user.email=x@example.invalid commit -qm own
+emptydest "$pub"
+out=$(GIT_DIR="$hooked/.git" GIT_INDEX_FILE="$hooked/.git/index" stage "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ]; then ok "an export in a git hook reads this checkout and the clone it was given"; else bad "export in a hook: $rc $out"; fi
 git -C "$pub" add -A; gitp commit -qm e2 --allow-empty
 echo extra > "$pub/extra.md"; git -C "$pub" add extra.md; gitp commit -qm outside
 git -C "$pub" rm -rq --ignore-unmatch .
@@ -154,6 +160,10 @@ mv "$repo/scripts/held_back.py" "$tmp/held_back.keep"
 out=$(stage "$tmp/d6" 2>&1); rc=$?
 if [ "$rc" = 2 ] && ! echo "$out" | grep -q Traceback && echo "$out" | grep -q 'held_back.py' && [ ! -e "$tmp/d6" ]; then ok "a missing scripts/held_back.py is exit 2 without a traceback"; else bad "missing held_back: $rc $out"; fi
 mv "$tmp/held_back.keep" "$repo/scripts/held_back.py"
+mv "$repo/scripts/md_fence.py" "$tmp/md_fence.keep"
+out=$(stage "$tmp/d6" 2>&1); rc=$?
+if [ "$rc" = 2 ] && ! echo "$out" | grep -q Traceback && [ "$(echo "$out" | wc -l)" = 1 ] && echo "$out" | grep -q 'md_fence.py' && [ ! -e "$tmp/d6" ]; then ok "a missing scripts/md_fence.py is exit 2 with one line"; else bad "missing md_fence: $rc $out"; fi
+mv "$tmp/md_fence.keep" "$repo/scripts/md_fence.py"
 # usage errors exit 2, never 1 (1 means scan hits) (PY-8)
 stage >/dev/null 2>&1; rc=$?
 if [ "$rc" = 2 ]; then ok "no arguments is a usage error, exit 2"; else bad "no args: $rc"; fi

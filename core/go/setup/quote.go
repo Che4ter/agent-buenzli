@@ -3,6 +3,7 @@ package setup
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
@@ -66,6 +67,38 @@ func (s shell) hasBinary(pluginRoot, exe string) bool {
 		return exe != ""
 	}
 	return pluginRoot != "" || exe != ""
+}
+
+// ResetCommand is the line that runs this binary's `setup reset` with the folders given ("" =
+// left out), for the message about a decline file that cannot be read. It is quoted for a POSIX
+// shell; on Windows the PowerShell form (Codex) follows it, because the caller's shell is not
+// known and the two quote a ' differently.
+func ResetCommand(dataDir, projectDir string) string {
+	return resetCommand(runtime.GOOS, runningBinary(), dataDir, projectDir)
+}
+
+func resetCommand(goos, exe, dataDir, projectDir string) string {
+	line := resetLine(newShell(goos, model.Claude), exe, dataDir, projectDir)
+	if goos == "windows" {
+		line += " (in PowerShell: " + resetLine(newShell(goos, model.Codex), exe, dataDir, projectDir) + ")"
+	}
+	return line
+}
+
+// resetLine is resetCommand's line for one shell.
+func resetLine(sh shell, exe, dataDir, projectDir string) string {
+	line := "buenzli"
+	if exe != "" {
+		line = sh.command("", exe)
+	}
+	line += " setup reset"
+	if dataDir != "" {
+		line += " --data-dir " + sh.quote(dataDir)
+	}
+	if projectDir != "" {
+		line += " --project-dir " + sh.quote(projectDir)
+	}
+	return line
 }
 
 // runningBinary is the running binary, symlinks resolved ("" when unknown).

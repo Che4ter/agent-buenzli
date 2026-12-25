@@ -119,6 +119,21 @@ def test_happy_path_commits_the_layout_with_the_exec_bit(world):
     assert {p.split("/")[0] for p in modes} <= {"claude", "codex", "SHA256SUMS", ".agents"}
 
 
+def test_a_hook_of_another_repository_does_not_redirect_the_run(world):
+    user = world["tmp"] / "user"
+    user.mkdir()
+    git(user, "init", "-q", "-b", "main")
+    (user / "own.txt").write_text("own\n")
+    git(user, "add", "-A")
+    git(user, "commit", "-q", "-m", "own")
+    before = git(user, "for-each-ref") + git(user, "count-objects", "-v")
+    hook = {"GIT_DIR": str(user / ".git"), "GIT_INDEX_FILE": str(user / ".git" / "index")}
+    r = publish(world, extra_env=hook)
+    assert r.returncode == 0, r.stderr
+    assert f"install-source commit: {head(world)}" in r.stdout
+    assert git(user, "for-each-ref") + git(user, "count-objects", "-v") == before
+
+
 def test_codex_catalogue_is_local_and_points_at_the_codex_tree(world):
     assert publish(world).returncode == 0
     cat = json.loads(git(world["ins"], "show", "HEAD:.agents/plugins/marketplace.json"))

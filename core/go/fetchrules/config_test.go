@@ -248,13 +248,39 @@ func TestElixirConfigJsonDefaults(t *testing.T) {
 	}
 }
 
+// An `edits_file` the project wrote is marked, also when it names the default: the Mix task then
+// wants the file to exist.
+func TestElixirConfigJSONMarksAWrittenEditsFile(t *testing.T) {
+	_, obj := elixirJSON(t, elixirCfg+"[elixir]\nedits_file = \"rules/upstream_edits.exs\"\n"+liveviewT)
+	if obj["edits_file_set"] != true {
+		t.Errorf("edits_file written: edits_file_set = %v, want true", obj["edits_file_set"])
+	}
+	_, obj = elixirJSON(t, elixirCfg+"[elixir]\nhouse_dir = \"h\"\n"+liveviewT)
+	if got, ok := obj["edits_file_set"]; ok {
+		t.Errorf("edits_file left out: edits_file_set = %v, want no key", got)
+	}
+}
+
+// A `house_dir` the project wrote is marked, also when it names the default: the Mix task then
+// wants the folder to exist.
+func TestElixirConfigJSONMarksAWrittenHouseDir(t *testing.T) {
+	_, obj := elixirJSON(t, elixirCfg+"[elixir]\nhouse_dir = \"rules/house\"\n"+liveviewT)
+	if obj["house_dir_set"] != true {
+		t.Errorf("house_dir written: house_dir_set = %v, want true", obj["house_dir_set"])
+	}
+	_, obj = elixirJSON(t, elixirCfg+liveviewT)
+	if got, ok := obj["house_dir_set"]; ok {
+		t.Errorf("house_dir left out: house_dir_set = %v, want no key", got)
+	}
+}
+
 // The expected line is the JSON form of 0.4.0 (no ASCII escaping):
 // non-ASCII kept, quote, backslash and tab escaped, ", " and ": " separators.
 func TestElixirConfigJsonByteEqualToZeroFour(t *testing.T) {
 	text := elixirCfg + "[elixir]\nhouse_dir = \"priv/häus\\\"x\"\nedits_file = \"priv/e.exs\"\n" +
 		"[[elixir.files]]\nname = \"testing.md\"\nsources = [\"a/ü\\\\b\", \"tab\\there\"]\npaths = [\"test/**\", \":oban_workers\"]\nhouse = \"shared.md\"\n" +
 		liveviewT
-	want := `{"version": 1, "otp_app": "demo_app", "house_dir": "priv/häus\"x", "edits_file": "priv/e.exs", "files": ` +
+	want := `{"version": 1, "otp_app": "demo_app", "house_dir": "priv/häus\"x", "house_dir_set": true, "edits_file": "priv/e.exs", "edits_file_set": true, "files": ` +
 		`[{"name": "testing.md", "sources": ["a/ü\\b", "tab\there"], "paths": ["test/**", ":oban_workers"], "house": "shared.md"}, ` +
 		`{"name": "liveview.md", "sources": ["phoenix:liveview"], "paths": [], "house": null}]}`
 	out, _ := elixirJSON(t, text)
@@ -272,7 +298,7 @@ func TestElixirConfigNeedsElixir(t *testing.T) {
 // The repr quoting in the messages and sorted unknown keys (the 0.4.0 answers).
 func TestUnknownKeysSortedWithPythonRepr(t *testing.T) {
 	got := refused(t, "stacks = [\"a\"]\nrepo = \"x\"\nref = \"v\"\nzz = 1\nAa = 2\n\"ü\" = 3\n\"a\\u00a0b\" = 1\n")
-	want := "buenzli.toml: unknown key(s) 'Aa', 'a\\xa0b', 'zz', 'ü'; allowed: code, core, docs, elixir, modules, otp_app, overrides, ref, repo, spec, stacks"
+	want := "buenzli.toml: unknown key(s) 'Aa', 'a\\xa0b', 'zz', 'ü'; allowed: code, core, docs, elixir, modules, otp_app, overrides, ref, refresh, repo, spec, stacks"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

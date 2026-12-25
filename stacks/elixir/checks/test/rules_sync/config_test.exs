@@ -77,7 +77,7 @@ defmodule Buenzli.RulesSync.ConfigTest do
   test "null house is omitted, version and otp_app are dropped", %{tmp_dir: root} do
     playbook = real!(root, @two_files)
     assert {:ok, config} = Config.load(bin(), root, playbook)
-    assert Keyword.keys(config) == [:house_dir, :edits_file, :files]
+    assert Keyword.keys(config) == [:files]
     assert {"alpha.md", spec} = List.last(Keyword.fetch!(config, :files))
     assert spec == [sources: ["phoenix:liveview"], paths: []]
   end
@@ -120,11 +120,45 @@ defmodule Buenzli.RulesSync.ConfigTest do
     assert message =~ "exit 1"
   end
 
-  test "defaults: house_dir rules/house, edits_file rules/upstream_edits.exs", %{tmp_dir: root} do
+  test "defaults: neither house_dir nor edits_file is passed on", %{tmp_dir: root} do
     playbook = real!(root, @two_files)
     assert {:ok, config} = Config.load(bin(), root, playbook)
+    refute Keyword.has_key?(config, :house_dir)
+    refute Keyword.has_key?(config, :edits_file)
+  end
+
+  test "an edits_file the project wrote is passed on", %{tmp_dir: root} do
+    json = String.replace(@valid_json, ~s("files":), ~s("edits_file_set": true, "files":))
+    playbook = fake_fetch_rules!(root, json, 0)
+    assert {:ok, config} = Config.load(bin(), root, playbook)
+    assert Keyword.fetch!(config, :edits_file) == "e.exs"
+  end
+
+  test "a house_dir the project wrote is passed on, also the default", %{tmp_dir: root} do
+    json = String.replace(@valid_json, ~s("files":), ~s("house_dir_set": true, "files":))
+    playbook = fake_fetch_rules!(root, json, 0)
+    assert {:ok, config} = Config.load(bin(), root, playbook)
     assert Keyword.fetch!(config, :house_dir) == "rules/house"
-    assert Keyword.fetch!(config, :edits_file) == "rules/upstream_edits.exs"
+  end
+
+  # An older binary marks nothing; a value other than the default was written by the project.
+  test "an unmarked value other than the default is passed on", %{tmp_dir: root} do
+    json =
+      @valid_json
+      |> String.replace("rules/house", "priv/house")
+      |> String.replace("e.exs", "priv/edits.exs")
+
+    playbook = fake_fetch_rules!(root, json, 0)
+    assert {:ok, config} = Config.load(bin(), root, playbook)
+    assert Keyword.fetch!(config, :house_dir) == "priv/house"
+    assert Keyword.fetch!(config, :edits_file) == "priv/edits.exs"
+  end
+
+  test "unmarked default values are not passed on", %{tmp_dir: root} do
+    json = String.replace(@valid_json, "e.exs", "rules/upstream_edits.exs")
+    playbook = fake_fetch_rules!(root, json, 0)
+    assert {:ok, config} = Config.load(bin(), root, playbook)
+    assert Keyword.keys(config) == [:files]
   end
 
   test "missing checkout names the folder and mix deps.get", %{tmp_dir: root} do

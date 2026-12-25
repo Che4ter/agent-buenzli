@@ -681,6 +681,64 @@ func TestCompareTextNamesTheRest(t *testing.T) {
 	}
 }
 
+// TestCompareFollowsUI: a hand copy is judged against the text of the project's own [spec] ui, and
+// neither a marker line nor a line of the other text counts as playbook text (Rest); a malformed marker
+// is exit 2 naming the file and line.
+func TestCompareFollowsUI(t *testing.T) {
+	files := map[string]string{"core/rules/core-spec.md": "# Specs\n\n<!-- ui:begin -->\nA screen note.\n\n- **SPEC-01** Screens.\n<!-- ui:end -->\n" +
+		"<!-- no-ui:begin -->\nA unit note.\n\n- **SPEC-10** Units.\n<!-- no-ui:end -->\n- **SPEC-05** Both.\n"}
+	playbookOf(t, files)
+	root := t.TempDir()
+	rule(t, root, "core-spec.md", "- **SPEC-01** Screens.\n- **SPEC-10** Units.\n- **SPEC-05** Both.\n")
+	rule(t, root, "marker.md", "<!-- ui:begin -->\n\n- **SPEC-05** Both.\n")
+	rule(t, root, "screen.md", "A screen note.\n\n- **SPEC-05** Both.\n")
+	rule(t, root, "unit.md", "A unit note.\n\n- **SPEC-05** Both.\n")
+	judged := func() (verdicts, rests map[string]string) {
+		t.Helper()
+		verdicts, rests = map[string]string{}, map[string]string{}
+		r := report(t, root)
+		for _, row := range r.Rows {
+			verdicts[row.ID] = row.Verdict
+		}
+		for _, f := range r.Files {
+			rests[filepath.Base(f.File)] = f.Rest
+		}
+		return verdicts, rests
+	}
+	verdicts, rests := judged()
+	if diff := cmp.Diff(map[string]string{"SPEC-01": Covered, "SPEC-10": Unknown, "SPEC-05": Covered}, verdicts); diff != "" {
+		t.Errorf("compare(no [spec]) verdicts (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{"core-spec.md": RestOwn, "marker.md": RestOwn, "screen.md": RestPlaybook, "unit.md": RestOwn}, rests); diff != "" {
+		t.Errorf("compare(no [spec]) rests (-want +got):\n%s", diff)
+	}
+	put(t, filepath.Join(root, fetchrules.ConfigName), "[spec]\nui = false\n")
+	verdicts, rests = judged()
+	if diff := cmp.Diff(map[string]string{"SPEC-01": Unknown, "SPEC-10": Covered, "SPEC-05": Covered}, verdicts); diff != "" {
+		t.Errorf("compare(ui = false) verdicts (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{"core-spec.md": RestOwn, "marker.md": RestOwn, "screen.md": RestOwn, "unit.md": RestPlaybook}, rests); diff != "" {
+		t.Errorf("compare(ui = false) rests (-want +got):\n%s", diff)
+	}
+	playbookOf(t, map[string]string{"core/rules/core-spec.md": "# Specs\n<!-- ui:begin -->\n"})
+	code, out, errs := run(t, "compare", "--root", root)
+	if want := "core/rules/core-spec.md: line 2: "; code != 2 || out != "" || !strings.Contains(errs, want) {
+		t.Errorf("compare(unclosed block) = %d, %q, %q; want 2, no output, %q", code, out, errs, want)
+	}
+}
+
+// An invalid [spec] table is exit 2 with the reader's message, never a comparison with the UI text.
+func TestInvalidSpecTableExitsTwo(t *testing.T) {
+	playbook(t)
+	root := t.TempDir()
+	rule(t, root, "core-time.md", "- **TIME-01** Use the clock.\n")
+	put(t, filepath.Join(root, fetchrules.ConfigName), "[spec]\nui = \"no\"\n")
+	code, out, errs := run(t, "compare", "--root", root)
+	if want := "buenzli.toml: [spec]: ui must be true or false\n"; code != 2 || out != "" || !strings.HasSuffix(errs, want) {
+		t.Errorf("compare(ui = \"no\") = %d, %q, %q; want 2, no output, %q", code, out, errs, want)
+	}
+}
+
 // A buenzli.toml that is not UTF-8 is exit 2 with one stderr line, nothing on stdout.
 func TestUnreadableConfigExitsTwo(t *testing.T) {
 	root := t.TempDir()
@@ -704,7 +762,7 @@ func TestAFileWhereARuleFolderGoesIsAnError(t *testing.T) {
 	dir := t.TempDir()
 	put(t, filepath.Join(dir, "core", "rules", "core-a.md"), "- **CORE-01** a\n")
 	put(t, filepath.Join(dir, "stacks", "elixir", "rules"), "not a folder")
-	if _, _, _, err := playbookIndex(dir, []string{"elixir"}); err == nil {
+	if _, _, _, err := playbookIndex(dir, []string{"elixir"}, true); err == nil {
 		t.Errorf("playbookIndex(%q) with a file as stacks/elixir/rules: nil error, want one", dir)
 	}
 }

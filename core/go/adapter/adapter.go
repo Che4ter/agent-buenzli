@@ -26,6 +26,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/dispatch"
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
@@ -51,7 +52,7 @@ func absolute(path, base string) string {
 	if !filepath.IsAbs(path) {
 		path = base + string(filepath.Separator) + path // joined unclean: Lenient follows links before ".."
 	}
-	return project.Lenient(path)
+	return fileio.Lenient(path)
 }
 
 // payloadCwd is the payload's cwd resolved leniently; "." (the process's folder) when it is absent.
@@ -60,7 +61,7 @@ func payloadCwd(p commonPayload) string {
 	if cwd == "" {
 		cwd = "."
 	}
-	return project.Lenient(cwd)
+	return fileio.Lenient(cwd)
 }
 
 // directoryOr is path resolved against base when it names a directory, else base.

@@ -23,6 +23,7 @@ defmodule Buenzli.Credo.UnmarkedSelfTimer do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Credo.IssueMeta
 
@@ -35,12 +36,14 @@ defmodule Buenzli.Credo.UnmarkedSelfTimer do
     lines = Credo.SourceFile.lines(source_file)
     ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
 
+    aliases = Aliases.aliases(ast)
+
     heads =
       for {_key, clauses} <- Calls.functions(ast), c <- clauses, do: {c.line, c.end_line}
 
     {_ast, issues} =
       Macro.prewalk(ast, [], fn node, acc ->
-        case timer(node) do
+        case timer(node, aliases) do
           {trigger, line} ->
             marked? =
               Common.marked?(lines, line, markers) or head_marked?(heads, lines, line, markers)
@@ -76,20 +79,26 @@ defmodule Buenzli.Credo.UnmarkedSelfTimer do
     end
   end
 
-  defp timer({{:., _, [{:__aliases__, _, [:Process]}, :send_after]}, meta, [{:self, _, _} | _]}),
-    do: {"Process.send_after(self(), ...)", meta[:line]}
+  defp timer({:send_update_after, meta, args}, _aliases)
+       when is_list(args) and length(args) in 3..4,
+       do: {"send_update_after", meta[:line]}
 
-  defp timer(
-         {{:., _, [{:__aliases__, _, [:Phoenix, :LiveView]}, :send_update_after]}, meta, args}
-       )
-       when is_list(args),
-       do: {"Phoenix.LiveView.send_update_after", meta[:line]}
+  defp timer({_, meta, args} = node, aliases) when is_list(args) do
+    case Calls.target(node, aliases) do
+      {"Process", :send_after} ->
+        if match?([{:self, _, _} | _], args),
+          do: {"Process.send_after(self(), ...)", meta[:line]}
 
-  defp timer({:send_update_after, meta, args}) when is_list(args) and length(args) in 3..4,
-    do: {"send_update_after", meta[:line]}
+      {"Phoenix.LiveView", :send_update_after} ->
+        {"Phoenix.LiveView.send_update_after", meta[:line]}
 
-  defp timer({{:., _, [:timer, fun]}, meta, args}) when fun in @timer_funs and is_list(args),
-    do: {":timer.#{fun}", meta[:line]}
+      {":timer", fun} when fun in @timer_funs ->
+        {":timer.#{fun}", meta[:line]}
 
-  defp timer(_), do: nil
+      _ ->
+        nil
+    end
+  end
+
+  defp timer(_node, _aliases), do: nil
 end

@@ -74,8 +74,9 @@ def test_the_one_dispatch_runs_core_hooks_then_the_stacks(packages):
         [("core", name) for name in CORE_HOOKS]
         + [("elixir", name) for name in ELIXIR_HOOKS]
         + [("go", "vet_changed"), ("go", "staticcheck_commit")]
+        + [("rust", "fmt_changed"), ("rust", "clippy_commit")]
     )
-    assert [stack["name"] for stack in dispatch["stacks"]] == ["elixir", "go"]
+    assert [stack["name"] for stack in dispatch["stacks"]] == ["elixir", "go", "rust"]
 
 
 def test_the_registrations_of_the_merged_plugin(packages):
@@ -132,7 +133,7 @@ def test_status_message_on_codex_handlers_only(packages, tmp_path):
 
 def test_registration_timeout_is_the_sum_of_the_entries_on_the_event(packages):
     # dispatch runs the entries of one event one after the other in one process and caps none of
-    # them itself, so the harness waits for the sum: core 20 (path rules, spec phase) + Credo 90 + flow reminder 10 + Go vet 45 after an apply_patch
+    # them itself, so the harness waits for the sum: core 20 (path rules, spec phase) + Credo 90 + flow reminder 10 + Go vet 45 + Rust fmt 20 after an apply_patch
     doc = hooks_json(packages)
     dispatch = json.loads((packages / PLUGIN / "hooks" / "dispatch.json").read_text("utf-8"))
     assert "timeout" not in json.dumps(dispatch)  # no per-hook cap in the dispatch file
@@ -143,10 +144,13 @@ def test_registration_timeout_is_the_sum_of_the_entries_on_the_event(packages):
     assert timeouts("SessionStart") == [35]  # digest 10 + bundled digest 10 + setup check 10 + reported reset 5
     assert timeouts("SubagentStart") == [20]  # digest 10 + bundled digest 10
     assert timeouts("PostToolUse") == [
-        165,
-        135,
-    ]  # path rules 10 + spec phase 10 + Credo 90 + flow reminder 10 + Go vet 45; Credo and Go vet on shell
-    assert timeouts("PreToolUse") == [180]  # the Credo and Go vet snapshots 90 + 45 + staticcheck at commit 45
+        185,
+        155,
+    ]  # path rules 10, spec phase 10, Credo 90, flow reminder 10, Go vet 45, Rust fmt 20
+    assert timeouts("PreToolUse") == [245]  # snapshots Credo 90, Go vet 45, Rust fmt 20 + staticcheck 45 + Clippy 45
+    # the number that the Rust hooks README states is the one of the build
+    readme = (REPO / "stacks/rust/hooks/README.md").read_text("utf-8")
+    assert re.findall(r"It is (\d+) s:", readme) == [str(timeouts("PreToolUse")[0])]
     for event in ("SessionStart", "SubagentStart", "PostToolUse"):
         for _, handler in handlers(doc, event):
             assert handler["statusMessage"], (event, handler)

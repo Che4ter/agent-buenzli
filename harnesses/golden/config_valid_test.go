@@ -20,6 +20,15 @@ var invalidOnPurpose = map[string][]string{
 		"[docs] `format` must be a positive integer",
 		"[spec] `choice` must be",
 	},
+	// proves a file without `stacks` is no rules project: fetch-rules refuses it
+	"config-docs-only": {"`stacks` must be a list of strings"},
+	// prove the advice for a file that fetch-rules refuses; TestAdviceEndsInAValidConfig applies it
+	"stack-not-listed-no-repo":     {"`stacks` must be a list of strings"},
+	"stacks-missing-elixir-and-go": {"`stacks` must be a list of strings"},
+	"stacks-missing-no-stack":      {"`stacks` must be a list of strings"},
+	"rules-ref-elixir-removed":     {"`ref` is refused when"},
+	// proves an invalid [refresh] auto counts as not set
+	"refresh-auto-inside-the-range": {"auto must be true or false"},
 }
 
 // configProblems checks the buenzli.toml texts one case writes against the validation and the

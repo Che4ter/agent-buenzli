@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
@@ -326,5 +328,118 @@ func handled(t *testing.T) func(model.Decision, error) model.Decision {
 			t.Fatalf("handler error: %v", err)
 		}
 		return d
+	}
+}
+
+// A file with a new time and the same content did not change in the branch.
+func TestChangedFilesSkipsTouchedFile(t *testing.T) {
+	for name, base := range map[string]string{"against the merge base": "main", "against HEAD": "trunk"} {
+		t.Run(name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rel, text := range map[string]string{"touched.ex": "a\n", "edited.ex": "a\n", "old.ex": "a\nb\nc\n", "mode.ex": "a\n", "gone.ex": "a\n"} {
+				put(t, root, rel, text)
+			}
+			git(t, root, "init", "-q", "-b", base)
+			git(t, root, "add", ".")
+			git(t, root, "commit", "-q", "-m", "init")
+			put(t, root, "edited.ex", "b\n")
+			put(t, root, "empty.ex", "")
+			git(t, root, "add", "empty.ex")
+			git(t, root, "mv", "old.ex", "new.ex")
+			git(t, root, "rm", "-q", "gone.ex")
+			git(t, root, "update-index", "--chmod=+x", "mode.ex")
+			if err := os.Chmod(filepath.Join(root, "mode.ex"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			past := time.Now().Add(-time.Hour) // TIME-01: a file time, so that the index holds another one
+			if err := os.Chtimes(filepath.Join(root, "touched.ex"), past, past); err != nil {
+				t.Fatal(err)
+			}
+			got, err := changedFiles(t.Context(), root)
+			want := []string{"edited.ex", "empty.ex", "mode.ex", "new.ex"}
+			if diff := cmp.Diff(want, got); err != nil || diff != "" {
+				t.Errorf("changedFiles() error = %v, mismatch (-want +got):\n%s", err, diff)
+			}
+		})
+	}
+}
+
+func symlink(t *testing.T, target, name string) {
+	t.Helper()
+	if err := os.Symlink(target, name); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+}
+
+func TestEditThroughALink(t *testing.T) {
+	p := newProj(t)
+	p.twoLiveViews(t)
+	link := filepath.Join(t.TempDir(), "link")
+	symlink(t, p.root, link)
+	ev := p.event("s")
+	ev.Edits = []model.EditedFile{{Path: filepath.Join(link, "lib", "demo_app_web", "live", "desk_live.ex")}}
+	if got := text(handled(t)(Handle(t.Context(), ev, p.env()))); !strings.Contains(got, "SPEC-01") {
+		t.Errorf("Handle(edit through a link) = %q, want the reminder", got)
+	}
+}
+
+func TestMixRootBelowToplevelThroughALink(t *testing.T) {
+	p := newProj(t)
+	sub := filepath.Join(p.root, "backend")
+	put(t, sub, "mix.exs", "defmodule Backend.MixProject do\nend\n")
+	put(t, sub, "lib/demo_app_web/live/a_live.ex", "defmodule DemoAppWeb.ALive do\nend\n")
+	put(t, sub, "lib/demo_app_web/live/b_live.ex", "defmodule DemoAppWeb.BLive do\nend\n")
+	dir := t.TempDir()
+	toTop, toSub := filepath.Join(dir, "top"), filepath.Join(dir, "sub")
+	symlink(t, p.root, toTop)
+	symlink(t, sub, toSub)
+	for _, c := range []struct{ name, root string }{
+		{"through a link to the repository", filepath.Join(toTop, "backend")},
+		{"a link to the subfolder", toSub},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ev := p.event(c.name)
+			ev.Edits = []model.EditedFile{{Path: filepath.Join(c.root, "lib", "demo_app_web", "live", "a_live.ex")}}
+			env := p.env()
+			env.StackRoots = map[string]string{"elixir": c.root}
+			if got := text(handled(t)(Handle(t.Context(), ev, env))); !strings.Contains(got, "backend/lib/demo_app_web/live/b_live.ex") {
+				t.Errorf("Handle(root %s) = %q, want the reminder", c.root, got)
+			}
+		})
+	}
+}
+
+// The LiveViews are committed, so only the merge base with the base branch shows them.
+func TestEveryMergeBaseBranchIsRead(t *testing.T) {
+	for _, tc := range []struct {
+		name, base string
+		originHead bool
+		want       bool
+	}{
+		{name: "origin/HEAD", base: "trunk", originHead: true, want: true},
+		{name: "main", base: "main", want: true},
+		{name: "master", base: "master", want: true},
+		{name: "no known base", base: "trunk", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newProj(t)
+			if tc.base != "main" {
+				git(t, p.root, "branch", "-q", "-m", "main", tc.base)
+			}
+			if tc.originHead {
+				git(t, p.root, "update-ref", "refs/remotes/origin/"+tc.base, tc.base)
+				git(t, p.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+tc.base)
+			}
+			p.twoLiveViews(t)
+			git(t, p.root, "add", ".")
+			git(t, p.root, "commit", "-q", "-m", "two screens")
+			d := handled(t)(Handle(t.Context(), p.event("s", "lib/demo_app_web/live/desk_live.ex"), p.env()))
+			if got := len(d.Context) == 1; got != tc.want {
+				t.Errorf("Handle(base %s) context = %q, want a reminder %v", tc.base, d.Context, tc.want)
+			}
+		})
 	}
 }

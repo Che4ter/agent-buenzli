@@ -13,9 +13,10 @@
 // from ./core/go/cmd/buenzli of the repository root.
 //
 // One line per path: `<path> <bytes> <utf16-units> <codepoints> <files>`; files are sorted and
-// comma-separated, an always-loaded file is marked `*`. For elixir two more lines per
-// path follow: `<path>#rules` (the rule files without the opt-in modules) and `<path>#init` (the
-// `buenzli fetch-rules --init` set, digest.md and elixir.md only).
+// comma-separated, an always-loaded file is marked `*`. With -playbook the first line of a path
+// takes every opt-in module. For elixir and rust one more line per path follows:
+// `<path>#rules` (the rule files without the opt-in modules, the set `buenzli fetch-rules --init`
+// writes).
 // Exit status: 0 ok, 2 usage or missing table, 1 otherwise.
 package main
 
@@ -68,7 +69,7 @@ type Load struct {
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fl := flag.NewFlagSet("ruleload", flag.ContinueOnError)
 	fl.SetOutput(stderr)
-	playbook := fl.String("playbook", "", "measure a built project of this stack (go or elixir)")
+	playbook := fl.String("playbook", "", "measure a built project of this stack (go, elixir or rust)")
 	tree := fl.String("tree", "", "playbook tree to read with -playbook (default: the repository root)")
 	if err := fl.Parse(args); err != nil {
 		return fmt.Errorf("%w: %v", errUsage, err)

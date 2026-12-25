@@ -1,4 +1,4 @@
-> **Status (2026-12-09):** current — docs format 1, template. In the copy, delete this line (the next line becomes the status line) and every row marked "(add when created)" whose document does not exist yet; add the row back with the document. The links resolve only in the copy (they point at the project's documents).
+> **Status (2026-12-09):** current — docs format 1, template. In the copy, delete this line (the next line becomes the status line) and every row and line marked "(add when created)" whose document does not exist yet; add the row back with the document. The links resolve only in the copy (they point at the project's documents).
 
 > **Status (YYYY-MM-DD):** current — the docs index, docs format 1. Playbook commit: <sha of agent-buenzli adopted>.
 
@@ -15,6 +15,7 @@ Every current document is listed here with its Diátaxis type
 | [product/decisions.md](product/decisions.md) | record | everyone, UI reviewers first | binding product decisions |
 | [product/ideas.md](product/ideas.md) | record | owner, brainstorms | long-term ideas not yet placed |
 | [decisions/README.md](decisions/README.md) | record | everyone, reviewers first | decision log (MADR) |
+| [decisions/adr-template.md](decisions/adr-template.md) | reference | everyone writing a record | the decision record template (MADR plus project fields) |
 | [architecture/README.md](architecture/README.md) | explanation | developers, agents | lean arc42 map |
 | [conventions.md](conventions.md) (add when created) | reference | developers, agents | binding code rules, each linking its ADR |
 | [testing.md](testing.md) (add when created) | reference | developers, agents | test strategy and commands |

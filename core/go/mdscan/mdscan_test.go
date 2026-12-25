@@ -48,6 +48,14 @@ func TestFenceRules(t *testing.T) {
 		{[]string{"~~~ `x`", "y", "~~~"}, []bool{true, true, true}}, // a tilde fence may hold one
 		{[]string{"    ```", "y"}, []bool{false, false}},            // four spaces: indented code, no fence
 		{[]string{"```", "``` x", "```"}, []bool{true, true, true}},
+		{[]string{"- ```sh", "  x", "  ```", "y"}, []bool{true, true, true, false}},
+		{[]string{"10. ~~~", "    x", "    ~~~", "y"}, []bool{true, true, true, false}},
+		{[]string{"- ```", "      ```", "  ```", "y"}, []bool{true, true, true, false}},   // too deep to close
+		{[]string{"```", "- ```", "```", "y"}, []bool{true, true, true, false}},           // a marker closes nothing
+		{[]string{"- ```", "  x", "", "  y", "z"}, []bool{true, true, true, true, false}}, // ends with its item
+		{[]string{"- ```", " ```", "x", "```"}, []bool{true, true, true, true}},           // and may open anew
+		{[]string{"- ```", "- ```", "  x", "y"}, []bool{true, true, true, false}},         // as the next item's
+		{[]string{"- ```", "\tx", "  ```", "y"}, []bool{true, true, true, false}},         // a tab is four columns
 	}
 	for _, c := range cases {
 		t.Run(fmt.Sprintf("%q", c.lines), func(t *testing.T) {

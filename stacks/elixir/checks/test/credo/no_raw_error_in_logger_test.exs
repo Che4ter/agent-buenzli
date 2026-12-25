@@ -579,4 +579,34 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
       end
     end
   end
+
+  test "piped calls are read like the direct ones" do
+    for body <- [
+          "\"failed: \#{inspect(error)}\" |> Logger.error()",
+          "Logger.error(\"failed: \#{error |> inspect()}\")"
+        ] do
+      "defmodule Sample do\n  require Logger\n  def run(error), do: #{body}\nend\n"
+      |> to_source_file()
+      |> run_check(NoRawErrorInLogger)
+      |> assert_issue()
+    end
+  end
+
+  test "a piped Exception.message of an atom-bound variable is accepted" do
+    """
+    defmodule Sample do
+      require Logger
+
+      def run(x) do
+        case x do
+          {:error, reason} when is_atom(reason) ->
+            Logger.error("failed: \#{reason |> Exception.message()}")
+        end
+      end
+    end
+    """
+    |> to_source_file()
+    |> run_check(NoRawErrorInLogger)
+    |> refute_issues()
+  end
 end

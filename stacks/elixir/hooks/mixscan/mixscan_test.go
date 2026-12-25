@@ -2,6 +2,7 @@ package mixscan
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,15 +19,6 @@ func mixFile(t *testing.T, text string) string {
 		t.Fatal(err)
 	}
 	return path
-}
-
-func appsDirOf(lines []Line) string {
-	for _, line := range lines {
-		if v, ok := line.AppsPath(); ok {
-			return v
-		}
-	}
-	return ""
 }
 
 func codeOf(text string) string {
@@ -50,18 +42,18 @@ func TestAppsPathPatternMatchesUnicodeSpace(t *testing.T) {
 func TestAppsPathWithFileSeparatorChar(t *testing.T) {
 	path := mixFile(t, "defmodule U do\n  def project, do: [apps_path:\x1c\"services\"]\nend\n")
 	lines := Lines(context.Background(), path)
-	if len(lines) != 3 || !lines[1].IsUmbrella() || appsDirOf(lines) != "services" {
+	if len(lines) != 3 || !lines[1].IsUmbrella() || AppsDir(lines) != "services" {
 		t.Errorf("lines %+v", lines)
 	}
 	path = mixFile(t, "defmodule U do\n  @s \"apps_path: \\\"x\\\"\"\nend\n")
-	if lines := Lines(context.Background(), path); appsDirOf(lines) != "" || lines[1].IsUmbrella() {
+	if lines := Lines(context.Background(), path); AppsDir(lines) != "" || lines[1].IsUmbrella() {
 		t.Errorf("a string is not apps_path: %+v", lines)
 	}
 }
 
 func TestMixLinesEndAtLoneCarriageReturn(t *testing.T) {
 	lines := Lines(context.Background(), mixFile(t, "defmodule U do\r  # comment\r  def project, do: [apps_path: \"svc\"]\rend\r"))
-	if len(lines) != 4 || !lines[2].IsUmbrella() || appsDirOf(lines) != "svc" {
+	if len(lines) != 4 || !lines[2].IsUmbrella() || AppsDir(lines) != "svc" {
 		t.Fatalf("lines %+v", lines)
 	}
 	// \v, \f, U+0085 and U+2028 are not line ends here
@@ -135,5 +127,71 @@ func TestMixLinesOversizeIsLogged(t *testing.T) {
 	}
 	if got := Lines(context.Background(), filepath.Join(t.TempDir(), "missing")); got != nil {
 		t.Errorf("a missing file has no lines, got %+v", got)
+	}
+}
+
+func TestAppsPathSpellings(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{
+		{"apps", "apps"}, {"apps/", "apps"}, {"./apps", "apps"}, {"./apps/", "apps"},
+		{"services//api", "services/api"}, {"", ""},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			lines := Decode([]byte("apps_path: \"" + tc.value + "\"\n"))
+			if got := AppsDir(lines); got != tc.want {
+				t.Errorf("AppsPath(%q) = %q, want %q", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
+// A lowercase sigil has escapes and interpolation, an uppercase one neither.
+func TestSigilEscapesByCase(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text    string
+		codeApp bool
+	}{
+		"lowercase escaped closer":     {`~s(a\) app: :x) y`, false},
+		"lowercase interpolation open": {`~s(#{) app: :x`, false},
+		"uppercase no interpolation":   {`~S(#{) app: :x`, true},
+		"uppercase escaped closer":     {`~S(a\) app: :x) y`, false},
+		"uppercase escaped backslash":  {`~S(a\\) app: :x`, true},
+		"multi-letter uppercase":       {`~HEEX(#{) app: :x`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := strings.Contains(codeOf(tc.text+"\n"), "app: :x"); got != tc.codeApp {
+				t.Errorf("scan(%q) keeps app: as code = %v, want %v", tc.text, got, tc.codeApp)
+			}
+		})
+	}
+}
+
+// An offset of Join means the same place in both texts; only a tuple whose atom ends counts.
+func TestJoinAndDependencies(t *testing.T) {
+	text := "[ # {:buenzli_elixir, 1}\r\n \"é\", {:buenzli_elixir_x, 1},\r\n {\r\n :buenzli_elixir, 2}, {:buenzli_elixir}]\r\n"
+	raw, code := Join(Decode([]byte(text)))
+	if want := strings.TrimSuffix(strings.ReplaceAll(text, "\r\n", "\n"), "\n"); raw != want || len(code) != len(raw) {
+		t.Fatalf("Join = %q, %q, want raw %q and code of the same length", raw, code, want)
+	}
+	want := []int{strings.Index(raw, "{\n"), strings.LastIndex(raw, "{")}
+	if diff := cmp.Diff(want, Dependencies(code)); diff != "" {
+		t.Errorf("Dependencies (-want +got):\n%s", diff)
+	}
+}
+
+// The pattern is Unicode-aware; the Go pattern spells the class out.
+func TestDependenciesMatchUnicodeSpace(t *testing.T) {
+	for _, s := range []string{"{:buenzli_elixir", "{ :buenzli_elixir, 1", "{\u3000:buenzli_elixir}", "{\u00a0\u2003:buenzli_elixir}", "{\x1c:buenzli_elixir}", "{\u0085:buenzli_elixir}", "{\v\f:buenzli_elixir}", "{:buenzli_elixir\u00e4}"} {
+		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
+			if len(Dependencies(s)) != 1 {
+				t.Errorf("Dependencies should match %q", s)
+			}
+		})
+	}
+	for _, s := range []string{"{:buenzli_elixir_x}", "{:buenzli_elixir9", "{:buenzli_elixir?x", "{:buenzli_elixir!", "[:buenzli_elixir]", "{\u200b:buenzli_elixir}"} {
+		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
+			if len(Dependencies(s)) != 0 {
+				t.Errorf("Dependencies should not match %q", s)
+			}
+		})
 	}
 }

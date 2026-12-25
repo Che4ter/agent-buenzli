@@ -1,7 +1,9 @@
 defmodule Buenzli.Credo.OneWritePerEventTest do
   use Credo.Test.Case
 
+  alias Buenzli.Credo.BangInEvent
   alias Buenzli.Credo.OneWritePerEvent
+  alias Buenzli.Credo.SwallowedChangesetError
 
   defp check(code),
     do: code |> to_source_file() |> run_check(OneWritePerEvent, placeholders: :allow)
@@ -158,8 +160,7 @@ defmodule Buenzli.Credo.OneWritePerEventTest do
 
     for check <- [
           OneWritePerEvent,
-          Buenzli.Credo.SwallowedChangesetError,
-          Buenzli.Credo.BangInEvent,
+          BangInEvent,
           Buenzli.Credo.CatchAllElse
         ] do
       prefixes =
@@ -170,6 +171,90 @@ defmodule Buenzli.Credo.OneWritePerEventTest do
       assert [list] = prefixes
       assert list == OneWritePerEvent.param_defaults()[:write_prefixes]
       assert list == check.param_defaults()[:write_prefixes]
+    end
+
+    # advisory, so not in the example; its default is the same list
+    assert SwallowedChangesetError.param_defaults()[:write_prefixes] ==
+             OneWritePerEvent.param_defaults()[:write_prefixes]
+  end
+
+  for alias_lines <- [
+        "alias MyApp.Projects\n  alias Projects.Tasks",
+        "alias MyApp.Projects\n  alias Projects.{Tasks, Notes}",
+        "alias MyApp.Projects.Tasks, as: Tasks, warn: false",
+        "alias MyApp.Projects.Other, warn: false, as: Tasks"
+      ] do
+    test "two writes through #{inspect(alias_lines)} are reported" do
+      """
+      defmodule Sample do
+        #{unquote(alias_lines)}
+
+        def handle_event("go", params, socket) do
+          Tasks.create_task(params)
+          Tasks.update_task(params)
+          {:noreply, socket}
+        end
+      end
+      """
+      |> check()
+      |> assert_issue()
+    end
+  end
+
+  describe "a callee that writes nothing, over the run" do
+    @secrets """
+    defmodule MyApp.Secrets do
+      import Ecto.Changeset
+
+      def update_secret(secret, attrs), do: secret |> cast(attrs, [:name]) |> apply_action(:update)
+      def put_errors(changeset, message), do: add_error(changeset, :name, message)
+      def save_secret(secret), do: MyApp.Repo.insert(secret)
+    end
+    """
+
+    defp check_run(body, extra \\ @secrets) do
+      live = """
+      defmodule MyAppWeb.Live do
+        alias MyApp.Hubs
+        alias MyApp.Secrets
+
+        def handle_event("go", params, socket) do
+          #{body}
+          {:noreply, socket}
+        end
+      end
+      """
+
+      [live, extra]
+      |> Enum.with_index(fn code, n -> to_source_file(code, "lib/file_#{n}.ex") end)
+      |> run_check(OneWritePerEvent, placeholders: :allow)
+    end
+
+    test "a builder of a changeset or struct is no write" do
+      """
+      {:ok, secret} = Secrets.update_secret(%MyApp.Secret{}, params)
+      changeset = Secrets.put_errors(secret, "taken")
+      Hubs.delete_secret(socket.assigns.hub, changeset)
+      """
+      |> check_run()
+      |> refute_issues()
+    end
+
+    test "a callee that writes and one outside the run count" do
+      """
+      {:ok, secret} = Secrets.save_secret(params)
+      Hubs.delete_secret(socket.assigns.hub, secret)
+      """
+      |> check_run()
+      |> assert_issue(fn issue -> assert issue.message =~ "2 context writes" end)
+    end
+
+    test "two writes in exclusive branches stay one" do
+      """
+      if params["new"], do: Secrets.save_secret(params), else: Hubs.update_secret(params)
+      """
+      |> check_run()
+      |> refute_issues()
     end
   end
 end

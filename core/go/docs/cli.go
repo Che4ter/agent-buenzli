@@ -12,16 +12,23 @@ import (
 	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/internal/argparse"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/templates"
 )
 
-// Usage is the help text of `buenzli docs`.
-const Usage = `usage: buenzli docs inventory [--root <dir>] [--json]
+// Usage is the help text of `buenzli docs`. Its link names the docs format at the binary's tag.
+func Usage() string {
+	return usageHead + "\nThe docs format: https://github.com/Che4ter/agent-buenzli/blob/v" + version.String() +
+		"/core/docs-approach/README.md\n\n" + usageBody
+}
+
+const usageHead = `usage: buenzli docs inventory [--root <dir>] [--json]
        buenzli docs check [--root <dir>]
        buenzli docs template --list | <name>
+`
 
-inventory  Detects the project's docs against the docs format ([core/docs-approach/README.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/docs-approach/README.md)) and
+const usageBody = `inventory  Detects the project's docs against the docs format and
            prints, without writing anything: the style (none, own, close), the detection result
            per capability (decision_log, decision_index, status_lines, docs_index, product_log,
            specs, guard, architecture) with its counts, every doc with its status and proposed
@@ -30,7 +37,7 @@ inventory  Detects the project's docs against the docs format ([core/docs-approa
            valid UTF-8, symlinks: never followed) and what will not be touched.
            --json prints the same as one JSON object.
 
-check      The guard of docs format 1 ([core/docs-approach/README.md](https://github.com/Che4ter/agent-buenzli/blob/main/core/docs-approach/README.md) section 8): status lines
+check      The guard of docs format 1 (its section 8): status lines
            (history and decision records exempt; specs and plans, by the [spec] globs of
            buenzli.toml, only when it records [spec] choice = "playbook"), docs/README.md lists
            every current doc and no missing path, decision records named NNNN-*.md with unique
@@ -41,8 +48,8 @@ check      The guard of docs format 1 ([core/docs-approach/README.md](https://gi
            <path>:<line>: <rule>: <message> (line 0: the whole file). A symlink is never
            followed: one stderr note per symlink, no finding.
 
-template   Prints a template of the docs format embedded in this binary (listed in [core/templates/embed.go](https://github.com/Che4ter/agent-buenzli/blob/main/core/templates/embed.go));
-           --list prints their names.
+template   Prints a template of the docs format embedded in this binary; --list prints
+           their names.
 
   --root <dir>  the project root; default the Git root of the working folder, else the working
                 folder.
@@ -96,7 +103,7 @@ func (o Options) Main(ctx context.Context, args []string, stdout, stderr io.Writ
 		return usageError(stderr, "no subcommand")
 	}
 	if argparse.HasHelp(args) || args[0] == "help" {
-		fmt.Fprint(stdout, Usage)
+		fmt.Fprint(stdout, Usage())
 		return 0
 	}
 	cfg := argparse.Config{Options: []argparse.Option{rootOption}, Equals: argparse.EqualsValues}
@@ -173,7 +180,7 @@ func files(n int) string {
 }
 
 func usageError(stderr io.Writer, msg string) int {
-	fmt.Fprintf(stderr, "buenzli docs: %s\n%s", msg, Usage)
+	fmt.Fprintf(stderr, "buenzli docs: %s\n%s", msg, Usage())
 	return 2
 }
 

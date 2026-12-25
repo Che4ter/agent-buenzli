@@ -19,7 +19,7 @@ func planDoc(tasks string) string {
 func checkPlan(t *testing.T, root, plan string) ([]Finding, []Note) {
 	t.Helper()
 	put(t, root, "docs/plans/p.md", plan)
-	f, n, err := CheckPlan(context.Background(), root, "docs/plans/p.md")
+	f, n, err := CheckPlan(context.Background(), root, "docs/plans/p.md", DefaultGlobs())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestPlanSpecPathEscapesRoot(t *testing.T) {
 	for _, p := range []string{"../a.md", "../../../../" + strings.TrimPrefix(outside, "/") + "/a.md", outside + "/a.md"} {
 		t.Run(p, func(t *testing.T) {
 			put(t, root, "docs/plans/p.md", "# Plan\n\n**Spec:** `"+p+"`\n\n"+goodTasks)
-			f, n, err := CheckPlan(context.Background(), root, "docs/plans/p.md")
+			f, n, err := CheckPlan(context.Background(), root, "docs/plans/p.md", DefaultGlobs())
 			if err != nil || len(f) != 0 || len(n) != 1 || !strings.Contains(n[0].Text, "outside the root") {
 				t.Fatalf("%q: %s %v %v", p, texts(f), n, err)
 			}
@@ -340,4 +340,32 @@ func TestPlanSpecLinkAngleBracketKeepsParen(t *testing.T) {
 	if len(f) != 1 || !strings.Contains(f[0].Text, `"Guest reserves a book"`) {
 		t.Fatalf("bare form must read %q: %s", "a", texts(f))
 	}
+}
+
+func TestPlanNoUIWithoutFlowTableIsSilent(t *testing.T) {
+	cases := []struct{ name, spec string }{
+		{"structure table", noUISpec},
+		{"structure line", structureNA},
+		{"no section at all", "# T\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			put(t, root, "docs/specs/a.md", c.spec)
+			put(t, root, "docs/plans/p.md", planDoc("### Task 1: x\n"))
+			f, n, err := CheckPlan(t.Context(), root, "docs/plans/p.md", Globs{NoUI: true})
+			if err != nil || len(f) != 0 || len(n) != 0 {
+				t.Errorf("CheckPlan(no UI, %s) = %v, %v, %v; want nothing", c.name, f, n, err)
+			}
+		})
+	}
+	t.Run("a flow table is still checked", func(t *testing.T) {
+		root := t.TempDir()
+		put(t, root, "docs/specs/a.md", planSpec)
+		put(t, root, "docs/plans/p.md", planDoc("### Task 1: x\n"))
+		f, _, err := CheckPlan(t.Context(), root, "docs/plans/p.md", Globs{NoUI: true})
+		if err != nil || len(f) != 2 {
+			t.Errorf("CheckPlan(no UI, flow table) = %v, %v; want 2 SPEC-08 findings", f, err)
+		}
+	})
 }

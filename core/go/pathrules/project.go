@@ -12,6 +12,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
@@ -191,7 +192,7 @@ func readInside(folder, path string) (ruleText, error) {
 	if err != nil {
 		return ruleText{}, err
 	}
-	if _, ok := relative(target, folder); !ok {
+	if !project.Inside(folder, target) {
 		return ruleText{}, valueError("outside .claude/rules")
 	}
 	f, err := fileio.Open(target)

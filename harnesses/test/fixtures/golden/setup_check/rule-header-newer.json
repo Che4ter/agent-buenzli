@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0-rc.1\"\nstacks = [\"go\"]\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0-rc.1\"\nstacks = [\"go\"]\n"
     },
     {
       "write": "@PROJECT@/.claude/rules/go-a.md",
@@ -55,6 +55,7 @@
           "contains": [
             "header version this plugin does not read",
             "claude plugin update agent-buenzli@agent-buenzli",
+            "then restart Claude Code. The update changes one install: a project- or local-scope install belongs to one project, so repeat it in each project that has one.",
             "@LAUNCHER_Q@ setup decline core.rule_header --root @PROJECT_Q@ --data-dir @DATA_Q@"
           ]
         }

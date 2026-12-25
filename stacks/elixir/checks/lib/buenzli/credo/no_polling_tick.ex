@@ -24,16 +24,18 @@ defmodule Buenzli.Credo.NoPollingTick do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Calls
   alias Credo.IssueMeta
 
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
-    aliases = source_file |> Credo.SourceFile.ast() |> Aliases.aliases()
-    helpers = helper_senders(source_file, aliases)
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
+    aliases = Aliases.aliases(ast)
+    helpers = helper_senders(ast, aliases)
 
-    source_file
+    ast
     |> Credo.Code.prewalk(&walk(&1, &2, issue_meta, {helpers, aliases}))
     |> Enum.reject(&Common.marked?(lines, &1.line_no, ["tick"], previous_line: false))
     |> Common.finish(__MODULE__, source_file, issue_meta)
@@ -41,8 +43,8 @@ defmodule Buenzli.Credo.NoPollingTick do
 
   # Local functions (other than handle_info) that `Process.send_after(self(), msg, _)`:
   # %{name => [message key]}.
-  defp helper_senders(source_file, aliases) do
-    source_file
+  defp helper_senders(ast, aliases) do
+    ast
     |> Credo.Code.prewalk(
       fn
         {kind, _, [head, body]} = ast, acc when kind in [:def, :defp] ->
@@ -67,9 +69,6 @@ defmodule Buenzli.Credo.NoPollingTick do
 
   defp function_name(_), do: nil
 
-  defp walk({:., _, [:timer, :send_interval]} = ast, issues, issue_meta, _ctx),
-    do: {ast, [issue(issue_meta, ast, ":timer.send_interval polls") | issues]}
-
   defp walk({kind, _, [head, body]} = ast, issues, issue_meta, {_helpers, aliases} = ctx)
        when kind in [:def, :defp] do
     case handled_message(head, aliases) do
@@ -78,7 +77,11 @@ defmodule Buenzli.Credo.NoPollingTick do
     end
   end
 
-  defp walk(ast, issues, _issue_meta, _ctx), do: {ast, issues}
+  defp walk(ast, issues, issue_meta, {_helpers, aliases}) do
+    if Calls.target(ast, aliases) == {":timer", :send_interval},
+      do: {ast, [issue(issue_meta, ast, ":timer.send_interval polls") | issues]},
+      else: {ast, issues}
+  end
 
   defp handled_message({:when, _, [head | _]}, aliases), do: handled_message(head, aliases)
 
@@ -89,7 +92,7 @@ defmodule Buenzli.Credo.NoPollingTick do
 
   defp reschedules(body, msg, def_ast, issues, issue_meta, {helpers, aliases}) do
     if Enum.any?(sent_messages(body, aliases), &same?(msg, &1)) or
-         calls_sender?(body, msg, helpers) do
+         calls_sender?(body, msg, {helpers, aliases}) do
       [issue(issue_meta, def_ast, "handle_info re-sends its own message (polling)") | issues]
     else
       issues
@@ -100,10 +103,14 @@ defmodule Buenzli.Credo.NoPollingTick do
   defp sent_messages(body, aliases) do
     body
     |> Macro.prewalk([], fn
-      {{:., _, [{:__aliases__, _, [:Process]}, :send_after]}, _, [target, sent, _ms | _]} = node,
-      acc ->
+      {_, _, [target, sent, _ms | _]} = node, acc ->
         key = message_key(sent, aliases)
-        {node, if(self_call?(target) and key != nil, do: [key | acc], else: acc)}
+
+        sent? =
+          self_call?(target) and key != nil and
+            Calls.target(node, aliases) == {"Process", :send_after}
+
+        {node, if(sent?, do: [key | acc], else: acc)}
 
       node, acc ->
         {node, acc}
@@ -112,14 +119,16 @@ defmodule Buenzli.Credo.NoPollingTick do
   end
 
   # A call to a local helper that re-sends `msg`.
-  defp calls_sender?(body, msg, helpers) do
+  defp calls_sender?(body, msg, {helpers, aliases}) do
     body
-    |> Macro.prewalk(false, fn
-      {name, _, args} = node, acc when is_atom(name) and is_list(args) ->
-        {node, acc or Enum.any?(Map.get(helpers, name, []), &same?(msg, &1))}
+    |> Macro.prewalk(false, fn node, acc ->
+      case Calls.call_of(node, aliases) do
+        {:local, name, _arity, _line} ->
+          {node, acc or Enum.any?(Map.get(helpers, name, []), &same?(msg, &1))}
 
-      node, acc ->
-        {node, acc}
+        _ ->
+          {node, acc}
+      end
     end)
     |> elem(1)
   end

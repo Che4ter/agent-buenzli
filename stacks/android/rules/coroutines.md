@@ -15,7 +15,7 @@ paths:
 
 # Coroutines and flows
 
-`(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision. Cancellation and catching: KT-08, KT-07 in `android-kotlin.md`. detekt checks: see the stack README, "Tools".
+`(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision. Cancellation and catching: KT-08, KT-07 in `android-kotlin.md`. detekt checks: see [Tools](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/android/README.md#tools).
 
 - **KTCORO-01** Inject dispatchers as constructor parameters; never hard-code `Dispatchers.IO` or `Dispatchers.Default` inside a class body (a default parameter value is fine). *(check: detekt InjectDispatcher)*
 - **KTCORO-02** Suspend functions are main-safe: the class that does blocking work moves it off the main thread with `withContext`; callers never wrap it.

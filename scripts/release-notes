@@ -6,9 +6,11 @@ Usage: scripts/release-notes <version> [--changelog PATH] [--repo OWNER/NAME]
   --changelog   defaults to the CHANGELOG.md at the root of this script's repo.
   --repo        names the repo in the verify line (default Che4ter/agent-buenzli).
 
-The body of the heading `## v<version> (<YYYY-MM-DD>)` up to the next `## ` heading is printed with its
+The body of the heading `## v<version> (<YYYY-MM-DD>)` up to the next `## ` heading (neither one inside a code
+fence) is printed with its
 subsections, trailing blank lines dropped, then a blank line and the verify line.
-Exit 0; exit 2 (one stderr line) when the heading is missing or says `(unreleased)`, or on a usage error.
+Exit 0; exit 2 (one stderr line) when the heading is missing or says `(unreleased)`, a code fence is
+not closed, or on a usage error.
 """
 
 import argparse
@@ -17,22 +19,19 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from changelog_sections import outside_fences, section_body  # noqa: E402  # reason: the sibling module
 
 SEMVER = r"\d+\.\d+\.\d+(?:-rc\.\d+)?"
 DEFAULT_REPO = "Che4ter/agent-buenzli"
 
 
-def section(text, version):
-    """The lines under `## v<version> (<date>)`, or None."""
+def section(lines, version):
+    """The lines under `## v<version> (<date>)` of outside_fences' lines, or None."""
     heading = re.compile(r"## v" + re.escape(version) + r" \(\d{4}-\d{2}-\d{2}\)$")
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if heading.fullmatch(line):
-            body = []
-            for nxt in lines[i + 1 :]:
-                if nxt.startswith("## "):
-                    break
-                body.append(nxt)
+    for i, (line, markdown) in enumerate(lines):
+        if markdown and heading.fullmatch(line):
+            body = [nxt for nxt, _ in section_body(lines, i)]
             while body and not body[0].strip():
                 body.pop(0)
             while body and not body[-1].strip():
@@ -58,7 +57,11 @@ def main(argv):
     except (OSError, UnicodeDecodeError) as e:
         print(f"release-notes: {args.changelog}: unreadable ({type(e).__name__})", file=sys.stderr)
         return 2
-    body = section(text, args.version)
+    lines, unclosed = outside_fences(text)
+    if unclosed:
+        print(f"release-notes: {args.changelog}: a code fence is not closed", file=sys.stderr)
+        return 2
+    body = section(lines, args.version)
     if body is None:
         print(f"release-notes: no section ## v{args.version} in {args.changelog}", file=sys.stderr)
         return 2

@@ -61,6 +61,19 @@ def test_documented_limits_match_stack_toml_context_limit():
     assert documented == expected
 
 
+def test_core_hooks_readme_names_every_call():
+    """The hooks README next to a stack.toml names each handler the file calls: a user who sees a
+    hook in dispatch.json or `buenzli explain` finds there what it does and when."""
+    missing = []
+    for toml in [REPO / "core" / "stack.toml", *sorted((REPO / "stacks").glob("*/stack.toml"))]:
+        readme = toml.parent / "hooks" / "README.md"
+        text = readme.read_text(encoding="utf-8")
+        for hook in tomllib.loads(toml.read_text(encoding="utf-8")).get("hooks", []):
+            if f"`{hook['call']}`" not in text:
+                missing.append(f"{readme.relative_to(REPO)}: {hook['call']}")
+    assert missing == []
+
+
 CHARS_PER_TOKEN = 3  # a conservative bound for Markdown rule text (code and symbols run low)
 
 

@@ -12,22 +12,44 @@ defmodule Buenzli.Credo.ForBlockWithoutKey do
       unique within the list (a duplicate raises at render): use a row id, never a label or
       content; when no unique id exists, mark the site instead of inventing a key.
 
-      Scans `~H` sigils in `.ex` files and whole `.heex` files. A block `for` with one generator
+      Scans `~H` sigils in `.ex` files (Credo reads no `.heex` template). A block `for` with one generator
       over a slot declared on the same function (`slot :action` and `for a <- @action do`, as
       `mix phx.new` generates for a table's actions) is accepted: slot entries are fixed by the
       caller's markup.
+      Templates only a controller renders are never diffed and are accepted: the `~H` of a
+      `*HTML` module that calls `embed_templates`, when its
+      `*Controller` is in the run and nothing but a controller names it: no other module, in
+      code or in HEEx, and no `.heex` file the module does not embed (the `.heex` files beside
+      and below the folders of the run's source files are read for this). A function component
+      that both sides can call is reported, and so is a run without the controller (the hook
+      after an edit).
+      See "Credo on changed files only" in the package README.
       Marker: `<%!-- for-ok: <reason> --%>` on the line or in the comment block above it.
       """
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.ControllerTemplates
   alias Buenzli.Credo.Common.Slots
   alias Credo.IssueMeta
 
   @block_for ~r/<%=?\s*for\s/
 
   @impl true
-  def run(%Credo.SourceFile{} = source_file, params \\ []) do
+  def run_on_all_source_files(exec, source_files, params),
+    do:
+      ControllerTemplates.with_templates(
+        exec,
+        source_files,
+        params,
+        &super(exec, source_files, &1)
+      )
+
+  @impl true
+  def run(%Credo.SourceFile{} = source_file, params \\ []),
+    do: ControllerTemplates.run_unless_only(params, source_file, &scan/2)
+
+  defp scan(source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
     decls = Slots.declared_slots(source_file)

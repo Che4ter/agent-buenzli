@@ -4,7 +4,7 @@
     "name": "Che4ter"
   },
   "metadata": {
-    "description": "agent-buenzli: the stickler for your coding agents. One plugin, a language-free core plus a hook set per detected stack."
+    "description": "agent-buenzli: the stickler for your coding agents. One plugin, a language-free core, rules for Elixir, Android, Go and Rust, and the hooks of each detected stack."
   },
   "renames": {
     "buenzli-core": "agent-buenzli",
@@ -20,7 +20,7 @@
         "ref": "main",
         "sha": "30d0fc40ab698181d381f24835a54d4df5743c78"
       },
-      "description": "Language-free rule delivery and the hooks of each detected stack (Elixir: Credo on changed lines, setup check, skills)."
+      "description": "Language-free rule delivery and the hooks of each detected stack (Elixir: Credo on changed lines, setup check, skills; Go: gofmt, go vet and staticcheck; Rust: rustfmt and Clippy; Android: rules only, no hooks)."
     }
   ]
 }

@@ -347,13 +347,26 @@ defmodule Buenzli.Binary do
   defp check_cache(path, asset, want, task) do
     case File.read(path) do
       {:ok, bytes} ->
-        if same?(bytes, want), do: :hit, else: drop_cached(path, asset, task)
+        if same?(bytes, want),
+          do: restore_exec(path, asset),
+          else: drop_cached(path, asset, task)
 
       {:error, :enoent} ->
         :miss
 
       {:error, _} ->
         drop_cached(path, asset, task)
+    end
+  end
+
+  # A restored CI cache or artifact can lose the execute bit; `System.cmd/3` would then raise.
+  defp restore_exec(path, asset) do
+    with {:ok, %File.Stat{mode: mode}} <- File.stat(path),
+         0 <- Bitwise.band(mode, 0o100),
+         {:error, reason} <- File.chmod(path, 0o755) do
+      error("cannot make the cached #{asset} executable (#{:file.format_error(reason)}): #{path}")
+    else
+      _ -> :hit
     end
   end
 

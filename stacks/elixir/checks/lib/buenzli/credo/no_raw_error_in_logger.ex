@@ -32,6 +32,7 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ErrorReason
   alias Credo.IssueMeta
 
@@ -43,7 +44,7 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
     issue_meta = IssueMeta.for(source_file, params)
-    ast = Credo.SourceFile.ast(source_file)
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
     describe = Params.get(params, :describe, __MODULE__)
     modules = params |> Params.get(:safe_reason_calls, __MODULE__) |> ErrorReason.safe_modules!()
     safe = {modules, Aliases.aliases(ast)}
@@ -53,13 +54,19 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
-  defp walk(
-         {{:., _, [{:__aliases__, _, [:Logger]}, level]}, _, args},
-         binders,
-         issues,
-         {issue_meta, safe, describe}
-       )
-       when level in @levels do
+  defp walk({_, _, args} = node, binders, issues, {issue_meta, safe, describe}) do
+    case Calls.target(node, elem(safe, 1)) do
+      {"Logger", level} when level in @levels ->
+        report(args, binders, issues, {issue_meta, safe, describe})
+
+      _ ->
+        issues
+    end
+  end
+
+  defp walk(_ast, _binders, issues, _ctx), do: issues
+
+  defp report(args, binders, issues, {issue_meta, safe, describe}) do
     {_args, found} = Macro.prewalk(args, [], &raw_error(&1, &2, {binders, safe}))
 
     Enum.reduce(found, issues, fn {trigger, line}, acc ->
@@ -74,31 +81,20 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
     end)
   end
 
-  defp walk(_ast, _binders, issues, _ctx), do: issues
-
-  defp raw_error(
-         {{:., _, [{:__aliases__, _, [:Exception]}, :message]}, meta, [arg]} = ast,
-         acc,
-         ctx
-       ),
-       do:
-         if(atom_var?(arg, ctx),
-           do: {ast, acc},
-           else: {ast, [{"Exception.message", meta[:line]} | acc]}
-         )
-
-  defp raw_error(
-         {{:., _, [{:__aliases__, _, [:Exception]}, :message]}, meta, _} = ast,
-         acc,
-         _ctx
-       ),
-       do: {ast, [{"Exception.message", meta[:line]} | acc]}
-
   defp raw_error({:inspect, meta, [{name, _, vctx} = arg]} = ast, acc, ctx)
        when name in @error_names and is_atom(vctx) do
     if atom_var?(arg, ctx),
       do: {ast, acc},
       else: {ast, [{"inspect(#{name})", meta[:line]} | acc]}
+  end
+
+  defp raw_error({_, meta, args} = ast, acc, {_binders, {_modules, aliases}} = ctx) do
+    with {"Exception", :message} <- Calls.target(ast, aliases),
+         false <- match?([_], args) and atom_var?(hd(args), ctx) do
+      {ast, [{"Exception.message", meta[:line]} | acc]}
+    else
+      _ -> {ast, acc}
+    end
   end
 
   defp raw_error(ast, acc, _ctx), do: {ast, acc}

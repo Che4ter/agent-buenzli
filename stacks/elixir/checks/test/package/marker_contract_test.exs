@@ -7,7 +7,11 @@ defmodule Buenzli.Package.MarkerContractTest do
   # Every module of the package (checks, ratchets, generators, tasks), not only the
   # Credo checks: a ratchet or task that reads a marker follows the same grammar.
   @lib Path.expand("../../lib", __DIR__)
-  @markers Path.join(@lib, "buenzli_elixir/credo/common/markers.ex")
+  @markers Path.join(@lib, "buenzli/credo/common/markers.ex")
+
+  test "the excluded module is where the grammar lives" do
+    assert File.regular?(@markers)
+  end
 
   test "no module other than Common.Markers compiles its own -ok: marker pattern" do
     offenders =
@@ -17,6 +21,42 @@ defmodule Buenzli.Package.MarkerContractTest do
           do: "#{Path.relative_to(file, @lib)}: #{inspect(pattern)}"
 
     assert offenders == [], "use Common.marked?/3 instead of: #{Enum.join(offenders, "; ")}"
+  end
+
+  test "a check with marker_aliases: passes them at every marker read" do
+    files =
+      for file <- Path.wildcard(Path.join(@lib, "buenzli/credo/*.ex")),
+          source = File.read!(file),
+          source =~ "marker_aliases:",
+          do: {Path.relative_to(file, @lib), Code.string_to_quoted!(source)}
+
+    assert files != []
+
+    offenders =
+      for {file, ast} <- files, {line, args} <- marker_reads(ast), not aliases?(args) do
+        "#{file}:#{line}"
+      end
+
+    assert offenders == [], "pass aliases: here: #{Enum.join(offenders, ", ")}"
+  end
+
+  defp marker_reads(ast) do
+    {_ast, found} =
+      Macro.prewalk(ast, [], fn
+        {{:., _, [_module, fun]}, meta, args} = node, acc
+        when fun in [:marked?, :marked_between?] ->
+          {node, [{meta[:line], args} | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
+  end
+
+  defp aliases?(args) do
+    opts = List.last(args)
+    Keyword.keyword?(opts) and Keyword.has_key?(opts, :aliases)
   end
 
   # Regex literals (`~r`) and `Regex.compile/1,2` arguments whose text names a marker.

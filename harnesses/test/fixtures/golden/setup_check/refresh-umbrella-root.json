@@ -1,0 +1,59 @@
+{
+  "name": "refresh-umbrella-root",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule U.MixProject do\n  def project, do: [apps_path: \"apps\"]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/apps/web/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+    },
+    {
+      "mkdir": "@PROJECT@/apps/web/lib"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.3.1\", depth: 1]},\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/apps/web/lib"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.7 to 0.8. Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v0.8.0 and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made."
+          ]
+        }
+      }
+    }
+  ]
+}

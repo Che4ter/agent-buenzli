@@ -25,7 +25,7 @@ func TestRunKillsGrandchildrenAtTheDeadline(t *testing.T) {
 	t.Setenv("PATH", dir+":/bin:/usr/bin")
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if _, _, _, err := run(ctx, dir, "go", "vet"); !errors.Is(err, errTimeout) {
+	if _, _, _, err := (goTools{}).run(ctx, dir, "go", "vet"); !errors.Is(err, errTimeout) {
 		t.Fatalf("run(go vet) err = %v, want errTimeout", err)
 	}
 	pid := readPID(t, marker)

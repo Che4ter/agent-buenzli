@@ -3,6 +3,7 @@ package fetchrules
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -68,6 +69,7 @@ func TestValidateMessagesPinned(t *testing.T) {
 		{"docs format too large", androidCfg + "[docs]\nchoice = \"own\"\nformat = 2147483648\n", "buenzli.toml: [docs] `format` must be a positive integer, got 2147483648"},
 		{"docs format without choice", androidCfg + "[docs]\nformat = 1\n", "buenzli.toml: [docs] `format` is set without `choice`: add [docs] choice = \"own\" or \"playbook\", or remove `format`"},
 		{"duplicate key", androidCfg + "stacks = [\"b\"]\n", "buenzli.toml: toml: line 4 (last key \"stacks\"): Key 'stacks' has already been defined."},
+		{"key too deep", androidCfg + strings.Repeat("a.", 32) + "a = 1\n", "buenzli.toml: line 4: keys nested deeper than 32 levels; shorten the dotted key"},
 		{"core_stack", androidCfg + "core_stack = \"x\"\n", "buenzli.toml: `core_stack` was removed in 0.4.0: list \"elixir\" in `stacks` with `otp_app` and run `mix buenzli.rules_sync`, which writes the core rules too (the 0.4.0 entry of CHANGELOG.md describes the conversion)"},
 	}
 	for _, c := range cases {
@@ -84,7 +86,7 @@ func TestValidateMessagesPinned(t *testing.T) {
 // validator's, not the struct decoder's).
 func TestValidateTwoFaultsReportTheFirstCheck(t *testing.T) {
 	cases := []struct{ name, text, want string }{
-		{"top keys before stacks", "stacks = 3\nzz = 1\n", "buenzli.toml: unknown key(s) 'zz'; allowed: code, core, docs, elixir, modules, otp_app, overrides, ref, repo, spec, stacks"},
+		{"top keys before stacks", "stacks = 3\nzz = 1\n", "buenzli.toml: unknown key(s) 'zz'; allowed: code, core, docs, elixir, modules, otp_app, overrides, ref, refresh, repo, spec, stacks"},
 		{"stacks before core", "core = 1\nstacks = [\"A\"]\n", "buenzli.toml: invalid stack name 'A'"},
 		{"core before repo", "repo = \"x\"\ncore = 1\nstacks = [\"elixir\"]\n", "buenzli.toml: `core` must be true or false"},
 		{"repo before otp_app", "otp_app = \"Bad\"\nref = \"x\"\nrepo = \"x\"\nstacks = [\"elixir\"]\n", "buenzli.toml: `repo` is refused when \"elixir\" is listed: mix.lock pins the playbook sha (the dependency checkout); remove it"},
@@ -187,7 +189,7 @@ func TestValidatedConfigFields(t *testing.T) {
 			"aa.md": {Paths: []string{}, HasPaths: true},
 			"bb.md": {Paths: []string{"x/**"}, HasPaths: true, Skip: "", HasSkip: true},
 		},
-		Elixir: &ElixirTable{HouseDir: "rules/mine", EditsFile: "rules/upstream_edits.exs", Files: []ElixirFile{
+		Elixir: &ElixirTable{HouseDir: "rules/mine", HouseDirSet: true, EditsFile: "rules/upstream_edits.exs", Files: []ElixirFile{
 			{Name: "liveview.md", Sources: []string{"phoenix:liveview"}, Paths: []string{}},
 			{Name: "oban.md", Sources: []string{"oban:workers", "x"}, Paths: []string{":oban_workers"}, House: &empty},
 		}},

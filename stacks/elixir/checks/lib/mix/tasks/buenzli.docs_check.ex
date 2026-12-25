@@ -14,8 +14,8 @@ defmodule Mix.Tasks.Buenzli.DocsCheck do
   ## Arguments
 
   `--root PATH` only, passed to the binary as given; without it the root is the Git toplevel
-  of the working folder (`git rev-parse --show-toplevel`), and outside a Git repository the
-  task stops with exit 2. Any other argument stops it with the usage line (exit 2).
+  of the working folder (`git rev-parse --show-toplevel`); outside a Git repository, or
+  without `git` on the PATH, the task stops with exit 2. Any other argument stops it with the usage line (exit 2).
 
   ## The binary
 
@@ -56,8 +56,12 @@ defmodule Mix.Tasks.Buenzli.DocsCheck do
   defp docs_root!(root) when is_binary(root), do: root
 
   defp docs_root!(nil) do
-    # unsafe-ok: cmd: fixed `git` with literal arguments, no shell
-    case System.cmd("git", ["rev-parse", "--show-toplevel"], stderr_to_stdout: true) do
+    git =
+      System.find_executable("git") ||
+        Mix.raise(@task <> ": git is not on the PATH; pass --root PATH", exit_status: 2)
+
+    # unsafe-ok: cmd: the `git` found on the PATH with literal arguments, no shell
+    case System.cmd(git, ["rev-parse", "--show-toplevel"], stderr_to_stdout: true) do
       {out, 0} ->
         String.trim_trailing(out, "\n")
 

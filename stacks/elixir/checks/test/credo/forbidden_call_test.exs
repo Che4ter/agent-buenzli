@@ -677,4 +677,61 @@ defmodule Buenzli.Credo.ForbiddenCallTest do
                )
     end
   end
+
+  describe "priv/repo with the example config" do
+    @describetag :tmp_dir
+
+    @seed """
+    alias Shop.Repo
+    Repo.transaction(fn -> :ok end)
+    name = System.get_env("NAME")
+    Repo.query!("select * from users where name = '\#{name}'")
+    """
+
+    setup %{tmp_dir: dir} do
+      {:ok, _apps} = Application.ensure_all_started(:credo)
+      shell = Process.whereis(Credo.CLI.Output.Shell)
+      {:group_leader, leader} = Process.info(shell, :group_leader)
+      {:ok, output} = StringIO.open("")
+      Process.group_leader(shell, output)
+      on_exit(fn -> Process.group_leader(shell, leader) end)
+
+      example =
+        "config.credo.exs.example"
+        |> File.read!()
+        |> String.replace("MyApp", "Shop")
+        |> String.replace("my_app", "shop")
+
+      File.mkdir_p!(Path.join(dir, "config"))
+      File.mkdir_p!(Path.join(dir, "priv/repo"))
+      File.write!(Path.join(dir, "config/.credo.exs"), example)
+      File.write!(Path.join(dir, "priv/repo/seeds.exs"), @seed)
+    end
+
+    # The ids reported for the seed by the two checks, in a run over `args`.
+    defp reported(dir, included, args \\ []) do
+      project = %{configs: [%{name: "default", files: %{included: included, excluded: []}}]}
+      File.write!(Path.join(dir, ".credo.exs"), inspect(project))
+
+      File.cd!(dir, fn ->
+        exec = Credo.run(["--strict", "--mute-exit-status"] ++ args)
+
+        for issue <- Credo.Execution.get_issues(exec),
+            issue.check in [ForbiddenCall, Buenzli.Credo.UnsafeApi],
+            issue.filename == "priv/repo/seeds.exs",
+            do: hd(Regex.run(~r/[A-Z]+-\d+/, issue.message))
+      end)
+      |> Enum.sort()
+    end
+
+    test "a run reads the seed only when the project's files include priv/repo/", %{tmp_dir: dir} do
+      assert reported(dir, ["lib/"]) == []
+      assert reported(dir, ["lib/", "priv/repo/"]) == ["ECTO-11", "UNSAFE-03"]
+    end
+
+    # The plugin's Credo hook names the edited file, which overrides the project's list.
+    test "a run on the named file reads it without that entry", %{tmp_dir: dir} do
+      assert reported(dir, ["lib/"], ["priv/repo/seeds.exs"]) == ["ECTO-11", "UNSAFE-03"]
+    end
+  end
 end

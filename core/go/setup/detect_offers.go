@@ -12,6 +12,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/docs"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
@@ -27,7 +28,7 @@ func detectConfig(_ context.Context, p Probe) (Result, error) {
 	if root == "" {
 		return Result{}, nil
 	}
-	if r := p.StackRoots["elixir"]; r != "" && filepath.Clean(r) == filepath.Clean(root) {
+	if r := p.StackRoots["elixir"]; r != "" && project.SameDir(root)(r) {
 		return Result{Root: root}, nil
 	}
 	cfg := filepath.Join(root, configName)
@@ -73,7 +74,7 @@ var (
 		1: "decision record numbers are unique and never reused, records carry MADR front matter (status through the written status map, partial supersession, amendments), every other doc a status line, and the docs and decision indexes are generated",
 	}
 	specChanges = map[int]string{
-		1: "one status line per spec (> **Status (date):** current — <state>, or history — shipped in <sha> | superseded by <path>) and a flow table or a not-applicable line",
+		1: "one status line per spec (> **Status (date):** current — <state>, or history — shipped in <sha> | superseded by <path>) and a flow table or a not-applicable line (without a UI: the \"Structure and boundaries\" table or its line)",
 	}
 )
 
@@ -97,7 +98,7 @@ func bumpText(kind string, have, current int, changes map[int]string) string {
 var docsOffers = map[docs.Style]string{
 	docs.StyleNone:  "This project has no docs in the agent-buenzli docs format yet (fewer than 3 Markdown files under docs/). The docs-migrate skill can start them: the docs index, the decision index and status lines on what exists (docs format version %d).",
 	docs.StyleOwn:   "This project keeps its docs in its own structure (decision records without MADR front matter, or status lines in another shape). The docs-migrate skill can migrate them to the agent-buenzli docs format version %d in a branch; record numbers, decision text and bodies stay as written.",
-	docs.StyleClose: "This project's docs are close to the agent-buenzli docs format (MADR front matter, status lines in the format). The docs-migrate skill can apply the changes of docs format version %d in a branch.",
+	docs.StyleClose: "This project's docs already follow the agent-buenzli docs format (MADR front matter, status lines in the format); only the answer is missing: buenzli.toml records no [docs] choice. The docs-migrate skill records it in a branch, with whatever docs format version %d still asks for.",
 }
 
 // detectDocs: the Git-root config pins 0.5 or newer and records no [docs] answer for the current
@@ -155,7 +156,11 @@ func detectSpecFormat(ctx context.Context, p Probe) (Result, error) {
 	if c.Set {
 		vars["offer"] = bumpText("spec", c.Format, docs.SpecFormat, specChanges)
 	} else {
-		vars["offer"] = fmt.Sprintf("This project has specs that are not history, and buenzli.toml records no answer for the agent-buenzli spec format version %d (the status line and the flow table of core-spec.md). The spec-upgrade skill can upgrade the open specs in a branch; shipped and history specs are left as they are.", docs.SpecFormat)
+		table := "the flow table"
+		if g.NoUI {
+			table = "the \"Structure and boundaries\" table"
+		}
+		vars["offer"] = fmt.Sprintf("This project has specs that are not history, and buenzli.toml records no answer for the agent-buenzli spec format version %d (the status line and %s of core-spec.md). The spec-upgrade skill can upgrade the open specs in a branch; shipped and history specs are left as they are.", docs.SpecFormat, table)
 	}
 	return Result{Missing: true, Root: root, Vars: vars}, nil
 }
@@ -166,7 +171,7 @@ func detectSpecFormat(ctx context.Context, p Probe) (Result, error) {
 // non-regular file is not read. With no open spec found and something unread the answer is
 // "none", never a guess.
 func openSpec(ctx context.Context, p Probe, root string, g speccheck.Globs) (bool, error) {
-	out, _, code, err := project.RunGit(ctx, root, []string{"ls-files", "-z", "--cached", "--others", "--exclude-standard"}, specFormatTimeout, true)
+	out, _, code, err := gitrun.Run(ctx, root, []string{"ls-files", "-z", "--cached", "--others", "--exclude-standard"}, specFormatTimeout, true)
 	if err != nil {
 		return false, err
 	}

@@ -64,7 +64,7 @@ func TestSkipTestdataVendor(t *testing.T) {
 	}
 }
 
-func TestSkipBuildIgnored(t *testing.T) {
+func TestBuildsForHost(t *testing.T) {
 	other := "_windows.go"
 	if runtime.GOOS == "windows" {
 		other = "_linux.go"
@@ -75,14 +75,23 @@ func TestSkipBuildIgnored(t *testing.T) {
 		"plain.go":   "package a\n",
 		"tagged.go":  "//go:build " + runtime.GOOS + "\n\npackage a\n",
 	})
-	tests := map[string]reason{"ignored.go": reasonBuildIgnored, "x" + other: reasonBuildIgnored, "plain.go": "", "tagged.go": ""}
+	tests := map[string]bool{"ignored.go": false, "x" + other: false, "plain.go": true, "tagged.go": true}
 	for name, want := range tests {
 		t.Run(name, func(t *testing.T) {
-			if got := skipReason(root, filepath.Join(root, name)); got != want {
-				t.Errorf("skipReason(%s) = %q, want %q", name, got, want)
+			path := filepath.Join(root, name)
+			if got := buildsForHost(path); got != want {
+				t.Errorf("buildsForHost(%s) = %v, want %v", name, got, want)
+			}
+			if got := skipReason(root, path); got != "" {
+				t.Errorf("skipReason(%s) = %q, want it checked (gofmt reads no build constraints)", name, got)
 			}
 		})
 	}
+	t.Run("cannot be read", func(t *testing.T) {
+		if got := buildsForHost(filepath.Join(root, "missing.go")); !got {
+			t.Errorf("buildsForHost(missing.go) = %v, want true", got)
+		}
+	})
 }
 
 func TestParseVetOutput(t *testing.T) {

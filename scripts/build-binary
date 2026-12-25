@@ -2,7 +2,8 @@
 # The one place that holds the release build flags. Builds the buenzli binary:
 #   scripts/build-binary <out-file> [goos goarch] [-- extra go build args]
 # Host target by default; the version comes from VERSION. Prints nothing on success. Exit 1: the build
-# failed; exit 2: usage, `go` missing, or `go version` differs from .tool-versions (the message names both).
+# failed; exit 2: usage, `go` missing, `go version` fails (the message repeats what go said) or differs from
+# .tool-versions (the message names both).
 # The golden test runner passes `-- -tags goldentest`; no other caller repeats these flags.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -24,7 +25,11 @@ export GOTOOLCHAIN=local
 export GOFLAGS='' GOWORK=off GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT=''
 command -v go >/dev/null 2>&1 || { echo "build-binary: go not found on PATH (needs go $(awk '$1=="go"{print $2}' "$root/.tool-versions"))" >&2; exit 2; }
 want=$(awk '$1=="go"{print $2}' "$root/.tool-versions")
-have=$(go version | awk '{print $3}')
+if ! said=$(go version 2>&1); then
+  echo "build-binary: go did not run: $said" >&2
+  exit 2
+fi
+have=$(printf '%s\n' "$said" | awk '$1=="go" && $2=="version" {print $3}') # a shim may warn on stderr first
 if [ "$have" != "go$want" ]; then
   echo "build-binary: go version is $have, .tool-versions pins go$want" >&2
   exit 2

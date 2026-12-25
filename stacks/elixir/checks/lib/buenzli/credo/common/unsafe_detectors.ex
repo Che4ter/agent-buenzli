@@ -198,7 +198,7 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
   defp detect(:ssrf, node, aliases, ctx) do
     case Calls.call_of(node, aliases) do
       {:remote, mod, fun, _arity, line} ->
-        if Enum.any?(urls(mod, fun, args(node)), &(not fixed_url?(&1, ctx))),
+        if Enum.any?(urls(mod, fun, args(node), aliases), &(not fixed_url?(&1, ctx))),
           do: [{"#{mod}.#{fun}", line}],
           else: []
 
@@ -262,34 +262,29 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
   @req_funs ~w(get get! post post! put put! patch patch! delete delete! head head! request
                request! run run!)a
 
-  defp urls("Req", fun, [first | rest]) when fun in @req_funs do
+  defp urls("Req", fun, [first | rest], aliases) when fun in @req_funs do
     first_urls =
       cond do
         keyword?(first) -> url_opts(first)
-        req_new?(first) -> first |> args() |> Enum.flat_map(&url_opts/1)
+        Calls.target(first, aliases) == {"Req", :new} -> Enum.flat_map(args(first), &url_opts/1)
         true -> [first]
       end
 
     first_urls ++ Enum.flat_map(rest, &url_opts/1)
   end
 
-  defp urls(":httpc", :request, [method, request | _]) when is_atom(method),
+  defp urls(":httpc", :request, [method, request | _], _aliases) when is_atom(method),
     do: request |> tuple_first() |> List.wrap()
 
-  defp urls(":httpc", :request, [url | _]), do: [url]
-  defp urls("Finch", :build, [_method, url | _]), do: [url]
-  defp urls(_mod, _fun, _args), do: []
+  defp urls(":httpc", :request, [url | _], _aliases), do: [url]
+  defp urls("Finch", :build, [_method, url | _], _aliases), do: [url]
+  defp urls(_mod, _fun, _args, _aliases), do: []
 
   defp url_opts(opts) do
     if keyword?(opts),
       do: for({key, value} <- opts, key in [:url, :base_url], do: value),
       else: []
   end
-
-  defp req_new?({{:., _, [{:__aliases__, _, [:Req]}, :new]}, _, args}) when is_list(args),
-    do: true
-
-  defp req_new?(_node), do: false
 
   defp tuple_first({url, _headers}), do: url
   defp tuple_first({:{}, _, [url | _]}), do: url
@@ -350,13 +345,14 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
   # `conn.params`, `conn.path_params`, `conn.query_params`, `conn.body_params`, and a
   # variable bound (`=`, `<-`) from any of these. A path the server builds (a literal, a
   # module attribute, the priv or temp dir, a generated key) is no site, and neither is
-  # the result of `Path.safe_relative/2`.
+  # the result of `Path.safe_relative/2`, or of `Path.safe_join/2` with a root that is
+  # no outside data.
   defp path_hits(ast, aliases) do
     for {_key, clauses} <- Calls.functions(ast),
         clause <- clauses,
-        tainted = tainted_vars(clause),
+        tainted = tainted_vars(clause, aliases),
         {fun, line, path_args} <- file_calls(clause.body, aliases),
-        Enum.any?(path_args, &tainted?(&1, tainted)),
+        Enum.any?(path_args, &tainted?(&1, {tainted, aliases})),
         is_integer(line),
         do: {Map.fetch!(@categories, :path), line, "File.#{fun}"}
   end
@@ -378,7 +374,7 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
 
   # The variables of the handler's data arguments, then every variable bound from a
   # tainted value, until nothing changes.
-  defp tainted_vars(clause) do
+  defp tainted_vars(clause, aliases) do
     seed =
       clause
       |> data_args()
@@ -386,16 +382,18 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
       |> MapSet.new()
 
     bindings = bindings(clause.body)
-    grow(seed, bindings)
+    grow(seed, bindings, aliases)
   end
 
-  defp grow(tainted, bindings) do
+  defp grow(tainted, bindings, aliases) do
     next =
       Enum.reduce(bindings, tainted, fn {lhs, rhs}, acc ->
-        if tainted?(rhs, acc), do: MapSet.union(acc, MapSet.new(pattern_vars(lhs))), else: acc
+        if tainted?(rhs, {acc, aliases}),
+          do: MapSet.union(acc, MapSet.new(pattern_vars(lhs))),
+          else: acc
       end)
 
-    if MapSet.equal?(next, tainted), do: tainted, else: grow(next, bindings)
+    if MapSet.equal?(next, tainted), do: tainted, else: grow(next, bindings, aliases)
   end
 
   defp data_args(%{name: :handle_event, args: [_event, params, _socket]}), do: [params]
@@ -437,25 +435,28 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
 
   @conn_data [:params, :path_params, :query_params, :body_params]
 
-  defp tainted?({{:., _, [{:__aliases__, _, [:Path]}, fun]}, _, _args}, _tainted)
-       when fun in [:safe_relative, :safe_relative_to],
-       do: false
+  defp tainted?({:@, _, _attr}, _ctx), do: false
 
-  defp tainted?({:@, _, _attr}, _tainted), do: false
-
-  defp tainted?({{:., _, [{:conn, _, ctx}, field]}, _, []}, _tainted)
+  defp tainted?({{:., _, [{:conn, _, ctx}, field]}, _, []}, _ctx)
        when is_atom(ctx) and field in @conn_data,
        do: true
 
-  defp tainted?({name, _, ctx}, tainted) when is_atom(name) and is_atom(ctx),
-    do: MapSet.member?(tainted, name) or params_name?(name)
+  defp tainted?({name, _, var_ctx}, {tainted, _aliases})
+       when is_atom(name) and is_atom(var_ctx),
+       do: MapSet.member?(tainted, name) or params_name?(name)
 
-  defp tainted?({left, _meta, right}, tainted),
-    do: tainted?(left, tainted) or tainted?(right, tainted)
+  defp tainted?({left, _meta, right} = node, {_, aliases} = ctx) do
+    case Calls.target(node, aliases) do
+      {"Path", fun} when fun in [:safe_relative, :safe_relative_to] -> false
+      # `safe_join(root, path)` checks `path` only; the result still holds `root`.
+      {"Path", :safe_join} -> node |> args() |> Enum.take(1) |> tainted?(ctx)
+      _ -> tainted?(left, ctx) or tainted?(right, ctx)
+    end
+  end
 
-  defp tainted?({left, right}, tainted), do: tainted?(left, tainted) or tainted?(right, tainted)
-  defp tainted?(list, tainted) when is_list(list), do: Enum.any?(list, &tainted?(&1, tainted))
-  defp tainted?(_leaf, _tainted), do: false
+  defp tainted?({left, right}, ctx), do: tainted?(left, ctx) or tainted?(right, ctx)
+  defp tainted?(list, ctx) when is_list(list), do: Enum.any?(list, &tainted?(&1, ctx))
+  defp tainted?(_leaf, _ctx), do: false
 
   defp params_name?(name) do
     name = Atom.to_string(name)

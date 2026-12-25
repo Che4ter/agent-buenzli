@@ -17,12 +17,42 @@ compiled with the dependency in `:dev` and `:test`; nothing is copied).
   `[<app>, :repo, :query]`.
 - `Buenzli.Ratchets`: source counts that may only fall (raw `<form>`, inline
   `to_form`/map forms, `:for` without `:key`, components without attr/slot, helper
-  copies). Paths default to `lib/<app>_web`, `lib`, `lib/<app>/ecto_helpers.ex` and the
+  copies, orders that end in no unique key, second-precision `timestamps`). Paths default to `lib/<app>_web`, `lib`, `lib/<app>/ecto_helpers.ex` and the
   ratchet file `test/quality/ratchets.exs`; override with
   `config :buenzli_elixir, :ratchets, web: ..., lib: ..., blank_to_nil_home: ...,
-  ratchet_file: ...` or per call. `mix buenzli.ratchets --write` writes the file.
+  ratchet_file: ..., unique_keys: [...], pagination_calls: [...]` or per call.
+  `mix buenzli.ratchets --write` writes the file; it refuses a count above the committed one
+  unless `--allow-rise` is given. A count rises only through the flag, for a new or changed
+  check, with the reason in the commit, never to get a change merged. A ratchet file that does not
+  evaluate (merge conflict markers, for example) is an error that names it: resolve the file (either
+  side will do, then write), or delete it for a first write, or use `--allow-rise`; the last two
+  check no rise. A `lib` or `web` that is no folder raises;
+  `web: nil` is a project without a web folder. An umbrella root has no `lib`: see
+  [Ratchets in an umbrella](#ratchets-in-an-umbrella).
 - `Buenzli.CredoConfig`: `checks/1` reads the `checks.extra` list of a Credo
   config, `in_scope?/2` applies a check's `files:` scope.
+
+## Ratchets in an umbrella
+
+Each app has its own ratchet file and drift test. `mix buenzli.ratchets` takes neither `web:`
+nor `root:`, and `config :buenzli_elixir, :ratchets` is shared by all apps, so pass the app's
+own options per call. The default web folder of an app `shop_web` is `lib/shop_web_web`, so a
+web app usually sets `web: "lib/shop_web"`; an app without a web folder sets `web: nil`.
+
+Write an app's file from inside the app (also when its test says to run
+`mix buenzli.ratchets --write`):
+
+```sh
+cd apps/shop_web
+mix run --no-start -e '
+  opts = [web: "lib/shop_web"]
+  {:ok, _counts} = Buenzli.Ratchets.write(opts)
+'
+```
+
+A risen count fails that match and names it; `Buenzli.Ratchets.write(opts ++ [allow_rise: true])`
+writes it, under the same rule as the flag. The app's drift test (next section) passes the same options:
+`Buenzli.Ratchets.check(web: "lib/shop_web")`.
 
 ## Project tests
 

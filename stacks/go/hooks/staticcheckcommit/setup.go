@@ -8,6 +8,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/golayout"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
 // The {reason} values of the item go.staticcheck_tool.
@@ -58,7 +59,7 @@ func detectTool(ctx context.Context, p setup.Probe) (setup.Result, error) {
 		_, err = p.Memo("go.staticcheck_probe\x00"+argv[0], func() (any, error) {
 			pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 			defer cancel()
-			_, err := runStaticcheck(pctx, mod, argv, []string{probePattern})
+			_, err := runStaticcheck(pctx, mod, gotool.Env(), argv, []string{probePattern})
 			return nil, err
 		})
 		switch {

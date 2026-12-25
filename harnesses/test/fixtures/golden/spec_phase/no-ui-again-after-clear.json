@@ -1,0 +1,99 @@
+{
+  "name": "no-ui-again-after-clear",
+  "dispatch": "spec-phase.json",
+  "steps": [
+    {
+      "write": "@HOOKS@/core-spec.md",
+      "text": "---\npaths: []\n---\n<!-- ui:begin -->\n# Specs for changes across screens\n\nSPEC-01 bundled text.\n<!-- ui:end -->\n<!-- no-ui:begin -->\n# Specs without a UI\n\nSPEC-10 bundled text.\n<!-- no-ui:end -->\n"
+    },
+    {
+      "write": "buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n\n[spec]\nui = false\n"
+    },
+    {
+      "write": "docs/specs/a.md",
+      "text": "# Reading room hours\n\nNothing about screens.\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/specs/a.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "# Specs without a UI\n\nSPEC-10 bundled text."
+          ],
+          "not_contains": [
+            "SPEC-01 bundled text.",
+            "ui:begin",
+            "ui:end"
+          ]
+        },
+        "project_unchanged": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/specs/a.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "SPEC-10: "
+          ],
+          "not_contains": [
+            "# Specs without a UI\n\nSPEC-10 bundled text."
+          ]
+        },
+        "project_unchanged": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "clear"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/docs/specs/a.md"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "# Specs without a UI\n\nSPEC-10 bundled text."
+          ],
+          "not_contains": [
+            "SPEC-01 bundled text.",
+            "ui:begin",
+            "ui:end"
+          ]
+        },
+        "project_unchanged": true
+      }
+    }
+  ]
+}

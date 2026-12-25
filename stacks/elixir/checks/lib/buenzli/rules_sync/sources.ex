@@ -76,12 +76,15 @@ defmodule Buenzli.RulesSync.Sources do
   defp relative_to_playbook(opts, rel), do: String.replace_prefix(rel, opts.playbook <> "/", "")
 
   @doc false
-  def read_house(opts, name) do
-    rel = Path.join(opts.house_dir, name)
+  # The overlay of output file `name`: `configured` is its `house` key, nil without one. Only
+  # a missing file under the default name is no overlay; every other read error fails.
+  def read_house(opts, name, configured) do
+    rel = Path.join(opts.house_dir, configured || name)
 
     case File.read(Options.abs_path(opts, rel)) do
       {:ok, text} -> {:ok, [%{origin: "house - #{rel}", text: String.trim(text) <> "\n"}]}
-      {:error, _} -> {:ok, []}
+      {:error, :enoent} when is_nil(configured) -> {:ok, []}
+      {:error, reason} -> {:error, {:house_unreadable, rel, reason}}
     end
   end
 

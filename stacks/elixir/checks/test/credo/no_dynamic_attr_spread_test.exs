@@ -92,4 +92,17 @@ defmodule Buenzli.Credo.NoDynamicAttrSpreadTest do
   test "a quoted > in an attribute value does not end the tag early" do
     check(~S|<.x title="a > b" {@rest} />|) |> assert_issue()
   end
+
+  test "the line of a spread counts the blanks skipped after =" do
+    check("<.x a =\n\n\n\n\n\n\n\n{@b} {@rest} />")
+    |> assert_issue(fn issue -> assert issue.line_no == 14 end)
+  end
+
+  test "a value with blanks or a line break around = is no spread" do
+    check("<.x a = {@b} />") |> refute_issues()
+    check("<.x a= {@b} />") |> refute_issues()
+    check("<.x a =\n  {@b} />") |> refute_issues()
+    check(~s|<.x a= "1" b=c d = {@d} />|) |> refute_issues()
+    check("<.x a = {@b} {@rest} />") |> assert_issue()
+  end
 end

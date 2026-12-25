@@ -1,17 +1,29 @@
 defmodule Buenzli.Credo.Common.ProjectIndex do
   @moduledoc false
   # The modules of a Credo run, indexed by full name: their function clauses, the alias table of
-  # their file and the clauses a walk into them must not enter. `Calls.reached_calls/5` follows
-  # remote calls through it.
+  # their file, the clauses a walk into them must not enter, and what else their names can mean.
+  # `Calls.reached_calls/5` follows remote calls through it, `Reads.effect/4` asks it what a
+  # function does.
 
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Specs
 
+  @typedoc """
+  `delegates`: the target `{module, fun, arity}` of each `defdelegate` and the default values a
+  call of that arity leaves out (`Specs.delegate_definitions/1`);
+  `uses`: the modules the module itself `use`s; `kernel_import`: it has an `import Kernel, ...`,
+  so a Kernel name may be another function there; `changeset_import`: it has an
+  `import Ecto.Changeset`.
+  """
   @type entry :: %{
           funs: %{{atom(), arity()} => [map()]},
           aliases: map(),
-          skip: MapSet.t({atom(), pos_integer()})
+          skip: MapSet.t({atom(), pos_integer()}),
+          delegates: %{{atom(), arity()} => {Specs.mfa_key(), [Macro.t()]}},
+          uses: [String.t() | nil],
+          kernel_import: boolean(),
+          changeset_import: boolean()
         }
   @type t :: %{optional(String.t()) => entry()}
   @typedoc "An index stored in an ETS table for the length of one run (`with_table/2`)."
@@ -36,14 +48,38 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
     |> Enum.reduce(%{}, fn file, index ->
       ast = Credo.SourceFile.ast(file)
       aliases = Aliases.aliases(ast)
+      delegates = Specs.delegate_definitions(ast)
 
       ast
       |> modules(nil)
       |> Enum.reduce(index, fn {name, body}, acc ->
         funs = Calls.functions(body)
-        Map.put_new(acc, name, %{funs: funs, aliases: aliases, skip: skip_fun.(funs)})
+
+        Map.put_new(acc, name, %{
+          funs: funs,
+          aliases: aliases,
+          skip: skip_fun.(funs),
+          delegates:
+            for({{^name, fun, arity}, to} <- delegates, into: %{}, do: {{fun, arity}, to}),
+          uses: for({used, _selector} <- own_uses(body, aliases), do: used),
+          kernel_import: imports?(body, aliases, "Kernel"),
+          changeset_import: imports?(body, aliases, "Ecto.Changeset")
+        })
       end)
     end)
+  end
+
+  defp imports?(body, aliases, module) do
+    {_ast, found} =
+      Macro.prewalk(body, false, fn
+        {:import, _, [mod | _]} = node, acc ->
+          {node, acc or Calls.module_name(mod, aliases) == module}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
   end
 
   # How far a facade's `defdelegate` is followed to a function with a `@spec`, in hops (one hop
@@ -366,29 +402,33 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
     end
   end
 
-  @doc "The entry of `module` when it is indexed and has a `def` clause of `{name, arity}`."
-  @spec public_function(t() | handle(), String.t(), {atom(), arity()}) :: {:ok, entry()} | :error
-  def public_function({:ets, table}, module, key) do
+  @doc "The entry of `module`, `:error` when it is not indexed."
+  @spec module(t() | handle(), String.t()) :: {:ok, entry()} | :error
+  def module({:ets, table}, module) do
     case :ets.lookup(table, module) do
-      [{^module, entry}] -> public_entry(entry, key)
+      [{^module, entry}] -> {:ok, entry}
       [] -> :error
     end
   end
 
-  def public_function(index, module, key) when is_map(index) do
-    case Map.fetch(index, module) do
-      {:ok, entry} -> public_entry(entry, key)
-      :error -> :error
-    end
+  def module(index, module) when is_map(index), do: Map.fetch(index, module)
+
+  @doc """
+  The entry of `module` when it is indexed and has a `def` that a call `{name, arity}` can
+  reach (`Calls.reachable/3`).
+  """
+  @spec public_function(t() | handle(), String.t(), {atom(), arity()}) :: {:ok, entry()} | :error
+  def public_function(index, module, key) do
+    with {:ok, entry} <- module(index, module), do: public_entry(entry, key)
   end
 
-  defp public_entry(entry, key) do
-    with clauses when is_list(clauses) <- Map.get(entry.funs, key),
-         true <- Enum.any?(clauses, &(&1.kind == :def)) do
-      {:ok, entry}
-    else
-      _ -> :error
-    end
+  defp public_entry(entry, {name, arity}) do
+    public? =
+      entry.funs
+      |> Calls.reachable(name, arity)
+      |> Enum.any?(fn key -> Enum.any?(entry.funs[key], &(&1.kind == :def)) end)
+
+    if public?, do: {:ok, entry}, else: :error
   end
 
   # `{full name, body without nested modules}` of every module in `ast`, nested ones included.

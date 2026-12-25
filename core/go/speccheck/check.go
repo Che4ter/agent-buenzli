@@ -35,7 +35,7 @@ func LogSkipped(ctx context.Context, rel string, err error) {
 	hooklog.Event(ctx, map[string]any{"event": "spec_phase", "outcome": "skipped", "file": rel, "error": string(errkind.Of(err))}, "speccheck")
 }
 
-// CheckSpec reads root/rel and returns the SPEC-01 and SPEC-02 findings; present are the stacks
+// CheckSpec reads root/rel and returns the SPEC-01 (with g.NoUI: SPEC-10) and SPEC-02 findings; present are the stacks
 // found, each with its own root (a resolver is looked up for each; it resolves under that root). An unreadable file is a note and one log line, never
 // an error; the error is for a cancelled context.
 func (o Options) CheckSpec(ctx context.Context, root, rel string, g Globs, present []Stack) ([]Finding, []Note, error) {
@@ -47,19 +47,24 @@ func (o Options) CheckSpec(ctx context.Context, root, rel string, g Globs, prese
 	return o.checkSpecData(ctx, root, rel, data, small, g, present)
 }
 
-// checkSpecData is CheckSpec on bytes already read (small is false when over the cap; g.NoUI lifts the SPEC-01 flow-table findings).
+// checkSpecData is CheckSpec on bytes already read (small is false when over the cap; g.NoUI
+// asks for SPEC-10 in place of SPEC-01).
 func (o Options) checkSpecData(ctx context.Context, root, rel string, data []byte, small bool, g Globs, present []Stack) ([]Finding, []Note, error) {
 	// A history spec records what was shipped and is not checked; any other state (or no status
 	// line) is checked as before. The ok flag is not needed: no status line gives "" here.
 	if state, _ := SpecStatus(data); state == "history" {
 		return nil, []Note{{Rel: rel, Text: "skipped: history spec"}}, nil
 	}
-	if !small { // reported under `ui = false` too: the file was not read, so no table was checked
-		return []Finding{{rel, 1, "SPEC-01", "too large to check"}}, nil, nil
+	if !small { // the file was not read, so no section was checked
+		rule := flowSection.rule
+		if g.NoUI {
+			rule = structureSection.rule
+		}
+		return []Finding{{rel, 1, rule, "too large to check"}}, nil, nil
 	}
 	spec, findings := ParseSpec(rel, data)
-	if g.NoUI { // `[spec] ui = false`: the flow section is not required; a table that is there is still read for SPEC-02
-		findings = slices.DeleteFunc(findings, func(f Finding) bool { return f.Rule == "SPEC-01" })
+	if g.NoUI { // `[spec] ui = false`: SPEC-10 in place of SPEC-01; a flow table that is there is still read for SPEC-02
+		findings = parseStructure(rel, data)
 	}
 	var notes []Note
 	if len(spec.Rows) == 0 {

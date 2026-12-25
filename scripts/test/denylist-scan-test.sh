@@ -15,7 +15,7 @@ bad() { echo "FAIL $1"; fail=1; }
 
 repo="$tmp/repo"
 mkdir -p "$repo/scripts" "$repo/evidence/denylist" "$repo/evidence/projects" "$repo/stacks/x"
-cp "$here/denylist-scan" "$here/held_back.py" "$repo/scripts/"
+cp "$here/denylist-scan" "$here/git_env.py" "$here/held_back.py" "$here/md_fence.py" "$repo/scripts/"
 git -C "$repo" init -q
 git -C "$repo" config user.name "Test Author"
 git -C "$repo" config user.email "test@example.invalid"
@@ -221,6 +221,32 @@ if [ "$(echo "$out" | grep -c 'link to a file not in the export')" = 2 ] && echo
   && echo "$out" | grep -q 's.md:3 (export rule, link'; then ok "--export reports links to unstaged files, not live links or templates"; else bad "dead links: $rc $out"; fi
 rm -r "$tmp/stage3/sub" "$tmp/stage3/core"
 
+# The dead-link rule skips fenced code blocks (scripts/md_fence.py), and only it: every other rule reads them.
+mkdir -p "$tmp/stage3/docs"; rm "$tmp/stage3/ok.md"
+cat > "$tmp/stage3/docs/f.md" <<'DOC'
+```go
+Name[T](arg)
+says canary-zq7x
+```
+Name[T](arg)
+DOC
+# a byte order mark hides no fence, as in export-stage's strip: else the closing line would open a block
+printf '\357\273\277~~~\n[a](gone.md)\n~~~\n[b](gone.md)\n' > "$tmp/stage3/docs/bom.md"
+out=$(scan --export "$tmp/stage3" 2>&1); rc=$?
+if [ "$rc" = 1 ] && ! echo "$out" | grep -q 'docs/f.md:2' && ! echo "$out" | grep -q 'docs/bom.md:2'; then ok "--export: a link-like call in a fence is silent"; else bad "fenced link: $rc $out"; fi
+if echo "$out" | grep -q 'docs/f.md:5 (export rule, link to a file not in the export)' \
+  && echo "$out" | grep -q 'docs/bom.md:4 (export rule, link to a file not in the export)'; then ok "--export: the same text after the closing fence is reported"; else bad "link after fence: $out"; fi
+if echo "$out" | grep -q 'docs/f.md:3 (repo list)'; then ok "--export: a private term in a fence is still reported"; else bad "term in fence: $out"; fi
+mv "$repo/scripts/md_fence.py" "$tmp/md_fence.keep"
+out=$(scan --export "$tmp/stage3" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'md_fence.py cannot be loaded' && ! echo "$out" | grep -q Traceback; then ok "--export: a missing scripts/md_fence.py is exit 2, no traceback"; else bad "missing md_fence: $rc $out"; fi
+mv "$tmp/md_fence.keep" "$repo/scripts/md_fence.py"
+rm -r "$tmp/stage3/docs"
+mv "$repo/scripts/git_env.py" "$tmp/git_env.keep"
+out=$(scan --export "$tmp/stage3" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'git_env.py cannot be loaded (ModuleNotFoundError); scan refused' && ! echo "$out" | grep -q Traceback; then ok "a missing scripts/git_env.py refuses the scan"; else bad "missing git_env: $rc $out"; fi
+mv "$tmp/git_env.keep" "$repo/scripts/git_env.py"
+
 # The md_links fixture path is exempt from the dead-link rule only.
 fx="$tmp/stage3/scripts/test/fixtures/md_links/a"
 mkdir -p "$fx" "$tmp/stage3/docs"; rm "$tmp/stage3/ok.md"
@@ -264,10 +290,26 @@ pub="$tmp/public"; git init -q "$pub"; echo 'x' > "$pub/x.md"; git -C "$pub" add
 git -C "$pub" -c user.name="Public Bot" -c user.email="bot@example.invalid" commit -qm "export 1"
 scan --public-repo "$pub" >/dev/null 2>&1; rc=$?
 if [ "$rc" = 0 ]; then ok "--public-repo passes a fresh history with a public identity"; else bad "public clean: $rc"; fi
+# a binary file in a public commit: a reviewed path passes, any other is a hit
+bin="$tmp/public-binary"; git init -q "$bin"
+git -C "$bin" config user.name "$(git -C "$pub" log -1 --format=%an)"
+git -C "$bin" config user.email "$(git -C "$pub" log -1 --format=%ae)"
+mkdir -p "$bin/docs/assets/buenzli"; printf 'binary\000fixture' > "$bin/docs/assets/buenzli/buenzli-256.png"
+git -C "$bin" add -A; git -C "$bin" commit -qm add
+scan --public-repo "$bin" >/dev/null 2>&1; rc=$?
+if [ "$rc" = 0 ]; then ok "--public-repo permits a reviewed binary"; else bad "public reviewed binary: $rc"; fi
+cp "$bin/docs/assets/buenzli/buenzli-256.png" "$bin/blob.dat"; git -C "$bin" add -A; git -C "$bin" commit -qm blob
+out=$(scan --public-repo "$bin" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'blob.dat: non-text'; then ok "--public-repo refuses an unreviewed binary"; else bad "public binary: $rc $out"; fi
 echo 'y' > "$pub/y.md"; git -C "$pub" add y.md
 git -C "$pub" -c user.name="Test Author" -c user.email="bot@example.invalid" commit -qm "export 2"
 out=$(scan --public-repo "$pub" 2>&1); rc=$?
 if [ "$rc" = 1 ] && echo "$out" | grep -q '(git config, author name)' && ! echo "$out" | grep -q 'Test Author'; then ok "--public-repo hits a private identity without printing it"; else bad "public identity: $rc $out"; fi
+# in a git hook the variables name another repository: the scan still reads the clone it was given
+hooked="$tmp/hooked"; git init -q "$hooked"; echo 'x' > "$hooked/x.md"; git -C "$hooked" add x.md
+git -C "$hooked" -c user.name="Public Bot" -c user.email="bot@example.invalid" commit -qm own
+out=$(GIT_DIR="$hooked/.git" GIT_INDEX_FILE="$hooked/.git/index" scan --public-repo "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q '(git config, author name)'; then ok "--public-repo in a git hook scans the clone it was given"; else bad "scan in a hook: $rc $out"; fi
 git clone -q "$repo" "$tmp/carried"
 out=$(scan --public-repo "$tmp/carried" 2>&1); rc=$?
 if [ "$rc" = 1 ] && echo "$out" | grep -q 'also in this repo (history carried over)'; then ok "--public-repo refuses carried-over history"; else bad "carried: $rc $out"; fi
@@ -298,6 +340,16 @@ hit_rule "AWS key" "key AK""IAABCDEFGHIJKLMNOP" "token or key"
 hit_rule "Slack token" "key xo""xb-abcdefghij12" "token or key"
 hit_rule "PEM block" "-----BEG""IN PRIVATE KEY-----" "token or key"
 hit_rule "private-suffixed name" "repo some-thing-priv""ate here" "private-suffixed name"
+# cargo-hack's --ignore-private (rule RS-42) is the one exempt word, and only as that whole option.
+clean_rule "cargo-hack's option for unpublished crates" "run \`cargo hack check --all-targets --ignore-priv""ate\` in CI"
+hit_rule "a name after the exempt option" "--ignore-priv""ate some-thing-priv""ate" "private-suffixed name"
+hit_rule "a name that starts like the exempt option" "--ignore-priv""ate-x-priv""ate" "private-suffixed name"
+hit_rule "a name that ends like the exempt option" "acme--ignore-priv""ate" "private-suffixed name"
+hit_rule "the exempt option in upper case" "--IGNORE-PRIV""ATE" "private-suffixed name"
+hit_rule "the exempt option without its dashes" "repo ignore-priv""ate here" "private-suffixed name"
+hit_rule "another option with the suffix" "--some-thing-priv""ate" "private-suffixed name"
+hit_rule "a name glued to a short option" "gh -Rsome-thing-priv""ate" "private-suffixed name"
+hit_rule "a name after an option's equals sign" "gh --repo=some-thing-priv""ate" "private-suffixed name"
 hit_rule "non-GitHub ssh remote" "git@host.test:o/r.git" "non-GitHub ssh remote"
 hit_rule "ssh Host line" "Host mybox" "ssh Host line"
 clean_rule "GitHub ssh remote" "git@github.com:o/r.git"
@@ -445,7 +497,7 @@ if [ "$rc" = 2 ]; then ok "no arguments is a usage error, exit 2"; else bad "no 
 # ---- (?allow-in:<prefix>/): a pattern skips files under the prefix, relative to
 # the scanned root, in every mode; a file just outside the prefix still hits
 r2="$tmp/allow"; mkdir -p "$r2/scripts" "$r2/evidence/denylist" "$r2/docs" "$r2/xdocs" "$r2/core/docs"
-cp "$here/denylist-scan" "$here/held_back.py" "$r2/scripts/"
+cp "$here/denylist-scan" "$here/git_env.py" "$here/held_back.py" "$here/md_fence.py" "$r2/scripts/"
 git -C "$r2" init -q
 git -C "$r2" config user.name "Public Bot"; git -C "$r2" config user.email "bot@example.invalid"
 printf '# private-repo: acme-vault\n(?allow-in:docs/)zqid-[0-9]+\n(?allow-in:docs/)(?-i)ZqCase\n' > "$r2/evidence/denylist/repo-list.txt"

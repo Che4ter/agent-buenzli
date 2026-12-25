@@ -56,7 +56,7 @@ def ci_pairs(exclude_job=None):
 
 
 def test_tool_versions_has_exactly_erlang_elixir_and_go():
-    assert pins() == {"erlang": "29.1.3", "elixir": "1.20.5-otp-29", "go": "1.27.5"}
+    assert pins() == {"erlang": "29.2", "elixir": "1.20.5-otp-29", "go": "1.27.5"}
 
 
 def test_mix_floor_accepts_the_pinned_elixir():
@@ -66,7 +66,14 @@ def test_mix_floor_accepts_the_pinned_elixir():
 
 def test_ci_main_jobs_use_the_pins():
     # every otp-version / elixir-version pair in ci.yml outside the job named `elixir-next`
-    assert ci_pairs(exclude_job="elixir-next") == {("29.1.3", "1.20.5")}
+    assert ci_pairs(exclude_job="elixir-next") == {("29.2", "1.20.5")}
+
+
+def test_every_ci_otp_version_is_the_erlang_pin():
+    # elixir-next included: only its Elixir is a pre-release, its OTP is the pin (security releases reach it)
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    versions = set(re.findall(r'otp-version:\s*"?([\w.]+)"?', text))
+    assert versions == {pins()["erlang"]}
 
 
 def test_ci_go_version_is_the_pin():
@@ -140,6 +147,19 @@ def test_psscriptanalyzer_row_is_a_version():
     assert len(toolchain_rows()["psscriptanalyzer"]) == 1
 
 
+def test_rust_row_is_a_version():
+    assert re.fullmatch(r"\d+\.\d+\.\d+", toolchain_rows()["rust"][0])
+    assert len(toolchain_rows()["rust"]) == 1
+
+
+def test_ci_rust_version_is_the_row():
+    """The rust-checks job installs and selects the toolchain of the rust row, no other."""
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    version = toolchain_rows()["rust"][0]
+    assert re.findall(r"rustup toolchain install (\S+)", text) == [version]
+    assert re.findall(r'RUSTUP_TOOLCHAIN:\s*"?([\w.-]+)"?', text) == [version]
+
+
 def test_config_files_exist_with_their_pins():
     assert 'target-version = "py312"' in (ROOT / "ruff.toml").read_text()
     assert "external-sources=true" in (ROOT / ".shellcheckrc").read_text()
@@ -153,8 +173,8 @@ def test_pssa_settings_name_the_gates_severities():
     assert sorted(re.findall(r"'(\w+)'", settings.group(1))) == sorted(s.strip() for s in gate.split(","))
 
 
-# golang.org/x/vuln v1.10.0 is the latest release (https://proxy.golang.org/golang.org/x/vuln/@latest, read 2026-12-10).
-GOVULNCHECK = "v1.10.0"
+# golang.org/x/vuln v1.11.0 is the latest release (https://proxy.golang.org/golang.org/x/vuln/@latest, read 2026-12-22).
+GOVULNCHECK = "v1.11.0"
 
 
 def test_govulncheck_pin_form():

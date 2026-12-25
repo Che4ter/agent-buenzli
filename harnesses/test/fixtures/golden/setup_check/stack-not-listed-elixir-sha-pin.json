@@ -1,0 +1,69 @@
+{
+  "name": "stack-not-listed-elixir-sha-pin",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/go.mod",
+      "text": "module example.invalid/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [depth: 1]},\n}\n"
+    },
+    {
+      "write": "@PROJECT@/deps/buenzli_elixir/stacks/elixir/checks/mix.exs",
+      "text": "defmodule Buenzli.MixProject do\n  @version \"0.7.0\"\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "does not list (\"go\")",
+            "Set the tag of `buenzli_elixir` in mix.exs to \"v0.8.0\" and run `mix deps.update buenzli_elixir`"
+          ],
+          "not_contains": [
+            " refresh --root",
+            "waits for your merge"
+          ]
+        }
+      }
+    }
+  ]
+}

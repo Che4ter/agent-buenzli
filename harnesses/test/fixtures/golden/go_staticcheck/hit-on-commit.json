@@ -80,7 +80,10 @@
       },
       "expect": {
         "exit": 0,
-        "stdout": ""
+        "context": {
+          "event": "PreToolUse",
+          "equals": "staticcheck: 1 finding told before is still open on the lines this commit changes."
+        }
       }
     }
   ]

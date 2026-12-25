@@ -1,7 +1,7 @@
 // Package globs matches path-scoped rule globs for harnesses without native path rules.
 //
 // Claude Code's own matcher is the reference (https://code.claude.com/docs/en/memory,
-// "Path-specific rules", read 2026-12-12). A glob is matched against a '/'-separated path
+// "Path-specific rules", read 2026-12-22). A glob is matched against a '/'-separated path
 // relative to the project root:
 //   - A glob without "/" matches at any depth (`*.md`, `mix.exs`); a glob with a leading "/" is
 //     anchored at the root (`/*.md`); every other glob is anchored at the root.
@@ -11,8 +11,9 @@
 //     groups multiply, nesting works) within one budget (MaxExpansions, MaxExpansionBytes) that
 //     the globs of one rule share under CompileRule, in order (Compile: the glob alone); a glob
 //     without a brace group does not count against it, and a glob that would exceed what is left
-//     is used unexpanded with literal braces; a brace without a top-level comma is literal; `\x` is a
-//     literal x; every other character is literal.
+//     is used unexpanded, and then matches nothing (the docs: "its literal braces match no
+//     files"); a brace without a top-level comma is literal; `\x` is a literal x; every other
+//     character is literal.
 //   - Dot files and dot folders match like any other name (OQ 55).
 //   - A trailing `/**` also matches the folder path itself (`lib/**` on `lib`; OQ 59).
 //   - A ".." segment in a glob never matches; a path that is empty, absolute, or holds an empty,
@@ -64,7 +65,7 @@ var full = budget{MaxExpansions, MaxExpansionBytes}
 func (b budget) fits(in budget) bool { return b.patterns <= in.patterns && b.bytes <= in.bytes }
 
 // compiled is a cache entry: the Matcher and what its expansion used (zero for a glob whose
-// expansion does not fit the full budget, cached as its unexpanded form).
+// expansion does not fit the full budget).
 type compiled struct {
 	m    Matcher
 	used budget
@@ -74,9 +75,6 @@ var (
 	cacheMu sync.Mutex
 	cache   = map[string]compiled{}
 )
-
-// literalKey is the cache key of a glob's unexpanded form; NUL is never part of a glob.
-func literalKey(glob string) string { return "\x00literal\x00" + glob }
 
 func lookup(key string) (compiled, bool) {
 	cacheMu.Lock()
@@ -107,7 +105,10 @@ func compile(glob string, built *int) Matcher {
 		if c, ok := expanded(glob, full, built); ok {
 			return c.m
 		}
-		m := unexpanded(glob)
+		var m Matcher
+		if !hasGroup([]rune(glob)) { // over the byte bound by itself, with nothing to expand
+			m = build([][]rune{[]rune(glob)})
+		}
 		store(glob, compiled{m: m}) // no smaller budget fits it either
 		return m
 	})
@@ -115,8 +116,8 @@ func compile(glob string, built *int) Matcher {
 
 // CompileRule returns the Matchers of the globs of one rule, in order, under one shared budget:
 // each glob with a brace group uses what its expansion produced, and one that would exceed what
-// is left is used unexpanded (later ones may still fit); a glob without a brace group does not
-// count. It never expands more than the budget for one glob, and never panics.
+// is left is used unexpanded and matches nothing (later ones may still fit); a glob without a
+// brace group does not count. It never expands more than the budget for one glob, and never panics.
 func CompileRule(rule []string) []Matcher { return compileRule(rule, nil) }
 
 // compileRule is CompileRule; built, when not nil, counts the patterns its expansions produced.
@@ -132,10 +133,10 @@ func compileRule(rule []string, built *int) []Matcher {
 			switch {
 			case ok && c.used.patterns > 0 && c.used.fits(left):
 			case ok, left.patterns <= 0: // the expansion does not fit what is left
-				return unexpanded(glob)
+				return Matcher{}
 			default:
 				if c, ok = expanded(glob, left, built); !ok {
-					return unexpanded(glob)
+					return Matcher{}
 				}
 			}
 			left.patterns -= c.used.patterns
@@ -166,35 +167,6 @@ func expanded(glob string, room budget, built *int) (compiled, bool) {
 	c := compiled{m: build(patterns), used: used}
 	store(glob, c)
 	return c, true
-}
-
-// unexpanded is the Matcher of glob with its braces literal.
-func unexpanded(glob string) Matcher {
-	key := literalKey(glob)
-	if c, ok := lookup(key); ok {
-		return c.m
-	}
-	m := build([][]rune{literalBraces([]rune(glob))})
-	store(key, compiled{m: m})
-	return m
-}
-
-// literalBraces is glob with every brace that is not escaped yet escaped; an escape (`\x`) is
-// kept as it is.
-func literalBraces(glob []rune) []rune {
-	out := make([]rune, 0, len(glob))
-	for i := 0; i < len(glob); i++ {
-		switch c := glob[i]; {
-		case c == '\\' && i+1 < len(glob):
-			out = append(out, c, glob[i+1])
-			i++
-		case c == '{' || c == '}':
-			out = append(out, '\\', c)
-		default:
-			out = append(out, c)
-		}
-	}
-	return out
 }
 
 // Matches reports whether relpath matches glob.

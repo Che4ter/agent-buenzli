@@ -100,6 +100,64 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
     end)
   end
 
+  describe "a token beside a glob" do
+    @oban [
+      files: [
+        {"oban.md",
+         sources: ["stacks/elixir/rules/testing.md"], paths: [:oban_workers, "config/config.exs"]}
+      ]
+    ]
+
+    @told ~s|rules (elixir): .claude/rules/oban.md: ":oban_workers" finds no file with | <>
+            "`use Oban.Worker` or `use Oban.Pro.Worker`; only its globs apply"
+
+    test "a token without a match beside a glob prints one line", %{tmp_dir: dir} do
+      File.cd!(dir, fn ->
+        Task.run([], @oban)
+        assert Enum.filter(shell_lines(), &(&1 =~ ":oban_workers")) == [@told]
+      end)
+    end
+
+    test "--check prints the line too and still passes", %{tmp_dir: dir} do
+      File.cd!(dir, fn ->
+        Task.run([], @oban)
+        flush_shell()
+        Task.run(["--check"], @oban)
+        assert Enum.filter(shell_lines(), &(&1 =~ ":oban_workers")) == [@told]
+      end)
+    end
+
+    test "--check prints the line before it reports drift", %{tmp_dir: dir} do
+      File.cd!(dir, fn ->
+        Task.run([], @oban)
+        flush_shell()
+        edit!(".claude/rules/oban.md")
+        error = assert_raise Mix.Error, fn -> Task.run(["--check"], @oban) end
+        assert error.mix == 1
+        assert Enum.filter(shell_lines(), &(&1 =~ ":oban_workers")) == [@told]
+      end)
+    end
+
+    test "no line when a worker exists", %{tmp_dir: dir} do
+      File.cd!(dir, fn ->
+        File.mkdir_p!("lib/app")
+        File.write!("lib/app/a_worker.ex", "defmodule A do\n  use Oban.Worker\nend\n")
+
+        for argv <- [[], ["--check"]] do
+          Task.run(argv, @oban)
+          refute Enum.any?(shell_lines(), &(&1 =~ ":oban_workers"))
+        end
+      end)
+    end
+
+    test "no line without the token", %{tmp_dir: dir, config: config} do
+      File.cd!(dir, fn ->
+        Task.run([], config)
+        refute Enum.any?(shell_lines(), &(&1 =~ ":oban_workers"))
+      end)
+    end
+  end
+
   test "a hand-written file at a generated name exits 2 on a write and under --check", %{
     tmp_dir: dir,
     config: config

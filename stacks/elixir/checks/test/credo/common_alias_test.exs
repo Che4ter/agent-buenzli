@@ -92,7 +92,7 @@ defmodule Buenzli.Credo.CommonAliasTest do
 
     {_, calls} =
       Macro.prewalk(tree, [], fn node, acc ->
-        case Calls.call_of(node, aliases) do
+        case Calls.named_call(node, aliases) do
           {:remote, mod, fun, _, _} -> {node, [{mod, fun} | acc]}
           _ -> {node, acc}
         end
@@ -168,5 +168,318 @@ defmodule Buenzli.Credo.CommonAliasTest do
       assert {"Demo.Inner.Deep", :x} in calls
       assert {"Deep", :y} in calls
     end
+  end
+
+  describe "an alias built on an earlier alias" do
+    test "its first segment is expanded, in the single, `as:` and `{...}` forms" do
+      table =
+        Aliases.aliases(
+          ast("""
+          defmodule Sample do
+            alias MyApp.Accounts
+            alias Accounts.User
+            alias Accounts.Role, as: R
+            alias Accounts.{Token, Deep.Key}
+            alias User.Email
+          end
+          """)
+        )
+
+      assert table[:User] == [:MyApp, :Accounts, :User]
+      assert table[:R] == [:MyApp, :Accounts, :Role]
+      assert table[:Token] == [:MyApp, :Accounts, :Token]
+      assert table[:Key] == [:MyApp, :Accounts, :Deep, :Key]
+      assert table[:Email] == [:MyApp, :Accounts, :User, :Email]
+    end
+
+    test "an alias of the module around it is expanded, one of an earlier sibling is not" do
+      calls =
+        remote_calls("""
+        defmodule Outer do
+          alias MyApp.Accounts
+
+          defmodule Inner do
+            alias Accounts.User
+            def a, do: User.x()
+          end
+        end
+
+        defmodule Sibling do
+          alias Accounts.User
+          def b, do: User.y()
+        end
+        """)
+
+      assert {"MyApp.Accounts.User", :x} in calls
+      assert {"Accounts.User", :y} in calls
+    end
+  end
+
+  describe "an alias inside a `do` block" do
+    test "a later function neither sees it nor builds on it" do
+      calls =
+        remote_calls("""
+        defmodule Sample do
+          def a do
+            alias MyApp.Accounts
+            Accounts.a()
+          end
+
+          def b do
+            alias Accounts.User
+            User.b()
+          end
+
+          defp c, do: Accounts.c()
+        end
+        """)
+
+      assert {"MyApp.Accounts", :a} in calls
+      assert {"Accounts.User", :b} in calls
+      assert {"Accounts", :c} in calls
+    end
+
+    test "the same alias in two bodies is not expanded through itself" do
+      calls =
+        remote_calls("""
+        defmodule SampleTest do
+          test "a" do
+            alias Foo.Foo
+            Foo.a()
+          end
+
+          test "b" do
+            alias Foo.Foo
+            Foo.b()
+          end
+        end
+        """)
+
+      assert {"Foo.Foo", :a} in calls
+      assert {"Foo.Foo", :b} in calls
+    end
+
+    test "it builds on the aliases around it and knows `__MODULE__`" do
+      calls =
+        remote_calls("""
+        defmodule Sample do
+          alias MyApp.Accounts
+
+          def a(x) do
+            alias __MODULE__.State
+
+            if x do
+              alias Accounts.User
+              User.a()
+              State.a()
+              __MODULE__.Store.a()
+            end
+          end
+        end
+        """)
+
+      assert {"MyApp.Accounts.User", :a} in calls
+      assert {"Sample.State", :a} in calls
+      assert {"Sample.Store", :a} in calls
+    end
+  end
+
+  describe "an alias in one branch, clause or block part" do
+    for {name, body, seen} <- [
+          {"if/else",
+           """
+           if x do
+             alias Foo.Foo
+             Foo.a()
+           else
+             alias Foo.Foo
+             Foo.b()
+           end
+           """, [a: "Foo.Foo", b: "Foo.Foo"]},
+          {"two case clauses",
+           """
+           case x do
+             1 ->
+               alias Foo.Foo
+               Foo.a()
+
+             2 ->
+               alias Foo.Foo
+               Foo.b()
+
+             _ ->
+               Foo.c()
+           end
+           """, [a: "Foo.Foo", b: "Foo.Foo", c: "Foo"]},
+          {"cond and fn clauses",
+           """
+           cond do
+             x ->
+               alias Foo.Bar
+               Bar.a()
+
+             true ->
+               Bar.b()
+           end
+
+           fn
+             1 ->
+               alias Baz.Bar
+               Bar.c()
+
+             _ ->
+               Bar.d()
+           end
+           """, [a: "Foo.Bar", b: "Bar", c: "Baz.Bar", d: "Bar"]},
+          {"do, rescue, catch, else and after",
+           """
+           try do
+             alias Foo.Bar
+             Bar.a()
+           rescue
+             _ -> Bar.b()
+           catch
+             _ -> Bar.c()
+           else
+             _ -> Bar.d()
+           after
+             Bar.e()
+           end
+           """, [a: "Foo.Bar", b: "Bar", c: "Bar", d: "Bar", e: "Bar"]}
+        ] do
+      test "#{name}" do
+        code = "defmodule Sample do\n  def f(x) do\n#{unquote(body)}  end\nend\n"
+        calls = remote_calls(code)
+
+        for {fun, module} <- unquote(seen), do: assert({module, fun} in calls)
+      end
+    end
+  end
+
+  describe "`as:` beside another option" do
+    for {form, module} <- [
+          {"alias MyApp.Clock, as: C, warn: false", "MyApp.Clock"},
+          {"alias MyApp.Clock, warn: false, as: C", "MyApp.Clock"},
+          {"alias __MODULE__, as: C", "Sample"},
+          {"alias __MODULE__.Clock, warn: false, as: C", "Sample.Clock"},
+          {"alias MyApp.{C, D}, warn: false", "MyApp.C"}
+        ] do
+      test "`#{form}`" do
+        calls =
+          remote_calls("defmodule Sample do\n  #{unquote(form)}\n  def f, do: C.now()\nend\n")
+
+        assert {unquote(module), :now} in calls
+      end
+    end
+
+    test "`warn: false` alone keeps the last segment, and an unreadable `as:` names nothing" do
+      code =
+        "defmodule Sample do\n  alias MyApp.Clock, warn: false\n  def f, do: Clock.now()\nend\n"
+
+      assert {"MyApp.Clock", :now} in remote_calls(code)
+
+      table = Aliases.aliases(ast("defmodule S do\n  alias MyApp.Clock, as: unquote(n)\nend\n"))
+      refute Map.has_key?(table, :Clock)
+    end
+  end
+
+  describe "the name of the module a `defmodule` declares" do
+    # `__MODULE__` at the line of the `defmodule` is the module it declares.
+    defp declared(code) do
+      tree = ast(code)
+      aliases = Aliases.aliases(tree)
+
+      {_, names} =
+        Macro.prewalk(tree, [], fn
+          {:defmodule, meta, _} = node, acc ->
+            {node, [Aliases.full_name([{:__MODULE__, meta, nil}], aliases) | acc]}
+
+          node, acc ->
+            {node, acc}
+        end)
+
+      Enum.reverse(names)
+    end
+
+    test "nested and `__MODULE__`-led names are full names, also on one line" do
+      code =
+        "defmodule A do\n  defmodule B do\n  end\n\n  defmodule __MODULE__.C do\n  end\nend\n"
+
+      assert declared(code) == ["A", "A.B", "A.C"]
+      assert [_, "A.B"] = declared("defmodule A do defmodule B do end end")
+    end
+
+    test "a `defmodule` in a `do` block keeps its full name" do
+      block = "if Code.ensure_loaded?(X) do\n  alias X.Y\n  defmodule B do\n  end\nend\n"
+
+      assert declared(block) == ["B"]
+      assert declared("defmodule A do\n#{block}end\n") == ["A", "A.B"]
+      assert declared("defmodule unquote(n) do\n#{block}end\n") == [nil, nil]
+
+      one_line = "defmodule A do def f(), do: (alias X.Y; Y.z()); defmodule B do end end"
+      assert declared(one_line) == ["A.B", "A.B"]
+    end
+
+    test "a name that cannot be known is nil, and so is every module in it" do
+      assert declared("defmodule unquote(n) do\n  defmodule B do\n  end\nend\n") == [nil, nil]
+      assert declared("defmodule A do\n  defmodule :erl do\n  end\nend\n") == ["A", nil]
+      assert declared("defmodule __MODULE__.C do\nend\n") == [nil]
+    end
+
+    test "a `defmodule` that is no call leaves the scopes as they are" do
+      calls =
+        remote_calls("""
+        defmodule A do
+          def f, do: &defmodule/2
+          alias B.C
+          def g, do: C.x()
+        end
+
+        defmodule D do
+          def h, do: C.y()
+        end
+        """)
+
+      assert {"B.C", :x} in calls
+      assert {"C", :y} in calls
+    end
+  end
+
+  test "`uses?/3` matches a plain, an aliased and a `__MODULE__`-led name, never an unknown one" do
+    uses? = fn lines, kinds ->
+      tree = ast("defmodule Sample do\n  #{lines}\nend\n")
+      Calls.uses?(tree, kinds, Aliases.aliases(tree))
+    end
+
+    assert uses?.("use GenServer", [:GenServer])
+    assert uses?.("use GenServer, restart: :transient", ["GenServer"])
+    assert uses?.("use MyAppWeb, :live_view", [:live_view])
+    assert uses?.("alias MyApp.Base\n  use Base", ["MyApp.Base"])
+    assert uses?.("use __MODULE__.Base", ["Sample.Base"])
+    refute uses?.("use __MODULE__.GenServer", [:GenServer])
+    refute uses?.("use unquote(mod).GenServer", [:GenServer, nil])
+  end
+
+  test "a call on a module that cannot be known is no call" do
+    assert remote_calls("def f, do: unquote(mod).Store.get(1)") == []
+    assert remote_calls("def f, do: &@mod.Store.get/1") == []
+  end
+
+  test "`as:` of an Erlang module and of `require` are aliases" do
+    code = """
+    defmodule MyApp.Server do
+      alias :timer, as: T
+      require Logger, as: L
+      require Integer
+
+      def a, do: {T.sleep(1), L.info("x"), Integer.is_odd(1)}
+    end
+    """
+
+    aliases = code |> ast() |> Aliases.aliases()
+
+    assert Aliases.full_name([:T], aliases, 6) == ":timer"
+    assert Aliases.full_name([:L], aliases, 6) == "Logger"
+    assert Aliases.full_name([:Integer], aliases, 6) == "Integer"
   end
 end

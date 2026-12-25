@@ -12,9 +12,9 @@ Done, test evidence and ratchets: the project's CLAUDE.md.
 
 ## Docs and skills
 
-- **AND-12** Look up Android and Jetpack APIs with `android docs search "<topic>"`, then `android docs fetch <url>`, and cite the developer.android.com URL in the task report.
-- **AND-13** Load the area's official skill before the first edit (table below); a conflict with a rule resolves in favour of the rule, and the agent states the override (known conflicts below the table).
-- **AND-14** Use the `android` CLI for SDK management (`sdk`), emulators (`emulator`), screen captures (`screen`), APK/AAB analysis (`analyze`) and Compose preview rendering (`preview`); do not hand-roll adb scripts.
+- **AND-12** Look up Android and Jetpack APIs with `android docs search "<topic>"`, then `android docs fetch <url>`, and cite the developer.android.com URL in the task report. Without the Android CLI, read the developer.android.com page directly and cite its URL.
+- **AND-13** Load the area's official skill before the first edit (table below); a conflict with a rule resolves in favour of the rule, and the agent states the override (known conflicts below the table). Without the Android CLI, read the skill in https://github.com/android/skills.
+- **AND-14** Use the `android` CLI for SDK management (`sdk`), emulators (`emulator`), screen captures (`screen`), APK/AAB analysis (`analyze`) and Compose preview rendering (`preview`); do not hand-roll adb scripts. Without the CLI, call the SDK's own tools (`sdkmanager`, `emulator`, `adb`, `apkanalyzer`) one command at a time, and check previews in the IDE or through the project's screenshot tests.
 
 | Skill (official `android-skills`) | Load when | Rule ids |
 |---|---|---|

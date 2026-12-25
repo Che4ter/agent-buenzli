@@ -3,11 +3,14 @@ package dispatch
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 	"github.com/google/go-cmp/cmp"
 )
@@ -120,6 +123,107 @@ func TestRunShellEventsDetectFromTheStartOnly(t *testing.T) {
 	d := o.Run(context.Background(), model.Event{Kind: "post_shell", Harness: "claude", Start: folder(t)}, Read(dir), "", model.Budget{})
 	if len(d.Context) != 0 {
 		t.Errorf("absent stack ran: %v", d.Context)
+	}
+}
+
+// A commit in another folder runs the pre_shell hooks of the stacks there; a stack found only that
+// way takes no snapshot, since post_shell does not find it.
+func TestRunDetectsFromTheFolderOfACommit(t *testing.T) {
+	o := stackOptions()
+	var tops []string
+	inner := o.StackDetectors["dispatchtest.a"]
+	o.StackDetectors["dispatchtest.a"] = func(ctx context.Context, start, top string) (string, error) {
+		tops = append(tops, top)
+		return inner(ctx, start, top)
+	}
+	var snapshots int
+	o.snapshot = func(context.Context, model.Event, model.HookEnv, []string) { snapshots++ }
+	hooks := stackSetup(t, `{"stacks": [{"name": "a", "detect": "dispatchtest.a", "markers": ["A"]},
+	    {"name": "b", "detect": "dispatchtest.b", "markers": ["B"]}],
+	  "hooks": [{"name": "commit", "call": "t.a", "stack": "a", "events": ["pre_shell"]},
+	    {"name": "sh", "call": "t.b", "stack": "a", "events": ["post_shell"], "shell": true, "suffixes": [".ex"]},
+	    {"name": "other", "call": "t.b", "stack": "b", "events": ["post_shell"], "shell": true, "suffixes": [".ex"]}]}`)
+	root := folder(t)
+	repo := folder(t, "A", "B")
+	inside := filepath.Join(root, "sub")
+	if err := os.Mkdir(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inside, "A"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "init", "-q")
+	nested := filepath.Join(root, "nested") // a repository of its own below the session's
+	if err := os.Mkdir(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "A"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "init", "-q")
+	gitIn(t, nested, "init", "-q")
+	quoted := "'" + filepath.ToSlash(repo) + "'"
+	tests := []struct {
+		name, command string
+		want          []string
+		top           string // the bound of the detector's last call
+	}{
+		{"cd to another repository", "cd " + quoted + " && git commit -m x", []string{"a"}, repo},
+		{"git -C", "git -C " + quoted + " commit -m x", []string{"a"}, repo},
+		{"a folder below the root", "cd sub && git commit -m x", []string{"a"}, root},
+		{"a repository below the root", "cd nested && git commit -m x", []string{"a"}, nested},
+		{"no commit", "cd " + quoted + " && git status", nil, root},
+		{"a commit in the working folder", "git commit -m x", nil, root},
+		{"a folder that is not there", "cd gone && git commit -m x", nil, root},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tops, snapshots = nil, 0
+			ev := model.Event{Kind: "pre_shell", Harness: "claude", Start: root, Cwd: root, Root: root, Command: tc.command}
+			if diff := cmp.Diff(tc.want, runStart(t, o, hooks, ev)); diff != "" {
+				t.Errorf("Run(%s).Context (-want +got):\n%s", tc.command, diff)
+			}
+			if snapshots != 0 {
+				t.Errorf("Run(%s) took %d snapshots, want none", tc.command, snapshots)
+			}
+			if got := tops[len(tops)-1]; !project.SameDir(tc.top)(got) {
+				t.Errorf("Run(%s) bounds the detector by %q, want %q", tc.command, got, tc.top)
+			}
+		})
+	}
+	ev := model.Event{Kind: "pre_shell", Harness: "claude", Start: repo, Cwd: repo, Root: repo, Command: "git commit -m x"}
+	if snapshots = 0; len(runStart(t, o, hooks, ev)) != 1 || snapshots != 1 {
+		t.Errorf("in the stack's own folder: %d snapshots, want 1", snapshots)
+	}
+}
+
+// Explain names the folder of a commit only for a stack that was looked for there.
+func TestExplainNamesTheFolderOfACommit(t *testing.T) {
+	hooks := stackSetup(t, `{"stacks": [{"name": "a", "detect": "dispatchtest.a", "markers": ["A"]},
+	    {"name": "b", "detect": "dispatchtest.b", "markers": ["B"]}],
+	  "hooks": [{"name": "commit", "call": "t.a", "stack": "a", "events": ["pre_shell"]},
+	    {"name": "sh", "call": "t.b", "stack": "b", "events": ["post_shell"], "shell": true, "suffixes": [".ex"]}]}`)
+	root, repo := folder(t), folder(t, "B")
+	ev := model.Event{Kind: "pre_shell", Harness: "claude", Start: root, Cwd: root, Command: "cd '" + filepath.ToSlash(repo) + "' && git commit"}
+	rep := explain.New()
+	stackOptions().Explain(t.Context(), ev, Read(hooks), "", model.Budget{}, rep)
+	text := rep.String()
+	for _, want := range []string{"a: absent (detector dispatchtest.a found nothing from " + root + ", " + repo + ")",
+		"b: absent (detector dispatchtest.b found nothing from " + root + ")"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("explain lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+// gitIn runs git in dir; the test is skipped without git.
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
 

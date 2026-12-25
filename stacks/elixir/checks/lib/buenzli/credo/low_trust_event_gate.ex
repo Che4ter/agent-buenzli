@@ -5,14 +5,20 @@ defmodule Buenzli.Credo.LowTrustEventGate do
     param_defaults: [depth: 4, optional_mounts: ["mount_current_*"]],
     explanations: [
       check: """
-      A low-trust LiveView (a guest, an invite link, a delegated role) re-checks the actor
-      on every event through a fail-closed `handle_event` hook that its `on_mount`
-      attaches. A branch that continues without the hook (an invalid or expired link
-      that still renders) leaves every `handle_event` of the view open.
+      A low-trust LiveView (a guest, an invite link) re-checks the actor on every event
+      through a fail-closed `handle_event` hook that its `on_mount` attaches. A branch
+      that continues without the hook (an invalid or expired link that still renders)
+      leaves every `handle_event` of the view open. A delegated role (a signed-in account
+      acting for someone) is not this check's case: `HelperWriteRecheck` covers it.
 
-      Configure the files to the low-trust auth modules. In each `on_mount/4` clause,
-      every `{:cont, socket}` return must be on a path that calls
-      `attach_hook(_, _, :handle_event, _)` (directly, in the returned expression, or
+      Point `files:` only at the modules whose mounts serve nothing but a visitor without
+      an account (a guest, an invite or share link, an app password), never at a regular
+      mount (session auth, a registration toggle, the main auth hook): every `{:cont, _}`
+      of such a mount without the hook is reported, and none of those reports is a
+      finding. The check sees that a `handle_event` hook is attached, not what it checks.
+
+      In each `on_mount/4` clause, every `{:cont, socket}` return must be on a path that
+      calls `attach_hook(_, _, :handle_event, _)` (directly, in the returned expression, or
       in a local function on the path). `{:halt, _}` is fine.
       An optional-identity mount (`optional_mounts:`, the phx.gen.auth
       `mount_current_*` convention) only assigns who is there, for pages that serve
@@ -29,6 +35,7 @@ defmodule Buenzli.Credo.LowTrustEventGate do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Render
   alias Credo.IssueMeta
@@ -40,7 +47,7 @@ defmodule Buenzli.Credo.LowTrustEventGate do
     optional = Params.get(params, :optional_mounts, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
     ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
-    c = %{funs: Calls.functions(ast), depth: depth}
+    c = %{funs: Calls.functions(ast), aliases: Aliases.aliases(ast), depth: depth}
 
     issues =
       for clause <- Map.get(c.funs, {:on_mount, 4}, []),
@@ -107,25 +114,23 @@ defmodule Buenzli.Credo.LowTrustEventGate do
 
   defp uncovered?({:->, _, [_args, body]}, cov, c, d, s), do: uncovered?(body, cov, c, d, s)
 
-  defp uncovered?({name, _, args} = node, cov, c, d, s) when is_atom(name) and is_list(args) do
-    key = {name, length(args)}
+  # A capture is a value, not a return.
+  defp uncovered?({_, _, args} = node, cov, c, d, s) when is_list(args) do
+    keys = if match?({:&, _, _}, node), do: [], else: followable(node, c, d, s)
 
     cond do
       attach_call?(node) ->
         false
 
-      d > 0 and Map.has_key?(c.funs, key) and not MapSet.member?(s, key) ->
+      keys != [] ->
         cov = cov or attach?(args, c, c.depth, MapSet.new())
-        s = MapSet.put(s, key)
-        Enum.any?(Map.fetch!(c.funs, key), &uncovered?(Calls.unpipe(&1.body), cov, c, d - 1, s))
+        s = MapSet.union(s, MapSet.new(keys))
+
+        Enum.any?(clauses(keys, c), &uncovered?(Calls.unpipe(&1.body), cov, c, d - 1, s))
 
       true ->
         Enum.any?(args, &uncovered?(&1, cov, c, d, s))
     end
-  end
-
-  defp uncovered?({_, _, args} = node, cov, c, d, s) when is_list(args) do
-    if attach_call?(node), do: false, else: Enum.any?(args, &uncovered?(&1, cov, c, d, s))
   end
 
   defp uncovered?(list, cov, c, d, s) when is_list(list),
@@ -145,30 +150,32 @@ defmodule Buenzli.Credo.LowTrustEventGate do
           {nil, true}
 
         node, false ->
-          cond do
-            attach_call?(node) ->
-              {node, true}
-
-            match?({name, _, args} when is_atom(name) and is_list(args), node) ->
-              {name, _, args} = node
-              {node, local_attach?({name, length(args)}, c, d, s)}
-
-            true ->
-              {node, false}
-          end
+          {node, attach_call?(node) or local_attach?(node, c, d, s)}
       end)
 
     found
   end
 
-  defp local_attach?(key, c, d, s) do
-    if d > 0 and Map.has_key?(c.funs, key) and not MapSet.member?(s, key) do
-      s = MapSet.put(s, key)
-      Enum.any?(Map.fetch!(c.funs, key), &attach?(&1.body, c, d - 1, s))
-    else
-      false
+  defp local_attach?(node, c, d, s) do
+    keys = followable(node, c, d, s)
+    s = MapSet.union(s, MapSet.new(keys))
+    Enum.any?(clauses(keys, c), &attach?(&1.body, c, d - 1, s))
+  end
+
+  # The functions of the file that the call `node` reaches and the walk has not entered.
+  defp followable(_node, _c, 0, _s), do: []
+
+  defp followable(node, c, _d, s) do
+    case Calls.call_of(node, c.aliases) do
+      {:local, name, arity, _line} ->
+        c.funs |> Calls.reachable(name, arity) |> Enum.reject(&MapSet.member?(s, &1))
+
+      _ ->
+        []
     end
   end
+
+  defp clauses(keys, c), do: Enum.flat_map(keys, &Map.fetch!(c.funs, &1))
 
   defp attach_call?({:attach_hook, _, [_, _, :handle_event, _]}), do: true
   defp attach_call?({{:., _, [_mod, :attach_hook]}, _, [_, _, :handle_event, _]}), do: true

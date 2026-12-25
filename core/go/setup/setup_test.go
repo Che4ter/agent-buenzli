@@ -104,7 +104,7 @@ func TestFallbackDeclineHonouredByLaterSessions(t *testing.T) {
 	if got := text(t, handled(t)(o.handle(t.Context(), event(root), env(opts, "")))); !strings.Contains(got, "core.a") {
 		t.Fatalf("not listed before the decline: %s", got)
 	}
-	if added, err := DeclineFallback(root, "core.a", root); !added || err != nil {
+	if added, err := DeclineFallback(root, "core.a", root, ""); !added || err != nil {
 		t.Fatalf("decline: %v %v", added, err)
 	}
 	for _, data := range []string{"", t.TempDir()} {
@@ -172,7 +172,7 @@ func TestRequiresDeclinedAndErrorBlock(t *testing.T) {
 	}}}
 	data := t.TempDir()
 	root := t.TempDir()
-	if _, err := Decline(data, "core.base", root); err != nil {
+	if _, err := Decline(data, "core.base", root, ""); err != nil {
 		t.Fatal(err)
 	}
 	opts := items(it("core.base", "t.missing", nil), it("core.dep", "t.missing", map[string]any{"requires": []any{"core.base"}}))
@@ -306,7 +306,7 @@ func TestStackRootOptOut(t *testing.T) {
 func TestDeclinedItemHidden(t *testing.T) {
 	o := Options{Detectors: map[string]Detector{"t.missing": missing}}
 	data, root := t.TempDir(), t.TempDir()
-	if _, err := Decline(data, "core.a", root); err != nil {
+	if _, err := Decline(data, "core.a", root, ""); err != nil {
 		t.Fatal(err)
 	}
 	opts := items(it("core.a", "t.missing", nil), it("core.b", "t.missing", nil))
@@ -324,7 +324,7 @@ func TestExplainReportsStatuses(t *testing.T) {
 	o := Options{Detectors: map[string]Detector{"t.missing": missing, "t.present": present,
 		"t.error": func(context.Context, Probe) (Result, error) { return Result{}, errors.New("x") }}}
 	data, root := t.TempDir(), t.TempDir()
-	_, _ = Decline(data, "core.d", root)
+	_, _ = Decline(data, "core.d", root, "")
 	opts := items(it("core.m", "t.missing", nil), it("core.p", "t.present", nil), it("core.d", "t.missing", nil),
 		it("core.e", "t.error", nil), it("core.r", "t.missing", map[string]any{"requires": []any{"core.m"}}),
 		it("elixir.x", "t.missing", nil))

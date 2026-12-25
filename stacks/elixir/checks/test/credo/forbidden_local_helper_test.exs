@@ -80,6 +80,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
       defp norm(value) do
         if String.trim(value) == "", do: nil, else: value
       end
+
+      def persist(attrs), do: MyApp.Accounts.update_user(attrs)
     end
     """
 
@@ -88,6 +90,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
       def handle_event("save", %{"title" => title}, socket) do
         {:noreply, assign(socket, :title, String.trim(title))}
       end
+
+      def persist(attrs), do: MyApp.Accounts.update_user(attrs)
     end
     """
 
@@ -110,6 +114,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
       defmodule MyAppWeb.SampleLive do
         def unquote(:x)(a), do: a
         defmacro m(a), do: quote(do: unquote(a))
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> to_source_file(@web)
@@ -134,6 +140,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
             _ -> fallback
           end
         end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:blank_to_nil])
@@ -145,6 +153,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
       defmodule MyAppWeb.SampleLive do
         defp norm(""), do: nil
         defp norm(value) when is_binary(value), do: String.trim(value)
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:blank_to_nil])
@@ -156,6 +166,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
       defmodule MyAppWeb.SampleLive do
         defp norm(""), do: nil
         defp norm(value), do: value
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:blank_to_nil])
@@ -171,6 +183,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
             other -> other
           end
         end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:blank_to_nil])
@@ -186,6 +200,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
         defp other(value) do
           if String.trim(value) == "", do: "n/a", else: value
         end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:blank_to_nil])
@@ -210,6 +226,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
         """
         defmodule MyAppWeb.SomeLive do
           defp blank_to_nil(value), do: value
+
+          def persist(attrs), do: MyApp.Accounts.update_user(attrs)
         end
         """
         |> to_source_file(@web)
@@ -267,6 +285,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
           if String.trim(title) == "", do: nil, else: title
           {:noreply, assign(socket, :title, String.trim(title))}
         end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:blank_to_nil, :trim_params])
@@ -301,6 +321,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
         def handle_event("b", %{"b" => b}, socket) do
           {:noreply, assign(socket, :b, b |> to_string() |> String.trim())}
         end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:trim_params])
@@ -313,6 +335,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
         def handle_event("save", %{"title" => _title}, socket) do
           {:noreply, assign(socket, :label, String.trim("  fixed  "))}
         end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:trim_params])
@@ -327,6 +351,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
           {num, _} = Integer.parse(String.trim(n))
           {:noreply, assign(socket, :n, num)}
         end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:trim_params])
@@ -337,6 +363,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
       """
       defmodule MyAppWeb.SampleLive do
         defp clean(text), do: String.trim(text)
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:trim_params])
@@ -350,6 +378,8 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
         defp norm(value) do
           if String.trim(value) == "", do: nil, else: value
         end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:blank_to_nil])
@@ -363,10 +393,253 @@ defmodule Buenzli.Credo.ForbiddenLocalHelperTest do
         def handle_event("save", %{"title" => title}, socket) do
           {:noreply, assign(socket, :title, String.trim(title))}
         end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
       end
       """
       |> shaped([:trim_params])
       |> refute_issues()
     end
+
+    defp clause_pair(body) do
+      """
+      defmodule MyAppWeb.SampleLive do
+        #{body}
+      end
+      """
+    end
+
+    test "a module without a write of its own is not reported" do
+      for code <- [@blank_to_nil, @trim_params] do
+        code
+        |> String.replace("MyApp.Accounts.update_user(attrs)", "MyApp.Accounts.list_users(attrs)")
+        |> shaped([:blank_to_nil, :trim_params])
+        |> refute_issues()
+      end
+    end
+
+    test "what does not count as a write: the standard library, Phoenix, Plug and JS" do
+      for call <- [
+            "Map.put(attrs, :a, 1)",
+            "Phoenix.LiveView.JS.add_class(attrs)",
+            "JS.add_class(attrs)",
+            "Plug.Conn.put_session(attrs, :a, 1)"
+          ] do
+        @blank_to_nil
+        |> String.replace("MyApp.Accounts.update_user(attrs)", call)
+        |> shaped([:blank_to_nil])
+        |> refute_issues()
+      end
+    end
+
+    test "one write among other calls makes a write path" do
+      @blank_to_nil
+      |> String.replace(
+        "MyApp.Accounts.update_user(attrs)",
+        "attrs |> MyApp.Accounts.update_user() |> MyApp.Mailer.format()"
+      )
+      |> shaped([:blank_to_nil])
+      |> assert_issue()
+    end
+
+    test "what counts as a write: a repo call, an invitation, a verb of write_prefixes:" do
+      for {call, params} <- [
+            {"MyApp.Repo.insert(attrs)", []},
+            {"MyApp.Teams.invite_all(attrs)", []},
+            {"MyApp.Teams.publish(attrs)", [write_prefixes: ["publish"]]}
+          ] do
+        @blank_to_nil
+        |> String.replace("MyApp.Accounts.update_user(attrs)", call)
+        |> to_source_file(@web)
+        |> run_check(
+          ForbiddenLocalHelper,
+          [names: [], shapes: [:blank_to_nil], placeholders: :allow] ++ params
+        )
+        |> assert_issue()
+      end
+    end
+
+    test "the write is looked for in the module of the helper, not in a sibling module" do
+      helper = String.replace(@blank_to_nil, "MyApp.Accounts.update_user(attrs)", "attrs")
+
+      (helper <>
+         """
+         defmodule MyAppWeb.OtherLive do
+           def persist(attrs), do: MyApp.Accounts.update_user(attrs)
+         end
+         """)
+      |> shaped([:blank_to_nil])
+      |> refute_issues()
+    end
+
+    test "a parser and a display formatter are not a blank_to_nil copy" do
+      for body <- [
+            "if String.trim(value) == \"\", do: nil, else: Date.from_iso8601!(value)",
+            "if String.trim(value) != \"\", do: hd(String.split(value, \",\"))",
+            "if String.trim(value) != \"\", do: value |> Date.from_iso8601!()",
+            "if String.trim(value) == \"\", do: nil, else: other",
+            "if String.trim(value) != \"\", do: value, else: \"n/a\"",
+            "if (value |> String.downcase()) == \"\", do: nil, else: value",
+            "case String.trim(value) do\n      \"\" -> \"n/a\"\n      text -> text\n    end",
+            "case String.trim(value) do\n      \"\" -> nil\n      text -> Integer.parse(text)\n    end"
+          ] do
+        ("def parse(value) do\n    " <>
+           body <>
+           "\n  end\n\n  " <>
+           "def persist(attrs), do: MyApp.Accounts.update_user(attrs)")
+        |> clause_pair()
+        |> shaped([:blank_to_nil])
+        |> refute_issues()
+      end
+    end
+
+    test "the text itself, however it is written, is still a blank_to_nil copy" do
+      for body <- [
+            "if String.trim(value) == \"\", do: nil, else: String.downcase(value)",
+            "if String.trim(value) == \"\", do: nil, else: String.trim_leading(value)",
+            "if String.trim(value) == \"\", do: nil, else: String.trim_trailing(value)",
+            "if String.trim(value) == \"\", do: nil, else: String.capitalize(value)",
+            "if String.trim(value) == \"\", do: nil, else: String.replace(value, \"a\", \"b\")",
+            "if String.trim(value) == \"\", do: nil, else: String.slice(value, 0, 9)",
+            "if String.trim(params.name) == \"\", do: nil, else: params.name",
+            "if (value |> String.trim(\"x\")) == \"\", do: nil, else: value",
+            "case String.trim(value) do\n      \"\" -> nil\n      t when byte_size(t) < 9 -> t\n    end",
+            "if String.trim(value) != \"\", do: value |> String.trim() |> String.upcase()",
+            "if String.trim(params[\"a\"]) == \"\", do: nil, else: params[\"a\"]",
+            "t = String.trim(value)\n    if t == \"\", do: nil, else: value",
+            "t = value |> String.trim()\n    if t == \"\", do: nil, else: t",
+            "case String.trim(value) do\n      \"\" -> nil\n      _ -> value\n    end",
+            "case value |> String.trim() do\n      \"\" -> nil\n      text -> text\n    end",
+            "if String.trim(value) == \"\" do\n      nil\n    else\n      log(value)\n      value\n    end"
+          ] do
+        ("def norm(value, params) do\n    " <>
+           body <>
+           "\n  end\n\n  " <>
+           "def persist(attrs), do: MyApp.Accounts.update_user(attrs)")
+        |> clause_pair()
+        |> shaped([:blank_to_nil])
+        |> assert_issue()
+      end
+    end
+
+    test "a trim that only feeds a parser is not reported" do
+      for parse <- [
+            "Decimal.parse(String.trim(n))",
+            "Date.from_iso8601(String.trim(n))",
+            "Date.from_iso8601!(String.trim(n))",
+            "Time.from_iso8601(String.trim(n))",
+            "NaiveDateTime.from_iso8601!(String.trim(n))",
+            "Time.from_iso8601!(String.trim(n))",
+            "DateTime.from_iso8601(String.trim(n))",
+            "NaiveDateTime.from_iso8601(String.trim(n))",
+            "Float.parse(String.trim(n))",
+            "String.to_integer(String.trim(n))",
+            "String.to_float(String.trim(n))"
+          ] do
+        """
+        def handle_event("a", %{"n" => n}, socket),
+            do: {:noreply, assign(socket, :n, #{parse})}
+
+          def persist(attrs), do: MyApp.Accounts.update_user(attrs)
+        """
+        |> clause_pair()
+        |> shaped([:trim_params])
+        |> refute_issues()
+      end
+    end
+
+    test "a trim piped into a parser is not reported" do
+      for parse <- [
+            "n |> String.trim() |> Date.from_iso8601()",
+            "n |> String.trim() |> Integer.parse()",
+            "String.trim(n) |> Decimal.parse()",
+            "n |> String.trim() |> String.to_integer()"
+          ] do
+        """
+        def handle_event("a", %{"n" => n}, socket),
+            do: {:noreply, assign(socket, :n, #{parse})}
+
+          def persist(attrs), do: MyApp.Accounts.update_user(attrs)
+        """
+        |> clause_pair()
+        |> shaped([:trim_params])
+        |> refute_issues()
+      end
+    end
+
+    test "a trim piped into something that is no parser is reported" do
+      """
+      def handle_event("a", %{"n" => n}, socket),
+          do: {:noreply, assign(socket, :n, n |> String.trim() |> String.upcase())}
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
+      """
+      |> clause_pair()
+      |> shaped([:trim_params])
+      |> assert_issue()
+    end
+
+    test "the write path of an outer module does not reach a nested module without one" do
+      """
+      defmodule MyAppWeb.SampleLive do
+        defmodule Search do
+          def norm(value) do
+            if String.trim(value) == "", do: nil, else: value
+          end
+        end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
+      end
+      """
+      |> shaped([:blank_to_nil])
+      |> refute_issues()
+    end
+
+    test "a case on a bound trim whose other branch returns that variable is reported" do
+      """
+      def norm(value) do
+          t = String.trim(value)
+
+          case t do
+            "" -> nil
+            _ -> t
+          end
+        end
+
+        def persist(attrs), do: MyApp.Accounts.update_user(attrs)
+      """
+      |> clause_pair()
+      |> shaped([:blank_to_nil])
+      |> assert_issue()
+    end
+  end
+
+  test "a nested module with an unknown name keeps the owner module's name" do
+    for name <- [":erl", "unquote(name)"] do
+      """
+      defmodule MyApp.EctoHelpers do
+        defmodule #{name} do
+          def other, do: 1
+        end
+
+        def blank_to_nil(""), do: nil
+        def blank_to_nil(value), do: value
+      end
+      """
+      |> check()
+      |> refute_issues()
+    end
+  end
+
+  test "a copy inside a nested module with an unknown name is reported" do
+    """
+    defmodule MyApp.EctoHelpers do
+      defmodule :erl do
+        def blank_to_nil(value), do: value
+      end
+    end
+    """
+    |> check()
+    |> assert_issue()
   end
 end

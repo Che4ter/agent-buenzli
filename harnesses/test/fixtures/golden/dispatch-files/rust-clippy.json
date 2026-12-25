@@ -1,0 +1,10 @@
+{
+  "plugin": "golden",
+  "stacks": [
+    {"name": "rust", "detect": "rust.package_root", "markers": ["Cargo.toml"]}
+  ],
+  "hooks": [
+    {"name": "fmt_changed", "call": "rust.fmt_changed", "stack": "rust", "events": ["post_edit", "post_shell"], "shell": true, "suffixes": [".rs"]},
+    {"name": "clippy_commit", "call": "rust.clippy_commit", "stack": "rust", "events": ["pre_shell"]}
+  ]
+}

@@ -13,12 +13,20 @@ defmodule Buenzli.Credo.NoPrivateWaitHelper do
       budget, not a private copy with its own sleep and a 0.5 s budget.
 
       Flags a `defp`/`def` named like `names:` (`*` is a suffix wildcard) in the
-      test files in scope (configure: `test/`, excluding `test/support/`). A function
-      whose every clause calls the shared helper is a named wrapper of it, not a copy,
-      and is fine. Marker: `# wait-ok: <reason>`.
+      test files in scope (configure: `test/`, excluding `test/support/`) that polls:
+      it sleeps (`Process.sleep`, `:timer.sleep`, a `receive` with only an `after`),
+      or it loops (calls itself, also through other local functions, or takes a
+      `Stream` generator) without waiting on a message (`assert_receive`, a `receive`
+      with a clause). Local functions it calls count. A helper that makes a
+      synchronous call, a `:sys.get_state` barrier or one `receive` is fine, and so
+      is a named wrapper of the shared helper (every clause calls it). Marker:
+      `# wait-ok: <reason>`.
       """,
       params: [names: "Function names (\"prefix_*\" wildcards).", helper: "The shared helper."]
     ]
+
+  @sleeps [{"Process", :sleep}, {":timer", :sleep}]
+  @generators for fun <- [:repeatedly, :iterate, :cycle, :interval], do: {"Stream", fun}
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
@@ -32,13 +40,15 @@ defmodule Buenzli.Credo.NoPrivateWaitHelper do
     helper = Params.get(params, :helper, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
+    funs = Calls.functions(ast)
     aliases = Aliases.aliases(ast)
     {helper_mod, helper_fun} = helper_name(helper)
 
     issues =
-      for {{name, _arity}, [clause | _] = clauses} <- Calls.functions(ast),
+      for {{name, _arity} = key, [clause | _] = clauses} <- funs,
           wait_name?(name, names),
           not Enum.all?(clauses, &calls?(&1.body, aliases, helper_mod, helper_fun)),
+          polls?(key, funs, aliases),
           not Common.marked?(lines, clause.line, ["wait"]) do
         Common.issue(
           issue_meta,
@@ -71,7 +81,7 @@ defmodule Buenzli.Credo.NoPrivateWaitHelper do
   defp calls?(body, aliases, mod, fun) do
     {_ast, found} =
       Macro.prewalk(body, false, fn node, acc ->
-        case Calls.call_of(node, aliases) do
+        case Calls.named_call(node, aliases) do
           {:remote, ^mod, ^fun, _arity, _line} -> {node, true}
           _ -> {node, acc}
         end
@@ -79,4 +89,54 @@ defmodule Buenzli.Credo.NoPrivateWaitHelper do
 
     found
   end
+
+  # A sleep, or a loop that no message drives: `key` and every local function it reaches.
+  defp polls?(key, funs, aliases) do
+    reached = reach([key], funs, aliases)
+    bodies = Enum.flat_map(reached, &bodies(funs, &1))
+
+    any_node?(bodies, &sleep?(&1, aliases)) or
+      (loops?(reached, bodies, funs, aliases) and not any_node?(bodies, &message_wait?/1))
+  end
+
+  defp loops?(reached, bodies, funs, aliases) do
+    any_node?(bodies, &(Calls.target(&1, aliases) in @generators)) or
+      Enum.any?(reached, &(&1 in reach(callees(funs, &1, aliases), funs, aliases)))
+  end
+
+  defp reach(keys, funs, aliases, seen \\ MapSet.new())
+  defp reach([], _funs, _aliases, seen), do: seen
+
+  defp reach([key | rest], funs, aliases, seen) do
+    if MapSet.member?(seen, key),
+      do: reach(rest, funs, aliases, seen),
+      else: reach(callees(funs, key, aliases) ++ rest, funs, aliases, MapSet.put(seen, key))
+  end
+
+  defp callees(funs, key, aliases) do
+    for body <- bodies(funs, key),
+        {:local, name, arity, _line} <- Calls.reached_calls(body, %{}, aliases),
+        callee <- Calls.reachable(funs, name, arity),
+        do: callee
+  end
+
+  defp bodies(funs, key), do: Enum.map(Map.fetch!(funs, key), &Calls.unpipe(&1.body))
+
+  defp any_node?(bodies, match?) do
+    {_ast, found} = Macro.prewalk(bodies, false, &{&1, &2 or match?.(&1)})
+    found
+  end
+
+  # `sleep(:infinity)` parks a process and waits for nothing (TEST-01).
+  defp sleep?({:receive, _, [[do: {:__block__, _, []}, after: [{:->, _, [[time], _]}]]]}, _),
+    do: time != :infinity
+
+  defp sleep?({_, _, args} = node, aliases),
+    do: Calls.target(node, aliases) in @sleeps and args != [:infinity]
+
+  defp sleep?(_node, _aliases), do: false
+
+  defp message_wait?({:assert_receive, _, args}), do: is_list(args)
+  defp message_wait?({:receive, _, args}), do: is_list(args)
+  defp message_wait?(_node), do: false
 end

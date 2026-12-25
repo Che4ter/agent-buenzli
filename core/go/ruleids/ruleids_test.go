@@ -87,6 +87,18 @@ func TestGoPrefixes(t *testing.T) {
 	}
 }
 
+// The Rust stack's prefixes are registered for stack rust.
+func TestRustPrefixes(t *testing.T) {
+	for _, p := range []string{"RS", "RSERR", "RSASYNC", "RSTEST", "RSDEP", "RSSEC", "RSDESIGN"} {
+		if got := StackOf(p); got != "rust" {
+			t.Errorf("StackOf(%q) = %q, want %q", p, got, "rust")
+		}
+	}
+	if Registered("RSX") {
+		t.Error(`Registered("RSX") = true, want false`)
+	}
+}
+
 func TestParseBody(t *testing.T) {
 	tests := []struct {
 		name string

@@ -15,7 +15,7 @@
 11. `internal` by default; explicit API mode in library modules; every version lives in the version catalog. (KT-01, GRADLE-09, GRADLE-01)
 12. No PII in logs, one log wrapper; components are not exported unless another app must start them. (ANDSEC-16, ANDSEC-17, ANDSEC-05)
 13. Constructor injection everywhere. (ANDARCH-13) With manual DI: one hand-written container per layer. (ANDARCH-16)
-14. Look up Android and Jetpack APIs with `android docs search` and cite the URL; load the area's official skill before the first edit (table in `android-agent.md`); a rule wins over a conflicting skill. (AND-12, AND-13)
+14. Look up Android and Jetpack APIs with `android docs search` (no Android CLI: developer.android.com) and cite the URL; load the area's official skill before the first edit (table in `android-agent.md`); a rule wins over a conflicting skill. (AND-12, AND-13)
 15. Exempt a site only with `@Suppress("<CheckId>") // reason: <why>` on its own line (planned checks: the id the rule names; non-Kotlin files: the Lint form, reason on the line above); no reason, no exemption. (KT-11)
 16. A spec or plan records the Android design decisions (modules, UI state, offline policy, navigation, background work, DI, permissions, accessibility and locales, tests) of `android-design.md` before code. (ANDARCH-23 to ANDARCH-37, ANDSEC-22, ANDA11Y-10, ANDUI-71, AND-18, KTTEST-27, KTTEST-28)
 

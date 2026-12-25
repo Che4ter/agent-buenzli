@@ -1,6 +1,6 @@
-// Package mdscan holds the one front matter reader and the one fenced-code tracker of the Markdown
-// the binary reads (docs check and inventory, spec-check and --plan, the setup check's rule
-// headers, fetch-rules' rule sources), so one file is read the same way by every command (one front matter reader and one fence tracker, not one per command).
+// Package mdscan is the one reader of the Markdown the binary reads (docs check and inventory,
+// spec-check and --plan, the setup check's rule headers, fetch-rules' rule sources): front matter,
+// fenced code, code spans, links and table rows, so one file is read the same way by every command.
 package mdscan
 
 import (
@@ -32,17 +32,32 @@ func IsDelimiter(line string) bool { return strings.TrimRight(line, " \t\r") == 
 // Fence follows the fenced code blocks of a Markdown file line by line (CommonMark): a fence is a
 // run of at least three backticks or tildes after at most three spaces, and a backtick fence's info
 // string holds no backtick (```` ``` `x` ```` is text, not a fence); the block ends at a run of the
-// same character at least as long with nothing after it. The zero value is outside a block.
+// same character at least as long with nothing after it. A block may open right after a list
+// marker (`- ```sh`); its closing line may be indented as far as the item's text, plus three, and
+// an unclosed one ends with the item, at the first non-blank line indented less than that text. The
+// zero value is outside a block.
 type Fence struct {
 	char byte
 	n    int
+	col  int // the width of the list marker before the opening fence, 0 without one
 }
+
+// fenceMarker is a list marker that a fence follows.
+var fenceMarker = regexp.MustCompile("^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}")
 
 // Step reads one line and reports whether it belongs to a fenced block (the fence lines too).
 func (f *Fence) Step(line string) bool {
 	l := strings.TrimRight(line, " \t\r")
+	if f.n > 0 && l != "" && indentColumns(l) < f.col {
+		f.n = 0 // the list item ended, and the block with it
+	}
+	col, limit := 0, f.col+3
+	if f.n == 0 {
+		col = len(fenceMarker.FindString(l))
+		l, limit = l[col:], 3
+	}
 	indent := len(l) - len(strings.TrimLeft(l, " "))
-	if indent > 3 {
+	if indent > limit {
 		return f.n > 0
 	}
 	l = l[indent:]
@@ -60,10 +75,27 @@ func (f *Fence) Step(line string) bool {
 		return true
 	}
 	if n >= 3 && !(l[0] == '`' && strings.Contains(l[n:], "`")) {
-		f.char, f.n = l[0], n
+		f.char, f.n, f.col = l[0], n, col
 		return true
 	}
 	return false
+}
+
+// indentColumns is the column of the first character of line that is no blank, with tab stops
+// every four columns (CommonMark).
+func indentColumns(line string) int {
+	col := 0
+	for _, c := range line {
+		switch c {
+		case ' ':
+			col++
+		case '\t':
+			col += 4 - col%4
+		default:
+			return col
+		}
+	}
+	return col
 }
 
 // olderGeneratorOpener opens the header of a generator older than the versioned grammar of

@@ -89,4 +89,122 @@ defmodule Buenzli.Credo.NoFunctionInAssignsTest do
     |> check()
     |> assert_issues(fn issues -> assert length(issues) == 2 end)
   end
+
+  test "a local bound only to a constant is no capture" do
+    """
+    defmodule Sample do
+      @units ["a", "b"]
+
+      def a(socket) do
+        limit = 10
+        units = @units
+        columns = [name: "Name", size: {1, 2}]
+        assign(socket, :fmt, fn x -> {x, limit, units, columns} end)
+      end
+    end
+    """
+    |> check()
+    |> refute_issues()
+  end
+
+  test "a private function has its own constants" do
+    """
+    defmodule Sample do
+      defp a(socket) do
+        limit = 10
+        assign(socket, :fmt, fn -> limit end)
+      end
+    end
+    """
+    |> check()
+    |> refute_issues()
+  end
+
+  test "the constants of a function end with it" do
+    """
+    defmodule Sample do
+      def a do
+        limit = 10
+        limit
+      end
+
+      defp b do
+        other = 1
+        other
+      end
+
+      defmacro c(socket, other) do
+        assign(socket, :fmt, fn -> other end)
+      end
+    end
+    """
+    |> check()
+    |> assert_issue()
+  end
+
+  test "a local that may differ between renders is a capture" do
+    """
+    defmodule Sample do
+      def computed(socket) do
+        limit = socket.assigns.limit
+        assign(socket, :fmt, fn x -> {x, limit} end)
+      end
+
+      def rebound(socket, more) do
+        limit = 10
+        limit = limit + more
+        assign(socket, :fmt, fn x -> {x, limit} end)
+      end
+
+      def destructured(socket) do
+        limit = 10
+        {limit, _} = socket.assigns.page
+        assign(socket, :fmt, fn x -> {x, limit} end)
+      end
+
+      def map_destructured(socket) do
+        limit = 10
+        %{limit: limit} = socket.assigns
+        assign(socket, :fmt, fn x -> {x, limit} end)
+      end
+
+      def matched(socket) do
+        limit = 10
+
+        case socket.assigns.page do
+          limit -> assign(socket, :fmt, fn x -> {x, limit} end)
+        end
+      end
+
+      def generated(socket) do
+        limit = 10
+        with limit <- socket.assigns.page, do: assign(socket, :fmt, fn -> limit end)
+      end
+
+      def from_head(socket, limit) do
+        socket = assign(socket, :fmt, fn -> limit end)
+        limit = 10
+        {socket, limit}
+      end
+
+      def guarded(socket, limit) when limit > 0 do
+        assign(socket, :fmt, fn -> limit end)
+      end
+
+      def interpolated(socket, id) do
+        label = "row-\#{id}"
+        assign(socket, :fmt, fn -> label end)
+      end
+
+      def constant_elsewhere do
+        other = 1
+        other
+      end
+
+      def not_here(socket, other), do: assign(socket, :fmt, fn -> other end)
+    end
+    """
+    |> check()
+    |> assert_issues(fn issues -> assert length(issues) == 10 end)
+  end
 end

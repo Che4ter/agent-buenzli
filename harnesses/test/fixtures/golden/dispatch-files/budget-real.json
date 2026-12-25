@@ -90,7 +90,7 @@
             "optional": false,
             "requires": [],
             "message": "A generated rule file under .claude/rules has a header version this plugin does not read (it reads version 1), so it cannot check or refresh that file.",
-            "fix": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
+            "fix": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code. The update changes one install: a project- or local-scope install belongs to one project, so repeat it in each project that has one.",
             "options": {}
           },
           {
@@ -107,7 +107,7 @@
                 "problem",
                 "fix"
               ],
-              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
+              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code. The update changes one install: a project- or local-scope install belongs to one project, so repeat it in each project that has one.",
               "update_codex": "Update the plugin: run codex plugin marketplace upgrade, then restart Codex."
             }
           },
@@ -118,9 +118,14 @@
             "scope": "project",
             "optional": false,
             "requires": [],
-            "message": "buenzli.toml configures the rules of this project but the generated rule files in .claude/rules (or glob-table.json) are missing.",
-            "fix": "Run {buenzli} fetch-rules --root {root}, then propose the commit of the generated .claude/rules files.",
-            "options": {}
+            "message": "{problem}",
+            "fix": "{fix}",
+            "options": {
+              "vars": [
+                "problem",
+                "fix"
+              ]
+            }
           },
           {
             "id": "core.ci",
@@ -132,7 +137,7 @@
               "core.rules"
             ],
             "message": "No CI workflow runs buenzli fetch-rules --check, so the generated rule files can drift without a failing build.",
-            "fix": "Add the setup action and a step running buenzli fetch-rules --check to the workflow; the README section CI and machines without the plugin (https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin) gives the action form uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>, and for other CI the install script line.",
+            "fix": "Add the setup action and a step running buenzli fetch-rules --check to the workflow; the section CI and machines without the plugin (https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin) gives the action form uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>, and for other CI the install script line.",
             "options": {
               "pattern": "fetch-rules --check",
               "config_gate": true
@@ -146,11 +151,12 @@
             "optional": true,
             "requires": [],
             "message": "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional.",
-            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. `.git/hooks` is shared by the main checkout and every linked worktree; the guard skips the gate in a checkout whose `mix.lock` has no `buenzli_elixir` yet. A fresh linked worktree runs `mix deps.get` before its first commit: its lock has the dependency, so the gate runs and needs it fetched. The || exit 1 is what stops the commit, so keep it. Outside Elixir the line runs buenzli from PATH, else from `.tools/buenzli/buenzli` (README section CI and machines without the plugin). Without a binary the hook stops the commit with one line naming the install command; BUENZLI_BIN names the binary for the Mix form.",
+            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. {note} The || exit 1 is what stops the commit, so keep it.",
             "options": {
               "vars": [
                 "command",
-                "hook"
+                "hook",
+                "note"
               ]
             }
           },
@@ -175,7 +181,7 @@
               "elixir.package"
             ],
             "message": "This project has no buenzli.toml, so no modules are chosen for its generated rules.",
-            "fix": "Run {buenzli} fetch-rules --init --root {root}, then pick the modules with the adopt skill (agent-buenzli:adopt), step 4.",
+            "fix": "Run {buenzli} fetch-rules --init --root {root}. It writes every rule file with the app's name in the globs; pick the opt-in modules with the adopt skill (agent-buenzli:adopt), step 4.",
             "options": {}
           },
           {
@@ -226,7 +232,7 @@
                 "problem",
                 "fix"
               ],
-              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
+              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code. The update changes one install: a project- or local-scope install belongs to one project, so repeat it in each project that has one.",
               "update_codex": "Update the plugin: run codex plugin marketplace upgrade, then restart Codex."
             }
           }

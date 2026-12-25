@@ -1,6 +1,6 @@
 # Direct Python dependencies of the repo's tools (repo-local .venv, git-ignored). requirements-dev.txt is generated from
 # this file with hashes; regenerate with
-#   uv pip compile --generate-hashes --no-header --universal --python-version 3.12 --no-annotate -c <the previous requirements-dev.txt> requirements-dev.in -o requirements-dev.txt
+#   uv pip compile --generate-hashes --no-header --universal --python-version 3.12 --no-annotate -c <the previous requirements-dev.txt without the blocks of the raised packages> requirements-dev.in -o requirements-dev.txt
 # Versions verified at https://pypi.org/project/pytest/ on 2026-12-05 (latest stable: pytest 9.2.0) and the pypi.org
 # pages of each dependency.
 pytest==9.2.0
@@ -8,7 +8,8 @@ iniconfig==2.3.1
 packaging==26.4
 pluggy==1.7.0
 Pygments==2.21.0
-# Lint and audit tools of the gate (the lint and audit step), read 2026-12-10: ruff 0.17.6 https://pypi.org/project/ruff/ (latest stable),
+# Lint and audit tools of the gate (the lint and audit step), ruff 0.17.8 https://pypi.org/project/ruff/ (latest stable,
+# read 2026-12-22), and, read 2026-12-10,
 # pip-audit 2.10.1 https://pypi.org/project/pip-audit/ (latest stable).
-ruff==0.17.6
+ruff==0.17.8
 pip-audit==2.10.1

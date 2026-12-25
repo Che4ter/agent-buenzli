@@ -54,7 +54,7 @@ status = "Loading the rules for the patched files"
 context_limit = 8000
 options = { budget_chars = 24000 }
 
-# The spec phase: checks an edited spec or plan (SPEC-01, SPEC-02, SPEC-08) and sends the bundled SPEC rules
+# The spec phase: checks an edited spec or plan (SPEC-01, SPEC-02, SPEC-08, SPEC-10) and sends the bundled SPEC rules
 # once per session where the project has no generated .claude/rules/core-spec.md. Reads only, never blocks.
 [[hooks]]
 name = "spec_phase"
@@ -65,8 +65,8 @@ status = "Checking the edited spec or plan"
 context_limit = 8000
 options = { file = "core-spec.md" }
 
-# The per-session "already reported" set of the hooks that name findings is cleared when the agent loses its
-# earlier messages.
+# When the agent loses its earlier messages, the session's state is cleared: the findings already reported and
+# the rule texts, notes and reminders already sent (path_rules, spec_phase, flow_reminder).
 [[hooks]]
 name = "reported_reset"
 call = "core.reported_reset"
@@ -121,7 +121,7 @@ id = "rule_header"
 detect = "core.rule_header"
 scope = "project"
 message = "A generated rule file under .claude/rules has a header version this plugin does not read (it reads version 1), so it cannot check or refresh that file."
-fix_claude = "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code."
+fix_claude = "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code. The update changes one install: a project- or local-scope install belongs to one project, so repeat it in each project that has one."
 fix_codex = "Update the plugin: run codex plugin marketplace upgrade, then restart Codex."
 
 # the detector fills problem and fix per verdict (older or newer than the supported range)
@@ -132,6 +132,17 @@ scope = "project"
 message = "{problem}"
 fix = "{fix}"
 # the builder adds options.update_claude and update_codex from the fixes of core.rule_header
+options = { vars = ["problem", "fix"] }
+
+# A pin inside the supported range works, so this is an item of its own beside rules_ref: a no to it does not
+# silence rules_ref once the pin is outside the range. The detector fills problem and fix.
+[[setup]]
+id = "rules_refresh"
+detect = "core.rules_refresh"
+scope = "project"
+optional = true
+message = "{problem}"
+fix = "{fix}"
 options = { vars = ["problem", "fix"] }
 
 # Owner decision: hand-copied playbook rules get a one-time offer per root; the detector fills
@@ -152,7 +163,19 @@ id = "config"
 detect = "core.config"
 scope = "project"
 message = "This project has no buenzli.toml at its Git root: the one agent-buenzli config of a project (the core rules, its stacks, and the answers of the docs and spec format offers)."
-fix = "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml."
+fix = "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml. Nothing detects Android: for an Android app, now or later, the user adds android to `stacks`."
+
+# A stack that appears after buenzli.toml was written (a project that started empty), or a file without `stacks`
+# that fetch-rules refuses. The detector fills problem and fix (what to add and remove, then the run that writes
+# the rules: fetch-rules; mix buenzli.rules_sync where the list holds elixir; first the pin where it is older
+# than this plugin).
+[[setup]]
+id = "stacks"
+detect = "core.stacks"
+scope = "project"
+message = "{problem}"
+fix = "{fix}"
+options = { vars = ["problem", "fix"] }
 
 # core/process/rule-delivery.md section 5 ("The [docs] table and the choice keys"): the docs and spec format offers, asked once per format version at the Git root, only when its
 # buenzli.toml pins 0.5 or newer; the detector fills offer (one of four texts) and format (the current format).
@@ -190,7 +213,7 @@ detect = "core.ci_command"
 scope = "project"
 requires = ["rules"]
 message = "No CI workflow runs buenzli fetch-rules --check, so the generated rule files can drift without a failing build."
-fix = "Add the setup action and a step running buenzli fetch-rules --check to the workflow; the README section CI and machines without the plugin (https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin) gives the action form uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>, and for other CI the install script line."
+fix = "Add the setup action and a step running buenzli fetch-rules --check to the workflow; the section CI and machines without the plugin (https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin) gives the action form uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>, and for other CI the install script line."
 options = { pattern = "fetch-rules --check", config_gate = true }
 
 # the gate is per repository (the item root is the Git root); the command in an Elixir project is mix buenzli.spec_check --staged guarded by grep -qs '"buenzli_elixir"' on the Mix root's mix.lock (an umbrella shares one lock), so a checkout without the dependency skips with one stderr line (.git/hooks is shared by every worktree; inside (cd <Mix root> && ...) when that root is below the Git root); the hook is the resolved pre-commit path
@@ -200,5 +223,5 @@ detect = "core.spec_gate"
 scope = "project"
 optional = true
 message = "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional."
-fix = "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. `.git/hooks` is shared by the main checkout and every linked worktree; the guard skips the gate in a checkout whose `mix.lock` has no `buenzli_elixir` yet. A fresh linked worktree runs `mix deps.get` before its first commit: its lock has the dependency, so the gate runs and needs it fetched. The || exit 1 is what stops the commit, so keep it. Outside Elixir the line runs buenzli from PATH, else from `.tools/buenzli/buenzli` (README section CI and machines without the plugin). Without a binary the hook stops the commit with one line naming the install command; BUENZLI_BIN names the binary for the Mix form."
-options = { vars = ["command", "hook"] }
+fix = "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. {note} The || exit 1 is what stops the commit, so keep it."
+options = { vars = ["command", "hook", "note"] }

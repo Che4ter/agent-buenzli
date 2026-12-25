@@ -14,7 +14,7 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
       dynamic_receivers: [:store],
       stale_calls: [],
       stale_wrapper: nil,
-      trust_specs: false
+      trust_specs: true
     ],
     explanations: [
       check: """
@@ -23,13 +23,34 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
       to_form(cs, action: :validate))`. A bare `{:error, _}` or `{:error, reason}`
       clause replaces field errors with a generic flash.
 
+      The handing back counts for a local or imported `to_form` and for `Phoenix.Component.to_form`.
+      Guards are read: a guarded `{:error, %Ecto.Changeset{}}` clause (or one guarded by
+      `is_struct(cs, Ecto.Changeset)`) handles the changeset, and a guarded `{:error, reason}`
+      clause counts unless its guard lets no changeset through: a type test a struct fails
+      (`is_atom(reason)`, `is_exception(reason)`, `not is_map(reason)`), `is_struct(reason, Mod)`
+      of a module not named `...Changeset`, `is_map_key` with a key a changeset lacks, `==` a
+      literal, or `in` a list of literals, a `~w`, a range or a module attribute. A guard the
+      check does not know (a `defguard` of the project, `reason in [a, b]`) counts.
+
       Flags, inside a form-submit `handle_event/3` (an event named in a
       `phx-submit="..."` of the module, or in `submit_events:`), a `case` on a domain
       write call (and a `with` whose steps include one) that has an
       `{:error, _}`/`{:error, var}` clause but no `{:error, %Ecto.Changeset{}}` clause,
       in the handler or in a local function it calls (up to `depth:` levels), in a module
-      with a form. An event name matching `submit_patterns:` is a submit. A clause that passes its variable to
-      `to_form/1,2` counts as handled. A toggle or delete button is not a form submit.
+      with a form. An event name matching `submit_patterns:` is a submit. A toggle or delete
+      button is not a form submit.
+
+      A clause that passes its changeset on is handled: to `to_form`; to an assign named
+      `form` or `changeset` (or ending in `_form`, `_changeset`); to `Repo.rollback/1`; or to
+      a local function that does one of these with it. The changeset may be changed on the way
+      by `Map.put`, `Map.replace`, `%{cs | ...}` or `Ecto.Changeset.add_error`/`put_change`.
+      A transaction (`Repo.transaction`, `Repo.transact`, or a local function ending in one)
+      that rolls back the changeset of a write's `{:error, var}` clause (of a `case` or `with`;
+      a bang write raises and has none) returns it to its caller, so the `case` or `with` with
+      an `{:error, _}` clause on that transaction is judged like one on the write. Without such
+      a reader (the result is ignored, piped on, or bound in a local function) the clause that
+      rolls back is still judged itself, and `Repo.rollback/1` does not hand the changeset on.
+      A transaction in another module is not followed; review covers it.
       A write through a pluggable store (`a.store.save(...)`, `dynamic_receivers:`)
       counts as a domain write.
       Not a write: a name ending in `_changeset` (a changeset builder), and a call into a
@@ -42,7 +63,7 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
       Known limit: a module whose form lives in another module, or whose write helper is not
       reached from a submit-named event, is not seen (a form component that submits to its
       parent, a write helper called from a differently named event); review covers those.
-      Opt-in (`trust_specs: true`, off by default): a write whose callee has a `@spec` (same
+      By default (`trust_specs: true`) a write whose callee has a `@spec` (same
       function and arity) whose `{:error, _}` branches cannot carry a changeset is skipped.
       The specs of every file of the `mix credo` run are read, so a context function in
       another file counts. The return type is split into its union members (named `@type`s
@@ -56,9 +77,13 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
       own `@spec` takes the spec of its target (through further `defdelegate`s, up to 8 hops),
       when the target's file is in the run. Hook limit: a one-file run (the Credo hook after an edit) sees only
       that file's specs, so it can report a site that a full `mix credo` run skips.
+      See "Credo on changed files only" in the package README.
       Marker: `# changeset-ok: <reason>` (the write cannot return a changeset),
       directly above the `case`/`with` line that calls the function (the reported line),
       not above the `{:error, _}` clause.
+
+      Advisory: not in the example config (below 80% in a consuming project, where the callee
+      cannot return a changeset).
 
       Opt-in (`stale_calls:`, empty by default): a write that fails with a stale changeset
       when its row was deleted meanwhile (`{Module, :fun}`, e.g. an update by id) must not
@@ -81,7 +106,7 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
         trust_specs:
           "Skip a write whose callee's `@spec` (any file of the run) has no `{:error, x}` branch that can carry a changeset " <>
             "(`x` a changeset, `term()`, `any()`, `map()`, `struct()`, free type variable, unknown local or unresolved " <>
-            "remote type) and no member that could be one (`term()`, `tuple()`, an unresolved type) (default false)."
+            "remote type) and no member that could be one (`term()`, `tuple()`, an unresolved type) (default true)."
       ]
     ]
 
@@ -103,12 +128,18 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
         &configured_run/2
       )
 
+  # The first config notice of a run, `nil` without one.
+  defp config_problem(params),
+    do:
+      Common.unconfigured(params, __MODULE__, [:context_prefix]) ||
+        Common.regex_list_problem(params, __MODULE__, [:submit_patterns])
+
   @typedoc "Runs the check on the files with the given params."
   @type per_file_run(result) :: (keyword() -> result)
 
   @impl true
   def run_on_all_source_files(exec, source_files, params) do
-    problem = Common.unconfigured(params, __MODULE__, [:context_prefix])
+    problem = config_problem(params)
 
     Common.once_per_run(exec, source_files, params, __MODULE__, problem, fn run_params ->
       Writes.with_schema_index(exec, source_files, run_params, true, fn schema_params ->
@@ -146,6 +177,18 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
 
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
     issue_meta = IssueMeta.for(source_file, params)
+
+    case Common.regex_list(params, __MODULE__, :submit_patterns) do
+      {:ok, patterns} ->
+        submit_issues(source_file, params, issue_meta, patterns)
+
+      :error ->
+        message = Common.bad_regex_message(__MODULE__, :submit_patterns, :list)
+        [Common.issue(issue_meta, __MODULE__, message, 1)]
+    end
+  end
+
+  defp submit_issues(source_file, params, issue_meta, patterns) do
     lines = Credo.SourceFile.lines(source_file)
     ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
     aliases = Aliases.aliases(ast)
@@ -166,21 +209,21 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
     source = Credo.SourceFile.source(source_file)
     funs = Calls.functions(ast)
     depth = Params.get(params, :depth, __MODULE__)
-
-    patterns =
-      for src <- Params.get(params, :submit_patterns, __MODULE__), do: Regex.compile!(src)
+    ctx = Map.merge(ctx, %{funs: funs, depth: depth})
 
     submits =
       Params.get(params, :submit_events, __MODULE__) ++
-        for [_, name] <- Regex.scan(~r/phx-submit=["']([^"']+)["']/, source), do: name
+        for [_, name] <- Regex.scan(~r/phx-submit\s*=\s*["']([^"']+)["']/, source), do: name
 
     # Only form submissions: the submit handle_event/3 clauses and the local helpers they call.
     issues =
-      if form_module?(ast, source) do
+      if form_module?(ast, source, aliases) do
         for clause <- Map.get(funs, {:handle_event, 3}, []),
             submit?(clause, submits, patterns),
-            body <- bodies(clause.body, funs, aliases, depth),
-            bctx = Map.put(ctx, :bound, bindings(body, ctx)),
+            reached = bodies(clause.body, funs, aliases, depth),
+            followed = followed_rollbacks(reached, ctx),
+            body <- reached,
+            bctx = Map.merge(ctx, %{bound: bindings(body, ctx), followed: followed}),
             {_ast, found} = Macro.prewalk(body, [], &walk(&1, &2, bctx, lines, issue_meta)),
             issue <- found,
             uniq: true,
@@ -207,8 +250,7 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
     keys =
       for body <- level,
           {:local, name, arity, _line} <- Calls.reached_calls(body, funs, aliases, 0),
-          Map.has_key?(funs, {name, arity}),
-          key = {name, arity},
+          key <- Calls.reachable(funs, name, arity),
           not MapSet.member?(seen, key),
           uniq: true,
           do: key
@@ -222,9 +264,11 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
   end
 
   defp walk({:case, meta, [subject, [do: clauses]]} = node, acc, ctx, lines, issue_meta) do
-    write = write_call(subject, ctx) || bound_write(subject, ctx)
-    acc = check_stale(write, clauses, meta, acc, {ctx, lines, issue_meta})
-    {node, check(write, clauses, meta, acc, lines, issue_meta)}
+    direct = write_call(subject, ctx) || bound_write(subject, ctx)
+    # Not on a transaction: a wrapper for a stale changeset sits around the write inside it.
+    acc = check_stale(direct, clauses, meta, acc, {ctx, lines, issue_meta})
+    write = direct || rolled_back(subject, ctx)
+    {node, check(write, clauses, meta, acc, {ctx, lines, issue_meta})}
   end
 
   defp walk({:with, meta, args} = node, acc, ctx, lines, issue_meta) when is_list(args) do
@@ -232,17 +276,11 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
 
     write =
       Enum.find_value(steps, fn
-        {:<-, _, [_pattern, call]} -> write_call(call, ctx)
+        {:<-, _, [_pattern, call]} -> write_call(call, ctx) || rolled_back(call, ctx)
         _ -> nil
       end)
 
-    clauses =
-      case List.last(opts) do
-        kw when is_list(kw) -> Keyword.get(kw, :else, [])
-        _ -> []
-      end
-
-    {node, check(write, clauses, meta, acc, lines, issue_meta)}
+    {node, check(write, else_clauses(opts), meta, acc, {ctx, lines, issue_meta})}
   end
 
   defp walk(node, acc, _ctx, _lines, _issue_meta), do: {node, acc}
@@ -264,7 +302,9 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
 
   defp put_bound(acc, name, expr, ctx) do
     {_ast, write} =
-      Macro.prewalk(expr, nil, fn node, w -> {node, w || write_call(node, ctx)} end)
+      Macro.prewalk(expr, nil, fn node, w ->
+        {node, w || write_call(node, ctx) || rolled_back(node, ctx)}
+      end)
 
     if write, do: Map.put(acc, name, write), else: acc
   end
@@ -273,6 +313,162 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
     do: Map.get(ctx.bound, name)
 
   defp bound_write(_subject, _ctx), do: nil
+
+  # The write whose changeset a transaction rolls back: its changeset reaches the caller.
+  defp rolled_back(expr, ctx) do
+    if transaction?(expr, ctx, ctx.depth) do
+      nodes = transaction_nodes(expr, ctx)
+      bound = bound_step_writes(nodes, ctx)
+      Enum.find_value(nodes, &rolled_back_write(&1, bound, ctx))
+    end
+  end
+
+  # The nodes of the transaction and of the local functions it reaches.
+  defp transaction_nodes(expr, ctx),
+    do: expr |> bodies(ctx.funs, ctx.aliases, ctx.depth) |> Enum.flat_map(&nodes/1)
+
+  # A `case` or `with` whose `{:error, var}` clause rolls back the changeset of its write.
+  defp rolled_back_write({:case, _, [subject, [do: clauses]]}, bound, ctx),
+    do: rolls_write_back(step_write(subject, bound, ctx), clauses, ctx)
+
+  defp rolled_back_write({:with, _, args}, bound, ctx) when is_list(args) do
+    {steps, opts} = Enum.split(args, -1)
+
+    write =
+      Enum.find_value(steps, fn
+        {:<-, _, [_pattern, call]} -> step_write(call, bound, ctx)
+        _ -> nil
+      end)
+
+    rolls_write_back(write, else_clauses(opts), ctx)
+  end
+
+  defp rolled_back_write(_node, _bound, _ctx), do: nil
+
+  defp rolls_write_back(nil, _clauses, _ctx), do: nil
+
+  defp rolls_write_back(write, clauses, ctx) do
+    rolls? =
+      Enum.any?(error_clauses(clauses), fn
+        {{:error, pattern}, _guard, body} ->
+          Enum.any?(bound_names(pattern), &rolls_back?(body, &1, ctx, ctx.depth))
+
+        _ ->
+          false
+      end)
+
+    if rolls?, do: write
+  end
+
+  defp rolls_back?(body, name, ctx, depth) do
+    Enum.any?(nodes(body), fn node ->
+      changeset_of?(rollback_arg(node, ctx.aliases), name, ctx.aliases) or
+        helper?(node, name, ctx, depth, &rolls_back?/4)
+    end)
+  end
+
+  # The write of a step that can return a changeset (a bang write raises instead), directly,
+  # through local functions or through a variable bound to one.
+  defp step_write({name, _, c}, bound, _ctx) when is_atom(name) and is_atom(c),
+    do: Map.get(bound, name)
+
+  defp step_write(expr, _bound, ctx) do
+    expr
+    |> transaction_nodes(ctx)
+    |> Enum.find_value(fn node ->
+      write = write_call(node, ctx)
+      if write && not String.ends_with?(write, "!"), do: write
+    end)
+  end
+
+  defp bound_step_writes(nodes, ctx) do
+    for {:=, _, [{name, _, c}, expr]} when is_atom(name) and is_atom(c) <- nodes,
+        write = step_write(expr, %{}, ctx),
+        into: %{},
+        do: {name, write}
+  end
+
+  # The rollback calls of the transactions whose result a `case` or `with` of these bodies
+  # reads in an `{:error, _}` clause: only there is the caller judged instead.
+  defp followed_rollbacks(bodies, ctx) do
+    for body <- bodies,
+        nodes = nodes(body),
+        subject <- Enum.flat_map(nodes, &read_results/1),
+        expr <- result_exprs(subject, nodes),
+        transaction?(expr, ctx, ctx.depth),
+        node <- transaction_nodes(expr, ctx),
+        rollback_arg(node, ctx.aliases) != nil,
+        into: MapSet.new(),
+        do: position(node)
+  end
+
+  defp read_results({:case, _, [subject, [do: clauses]]}),
+    do: if(reads_error?(clauses), do: [subject], else: [])
+
+  defp read_results({:with, _, args}) when is_list(args) do
+    {steps, opts} = Enum.split(args, -1)
+
+    if reads_error?(else_clauses(opts)),
+      do: for({:<-, _, [_pattern, call]} <- steps, do: call),
+      else: []
+  end
+
+  defp read_results(_node), do: []
+
+  defp reads_error?(clauses) when is_list(clauses),
+    do: Enum.any?(error_clauses(clauses), &match?({{:error, _}, _, _}, &1))
+
+  defp reads_error?(_clauses), do: false
+
+  # The subject itself, or what its variable was bound to.
+  defp result_exprs({name, _, c}, nodes) when is_atom(name) and is_atom(c) do
+    for {:=, _, [{^name, _, _}, expr]} <- nodes, node <- nodes(expr), do: node
+  end
+
+  defp result_exprs(subject, _nodes), do: [subject]
+
+  defp position({_, meta, _}), do: meta
+
+  defp else_clauses(opts) do
+    case List.last(opts) do
+      kw when is_list(kw) -> Keyword.get(kw, :else, [])
+      _ -> []
+    end
+  end
+
+  # A transaction call, or a local call to a function that ends in one.
+  defp transaction?(expr, ctx, depth) do
+    case Calls.call_of(expr, ctx.aliases) do
+      {:remote, mod, fun, _arity, _line} ->
+        fun in [:transaction, :transact] and repo?(mod)
+
+      {:local, name, arity, _line} when depth > 0 ->
+        Enum.any?(clauses(ctx.funs, name, arity), fn %{body: body} ->
+          transaction?(last_expr(body), ctx, depth - 1)
+        end)
+
+      _ ->
+        false
+    end
+  end
+
+  defp last_expr([{:do, {:__block__, _, [_ | _] = exprs}} | _]), do: List.last(exprs)
+  defp last_expr([{:do, expr} | _]), do: expr
+  defp last_expr(_body), do: nil
+
+  defp clauses(funs, name, arity),
+    do: funs |> Calls.reachable(name, arity) |> Enum.flat_map(&Map.fetch!(funs, &1))
+
+  defp rollback_arg(node, aliases) do
+    case Calls.named_call(node, aliases) do
+      {:remote, mod, :rollback, 1, _line} -> if repo?(mod), do: hd(elem(node, 2))
+      _ -> nil
+    end
+  end
+
+  defp repo?(mod), do: mod |> String.split(".") |> List.last() |> String.ends_with?("Repo")
+
+  defp nodes(ast), do: ast |> Macro.prewalker() |> Enum.to_list()
 
   # A write that can return a changeset: a domain or store write, unless a same-file `@spec`
   # of the callee says it cannot.
@@ -309,7 +505,7 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
   # A stale-prone write whose changeset clause would show a deleted row as a field error.
   defp check_stale(write, clauses, meta, acc, {ctx, lines, issue_meta}) when is_list(clauses) do
     if write in ctx.stale and
-         Enum.any?(for({:->, _, [[p], _]} <- clauses, do: p), &changeset_error?/1) and
+         Enum.any?(error_clauses(clauses), &changeset_clause?(&1, ctx.aliases)) and
          not Common.marked_between?(lines, meta[:line], meta[:line], ["stale"]) do
       wrapper =
         if ctx.stale_wrapper, do: "`#{ctx.stale_wrapper}`", else: "a stale-to-not-found wrapper"
@@ -332,18 +528,20 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
 
   defp check_stale(_write, _clauses, _meta, acc, _ctx), do: acc
 
-  defp check(nil, _clauses, _meta, acc, _lines, _issue_meta), do: acc
+  defp check(nil, _clauses, _meta, acc, _ctx), do: acc
 
-  defp check(write, clauses, meta, acc, lines, issue_meta) when is_list(clauses) do
-    patterns = for {:->, _, [[p], _]} <- clauses, do: p
+  defp check(write, clauses, meta, acc, {ctx, lines, issue_meta}) when is_list(clauses) do
+    aliases = ctx.aliases
+    parts = error_clauses(clauses)
 
     generic =
-      Enum.find_value(clauses, fn
-        {:->, _, [[p], body]} -> if generic_error?(p) and not to_form_of_var?(p, body), do: p
-        _ -> nil
+      Enum.find_value(parts, fn {p, guard, body} ->
+        if generic_error?(p) and not excludes_changeset?(guard, p, aliases) and
+             not passed_on?(p, body, ctx),
+           do: p
       end)
 
-    if generic && not Enum.any?(patterns, &changeset_error?/1) &&
+    if generic && not Enum.any?(parts, &changeset_clause?(&1, aliases)) &&
          not Common.marked_between?(lines, meta[:line], meta[:line], ["changeset"]) do
       [
         Common.issue(
@@ -361,43 +559,206 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
     end
   end
 
-  defp check(_write, _clauses, _meta, acc, _lines, _issue_meta), do: acc
+  defp check(_write, _clauses, _meta, acc, _ctx), do: acc
 
-  # `{:error, cs} -> ... to_form(cs ...)` hands the changeset to the form.
-  defp to_form_of_var?({:error, {name, _, _ctx}}, body) do
-    {_ast, found} =
-      Macro.prewalk(body, false, fn
-        {:to_form, _, [{^name, _, c} | _]} = node, _acc when is_atom(c) -> {node, true}
-        node, acc -> {node, acc}
-      end)
-
-    found
+  # `{pattern, guard, body}` of the one-pattern clauses; the guard is nil without `when`.
+  defp error_clauses(clauses) do
+    Enum.flat_map(clauses, fn
+      {:->, _, [[{:when, _, [p, guard]}], body]} -> [{p, guard, body}]
+      {:->, _, [[p], body]} -> [{p, nil, body}]
+      _ -> []
+    end)
   end
+
+  # `{:error, cs} -> ... to_form(cs ...)`: the clause hands the changeset on.
+  defp passed_on?({:error, {name, _, _}}, body, ctx), do: hands_on?(body, name, ctx, ctx.depth)
+
+  defp hands_on?(body, name, ctx, depth) do
+    assigned =
+      for {key, value, _line} <- Writes.assign_writes(body), form_key?(key), do: value
+
+    Enum.any?(assigned, &changeset_of?(&1, name, ctx.aliases)) or
+      Enum.any?(nodes(body), fn node ->
+        first_of?(to_form_args(node, ctx.aliases), name, ctx.aliases) or
+          rolled_to_caller?(node, name, ctx) or
+          helper?(node, name, ctx, depth, &hands_on?/4)
+      end)
+  end
+
+  defp rolled_to_caller?(node, name, ctx),
+    do:
+      changeset_of?(rollback_arg(node, ctx.aliases), name, ctx.aliases) and
+        MapSet.member?(ctx.followed, position(node))
+
+  defp first_of?([first | _], name, aliases), do: changeset_of?(first, name, aliases)
+  defp first_of?(_args, _name, _aliases), do: false
+
+  defp form_key?(key), do: Atom.to_string(key) =~ ~r/(\A|_)(form|changeset)\z/
+
+  # The variable itself, or a changeset made of it.
+  defp changeset_of?(node, name, aliases), do: root_var(node, aliases) == name
+
+  # The variable a changeset expression starts from, else nil.
+  defp root_var({name, _, context}, _aliases) when is_atom(name) and is_atom(context), do: name
+
+  defp root_var({:%{}, _, [{:|, _, [base, _]}]}, aliases), do: root_var(base, aliases)
+
+  defp root_var({_, _, [first | _]} = node, aliases) do
+    case Calls.named_call(node, aliases) do
+      {:remote, "Map", fun, _, _} when fun in [:put, :replace, :replace!] ->
+        root_var(first, aliases)
+
+      {:remote, "Ecto.Changeset", fun, _, _} when fun in [:add_error, :put_change] ->
+        root_var(first, aliases)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp root_var(_node, _aliases), do: nil
+
+  # A local function that gets the changeset and does `does?` with it.
+  defp helper?(node, name, ctx, depth, does?) when depth > 0 do
+    case Calls.call_of(node, ctx.aliases) do
+      {:local, fun, arity, _line} ->
+        positions =
+          for {arg, i} <- Enum.with_index(elem(node, 2) || []),
+              changeset_of?(arg, name, ctx.aliases),
+              do: i
+
+        ctx.funs
+        |> clauses(fun, arity)
+        |> Enum.any?(&clause_does?(&1, positions, ctx, depth - 1, does?))
+
+      _ ->
+        false
+    end
+  end
+
+  defp helper?(_node, _name, _ctx, _depth, _does?), do: false
+
+  defp clause_does?(clause, positions, ctx, depth, does?) do
+    names = Enum.flat_map(positions, &bound_names(Enum.at(clause.args, &1)))
+    Enum.any?(names, &does?.(clause.body, &1, ctx, depth))
+  end
+
+  # The variables that are the whole argument: `cs`, `%Ecto.Changeset{} = cs`.
+  defp bound_names({:=, _, [left, right]}), do: bound_names(left) ++ bound_names(right)
+  defp bound_names({name, _, context}) when is_atom(name) and is_atom(context), do: [name]
+  defp bound_names(_pattern), do: []
+
+  # The arguments of a `to_form` call: a local or imported one, or `Phoenix.Component.to_form`.
+  defp to_form_args({:to_form, _, args}, _aliases) when is_list(args), do: args
+
+  defp to_form_args({{:., _, [_, :to_form]}, _, args} = node, aliases) do
+    case Calls.named_call(node, aliases) do
+      {:remote, "Phoenix.Component", :to_form, _arity, _line} -> args
+      _ -> nil
+    end
+  end
+
+  defp to_form_args(_node, _aliases), do: nil
 
   defp generic_error?({:error, {name, _, ctx}}) when is_atom(name) and is_atom(ctx), do: true
   defp generic_error?(_), do: false
 
-  defp changeset_error?({:error, pattern}), do: changeset_pattern?(pattern)
-  defp changeset_error?(_), do: false
+  defp changeset_clause?({{:error, pattern}, guard, _body}, aliases),
+    do: changeset_pattern?(pattern, aliases) or changeset_guard?(guard, pattern, aliases)
 
-  defp changeset_pattern?({:=, _, [a, b]}), do: changeset_pattern?(a) or changeset_pattern?(b)
+  defp changeset_clause?(_clause, _aliases), do: false
 
-  defp changeset_pattern?({:%, _, [{:__aliases__, _, parts}, _]}),
-    do: List.last(parts) == :Changeset
+  defp changeset_pattern?({:=, _, [a, b]}, aliases),
+    do: changeset_pattern?(a, aliases) or changeset_pattern?(b, aliases)
 
-  defp changeset_pattern?(_), do: false
+  defp changeset_pattern?({:%, _, [module, _]}, aliases), do: changeset?(module, aliases)
+  defp changeset_pattern?(_pattern, _aliases), do: false
+
+  # `is_struct(cs, Ecto.Changeset)`, alone or in an `and`.
+  defp changeset_guard?({:is_struct, _, [{name, _, _}, module]}, {name, _, _}, aliases),
+    do: changeset?(module, aliases)
+
+  defp changeset_guard?({op, _, [a, b]}, var, aliases) when op in [:and, :&&],
+    do: changeset_guard?(a, var, aliases) or changeset_guard?(b, var, aliases)
+
+  defp changeset_guard?(_guard, _var, _aliases), do: false
+
+  # A module whose full name ends in the segment `Changeset`.
+  defp changeset?(module, aliases) do
+    full = Calls.module_name(module, aliases)
+    full != nil and full |> String.split(".") |> List.last() == "Changeset"
+  end
+
+  # The fields of `%Ecto.Changeset{}`; a struct has no other key.
+  @changeset_fields ~w(__struct__ valid? repo repo_opts data params changes errors validations
+                       required prepare constraints filters action types empty_values)a
+
+  # Type tests that are false for every struct (a struct is a map).
+  @non_struct_tests ~w(is_atom is_binary is_bitstring is_boolean is_float is_function is_integer
+                       is_list is_nil is_number is_pid is_port is_reference is_tuple)a
+
+  # A guard no changeset passes: the clause leaves the changeset to the other clauses.
+  # A guard this does not know counts as one a changeset may pass.
+  defp excludes_changeset?(guard, {:error, {name, _, _}}, aliases),
+    do: excludes?(guard, name, aliases)
+
+  defp excludes?({op, _, [a, b]}, name, aliases) when op in [:when, :or, :||],
+    do: excludes?(a, name, aliases) and excludes?(b, name, aliases)
+
+  defp excludes?({op, _, [a, b]}, name, aliases) when op in [:and, :&&],
+    do: excludes?(a, name, aliases) or excludes?(b, name, aliases)
+
+  defp excludes?({:not, _, [{:is_map, _, [{name, _, _}]}]}, name, _aliases), do: true
+  defp excludes?({:not, _, [{:is_struct, _, [{name, _, _}]}]}, name, _aliases), do: true
+
+  defp excludes?({:not, _, [{:is_struct, _, [{name, _, _}, module]}]}, name, aliases),
+    do: Calls.module_name(module, aliases) == "Ecto.Changeset"
+
+  defp excludes?({:is_struct, _, [{name, _, _}, module]}, name, aliases) do
+    full = Calls.module_name(module, aliases)
+    full != nil and not String.ends_with?(full, "Changeset")
+  end
+
+  # A changeset is no exception.
+  defp excludes?({:is_exception, _, [{name, _, _} | _]}, name, _aliases), do: true
+  defp excludes?({:is_function, _, [{name, _, _}, _]}, name, _aliases), do: true
+
+  defp excludes?({test, _, [{name, _, _}]}, name, _aliases) when test in @non_struct_tests,
+    do: true
+
+  defp excludes?({:is_map_key, _, [{name, _, _}, key]}, name, _aliases),
+    do: is_atom(key) and key not in @changeset_fields
+
+  defp excludes?({:in, _, [{name, _, _}, values]}, name, _aliases), do: no_changeset_in?(values)
+
+  defp excludes?({op, _, [{name, _, _}, value]}, name, _aliases) when op in [:==, :===],
+    do: literal?(value)
+
+  defp excludes?({op, _, [value, {name, _, _}]}, name, _aliases) when op in [:==, :===],
+    do: literal?(value)
+
+  defp excludes?(_guard, _name, _aliases), do: false
+
+  # The right side of `in`: a list of literals, a `~w` sigil, a range, or a module attribute
+  # (a list of constants by convention).
+  defp no_changeset_in?(list) when is_list(list), do: Enum.all?(list, &literal?/1)
+  defp no_changeset_in?({:sigil_w, _, _}), do: true
+  defp no_changeset_in?({op, _, _}) when op in [:.., :..//], do: true
+  defp no_changeset_in?({:@, _, [{_name, _, ctx}]}), do: is_atom(ctx)
+  defp no_changeset_in?(_values), do: false
+
+  defp literal?(value), do: is_atom(value) or is_binary(value) or is_number(value)
 
   # A module with a form: it calls `to_form`, or its template has a `phx-submit=` or a raw
   # `<form` (the form of a component whose save handler lives here).
-  defp form_module?(ast, source) do
-    String.contains?(source, ["phx-submit=", "<form"]) or calls_to_form?(ast)
+  defp form_module?(ast, source, aliases) do
+    source =~ ~r/phx-submit\s*=|<form/ or calls_to_form?(ast, aliases)
   end
 
-  defp calls_to_form?(ast) do
+  defp calls_to_form?(ast, aliases) do
     {_ast, found} =
-      Macro.prewalk(ast, false, fn
-        {:to_form, _, args} = node, _acc when is_list(args) -> {node, true}
-        node, acc -> {node, acc}
+      Macro.prewalk(ast, false, fn node, acc ->
+        {node, acc or to_form_args(node, aliases) != nil}
       end)
 
     found
@@ -408,7 +769,7 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
   # The run's spec index first (it holds every file of a full run); without an entry, the
   # file's own specs (a one-file run, or a check run without `run_on_all_source_files/3`).
   defp spec_without_changeset?(call, %{trust_specs: true} = ctx) do
-    case Calls.call_of(call, ctx.aliases) do
+    case Calls.named_call(call, ctx.aliases) do
       {:remote, mod, fun, arity, _line} ->
         case ProjectIndex.spec_changeset(ctx.spec_index, {mod, fun, arity}) do
           {:ok, may} -> not may

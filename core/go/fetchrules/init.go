@@ -1,6 +1,7 @@
 package fetchrules
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -10,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
+	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
 // DefaultRepo is the public playbook repository a non-Elixir config pins.
@@ -23,6 +24,7 @@ type InitPart struct {
 	Top   []string
 	Body  string
 	Notes []string // printed on stdout after the `wrote` line, one per line
+	Pin   string   // the version the stack's own lock file pins; "" when unknown or the config's `ref` pins
 }
 
 // InitFunc reports whether its stack is present at root and what it adds. An error refuses the
@@ -30,13 +32,20 @@ type InitPart struct {
 // stack's contributor in through Options.Inits.
 type InitFunc func(ctx context.Context, root string, requested []string) (part InitPart, present bool, err error)
 
-// InitSpecComment ends every composed config: the one commented [spec] key a project without
-// screens turns on (nothing is set by default).
-const InitSpecComment = "\n# [spec]\n# ui = false  # no screens: SPEC-01 needs no data-flow table\n"
+// InitSpecComment is in every composed config, after the stack tables: the one commented [spec] key
+// a project without screens turns on (nothing is set by default).
+const InitSpecComment = "\n# [spec]\n# ui = false  # no screens: core-spec.md asks for \"Structure and boundaries\" in place of the data-flow table\n"
+
+// initRefreshComment ends a composed config whose project pins a version that reads [refresh].
+const initRefreshComment = "\n# [refresh]\n# auto = true  # run `buenzli refresh` without asking when the pin is older than the plugin; merging its branch stays your decision\n"
+
+// readsRefresh reports whether the binary of the pinned version accepts [refresh]; an older one
+// refuses the unknown table (core/process/rule-delivery.md section 5).
+func readsRefresh(pin string) bool { return versions.AtLeastMinor(pin, 0, 8) }
 
 // runInit is `--init`: compose, validate with the config parser, create the file exclusively
 // (WRITE-01: never overwrite; a re-run reports the file and exits 2).
-func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra []string, stdout io.Writer, fail func(string) int) int {
+func runInit(ctx context.Context, inits map[string]InitFunc, binary, root string, extra []string, stdout io.Writer, fail func(string) int) int {
 	path := filepath.Join(root, ConfigName)
 	if _, err := os.Lstat(path); err == nil {
 		return fail(fmt.Sprintf("%s exists; --init never overwrites it", path))
@@ -75,14 +84,19 @@ func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra 
 	}
 	var text strings.Builder
 	hasElixir := slices.Contains(stacks, "elixir")
+	pin := "v" + binary
 	if hasElixir {
+		pin = "" // the stack's lock file pins the version, not this binary
+		for _, p := range parts {
+			pin = cmp.Or(pin, p.Pin)
+		}
 		// the Elixir form: mix.lock pins the playbook, so no repo or ref; `stacks  =` with two
 		// spaces is the bytes the Elixir init has always written
 		text.WriteString("stacks  = " + jsonList(stacks) + "\n")
 	} else {
 		// fetched from the playbook repository (core-only included): repo and ref name where from
 		text.WriteString("repo   = " + jsonStr(DefaultRepo) + "\n")
-		text.WriteString("ref    = " + jsonStr("v"+version.String()) + "\n")
+		text.WriteString("ref    = " + jsonStr(pin) + "\n")
 		text.WriteString("stacks = " + jsonList(stacks) + "\n")
 	}
 	for _, p := range parts {
@@ -97,6 +111,9 @@ func runInit(ctx context.Context, inits map[string]InitFunc, root string, extra 
 		text.WriteString("\n" + strings.TrimRight(p.Body, "\n") + "\n")
 	}
 	text.WriteString(InitSpecComment)
+	if readsRefresh(pin) {
+		text.WriteString(initRefreshComment)
+	}
 	if msg := validateInit(text.String()); msg != "" {
 		return fail("the composed " + ConfigName + " is invalid, nothing written: " + msg)
 	}

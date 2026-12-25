@@ -1,0 +1,60 @@
+{
+  "name": "refresh-elixir-sha-pin-old-text",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n\n[refresh]\nauto = true\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [depth: 1]},\n}\n"
+    },
+    {
+      "write": "@PROJECT@/deps/buenzli_elixir/stacks/elixir/checks/mix.exs",
+      "text": "defmodule Buenzli.MixProject do\n  @version \"0.3.2\"\nend\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.7 to 0.8. Fix: Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync."
+          ],
+          "not_contains": [
+            " refresh --root",
+            "waits for your merge"
+          ]
+        }
+      }
+    }
+  ]
+}

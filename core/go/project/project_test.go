@@ -2,12 +2,10 @@ package project
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,44 +31,11 @@ func realTemp(t *testing.T) string {
 func initRepo(t *testing.T, dir string) {
 	t.Helper()
 	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=demo", "-c", "user.email=demo@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"}} {
-		cmd := exec.Command("git", args...)
+		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
-	}
-}
-
-func TestLenientResolvesTheExistingPrefixAndKeepsTheTail(t *testing.T) {
-	dir := realTemp(t)
-	if err := os.Mkdir(filepath.Join(dir, "real"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("real", filepath.Join(dir, "link")); err != nil {
-		t.Fatal(err)
-	}
-	cases := map[string]string{
-		filepath.Join(dir, "link", "missing", "a.ex"):  filepath.Join(dir, "real", "missing", "a.ex"),
-		filepath.Join(dir, "link", "..", "real", "x"):  filepath.Join(dir, "real", "x"),
-		filepath.Join(dir, "nope", "..", "real"):       filepath.Join(dir, "real"),
-		filepath.Join(dir, "link") + "/./" + "sub//":   filepath.Join(dir, "real", "sub"),
-		filepath.Join(dir, "sp ace", "ünï", "file.ex"): filepath.Join(dir, "sp ace", "ünï", "file.ex"),
-	}
-	for in, want := range cases {
-		t.Run(in, func(t *testing.T) {
-			if got := Lenient(in); got != want {
-				t.Errorf("Lenient(%q) = %q, want %q", in, got, want)
-			}
-		})
-	}
-}
-
-func TestLenientSymlinkLoopFallsBackToTheCleanedPath(t *testing.T) {
-	dir := realTemp(t)
-	_ = os.Symlink("b", filepath.Join(dir, "a"))
-	_ = os.Symlink("a", filepath.Join(dir, "b"))
-	if got, want := Lenient(filepath.Join(dir, "a", "x")), filepath.Join(dir, "a", "x"); got != want {
-		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
@@ -120,66 +85,6 @@ func TestResolveConfiguredFolderFindsItsOwnWorktree(t *testing.T) {
 	}
 }
 
-func TestRunGitLiteralPathspecs(t *testing.T) {
-	dir := realTemp(t)
-	gitEnv(t, filepath.Dir(dir))
-	initRepo(t, dir)
-	for _, name := range []string{"a.ex", "[ab].ex"} {
-		_ = os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o644)
-	}
-	list := func(literal bool) string {
-		out, _, code, err := RunGit(context.Background(), dir, []string{"ls-files", "--others", "--", "[ab].ex"}, 5*time.Second, literal)
-		if err != nil || code != 0 {
-			t.Fatalf("code %d err %v", code, err)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	if got := list(true); got != "[ab].ex" {
-		t.Errorf("literal: %q", got)
-	}
-	if got := list(false); !strings.Contains(got, "a.ex") {
-		t.Errorf("glob: %q", got)
-	}
-}
-
-func TestRunGitNonZeroExitAndTimeout(t *testing.T) {
-	dir := realTemp(t)
-	gitEnv(t, filepath.Dir(dir))
-	if _, _, code, err := RunGit(context.Background(), dir, []string{"rev-parse", "HEAD"}, 5*time.Second, true); err != nil || code == 0 {
-		t.Errorf("outside git: code %d err %v", code, err)
-	}
-	fakegit.Install(t, fakegit.Rule{Sub: "*", Sleep: 30 * time.Second})
-	started := time.Now()
-	_, _, _, err := RunGit(context.Background(), dir, []string{"status"}, 100*time.Millisecond, true)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("err %v, want DeadlineExceeded", err)
-	}
-	if time.Since(started) > 5*time.Second {
-		t.Errorf("a hanging git was not cut off: %v", time.Since(started))
-	}
-}
-
-// A timeout of 0 (or less) adds no bound: ctx alone bounds the call, so a git runs to its end, and
-// a cancelled ctx still stops one that hangs.
-func TestRunGitEnvTimeoutZeroIsCtxOnly(t *testing.T) {
-	dir := realTemp(t)
-	gitEnv(t, filepath.Dir(dir))
-	out, _, code, err := RunGitEnv(context.Background(), dir, nil, []string{"--version"}, 0)
-	if err != nil || code != 0 || !strings.HasPrefix(string(out), "git version") {
-		t.Fatalf("timeout 0: out %q, code %d, err %v", out, code, err)
-	}
-	fakegit.Install(t, fakegit.Rule{Sub: "*", Sleep: 30 * time.Second})
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	started := time.Now()
-	if _, _, _, err := RunGitEnv(ctx, dir, nil, []string{"status"}, 0); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("ctx deadline with timeout 0: err %v, want DeadlineExceeded", err)
-	}
-	if time.Since(started) > 5*time.Second {
-		t.Errorf("a hanging git was not cut off by ctx: %v", time.Since(started))
-	}
-}
-
 func TestGitRootMissingFolderAndNoGit(t *testing.T) {
 	dir := realTemp(t)
 	gitEnv(t, filepath.Dir(dir))
@@ -189,80 +94,6 @@ func TestGitRootMissingFolderAndNoGit(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if got := GitRoot(context.Background(), dir, time.Second); got != "" {
 		t.Errorf("no git: %q", got)
-	}
-}
-
-func TestLenientKeepsTheVolumeOnWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("volume names exist only on Windows; POSIX behaviour is pinned by the tests above")
-	}
-	dir := realTemp(t)
-	vol := filepath.VolumeName(dir)
-	if vol == "" {
-		t.Fatalf("no volume in %q", dir)
-	}
-	got := Lenient(filepath.ToSlash(filepath.Join(dir, "missing", "..", "a.ex")))
-	if want := filepath.Join(dir, "a.ex"); !strings.EqualFold(got, want) {
-		t.Errorf("Lenient = %q, want %q", got, want)
-	}
-	if got := Lenient(vol + `\`); !strings.EqualFold(got, vol+`\`) {
-		t.Errorf("Lenient of the volume root = %q", got)
-	}
-}
-
-// With HOME unset, ExpandUser must still find the account's home (it falls back to the password database on
-// POSIX and to USERPROFILE on Windows) instead of leaving "~".
-// Windows: os.UserHomeDir reads USERPROFILE and HomeDir() uses it the same way; the Windows branch
-// is not exercised here (HOME has no meaning there).
-func TestHomeDirFallsBackWhenHOMEIsUnset(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("HOME is not the Windows source")
-	}
-	t.Setenv("HOME", "/set/home")
-	if got := HomeDir(); got != "/set/home" {
-		t.Fatalf("HomeDir with HOME set = %q", got)
-	}
-	t.Setenv("HOME", "")
-	home := HomeDir()
-	if home == "" {
-		t.Skip("no account database home in this environment")
-	}
-	if got := ExpandUser("~"); got != home || strings.HasPrefix(got, "~") {
-		t.Fatalf("ExpandUser(~) = %q, want HomeDir %q", got, home)
-	}
-	if got, want := ExpandUser("~/x"), filepath.Join(home, "x"); got != want {
-		t.Fatalf("ExpandUser(~/x) = %q, want %q", got, want)
-	}
-}
-
-func TestGitEnvDropsGitDirOnlyForALinkedWorktreeAdminDir(t *testing.T) {
-	linked := t.TempDir()
-	if err := os.WriteFile(filepath.Join(linked, "commondir"), []byte("../..\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	plain := t.TempDir()
-	has := func(env []string, kv string) bool {
-		for _, e := range env {
-			if e == kv {
-				return true
-			}
-		}
-		return false
-	}
-	got := GitEnv([]string{"A=1", "GIT_DIR=" + linked, "GIT_INDEX_FILE=/x/index"})
-	if has(got, "GIT_DIR="+linked) || !has(got, "GIT_INDEX_FILE=/x/index") || !has(got, "A=1") {
-		t.Fatalf("linked: %v", got)
-	}
-	if got := GitEnv([]string{"GIT_DIR=" + plain}); !has(got, "GIT_DIR="+plain) {
-		t.Fatalf("separate git dir must stay: %v", got)
-	}
-	if got := GitEnv([]string{"GIT_DIR=" + linked, "GIT_WORK_TREE=/w"}); !has(got, "GIT_DIR="+linked) {
-		t.Fatalf("with a work tree it stays: %v", got)
-	}
-	// a relative GIT_DIR is read against the process folder
-	t.Chdir(filepath.Dir(linked))
-	if got := GitEnv([]string{"GIT_DIR=" + filepath.Base(linked)}); has(got, "GIT_DIR="+filepath.Base(linked)) {
-		t.Fatalf("relative linked: %v", got)
 	}
 }
 
@@ -278,7 +109,7 @@ func TestGitRootOrSelfIsBoundedAndResolved(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
 	}
 	want := GitRoot(context.Background(), repo, 5*time.Second)
@@ -384,5 +215,118 @@ func TestInside(t *testing.T) {
 	}
 	if !Inside(link, filepath.Join(root, "a")) {
 		t.Error("Inside(link to root, path under root) = false")
+	}
+}
+
+func TestRelOtherSpelling(t *testing.T) {
+	base := realTemp(t)
+	root, outside := filepath.Join(base, "root"), filepath.Join(base, "outside")
+	for _, dir := range []string{filepath.Join(root, "sub"), outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "f.go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "in.go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link, into, outLink := filepath.Join(base, "link"), filepath.Join(base, "into"), filepath.Join(outside, "in.go")
+	for name, target := range map[string]string{
+		link:                                 root,
+		into:                                 filepath.Join(root, "sub"),
+		outLink:                              filepath.Join(root, "sub", "in.go"),
+		filepath.Join(root, "linked.go"):     filepath.Join(outside, "f.go"),
+		filepath.Join(root, "sub", "out.go"): filepath.Join(outside, "f.go"),
+		filepath.Join(root, "linkdir"):       outside,
+	} {
+		if err := os.Symlink(target, name); err != nil {
+			t.Skip("no symlinks here:", err)
+		}
+	}
+	for _, c := range []struct {
+		name, root, path, want string
+		ok                     bool
+	}{
+		{"same spelling", root, filepath.Join(root, "sub", "a.go"), "sub/a.go", true},
+		{"root through a link", link, filepath.Join(root, "sub", "a.go"), "sub/a.go", true},
+		{"path through a link", root, filepath.Join(link, "sub", "a.go"), "sub/a.go", true},
+		{"file and folder do not exist yet", link, filepath.Join(root, "new", "a.go"), "new/a.go", true},
+		{"folder that links into the root", root, filepath.Join(into, "a.go"), "sub/a.go", true},
+		{"a linked file keeps its name", root, filepath.Join(root, "linked.go"), "linked.go", true},
+		{"a linked file in a folder that links into the root", root, filepath.Join(into, "out.go"), "sub/out.go", true},
+		{"a file under a folder link that points outside", root, filepath.Join(root, "linkdir", "a.go"), "linkdir/a.go", true},
+		{"the root itself", root, link, ".", true},
+		{"a link outside to a file inside", root, outLink, "", false},
+		{"outside", root, filepath.Join(outside, "f.go"), "", false},
+		{"a sibling with the root as prefix", root, root + "x", "", false},
+		{"no root", "", filepath.Join(root, "a.go"), "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got, ok := Rel(c.root, c.path); got != c.want || ok != c.ok {
+				t.Errorf("Rel(%q, %q) = %q, %v, want %q, %v", c.root, c.path, got, ok, c.want, c.ok)
+			}
+		})
+	}
+}
+
+func TestLinkedWorktree(t *testing.T) {
+	base := realTemp(t)
+	gitEnv(t, base)
+	repo := func(name string) string {
+		dir := filepath.Join(base, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		initRepo(t, dir)
+		return dir
+	}
+	git := func(dir string, args ...string) {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	main, lib := repo("main"), repo("lib")
+	git(main, "worktree", "add", "-q", "-b", "a", filepath.Join(base, "linked"))
+	git(main, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "sub")
+	git(filepath.Join(main, "sub"), "worktree", "add", "-q", "-b", "b", filepath.Join(base, "sublinked"))
+	git(base, "init", "-q", "--separate-git-dir", filepath.Join(base, "elsewhere"), filepath.Join(base, "separate"))
+	// The relative form of git worktree add --relative-paths (since Git 2.48).
+	relative := filepath.Join(base, "relative")
+	files := map[string]string{
+		filepath.Join(relative, ".git"):       "gitdir: ../main/.git/worktrees/linked\n",
+		filepath.Join(base, "broken", ".git"): "no git file\n",
+		filepath.Join(base, "none", "x"):      "",
+	}
+	for path, text := range files {
+		if err := os.Mkdir(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		name, top     string
+		want, wantErr bool
+	}{
+		{"the main worktree", main, false, false},
+		{"a linked worktree", filepath.Join(base, "linked"), true, false},
+		{"a relative gitdir", relative, true, false},
+		{"a submodule", filepath.Join(main, "sub"), false, false},
+		{"a linked worktree of a submodule", filepath.Join(base, "sublinked"), true, false},
+		{"a separate Git folder", filepath.Join(base, "separate"), false, false},
+		{"a folder without .git", filepath.Join(base, "none"), false, false},
+		{"a .git file that names no gitdir", filepath.Join(base, "broken"), false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := LinkedWorktree(tt.top)
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("LinkedWorktree(%s) = %v, %v, want %v and an error: %v", tt.top, got, err, tt.want, tt.wantErr)
+			}
+		})
 	}
 }

@@ -1,0 +1,87 @@
+{
+  "name": "commit-in-another-folder",
+  "dispatch": "go-staticcheck.json",
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "staticcheck",
+      "script": "#!/bin/sh\nd=$(pwd -P)\necho \"{\\\"code\\\":\\\"SA4006\\\",\\\"severity\\\":\\\"error\\\",\\\"location\\\":{\\\"file\\\":\\\"$d/a.go\\\",\\\"line\\\":3,\\\"column\\\":5},\\\"message\\\":\\\"value never used\\\"}\"\necho \"{\\\"code\\\":\\\"ST1000\\\",\\\"severity\\\":\\\"error\\\",\\\"location\\\":{\\\"file\\\":\\\"$d/a.go\\\",\\\"line\\\":1,\\\"column\\\":1},\\\"message\\\":\\\"at least one file in a package should have a package comment\\\"}\"\nexit 1\n"
+    },
+    {
+      "write": "app/go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "app/a.go",
+      "text": "package demo\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "app/a.go",
+      "text": "package demo\n\nvar x = 1\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git -C app commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PreToolUse",
+          "equals": "staticcheck on the Go lines this commit changes:\napp/a.go:3: value never used (SA4006)"
+        },
+        "log": [
+          {
+            "hook": "go.staticcheck_commit",
+            "tool": "staticcheck",
+            "source": "PATH",
+            "outcome": "checked",
+            "packages": 1,
+            "issues": 1
+          }
+        ],
+        "project_unchanged": true
+      }
+    }
+  ]
+}

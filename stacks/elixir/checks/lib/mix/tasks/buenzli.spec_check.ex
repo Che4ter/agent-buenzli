@@ -1,5 +1,5 @@
 defmodule Mix.Tasks.Buenzli.SpecCheck do
-  @shortdoc "Check specs and plans of the spec phase (SPEC-01, SPEC-02, SPEC-08, SPEC-09)"
+  @shortdoc "Check specs and plans of the spec phase (SPEC-01, SPEC-02, SPEC-08, SPEC-09, SPEC-10)"
   @moduledoc """
   The pre-commit front end of the spec phase: runs the project-pinned `buenzli` binary as
   `buenzli spec-check --root <Mix project root> <args>` and forwards its stdout, stderr and exit

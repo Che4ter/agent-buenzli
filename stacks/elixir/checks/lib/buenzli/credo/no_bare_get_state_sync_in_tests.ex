@@ -26,6 +26,7 @@ defmodule Buenzli.Credo.NoBareGetStateSyncInTests do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
 
   @doc false
@@ -35,14 +36,14 @@ defmodule Buenzli.Credo.NoBareGetStateSyncInTests do
     issue_meta = IssueMeta.for(source_file, params)
     lines = SourceFile.lines(source_file)
 
+    ast = source_file |> SourceFile.ast() |> Calls.unpipe()
+    aliases = Aliases.aliases(ast)
+
     {_ast, issues} =
-      source_file
-      |> SourceFile.ast()
-      |> Calls.unpipe()
-      |> Macro.prewalk([], fn node, acc ->
+      Macro.prewalk(ast, [], fn node, acc ->
         new =
           for expr <- discarded(node),
-              line = view_get_state_line(expr),
+              line = view_get_state_line(expr, aliases),
               not Common.marked?(lines, line, ["one-hop"]),
               do: issue(issue_meta, line, barrier)
 
@@ -72,10 +73,11 @@ defmodule Buenzli.Credo.NoBareGetStateSyncInTests do
   defp discarded(_node), do: []
 
   # `:sys.get_state(x.pid)` (the pipe form is unpiped before the walk).
-  defp view_get_state_line({{:., _, [:sys, :get_state]}, meta, [{{:., _, [_, :pid]}, _, []}]}),
-    do: meta[:line]
+  defp view_get_state_line({_, meta, [{{:., _, [_, :pid]}, _, []}]} = expr, aliases) do
+    if Calls.target(expr, aliases) == {":sys", :get_state}, do: meta[:line]
+  end
 
-  defp view_get_state_line(_expr), do: nil
+  defp view_get_state_line(_expr, _aliases), do: nil
 
   defp issue(issue_meta, line, barrier) do
     Common.issue(

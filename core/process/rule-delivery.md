@@ -1,4 +1,4 @@
-> **Status (2026-12-05):** current — draft v0.1, from a transcript audit and a harness probe (Claude Code 2.1, November 2026).
+> **Status (2026-12-22):** current — draft v0.1, from a transcript audit and a harness probe (Claude Code 2.1, November 2026).
 
 # Rule delivery
 
@@ -22,10 +22,10 @@ https://code.claude.com/docs/en/plugins.
 | **Skill never invoked** | Agents invoke a skill late or never: in one audit most editors loaded it before their first edit, some after, some never. |
 | **Worktree location** | Subagents in worktrees under `.claude/worktrees/` do not load the worktree's CLAUDE.md or rules, even after reading a worktree file. Under `.worktrees/` (git-ignored) the worktree CLAUDE.md loads as nested memory on the first Read of a file there (observed, not documented). |
 | **Main checkout's files** | A session started in the main checkout loads main's CLAUDE.md and main's path-scoped rules, which can match worktree paths: stale rules for a branch that changed them. |
-| **Built-in Explore/Plan agents** | get no CLAUDE.md at all. |
+| **Built-in Explore/Plan agents** | start without the CLAUDE.md files, and without an `AGENTS.md` read as project instructions; a subdirectory's `CLAUDE.md` and matching path-scoped rules still load when they work with files there (https://code.claude.com/docs/en/sub-agents, "What loads at startup", read 2026-12-22). |
 | **Cached at launch** | Some orchestrators cache CLAUDE.md when the run starts; an edit mid-run reaches no running agent. |
 | **Plugins** | cannot ship rules or CLAUDE.md; only skills, hooks, agents, commands and MCP servers. |
-| **Other agents' files** | `AGENTS.md` and framework rule files are not loaded by Claude Code unless imported. |
+| **Other agents' files** | Claude Code (v2.1.277 or later) reads `AGENTS.md` by default only when no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` is in the working directory or above it, so adding a `CLAUDE.md` stops it: put `@AGENTS.md` into the new `CLAUDE.md` (https://code.claude.com/docs/en/memory, "AGENTS.md", read 2026-12-22). Framework rule files are not loaded unless imported. |
 
 ## 2. The fix
 
@@ -152,8 +152,8 @@ result). The two harnesses deliver them differently; the hooks are one Go binary
 | Channel | Claude Code | Codex |
 |---|---|---|
 | Digest, session | Claude Code loads `.claude/rules/` itself at session start (CLAUDE.md memory); a hook adds nothing, except the bundled digest of a stack when the project has none | `SessionStart` hook (`startup`, `clear`, `compact`) sends `digest.md` and `*-digest.md` as `additionalContext`, limit 16,000 (approximate tokens) |
-| Digest, subagent | `SubagentStart` hook sends the same digest (the built-in Explore and Plan agents load no CLAUDE.md) | `SubagentStart` hook, same text |
-| Path rule | Claude Code loads a rule file with `paths:` frontmatter when an agent reads or edits a matching file, also in subagents | `PostToolUse` on `apply_patch`: `path_rules` matches the patched file against the `paths:` frontmatter of the project's own rule files (no generated header; subfolders included) and against `glob-table.json` (the generated files), and sends the whole rule files, `core-structure.md` first when it matches, then the project's own, then the generated, each part sorted by name, each once per session (state in `PLUGIN_DATA`), up to 24,000 characters (the rest is named), limit 8,000 (approximate tokens) per handler |
+| Digest, subagent | `SubagentStart` hook sends the same digest (the built-in Explore and Plan agents start without CLAUDE.md) | `SubagentStart` hook, same text |
+| Path rule | Claude Code loads a rule file with `paths:` frontmatter when an agent reads or edits a matching file, also in subagents | `PostToolUse` on `apply_patch`: `path_rules` matches the patched file against the `paths:` frontmatter of the project's own rule files (no generated header; subfolders included) and against `glob-table.json` (the generated files), and sends the whole rule files, `core-structure.md` first when it matches, then the project's own, then the generated, each part sorted by name, each once per session and again after `clear` or `compact` (state in `PLUGIN_DATA`, cleared by `reported_reset`), up to 24,000 characters (the rest is named), limit 8,000 (approximate tokens) per handler |
 | Check feedback | `PostToolUse` on `Edit`, `Write`, `MultiEdit` and on `Bash` (a `PreToolUse` hook snapshots the dirty files before the shell call) | `PostToolUse` on `apply_patch` and on `Bash`/`exec_command` (the same snapshot on `PreToolUse`) |
 
 Each harness-event registration below comes from the `stack.toml` of the plugin; a test
@@ -177,6 +177,10 @@ The neutral event is the name the hooks see; the native event is what the harnes
 | claude | `post_shell` | `vet_changed` | `PostToolUse` |
 | claude | `pre_shell` | `staticcheck_commit` | `PreToolUse` |
 | claude | `post_edit` | `flow_reminder` | `PostToolUse` |
+| claude | `pre_shell` | `fmt_changed` | `PreToolUse` |
+| claude | `post_edit` | `fmt_changed` | `PostToolUse` |
+| claude | `post_shell` | `fmt_changed` | `PostToolUse` |
+| claude | `pre_shell` | `clippy_commit` | `PreToolUse` |
 | codex | `session_start` | `digest_session` | `SessionStart` |
 | codex | `session_start` | `setup_check` | `SessionStart` |
 | codex | `session_start` | `bundled_digest` | `SessionStart` |
@@ -193,6 +197,10 @@ The neutral event is the name the hooks see; the native event is what the harnes
 | codex | `post_shell` | `vet_changed` | `PostToolUse` |
 | codex | `pre_shell` | `staticcheck_commit` | `PreToolUse` |
 | codex | `post_edit` | `flow_reminder` | `PostToolUse` |
+| codex | `pre_shell` | `fmt_changed` | `PreToolUse` |
+| codex | `post_edit` | `fmt_changed` | `PostToolUse` |
+| codex | `post_shell` | `fmt_changed` | `PostToolUse` |
+| codex | `pre_shell` | `clippy_commit` | `PreToolUse` |
 
 Limits. Claude Code caps each `additionalContext` string at 10,000 characters (a longer one is saved
 to a file and replaced by its path and a 2,000-character preview; no setting raises it,
@@ -211,7 +219,8 @@ hook stays silent then, so two installed packages send one digest.
 
 Skill fallback. The Codex skill keeps one sentence that tells the agent to read the matching rule
 files before editing. It stays until the path-rule injection is checked on a real Codex install
-(OWNER-QUESTIONS.md 37); until then no delivery is claimed beyond what the docs state.
+(open: whether the model receives the context a PostToolUse hook returns for `apply_patch`); until
+then no delivery is claimed beyond what the docs state.
 
 ### Using the generators
 
@@ -219,9 +228,9 @@ files before editing. It stays until the path-rule injection is checked on a rea
 |---|---|---|
 | For | Elixir (stack rules); it also runs `fetch-rules` in Elixir mode for the core rules and any other listed stack (needs the `buenzli` binary: the package downloads and checks it, or `BUENZLI_BIN` names one) | every other stack, and the validator of `buenzli.toml` for both generators (one Go binary, no other runtime) |
 | Config | `buenzli.toml` at the project root (the `[elixir]` table and `[[elixir.files]]`) | the same file (everything but `[elixir]`) |
-| Playbook | the `:buenzli_elixir` dependency's checkout (`deps/buenzli_elixir` unless `deps_path:` or `MIX_DEPS_PATH` moves it; the task walks up from the package directory `stacks/elixir/checks` to the checkout root), a full git checkout (`subdir: "stacks/elixir/checks"`, no `sparse:`), so the dependency holds `core/` too; a path dependency is refused, it has no commit | `repo` + `ref` fetched into `${XDG_CACHE_HOME:-~/.cache}/agent-buenzli/<sha>/`, or `BUENZLI_CHECKOUT=<dir>` (see below) |
+| Playbook | the `:buenzli_elixir` dependency's checkout (`deps/buenzli_elixir` unless `deps_path:` or `MIX_DEPS_PATH` moves it; the task walks up from the package directory `stacks/elixir/checks` to the checkout root), a full git checkout (`subdir: "stacks/elixir/checks"`, no `sparse:`), so the dependency holds `core/` too; a path dependency is refused, it has no commit | `repo` + `ref` fetched into `${XDG_CACHE_HOME:-~/.cache}/agent-buenzli/<sha>/` (a relative `XDG_CACHE_HOME` is ignored; with no home folder known it must be set), or `BUENZLI_CHECKOUT=<dir>` (see below) |
 | Globs | per file in the config (`paths:`) | the source's own, replaced per file by `[overrides."<name>"] paths = [...]`; core rules from the per-stack table of `core/rules/README.md` |
-| Text | upstream usage rules, then playbook rules or modules, then `rules/house/<file>` | the playbook file's text, under a frontmatter rewritten to its `paths:` only |
+| Text | upstream usage rules, then playbook rules or modules, then `rules/house/<file>` | the playbook file's text for the project's `[spec] ui` (`core/rules/README.md`, "Text for projects with and without a UI"), under a frontmatter rewritten to its `paths:` only |
 | Exit status | 0 ok; 1 drift (`--check` only); 2 every other failure (usage, config, a malformed `buenzli.toml` or an unknown per-file key, a `rules:` key left in `mix.exs`, missing source, unknown header version; `Mix.raise` with `exit_status: 2`) | the same: 0, 1 drift (`--check` only), 2 config, fetch or usage error |
 | Stale files | a write deletes files whose header names this generator and that the config no longer produces, and logs each | the same (each deletion on stderr) |
 
@@ -232,12 +241,12 @@ header are ignored.
 
 `buenzli fetch-rules --init [--root ROOT] [--stack NAME]...` writes a first `buenzli.toml` for any project.
 It lists the stacks it finds at the root (each stack registers a contributor; today `elixir`, present at a
-Mix root, `otp_app` from the first `app:` of its `mix.exs`, an umbrella is refused), then each other `--stack NAME`
+Mix root, `otp_app` from the first `app:` of its `mix.exs`, one `[[elixir.files]]` entry per rule file with the app's name in the globs and no module; an umbrella is refused), then each other `--stack NAME`
 (`^[a-z0-9_-]+$`; a name already found is listed once, with the found stacks, so `--stack android --stack go` at a Go module lists `go` first). With no Elixir part the file starts with `repo` (the
 public playbook) and `ref = "v<version of the binary>"`, so a project with no stack gets the core-only file
 `stacks = []`. It validates the text with the config parser, creates the file exclusively (never overwrites:
 an existing file, a bad name or an invalid composed file is reported, nothing is written, exit status 2) and
-takes no other option. The setup check tells the agent to run it when a project has no `buenzli.toml`. Go is never found on its own: `go` is added only by `--stack go`, after the stacks found at the root. The Go contributor then needs a `go.mod` under the root (at the root or nested): it walks the module and adds `[code] go = [...]` for the package folders the default code globs do not reach, with the unclear folders as `# not added (unclear): <dir>/` comment lines under it and as notes printed after the `wrote` line (`stacks/go/README.md`, "Package folders"); `--stack go` with no `go.mod` under the root lists `go` and writes no `[code]`.
+takes no other option. The setup check tells the agent to run it when a project has no `buenzli.toml`. Go is never found on its own: `go` is added only by `--stack go`, after the stacks found at the root. Rust, like Go, is added only by `--stack rust`; its contributor writes nothing beside the stack and prints a note that names the opt-in modules (`library`, `cli`, `async`, `http-client`). The Go contributor then needs a `go.mod` under the root (at the root or nested): it walks the module and adds `[code] go = [...]` for the package folders the default code globs do not reach, with the unclear folders as `# not added (unclear): <dir>/` comment lines under it and as notes printed after the `wrote` line (`stacks/go/README.md`, "Package folders"); `--stack go` with no `go.mod` under the root lists `go` and writes no `[code]`.
 
 **Elixir how-to.** Create `buenzli.toml` at the project root (a complete example with every rule
 file and module: `stacks/elixir/checks/buenzli.toml.example`):
@@ -265,14 +274,20 @@ paths   = [":oban_workers"]
 
 then `mix buenzli.rules_sync` (write) and `mix buenzli.rules_sync --check`
 (CI). Optional `[elixir]` keys: `house_dir` (`rules/house`; inside the
-project, an outside path is a config error) and `edits_file`
-(`rules/upstream_edits.exs`, drops or replaces upstream text). Per file:
-`name`, `sources` (non-empty), `paths` (default `[]`), `house`. The playbook is always the
+project, an outside path is a config error; a folder you name must exist, the default may
+be missing) and `edits_file`
+(`rules/upstream_edits.exs`, drops or replaces upstream text; a file you name must exist, the default may
+be missing). Per file:
+`name`, `sources` (non-empty), `paths` (default `[]`), `house` (another overlay
+file than `<house_dir>/<name>`; it must exist). The playbook is always the
 dependency's checkout and the output is always `.claude/rules`, so the
 Mix-only keys `playbook:` and `out_dir:` are gone. A source is
 `"<package>:<name>"` (the upstream `deps/<package>/usage-rules/<name>.md`) or a
 path in the playbook; the short forms `rules/x.md` and `modules/x.md` also work.
-`:oban_workers` is the only `paths` shorthand. A `rules:` key left in `mix.exs`
+`:oban_workers` is the only `paths` shorthand (the files with `use Oban.Worker`
+or `use Oban.Pro.Worker` under `lib/` and `apps/*/lib/`); `paths` that expand to
+nothing are a config error, never a file without `paths:`; a shorthand that finds
+no file beside globs is named in one line, on a write and under `--check`. A `rules:` key left in `mix.exs`
 is refused (exit 2) with a pointer to the 0.4.0 entry of the repo's `CHANGELOG.md` (the migration script of that release);
 so is `.claude/buenzli.toml`. `fetch-rules` is the only TOML reader: the mix task
 runs it with `--elixir-config` and takes the validated Elixir part as JSON.
@@ -327,11 +342,14 @@ gate_allow, plans, specs, ui`), and so is a `spec` that is not a table:
 specs      = ["docs/**/specs/*.md"]                          # which files are specs (default)
 plans      = ["docs/**/plans/*.md"]                          # which files are plans (default)
 gate_allow = ["docs/**", "test/fixtures/**", "**/testdata/**"]  # what a spec commit may carry (default)
-ui         = false                                           # no screens: SPEC-01 needs no data-flow table (default true)
+ui         = false                                           # no screens: "Structure and boundaries" in place of the data-flow table (default true)
 ```
 
-Globs use the one matcher of `core/go/globs`. The table never reaches `--elixir-config` or any
-generated file. A missing file or table means the defaults; an invalid `[spec]` is exit 2 for the
+Globs use the one matcher of `core/go/globs`. The table never reaches `--elixir-config`; its one
+effect on a generated file is `ui = false`: `fetch-rules` (Elixir mode too) then writes `core-spec.md`
+without the screen rules (SPEC-01 to SPEC-04, SPEC-06 to SPEC-08) and with SPEC-10, the section
+`## Structure and boundaries`. A `ref` older than 0.8.0 has no such text: the file is written as it is
+and a note on stderr says so. A missing file or table means the defaults; an invalid `[spec]` is exit 2 for the
 CLI and a logged skip for the hook (`core/hooks/README.md`, "Spec checker").
 
 **The `[docs]` table and the choice keys (docs and spec offers).** `buenzli.toml` also takes
@@ -344,6 +362,39 @@ records no answer and is refused. An invalid value (`choice = "mine"`, `format =
 (the one reader of the two answers; an absent file or table is zero) and `LoadSpec` read through it. A
 0.4 reader refuses the answer keys, so an offer is made only when the Git-root config pins 0.5 or
 newer. The answer is written by the agent, not the binary.
+
+**The `[refresh]` table.** An optional table in `buenzli.toml` with one optional key, `auto`, a
+boolean (absent: `false`). `auto = true` is the project's standing yes to run `buenzli refresh`
+without asking when the pin is older than the plugin; merging its branch stays the project's
+decision. Without it the setup check asks as soon as the pin's minor version is older. An unknown
+key, another type or a `refresh` that is not a table is exit 2 naming the table. A `buenzli` binary
+before 0.8.0 refuses the whole file for the unknown top-level key `refresh`, so set the table only
+once every place that runs `buenzli` for the project, CI included, has 0.8.0 or later.
+`buenzli fetch-rules --init` ends the file it writes with the table as a comment, and only when the version
+the project pins is known to be 0.8.0 or later (a pre-release of 0.8 counts): the binary's own
+version for a config with `ref`, the version in `mix.lock` for Elixir.
+
+**Moving to a new release (`buenzli refresh [--root ROOT]`).** It moves the pin of the project at
+`ROOT` (default: the current folder) to the version of the running binary: the `ref` of
+`buenzli.toml`, or the `tag:` of `:buenzli_elixir` in `mix.exs` with `mix.lock`. It starts from the
+commit `HEAD`, writes that version's rules in a temporary worktree, commits them there and makes the
+branch `buenzli/refresh-v<X.Y.Z>` (for a root below the Git top with the folder added) as its last
+step. The working tree, index, stash, current branch and existing branches stay as they are; it
+never merges or pushes, and no hook runs it. Exit 0 the branch is made or there is nothing to do, 1
+refused with the steps by hand, 2 usage, Git, network or generator failure
+([ADR 0011](../../docs/decisions/0011-rule-refresh-on-a-branch.md)). Read the diff with
+`git diff HEAD...<branch>`, then merge. CI installs `buenzli` from a version line of its own, which
+the command never edits. It reports only the lines of `.github/workflows` it can judge: a use of
+the setup action, or an install script with the version written out. Check other CI files, and a
+version that comes from a variable, by hand.
+
+A run that ends before its clean-up (`SIGKILL`, a power cut, a second Ctrl-C or `SIGTERM` after
+the first, which ends the binary at once, or a closed terminal, whose `SIGHUP` it does not handle)
+makes no branch unless it had already made it, but can leave
+its folder `buenzli-refresh-<number>` in the system's temp folder and the entry of the worktree
+`wt` in it, which `git worktree list` shows. `git worktree remove --force <that folder>/wt` removes
+both; delete the empty folder then. When the folder is gone already, `git worktree prune` removes
+the entry (git-worktree(1), DESCRIPTION and COMMANDS; Git 2.56.1, read 2026-12-24).
 
 **Core-only projects.** `stacks = []` is valid (with `repo` and `ref`): the project gets the core
 rules only, with the globs of the row `None` of "Globs per stack" in `core/rules/README.md`; a core

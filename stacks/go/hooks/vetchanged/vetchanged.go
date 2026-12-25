@@ -1,16 +1,22 @@
 // Package vetchanged is the PostToolUse hook `go.vet_changed` (post_edit and post_shell): gofmt
 // and go vet on the Go files a tool call changed, reporting only the findings on the lines changed
-// since HEAD, each once per session.
+// since HEAD, each once per session. A file that build constraints exclude on this host gets gofmt
+// only.
 //
-// The hook is advisory (context, never a block) and fails open: no go binary, a module whose
-// toolchain is not installed, a package that does not compile, a busy lock or the 30 s deadline
-// each leave it silent with a log line. A package go vet cannot load because the module's
-// dependencies are not in the module cache is logged as modules_missing and told once per agent
-// of a session per module (shared with staticcheck_commit): run go mod download there. The module
-// is the nearest go.mod above the edited file (a go.work does not count); the children run in it
-// with GOPROXY=off and GOTOOLCHAIN=local, so nothing is downloaded. One run at a time per
-// module: the lock and the queue of files edited while it was busy live in the plugin data folder
-// (else the user cache folder), never in the project.
+// The hook is advisory (context, never a block) and fails open: a package that does not load or
+// parse, a file gofmt cannot read and a busy lock behind which the files are queued are only
+// logged. No go binary, a module whose toolchain is not installed, output over the cap, the 30 s
+// deadline, a go env, go list or go vet that fails for another reason, a lock that cannot be used
+// and a queue that cannot be written behind a busy lock are also told, once per agent of a session
+// per module and cause, with the package folders left unchecked (see gonotice). A package that go
+// list or go vet cannot load because of the module's dependencies (see gonotice) is logged with
+// that cause and told once per agent of a session per module and cause (shared with
+// staticcheck_commit), with the command that fixes it. The module is the nearest go.mod above the
+// edited file (a go.work does not count); the children run in it with GOPROXY=off and
+// GOTOOLCHAIN=local, so nothing is downloaded, and with GOWORK=off when the go.work in effect does
+// not list the module (see gowork). One run at a time per module: the lock and the queue of files
+// edited while it was busy live in the plugin data folder (else the user cache folder), never in
+// the project.
 //
 // Env: BUENZLI_GO_LOG (append the outcome, tool, file, timing and finding count of each step as
 // JSON lines).
@@ -22,6 +28,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -35,7 +42,8 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/golayout"
-	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/modcache"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
 const (
@@ -142,29 +150,36 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	}
 	var found []finding
 	var putBack projlock.PutBack // one put-back bound for the whole run
+	var unchecked gonotice.Unchecked
 	for _, mod := range order {
-		found = append(found, h.checkModule(ctx, &putBack, env.DataDir, mod, byModule[mod])...)
+		found = append(found, h.checkModule(ctx, &putBack, env.DataDir, mod, byModule[mod], &unchecked)...)
 	}
-	if len(found) == 0 {
+	if len(found) == 0 && len(unchecked.Keys()) == 0 {
 		return model.Decision{}, nil
 	}
 	set := reported.Open(env.DataDir, ev.SessionID, ev.AgentID)
 	fresh := set.Unseen(ctx, keys(found))
-	if len(fresh) == 0 {
+	skipped := set.Unseen(ctx, unchecked.Keys())
+	if len(fresh) == 0 && len(skipped) == 0 {
 		return model.Decision{}, nil
 	}
-	notices := slices.DeleteFunc(slices.Clone(fresh), func(k reported.Key) bool { return !modcache.IsNotice(k) })
-	fresh = slices.DeleteFunc(fresh, modcache.IsNotice)
+	notices := slices.DeleteFunc(slices.Clone(fresh), func(k reported.Key) bool { return !gonotice.IsNotice(k) })
+	fresh = slices.DeleteFunc(fresh, gonotice.IsNotice)
 	base := ev.Root
 	if base == "" {
 		base = ev.Cwd
 	}
 	shown := fit(env, notices, fresh, base, ev.Cwd)
-	if shown == 0 && len(notices) == 0 {
-		return model.Decision{}, nil // no room for a finding: told by a later run
+	text := ""
+	if shown > 0 || len(notices) > 0 {
+		text = render(notices, fresh, shown, base, ev.Cwd)
 	}
-	text := render(notices, fresh, shown, base, ev.Cwd)
-	set.Record(ctx, append(notices, fresh[:shown]...)) // the ones not shown are told by a later run
+	// The not-checked notices come after the findings and never take their room.
+	text, skipped = unchecked.Append(env, text, ev.Cwd, skipped)
+	if text == "" {
+		return model.Decision{}, nil // no room: told by a later run
+	}
+	set.Record(ctx, slices.Concat(notices, skipped, fresh[:shown])) // the ones not shown are told by a later run
 	return model.Decision{Context: []string{text}}, nil
 }
 
@@ -192,8 +207,61 @@ func classify(top, path string) (string, reason) {
 	return mod, ""
 }
 
-// toolSkip logs why a tool step stopped: skipped (no go binary, toolchain not available), timeout
-// or error, with the failure as detail.
+// uncheckedCause is the cause of the notice for a failed tool step, "" when it is only logged.
+func uncheckedCause(err error) gonotice.Cause {
+	switch {
+	case errors.Is(err, errNoGo):
+		return gonotice.VetNoGo
+	case errors.Is(err, gotool.ErrToolchain):
+		return gonotice.VetNoToolchain
+	case errors.Is(err, errCut):
+		return gonotice.VetOverCap
+	case errors.Is(err, errTimeout):
+		return gonotice.VetTimeout
+	}
+	return ""
+}
+
+// failureCause is uncheckedCause for the go steps that load packages (go env, go list, go vet),
+// with output what the go command printed: a step that failed for another reason than code that
+// does not load or parse is VetFailed. Code that does not is left to the agent, which sees it
+// from its own edits.
+func failureCause(err error, output string) gonotice.Cause {
+	if cause := uncheckedCause(err); cause != "" {
+		return cause
+	}
+	if !codeProblem(output) {
+		return gonotice.VetFailed
+	}
+	return ""
+}
+
+// sourcePosition is a position in a file of the code in a diagnostic of the go command or vet:
+// `file:line:` or `file:line:column:`. The frames of a crashed tool's trace have no colon after
+// the line.
+var sourcePosition = regexp.MustCompile(`(\.go|go\.mod|go\.work):\d+:`)
+
+// loadMessages are the go command's messages about code that does not load or parse and name no
+// position (GOROOT/src/go/build/build.go and src/cmd/go/internal/load/pkg.go of Go 1.27.5).
+var loadMessages = []string{
+	"errors parsing go.",
+	"found packages ",
+	"no Go files in ",
+	"no non-test Go files in ",
+	"build constraints exclude all Go files in ",
+	" is not in std",
+	"import cycle not allowed",
+	"case-insensitive import collision",
+}
+
+// codeProblem reports whether output of the go command says that the code does not load or parse.
+func codeProblem(output string) bool {
+	return sourcePosition.MatchString(output) ||
+		slices.ContainsFunc(loadMessages, func(m string) bool { return strings.Contains(output, m) })
+}
+
+// toolSkip logs why a tool step stopped: skipped (no go binary, toolchain not available, output
+// over the cap), timeout or error, with the failure as detail.
 func toolSkip(ctx context.Context, mod, tool, file string, err error) {
 	rec := map[string]any{"module": mod, "tool": tool, "outcome": "error", "detail": err.Error()}
 	if file != "" {
@@ -202,8 +270,10 @@ func toolSkip(ctx context.Context, mod, tool, file string, err error) {
 	switch {
 	case errors.Is(err, errNoGo):
 		rec["outcome"], rec["reason"] = "skipped", "no go binary"
-	case errors.Is(err, errToolchain):
+	case errors.Is(err, gotool.ErrToolchain):
 		rec["outcome"], rec["reason"] = "skipped", "toolchain not available"
+	case errors.Is(err, errCut):
+		rec["outcome"], rec["reason"] = "skipped", "output over the cap"
 	case errors.Is(err, errTimeout):
 		rec["outcome"] = "timeout"
 	default:
@@ -212,15 +282,19 @@ func toolSkip(ctx context.Context, mod, tool, file string, err error) {
 	logEvent(ctx, rec)
 }
 
-// checkModule runs gofmt on each changed file and go vet on each package holding one, and returns
+// checkModule runs gofmt on each changed file and go vet on their packages (see checkFiles), and returns
 // the findings on the changed lines (absolute file paths). It holds the module's lock and drains
 // its queue: on taking the lock, and again after each round of checks, checking the newly queued
 // files, until the queue is empty or the deadline is less than the drain margin away. Files still
 // queued then stay queued for the next run; drained files whose round the deadline cut off are
-// queued again, and so are the edited files when the deadline ends the run before any check.
-func (h hook) checkModule(ctx context.Context, pb *projlock.PutBack, dataDir, mod string, files []string) []finding {
-	release, queue, ok := h.lock(ctx, pb, dataDir, mod, files)
-	if !ok {
+// queued again, and so are the edited files when the deadline ends the run before any check. What
+// is left unchecked and not queued again is added to unchecked.
+func (h hook) checkModule(ctx context.Context, pb *projlock.PutBack, dataDir, mod string, files []string, unchecked *gonotice.Unchecked) []finding {
+	release, queue, cause := h.lock(ctx, pb, dataDir, mod, files)
+	if release == nil {
+		if cause != "" {
+			unchecked.Add(mod, cause, folders(files)...)
+		}
 		return nil
 	}
 	defer release()
@@ -228,9 +302,32 @@ func (h hook) checkModule(ctx context.Context, pb *projlock.PutBack, dataDir, mo
 	goroot, err := tc.goroot(ctx, mod)
 	if err != nil {
 		toolSkip(ctx, mod, "go", "", err)
-		if ctx.Err() != nil && queue != "" {
-			enqueue(ctx, pb, mod, queue, files) // the deadline, not the module, stopped the run: check them next run
+		if ctx.Err() != nil {
+			if queue != "" && enqueue(ctx, pb, mod, queue, files) {
+				return nil // the deadline, not the module, stopped the run: check them next run
+			}
+			unchecked.Add(mod, gonotice.VetTimeout, folders(files)...)
+			return nil
 		}
+		if cause := failureCause(err, err.Error()); cause != "" {
+			unchecked.Add(mod, cause, folders(files)...)
+		}
+		return nil
+	}
+	step := "goroot"
+	if ctx.Err() == nil {
+		step = "go.work"
+		tc, err = tc.forModule(ctx, mod)
+		if err != nil && ctx.Err() == nil {
+			logEvent(ctx, map[string]any{"module": mod, "outcome": "error", "step": step, "detail": err.Error(), "error": string(errkind.Of(err))})
+		}
+	}
+	if ctx.Err() != nil { // the run ended in step: no check has run and the queue is not drained
+		if queue != "" && enqueue(ctx, pb, mod, queue, files) {
+			logEvent(ctx, map[string]any{"module": mod, "outcome": "timeout", "step": step, "requeued": len(files)})
+			return nil
+		}
+		unchecked.Add(mod, gonotice.VetTimeout, folders(files)...)
 		return nil
 	}
 	var queued []string
@@ -242,14 +339,16 @@ func (h hook) checkModule(ctx context.Context, pb *projlock.PutBack, dataDir, mo
 	batch := append(slices.Clone(files), queued...)
 	var out []finding
 	for {
-		out = append(out, h.checkFiles(ctx, tc, goroot, mod, batch)...)
-		if ctx.Err() != nil {
-			if len(queued) > 0 && enqueue(ctx, pb, mod, queue, queued) {
-				logEvent(ctx, map[string]any{"module": mod, "outcome": "timeout", "step": "drain", "requeued": len(queued)})
-			}
-			return out
+		got, late := h.checkFiles(ctx, tc, goroot, mod, batch, unchecked)
+		out = append(out, got...)
+		if ctx.Err() != nil && len(queued) > 0 && enqueue(ctx, pb, mod, queue, queued) {
+			logEvent(ctx, map[string]any{"module": mod, "outcome": "timeout", "step": "drain", "requeued": len(queued)})
+			late = slices.DeleteFunc(late, func(d string) bool { // the next run checks the queued files
+				return !slices.ContainsFunc(batch, func(f string) bool { return filepath.Dir(f) == d && !slices.Contains(queued, f) })
+			})
 		}
-		if !h.timeLeft(ctx) {
+		unchecked.Add(mod, gonotice.VetTimeout, late...)
+		if ctx.Err() != nil || !h.timeLeft(ctx) {
 			return out
 		}
 		queued = drain(ctx, mod, queue)
@@ -273,25 +372,51 @@ func (h hook) timeLeft(ctx context.Context) bool {
 	return dl.Sub(h.now()) > margin
 }
 
+// folders is the folder of each file.
+func folders(files []string) []string {
+	out := make([]string, len(files))
+	for i, f := range files {
+		out[i] = filepath.Dir(f)
+	}
+	return out
+}
+
 // checkFiles is one round of checks: gofmt on each file of batch with changed lines, then go vet on
-// each package holding one.
-func (h hook) checkFiles(ctx context.Context, tc tools, goroot, mod string, batch []string) []finding {
+// each package holding one that this host builds. late is the folders that ran out of time; what
+// else is left unchecked is added to unchecked.
+func (h hook) checkFiles(ctx context.Context, tc tools, goroot, mod string, batch []string, unchecked *gonotice.Unchecked) (out []finding, late []string) {
 	lines := h.changedLines(ctx, mod)
-	var out []finding
 	var dirs []string
+	left := func(dir string, cause gonotice.Cause) {
+		switch cause {
+		case "":
+		case gonotice.VetTimeout:
+			late = append(late, dir)
+		default:
+			unchecked.Add(mod, cause, dir)
+		}
+	}
 	for _, f := range batch {
-		rel := relTo(mod, f)
-		if lines(f).empty() {
-			logEvent(ctx, map[string]any{"module": mod, "tool": "gofmt", "file": rel, "outcome": "skipped", "reason": "no changed lines"})
+		rel := gotool.RelTo(mod, f)
+		if s := lines(f); s.empty() {
+			why := "no changed lines"
+			if s.late {
+				why = "time"
+				left(filepath.Dir(f), gonotice.VetTimeout)
+			}
+			logEvent(ctx, map[string]any{"module": mod, "tool": "gofmt", "file": rel, "outcome": "skipped", "reason": why})
 			continue
 		}
-		if d := filepath.Dir(f); !slices.Contains(dirs, d) {
+		if !buildsForHost(f) {
+			logEvent(ctx, map[string]any{"module": mod, "tool": "vet", "file": rel, "outcome": "skipped", "reason": string(reasonBuildIgnored)})
+		} else if d := filepath.Dir(f); !slices.Contains(dirs, d) {
 			dirs = append(dirs, d)
 		}
 		t0 := h.now()
 		unformatted, err := tc.gofmt(ctx, goroot, f)
 		if err != nil {
 			toolSkip(ctx, mod, "gofmt", rel, err)
+			left(filepath.Dir(f), uncheckedCause(err))
 			continue
 		}
 		issues := 0
@@ -302,51 +427,79 @@ func (h hook) checkFiles(ctx context.Context, tc tools, goroot, mod string, batc
 		logEvent(ctx, map[string]any{"module": mod, "tool": "gofmt", "file": rel, "outcome": "checked", "seconds": h.seconds(t0), "issues": issues})
 	}
 	for _, dir := range dirs {
-		out = append(out, h.vetPackage(ctx, mod, dir, lines)...)
+		got, cause := h.vetPackage(ctx, tc, mod, dir, lines)
+		out = append(out, got...)
+		left(dir, cause)
 	}
-	return out
+	return out, late
 }
 
-// vetPackage is go vet's findings for the package in dir on the changed lines of its files.
-func (h hook) vetPackage(ctx context.Context, mod, dir string, lines func(string) lineSet) []finding {
-	tc := h.toolchain()
-	rel := relTo(mod, dir)
+// vetPackage is go vet's findings for the package in dir on the changed lines of its files, or the
+// cause of the notice when a failed step left the package unchecked.
+func (h hook) vetPackage(ctx context.Context, tc tools, mod, dir string, lines func(string) lineSet) ([]finding, gonotice.Cause) {
+	rel := gotool.RelTo(mod, dir)
 	t0 := h.now()
 	ip, err := tc.importPath(ctx, mod, dir)
 	if err != nil {
+		output := ""
+		var le *loadError
+		if errors.As(err, &le) {
+			if notice, ok := h.loadNotice(ctx, mod, rel, le.stderr, t0); ok {
+				return notice, ""
+			}
+			output = le.stderr
+		}
 		toolSkip(ctx, mod, "vet", rel, err)
-		return nil
+		return nil, failureCause(err, output)
 	}
 	vr, err := tc.vet(ctx, mod, ip)
 	if err != nil {
 		toolSkip(ctx, mod, "vet", rel, err)
-		return nil
+		return nil, failureCause(err, "")
 	}
 	parsed, notCompiling, err := parseVet(vr)
 	if err != nil {
 		toolSkip(ctx, mod, "vet", rel, fmt.Errorf("%w: %w", errFailed, err))
-		return nil
+		return nil, gonotice.VetFailed
 	}
 	if notCompiling {
-		if line, ok := modcache.Missing(vr.stderr + "\n" + vr.stdout); ok {
-			logEvent(ctx, map[string]any{"module": mod, "tool": "vet", "file": rel, "outcome": "skipped", "reason": modcache.Reason,
-				"detail": line, "seconds": h.seconds(t0)})
-			return []finding{{file: modcache.Key(mod).File, message: modcache.Reason}} // the notice: keys makes it modcache.Key(mod)
+		output := vr.stderr + "\n" + vr.stdout
+		if notice, ok := h.loadNotice(ctx, mod, rel, output, t0); ok {
+			return notice, ""
+		}
+		if !codeProblem(output) {
+			err := fmt.Errorf("%w: go vet exit %d: %s", errFailed, vr.code, gotool.FirstLine(vr.stderr))
+			toolSkip(ctx, mod, "vet", rel, err)
+			return nil, gonotice.VetFailed
 		}
 		logEvent(ctx, map[string]any{"module": mod, "tool": "vet", "file": rel, "outcome": "skipped", "reason": "does not compile",
-			"detail": firstLine(vr.stderr), "seconds": h.seconds(t0)})
-		return nil
+			"detail": gotool.FirstLine(vr.stderr), "seconds": h.seconds(t0)})
+		return nil, ""
 	}
 	var mine []finding
 	for _, f := range parsed {
-		f.file = inModule(mod, f.file)
+		f.file = gotool.InModule(mod, f.file)
 		if filepath.Dir(f.file) == dir { // a dependency's build error is not this package's finding
 			mine = append(mine, f)
 		}
 	}
 	mine = onChangedLines(mine, lines)
 	logEvent(ctx, map[string]any{"module": mod, "tool": "vet", "file": rel, "outcome": "checked", "seconds": h.seconds(t0), "issues": len(mine)})
-	return mine
+	return mine, ""
+}
+
+// loadNotice classifies the output of a go command that could not load the package folder rel.
+// When the cause is in the module's dependencies it logs it and returns the notice as a finding
+// that keys turns into gonotice.Key(mod, cause).
+func (h hook) loadNotice(ctx context.Context, mod, rel, output string, t0 time.Time) ([]finding, bool) {
+	cause, line, ok := gonotice.ClassifyIn(mod, output)
+	if !ok {
+		return nil, false
+	}
+	logEvent(ctx, map[string]any{"module": mod, "tool": "vet", "file": rel, "outcome": "skipped", "reason": string(cause),
+		"detail": line, "seconds": h.seconds(t0)})
+	k := gonotice.Key(mod, cause)
+	return []finding{{file: k.File, message: k.Message}}, true
 }
 
 // changedLines gives the lines of a file changed since HEAD (looked up once per file); a lookup
@@ -363,38 +516,12 @@ func (h hook) changedLines(ctx context.Context, mod string) func(string) lineSet
 		}
 		got, all, err := changes.LinesSinceHead(ctx, mod, file, timeout)
 		if err != nil {
-			logEvent(ctx, map[string]any{"module": mod, "file": relTo(mod, file), "outcome": "error", "step": "changed lines", "error": string(errkind.Of(err))})
+			logEvent(ctx, map[string]any{"module": mod, "file": gotool.RelTo(mod, file), "outcome": "error", "step": "changed lines", "error": string(errkind.Of(err))})
 		}
-		s := lineSet{lines: got, all: all && err == nil}
+		s := lineSet{lines: got, all: all && err == nil, late: errors.Is(err, changes.ErrTimeout)}
 		memo[file] = s
 		return s
 	}
-}
-
-// inModule is a path vet printed (absolute, or relative to the module root mod) as a path below
-// mod: go reports the module folder with its symbolic links resolved.
-func inModule(mod, file string) string {
-	if !filepath.IsAbs(file) {
-		return filepath.Join(mod, file)
-	}
-	if real, err := filepath.EvalSymlinks(mod); err == nil && real != mod {
-		if rel := relTo(real, file); rel != file {
-			return filepath.Join(mod, rel)
-		}
-	}
-	return file
-}
-
-// relTo is path relative to base when it is inside it, else path.
-func relTo(base, path string) string {
-	if base == "" {
-		return path
-	}
-	rel, err := filepath.Rel(base, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return path
-	}
-	return rel
 }
 
 // keys is the findings as reported-set keys, each once, in their order.
@@ -435,14 +562,14 @@ func fit(env model.HookEnv, notices, fresh []reported.Key, base, cwd string) int
 	return got
 }
 
-// render is the message: one line per notice (modules missing from the module cache, the module
+// render is the message: one line per notice (dependencies that cannot be loaded, the module
 // relative to the project root base), then, when there are findings, the header, the first
 // shown findings with the paths relative to the session's folder cwd, and how many more were
 // left out.
 func render(notices, fresh []reported.Key, shown int, base, cwd string) string {
 	var lines []string
 	for _, k := range notices {
-		lines = append(lines, modcache.Notice(relTo(modcache.Resolve(base), k.File)))
+		lines = append(lines, gonotice.Text(gotool.RelTo(gonotice.Resolve(base), k.File), gonotice.Cause(k.Message), nil))
 	}
 	if len(fresh) > 0 {
 		lines = append(lines, renderFindings(fresh, shown, cwd))
@@ -465,7 +592,7 @@ func renderFindings(fresh []reported.Key, shown int, cwd string) string {
 
 // findingLine is one finding of the message, with its line break, the path relative to cwd.
 func findingLine(k reported.Key, cwd string) string {
-	p := relTo(cwd, k.File)
+	p := gotool.RelTo(cwd, k.File)
 	if k.Line == 0 {
 		return fmt.Sprintf("\n%s is not gofmt-formatted; run gofmt -w %s", p, p)
 	}

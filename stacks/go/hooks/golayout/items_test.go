@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -267,5 +268,25 @@ func TestChecksEnabled(t *testing.T) {
 				t.Errorf("checksEnabled(%q) = %v, want %v", tc.lists, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestModuleRootsSameFolderOnce(t *testing.T) {
+	root := gitRepo(t, map[string]string{"go.mod": "module x\n"})
+	other := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, other); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	got, err := moduleRoots(t.Context(), setup.Probe{Top: root, StackRoots: map[string]string{"go": other}})
+	if want := []string{root}; err != nil || !cmp.Equal(got, want) {
+		t.Errorf("moduleRoots = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestStaticcheckConfTooDeep(t *testing.T) {
+	root := gitRepo(t, map[string]string{"go.mod": "module x\n", "staticcheck.conf": strings.Repeat("a.", 32) + "a = 1\n"})
+	_, err := detectStaticcheckConf(t.Context(), setup.Probe{Start: root, Top: root})
+	if err == nil || errkind.Of(err) != errkind.Refused || !strings.HasSuffix(err.Error(), "staticcheck.conf: line 1: keys nested deeper than 32 levels; shorten the dotted key") {
+		t.Errorf("detectStaticcheckConf(a key of 33 parts) = %v, want the refusal", err)
 	}
 }

@@ -4,6 +4,8 @@ it cannot run in the public CI. A new suite fails `test_every_gate_suite_is_deci
 import re
 from pathlib import Path
 
+from gate_copy import suites_text
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # suite name in scripts/check -> the command(s) a `run:` line of ci.yml must hold: the whole line, or whole
@@ -14,6 +16,7 @@ IN_CI = {
     "elixir: compile": "mix compile --warnings-as-errors",
     "elixir: credo": "mix credo --strict",
     "plugin: credo_changed fixture": "bash ../test/hooks/credo_changed_test.sh",
+    "plugin: refresh end to end": "bash ../test/refresh_test.sh",
     "plugin: build-local and launcher": "bash scripts/test/build-local-test.sh",
     "plugin: skill names": "bash stacks/elixir/test/skills/skill_names_test.sh",
     "scripts: build and verify binaries": "bash scripts/test/build-binaries-test.sh",
@@ -37,9 +40,12 @@ IN_CI = {
     "go: vet": "go vet ./...",
     "go: vet other targets": "GOOS=windows go vet ./... && GOOS=darwin go vet ./...",
     "go: staticcheck": "go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...",
-    "go: govulncheck": "go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...",
+    "go: govulncheck": "go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...",
     "go: test": "CGO_ENABLED=1 go test -race ./... && CGO_ENABLED=1 go test -race -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/",
+    "rust: hooks on the real tools": "go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/...",
+    "rust: ban paths": "go test -count=1 -tags rusttools -run '^TestBanPaths$' ./stacks/rust/hooks/lintsetup/",
     "docs: check": "go run ./core/go/cmd/buenzli docs check --root .",
+    "rules: fetch-rules check": "go run ./core/go/cmd/buenzli fetch-rules --check",
     "python: pytest": ".venv/bin/python -m pytest -q",
     "python: ruff": 'files=$(scripts/lint-files python) && [ -n "$files" ]'
     " && printf '%s\\n' \"$files\" | xargs -d '\\n' .venv/bin/ruff check"
@@ -58,6 +64,7 @@ NOT_IN_CI = {
     "scripts: publish-install-source": "the pytest job runs this file with the whole suite",
     "scripts: publish-release": "the pytest job runs this file with the whole suite",
     "ci: actionlint": "lints the workflow file itself; runs in the local gate",
+    "toolchain: freshness": "judges by the date: an unchanged public commit would turn red with time; runs in the local gate and at the release",
     "go: build": "the CI go jobs build through go vet and go test; the binary build is the local prelude of scripts/check",
     "python: venv bootstrap": "exists only when the local bootstrap failed",
 }
@@ -66,7 +73,7 @@ NOT_IN_CI = {
 def suite_names():
     """The text before `|` of every SUITES entry in scripts/check, also the entries appended later."""
     names = []
-    for line in (ROOT / "scripts/check").read_text(encoding="utf-8").splitlines():
+    for line in suites_text().splitlines():
         m = re.search(r'(?:^\s*|SUITES\+=\()"([^"|]+)\|', line)
         if m:
             names.append(m.group(1))
@@ -151,7 +158,7 @@ def test_windows_only_jobs_do_not_count():
     text = (
         "name: ci\njobs:\n"
         "  win:\n    runs-on: windows-latest\n    steps:\n      - run: go vet ./...\n"
-        "  linux:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: go test ./...\n"
+        "  linux:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: go test ./...\n"
     )
     assert ci_run_lines(text) == ["go test ./..."]
 
@@ -182,10 +189,10 @@ def test_windows_job_runs_vet_and_tests_on_windows():
     blocks = dict(job_blocks(text))
     block = blocks["go-windows"]
     assert any(re.match(r"^\s+runs-on:\s*windows-latest\s*$", ln) for ln in block)
-    assert any(re.match(r"^\s+timeout-minutes:\s*20\s*$", ln) for ln in block)
+    assert any(re.match(r"^\s+timeout-minutes:\s*40\s*$", ln) for ln in block)
     assert any(re.match(r"^\s+contents:\s*read\s*$", ln) for ln in block)
     runs = run_lines(block)
-    assert "go vet ./..." in runs and "go test ./..." in runs
+    assert "go vet ./..." in runs and "go test -timeout 30m ./..." in runs
 
 
 def test_setup_scripts_job_runs_on_three_host_families():
@@ -193,7 +200,7 @@ def test_setup_scripts_job_runs_on_three_host_families():
     branches (shasum on macOS, Git Bash and PROCESSOR_ARCHITECTURE on Windows)."""
     text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     block = dict(job_blocks(text))["setup-scripts"]
-    assert any(re.search(r"os:\s*\[ubuntu-24\.04,\s*macos-15,\s*windows-latest\]", ln) for ln in block)
+    assert any(re.search(r"os:\s*\[ubuntu-26\.04,\s*macos-26,\s*windows-latest\]", ln) for ln in block)
     assert any(re.match(r"^\s+timeout-minutes:\s*15\s*$", ln) for ln in block)
     assert any(re.match(r"^\s+contents:\s*read\s*$", ln) for ln in block)
     runs = run_lines(block)
@@ -202,13 +209,70 @@ def test_setup_scripts_job_runs_on_three_host_families():
 
 
 def test_setup_scripts_job_lints_powershell_on_linux_and_windows():
-    """The PSScriptAnalyzer step runs in the setup-scripts matrix on ubuntu-24.04 and windows-latest (not macos-15),
+    """The PSScriptAnalyzer step runs in the setup-scripts matrix on ubuntu-26.04 and windows-latest (not macos-26),
     under bash, with the command of the gate suite."""
     text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     block = dict(job_blocks(text))["setup-scripts"]
     i = [n for n, ln in enumerate(block) if re.match(r"^\s+- name:\s*PSScriptAnalyzer\s*$", ln)]
     assert len(i) == 1
     step = block[i[0] : i[0] + 4]
-    assert any(re.match(r"^\s+if:\s*matrix\.os != 'macos-15'\s*$", ln) for ln in step)
+    assert any(re.match(r"^\s+if:\s*\$\{\{ !cancelled\(\) && matrix\.os != 'macos-26' \}\}\s*$", ln) for ln in step)
     assert any(re.match(r"^\s+shell:\s*bash\s*$", ln) for ln in step)
     assert any(covers(run, IN_CI["powershell: PSScriptAnalyzer"]) for run in run_lines(step))
+
+
+def test_macos_and_windows_jobs_skip_pushes_to_a_private_repo():
+    """A private repo pays for its minutes (macOS and Windows at a multiple of Linux): there the jobs on those
+    runners start only by hand. The public repo runs them on every push. No other job carries a job-level `if:`."""
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    want = "${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}"
+    costly, conditions = set(), {}
+    for name, block in job_blocks(text):
+        if any(re.match(r"^\s+(runs-on|os):.*(macos|windows)-", ln) for ln in block):
+            costly.add(name)
+        for ln in block:
+            m = re.match(r"^    if:\s*(.*)$", ln)
+            if m:
+                conditions[name] = m.group(1)
+    assert costly == {"setup-scripts", "go-windows"}
+    assert conditions == dict.fromkeys(costly, want)
+
+
+# the steps a check needs; they come first and stop the job when they fail
+SETUP_STEPS = (
+    "uses: actions/checkout@",
+    "uses: erlef/setup-beam@",
+    "uses: actions/setup-go@",
+    "name: Build the buenzli binary",
+    "name: Git identity",
+    "run: mix deps.get",
+    "run: python3 -m venv .venv",
+)
+
+
+def steps_of(block):
+    """The steps of a job as text, one string per `      - ` entry."""
+    steps = []
+    for line in block:
+        if re.match(r"^      - ", line):
+            steps.append([])
+        if steps and not line.lstrip().startswith("#"):
+            steps[-1].append(line)
+    return ["\n".join(step) for step in steps]
+
+
+def test_a_failed_check_does_not_hide_the_next_ones():
+    """One run reports every failure: each step after the setup steps runs whatever the steps before it did
+    (`!cancelled()`), and no matrix leg stops the others."""
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    stopping = []
+    for name, block in job_blocks(text):
+        steps = steps_of(block)
+        setup = 0
+        while setup < len(steps) and any(steps[setup].lstrip(" -").startswith(s) for s in SETUP_STEPS):
+            setup += 1
+        assert 0 < setup < len(steps), name
+        stopping += [(name, s.strip()) for s in steps[setup:] if not re.search(r"(?m)^\s+(- )?if:.*!cancelled\(\)", s)]
+        if any(ln.strip() == "matrix:" for ln in block):
+            assert any(ln.strip() == "fail-fast: false" for ln in block), name
+    assert stopping == []

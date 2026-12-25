@@ -11,7 +11,7 @@ paths:
 
 ## Processes and waiting
 
-- **TEST-01** No `Process.sleep/1` (except `sleep(:infinity)`, which parks a process and waits for nothing), no `Process.alive?/1`, no real-time wait or TTL wait. Wait for a process to finish with `Process.monitor/1` and `assert_receive {:DOWN, ^ref, :process, ^pid, _}`. Never raise a timeout to make a test pass. *(check: NoProcessSleep)*
+- **TEST-01** No `Process.sleep/1` (except `sleep(:infinity)`, which parks a process and waits for nothing), no `Process.alive?/1`, no real-time wait or TTL wait. Wait for a process to finish with `Process.monitor/1` and `assert_receive {:DOWN, ^ref, :process, ^pid, _}`. Never raise a timeout to make a test pass. *(checks: NoProcessSleep, NoAliveAssert)*
 - **TEST-02** Sync on the outcome, not on time. A bare `_ = :sys.get_state(pid)` is a barrier for one message hop only. A flow relayed through PubSub, `send_update`, a second process or coalescing waits on the result: `assert_receive`, the project's barrier helper, or `render_async/2` for `assign_async`/`start_async`/`stream_async`. *(checks: NoPrivateWaitHelper, NoBareGetStateSyncInTests)*
 - **TEST-03** Never read fields of another process's state (`:sys.get_state(pid).field`, a match or `Map.get` on it); assert observable behaviour. *(check: NoStatePeek)*
 - **TEST-04** Start processes with `start_supervised!/1`. `on_exit/2` runs in a separate process after the test process exited: do not use its sandbox connection, `self()` or mailbox there; wait for supervised children there with a monitor and `assert_receive` inside the `on_exit` function.
@@ -23,7 +23,7 @@ paths:
 ## Browser behaviour
 
 - **TEST-26** Behaviour that depends on event timing, `UIEvent.detail` (click count), focus movement or the text selection is tested in a real browser with real input events (Playwright's `mouse.down`/`mouse.up` with `clickCount`, `dblclick`, keyboard), not with synthetic or mocked events; synthetic events in a JS unit-test DOM or in LiveViewTest (which runs no JS) do not reproduce selection, focus order or click timing. *prevents* a fix proven against assumptions about the browser that the browser does not keep (the word already selected when the second click arrives, `detail` of the second click, a selection that survives a focus move). *(review: is each timing or selection assumption exercised with real mouse events?)*
-- **TEST-27** In an `async: true` module, a `refute` on captured log text names something unique to the test (an interpolated value, a module name, a test-specific marker), never a generic literal such as "error". *prevents* refutes that pass or fail by accident: with `async: true`, `capture_log/2` can also capture lines of tests running at the same time. *(planned check: GenericLogRefuteInAsync, advisory)*
+- **TEST-27** In an `async: true` module, a `refute` on captured log text names something unique to the test (an interpolated value, a module name, a test-specific marker), never a generic literal such as "error". *prevents* refutes that pass or fail by accident: with `async: true`, `capture_log/2` can also capture lines of tests running at the same time. *(check: GenericLogRefuteInAsync, advisory)*
 - **TEST-28** The test run's `max_cases` never exceeds the Repo pool size of the test configuration. *prevents* tests waiting out the checkout queue under load and failing at random.
 
 ## Config and logs
@@ -37,10 +37,11 @@ paths:
 
 ## Ecto sandbox
 
-- **TEST-09** `Sandbox.allow/3` a process that is not in the test's `$callers` (a named server, a supervisor's child) before it queries; tasks and `start_supervised!` children are found through `$callers`.
+- **TEST-09** `Sandbox.allow/3` a process that is not in the test's `$callers` (a named server, a supervisor's child) before it queries; tasks are found through `$callers`, but a `start_supervised!` child needs `Sandbox.allow/3` too unless its `start_link` forwards `$callers`.
 - **TEST-10** Deferred constraints are not checked in a sandbox test (it rolls back); a test of one runs `SET CONSTRAINTS ALL IMMEDIATE` at its end.
 - **TEST-11** `Repo.in_transaction?/0` ignores the sandbox's own transaction; do not use it to prove "this runs in a transaction" unless the code opened one.
 - **TEST-12** Count queries with the project's query-counter helper, never a bare telemetry handler; an N+1 test asserts the count does not grow with N.
+- **TEST-32** `(policy)` Test modules are `async: true` unless they change global state or use a database that cannot run concurrent sandbox tests (only PostgreSQL can). Avoid DDL in tests: a schema change locks its table until the sandbox transaction ends, so such a module runs `async: false`.
 
 ## Oban
 

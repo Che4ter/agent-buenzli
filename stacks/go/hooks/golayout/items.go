@@ -13,13 +13,13 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/plugins"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 )
 
 const (
@@ -54,7 +54,7 @@ func prefixed(p string, list []string) []string {
 // failure, the timeout and a cancelled ctx are errors.
 func ModuleRoots(ctx context.Context, top string) ([]string, error) {
 	args := []string{"ls-files", "-z", "--", "*go.mod", ":!:**/testdata/**", ":!:vendor/**"}
-	out, _, code, err := project.RunGit(ctx, top, args, moduleRootsTimeout, false)
+	out, _, code, err := gitrun.Run(ctx, top, args, moduleRootsTimeout, false)
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files: %w", err)
 	}
@@ -92,7 +92,7 @@ func moduleRoots(ctx context.Context, p setup.Probe) ([]string, error) {
 				return nil, err
 			}
 		}
-		if stackRoot != "" && !slices.Contains(roots, stackRoot) {
+		if stackRoot != "" && !slices.ContainsFunc(roots, project.SameDir(stackRoot)) {
 			if fi, err := os.Stat(filepath.Join(stackRoot, "go.mod")); err == nil && fi.Mode().IsRegular() {
 				roots = append(roots, stackRoot)
 				slices.Sort(roots)
@@ -178,8 +178,8 @@ func confChecks(mod, top string) ([][]string, error) {
 			var conf struct {
 				Checks []string `toml:"checks"`
 			}
-			if _, err := toml.Decode(string(data), &conf); err != nil {
-				return nil, fmt.Errorf("%s: %v", p, err)
+			if _, err := tomlfile.Decode(string(data), &conf); err != nil {
+				return nil, fmt.Errorf("%s: %w", p, err)
 			}
 			lists = append(lists, conf.Checks)
 		case err != nil && !errors.Is(err, fs.ErrNotExist):

@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 )
 
@@ -27,18 +29,18 @@ func readLog(t *testing.T, path string) string {
 func TestStoreDeclineDedupes(t *testing.T) {
 	dir := t.TempDir()
 	root := t.TempDir()
-	if added, err := Decline(dir, "core.rtk", root); !added || err != nil {
+	if added, err := Decline(dir, "core.rtk", root, ""); !added || err != nil {
 		t.Fatalf("first decline: %v %v", added, err)
 	}
 	before, _ := os.ReadFile(filepath.Join(dir, StoreFile))
-	if added, err := Decline(dir, "core.rtk", root); added || err != nil {
+	if added, err := Decline(dir, "core.rtk", root, ""); added || err != nil {
 		t.Fatalf("repeat: %v %v", added, err)
 	}
 	after, _ := os.ReadFile(filepath.Join(dir, StoreFile))
 	if string(before) != string(after) {
 		t.Errorf("the file changed on a repeat")
 	}
-	if added, _ := Decline(dir, "core.rtk", ""); !added {
+	if added, _ := Decline(dir, "core.rtk", "", ""); !added {
 		t.Errorf("a machine decline is another key")
 	}
 	if got := loadDeclines(hooklog.Logger{}, dir); got.Len() != 2 || !got.Has("core.rtk", root) || got.Has("core.other", root) {
@@ -48,7 +50,7 @@ func TestStoreDeclineDedupes(t *testing.T) {
 
 func TestStoreMachineDeclineCoversEveryRoot(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := Decline(dir, "core.rtk", ""); err != nil {
+	if _, err := Decline(dir, "core.rtk", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if !loadDeclines(hooklog.Logger{}, dir).Has("core.rtk", "/any/where") {
@@ -67,7 +69,7 @@ func TestStoreRootSymlinkMatches(t *testing.T) {
 		t.Skip("no symlinks:", err)
 	}
 	dir := t.TempDir()
-	if _, err := Decline(dir, "core.a", link+string(filepath.Separator)+"."); err != nil {
+	if _, err := Decline(dir, "core.a", link+string(filepath.Separator)+".", ""); err != nil {
 		t.Fatal(err)
 	}
 	d := loadDeclines(hooklog.Logger{}, dir)
@@ -98,13 +100,13 @@ func TestStoreCorruptIsEmptyAndLogged(t *testing.T) {
 	if l := readLog(t, log); !strings.Contains(l, `"event":"setup_check"`) || !strings.Contains(l, StoreFile) {
 		t.Errorf("not logged: %q", l)
 	}
-	if _, err := Decline(dir, "core.a", ""); err == nil {
+	if _, err := Decline(dir, "core.a", "", ""); err == nil {
 		t.Errorf("decline must not overwrite a file it cannot read")
 	}
 	if n, err := Reset(dir); err != nil || n != 0 {
 		t.Errorf("reset: %d %v", n, err)
 	}
-	if added, err := Decline(dir, "core.a", ""); !added || err != nil {
+	if added, err := Decline(dir, "core.a", "", ""); !added || err != nil {
 		t.Errorf("decline after reset: %v %v", added, err)
 	}
 }
@@ -154,7 +156,7 @@ func TestStoreCreatesDataDir0700(t *testing.T) {
 		t.Skip("POSIX modes")
 	}
 	dir := filepath.Join(t.TempDir(), "a", "data")
-	if _, err := Decline(dir, "core.a", ""); err != nil {
+	if _, err := Decline(dir, "core.a", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	di, _ := os.Stat(dir)
@@ -173,8 +175,8 @@ func TestStoreReset(t *testing.T) {
 	if n, err := Reset(dir); n != 0 || err != nil {
 		t.Errorf("reset of nothing: %d %v", n, err)
 	}
-	_, _ = Decline(dir, "core.a", "")
-	_, _ = Decline(dir, "core.b", "")
+	_, _ = Decline(dir, "core.a", "", "")
+	_, _ = Decline(dir, "core.b", "", "")
 	if n, err := Reset(dir); n != 2 || err != nil {
 		t.Errorf("reset: %d %v", n, err)
 	}
@@ -189,7 +191,7 @@ func TestStoreWindowsRootSpellingsMatch(t *testing.T) {
 		t.Skip("Windows paths")
 	}
 	dir := t.TempDir()
-	if _, err := Decline(dir, "core.a", `C:\Work\App`); err != nil {
+	if _, err := Decline(dir, "core.a", `C:\Work\App`, ""); err != nil {
 		t.Fatal(err)
 	}
 	d := loadDeclines(hooklog.Logger{}, dir)
@@ -208,13 +210,13 @@ func TestFallbackStoreKeyAgreesWithDataStore(t *testing.T) {
 	if err := os.Symlink(proj, link); err != nil {
 		t.Skip("no symlinks")
 	}
-	if added, err := DeclineFallback(proj, "core.a", proj); !added || err != nil {
+	if added, err := DeclineFallback(proj, "core.a", proj, ""); !added || err != nil {
 		t.Fatalf("DeclineFallback(%s, core.a, %s) = %v, %v; want true, nil", proj, proj, added, err)
 	}
-	if added, err := DeclineFallback(proj, "core.a", link+string(filepath.Separator)+"."); added || err != nil {
+	if added, err := DeclineFallback(proj, "core.a", link+string(filepath.Separator)+".", ""); added || err != nil {
 		t.Errorf("same key through a link must dedupe: %v %v", added, err)
 	}
-	if _, err := DeclineFallback(proj, "core.m", ""); err != nil {
+	if _, err := DeclineFallback(proj, "core.m", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	d := loadAllDeclines(hooklog.Logger{}, "", proj)
@@ -222,7 +224,7 @@ func TestFallbackStoreKeyAgreesWithDataStore(t *testing.T) {
 		t.Errorf("loadAllDeclines(fallback only) = %+v; want core.a at %s and the machine item core.m", d, proj)
 	}
 	data := t.TempDir()
-	if _, err := Decline(data, "core.b", ""); err != nil {
+	if _, err := Decline(data, "core.b", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	both := loadAllDeclines(hooklog.Logger{}, data, proj)
@@ -233,7 +235,7 @@ func TestFallbackStoreKeyAgreesWithDataStore(t *testing.T) {
 
 func TestFallbackStoreFileSafety(t *testing.T) {
 	proj := t.TempDir()
-	if _, err := DeclineFallback(proj, "core.a", proj); err != nil {
+	if _, err := DeclineFallback(proj, "core.a", proj, ""); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(proj, ".claude", "buenzli-setup-declines")
@@ -271,7 +273,7 @@ func TestFallbackStoreFileSafety(t *testing.T) {
 	if n, logged := loadAllDeclines(hooklog.Logger{}, "", proj).Len(), readLog(t, log); n != 0 || !strings.Contains(logged, "decline file not readable") {
 		t.Errorf("loadAllDeclines(oversize file) = %d declines, log %q; want 0 and \"decline file not readable\"", n, logged)
 	}
-	if _, err := DeclineFallback(proj, "core.a", ""); err == nil {
+	if _, err := DeclineFallback(proj, "core.a", "", ""); err == nil {
 		t.Errorf("oversize file must not be overwritten by a decline")
 	}
 	if n, err := ResetFallback(proj, "", ""); err != nil || n != 0 {
@@ -286,7 +288,7 @@ func TestFallbackResetItem(t *testing.T) {
 	proj := t.TempDir()
 	other := t.TempDir()
 	for _, d := range []struct{ id, root string }{{"core.a", proj}, {"core.a", other}, {"core.b", ""}} {
-		if _, err := DeclineFallback(proj, d.id, d.root); err != nil {
+		if _, err := DeclineFallback(proj, d.id, d.root, ""); err != nil {
 			t.Fatalf("DeclineFallback(%s, %s, %q) = %v", proj, d.id, d.root, err)
 		}
 	}
@@ -298,5 +300,99 @@ func TestFallbackResetItem(t *testing.T) {
 	}
 	if d := loadAllDeclines(hooklog.Logger{}, "", proj); d.Len() != 1 || !d.Has("core.b", "") {
 		t.Errorf("left %+v", d)
+	}
+}
+
+func TestStoreErrorKinds(t *testing.T) {
+	big := strings.Repeat("x", MaxStoreBytes+1)
+	for _, c := range []struct {
+		name, file, text string
+		want             errkind.Kind
+	}{
+		{"data store over the cap", StoreFile, big, errkind.TooLarge},
+		{"data store of a newer version", StoreFile, `{"version": 2}`, errkind.Refused},
+		{"data store not JSON", StoreFile, "{", errkind.Decode},
+		{"project file over the cap", filepath.FromSlash(FallbackFile), big, errkind.TooLarge},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, c.file)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(c.text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			log := logTo(t)
+			var err, resetErr error
+			logName := StoreFile
+			if c.file == StoreFile {
+				loadAllDeclines(hooklog.Logger{}, dir, "")
+				_, err = Decline(dir, "core.a", "", "")
+				_, resetErr = ResetItem(dir, "core.a", "")
+			} else {
+				logName = FallbackFile
+				loadAllDeclines(hooklog.Logger{}, "", dir)
+				_, err = DeclineFallback(dir, "core.a", "", "")
+				_, resetErr = ResetFallback(dir, "core.a", "")
+			}
+			var unreadable *UnreadableError
+			if !errors.As(resetErr, &unreadable) || unreadable.File != logName || errkind.Of(resetErr) != c.want {
+				t.Errorf("reset of one item = %v, want an UnreadableError of %s with kind %q", resetErr, logName, c.want)
+			}
+			logged := readLog(t, log)
+			if want := `"file":"` + logName + `"`; !strings.Contains(logged, want) {
+				t.Errorf("log = %q, want %s", logged, want)
+			}
+			if got := errkind.Of(err); got != c.want {
+				t.Errorf("errkind.Of(%v) = %q, want %q", err, got, c.want)
+			}
+			if want := `"error":"` + string(c.want) + `"`; !strings.Contains(logged, want) {
+				t.Errorf("log = %q, want %s", logged, want)
+			}
+		})
+	}
+}
+
+// A record with a minor version counts only while the plugin has that minor; one without counts
+// always. Each is a key of its own, and a reset of the item forgets them all.
+func TestDeclineForAMinor(t *testing.T) {
+	root := t.TempDir()
+	for _, store := range []struct {
+		name    string
+		decline func(dir, id, root, minor string) (bool, error)
+		load    func(dir string) Declines
+		reset   func(dir, id, root string) (int, error)
+	}{
+		{"data folder", Decline, func(dir string) Declines { return loadAllDeclines(hooklog.Logger{}, dir, "") }, ResetItem},
+		{"project file", DeclineFallback, func(dir string) Declines { return loadAllDeclines(hooklog.Logger{}, "", dir) }, ResetFallback},
+	} {
+		t.Run(store.name, func(t *testing.T) {
+			dir := t.TempDir()
+			has := func(minor string) bool {
+				d := store.load(dir)
+				d.minor = minor
+				return d.Has("core.a", root)
+			}
+			for _, want := range []bool{true, false} { // the repeat adds nothing
+				if added, err := store.decline(dir, "core.a", root, "v0.8"); added != want || err != nil {
+					t.Errorf("decline for v0.8 = %v, %v, want %v, nil", added, err, want)
+				}
+			}
+			for minor, want := range map[string]bool{"v0.8": true, "v0.9": false, "": false} {
+				if got := has(minor); got != want {
+					t.Errorf("Has with a plugin of %q = %v, want %v", minor, got, want)
+				}
+			}
+			if added, err := store.decline(dir, "core.a", root, ""); !added || err != nil {
+				t.Errorf("decline without a minor = %v, %v, want true, nil", added, err)
+			}
+			if !has("v0.9") {
+				t.Error("a record without a minor must count for every plugin")
+			}
+			if n, err := store.reset(dir, "core.a", root); n != 2 || err != nil {
+				t.Errorf("reset = %d, %v, want 2, nil", n, err)
+			}
+		})
 	}
 }

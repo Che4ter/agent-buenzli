@@ -11,7 +11,7 @@ defmodule Buenzli.Credo.NoDynamicAttrSpread do
       empty dynamic part"): the whole component re-renders and re-sends on every change of
       its parent. Pass named attrs instead.
 
-      Flags, in `~H` sigils of `.ex` files and in `.heex` files:
+      Flags, in `~H` sigils of `.ex` files (Credo reads no `.heex` template):
       - a function-component or `<.live_component>` tag (`<.name`, `<Mod.name`) with a bare
         `{...}` part (not `name={...}`);
       - on any tag, HTML elements included, a bare `{assigns}` or
@@ -79,7 +79,7 @@ defmodule Buenzli.Credo.NoDynamicAttrSpread do
 
   # Bare `{...}` parts of one tag's attribute list: `{offset, expression}`. Walks to the
   # tag's closing `>` (outside quotes and braces); a bare part is a `{` at depth 0 that is
-  # not the value of `name=`.
+  # not the value of `name =` (blanks and line breaks around `=` are HEEx).
   defp bare_parts(rest), do: walk(rest, 0, :attrs, [], 0, nil)
 
   defp walk(<<>>, _off, _mode, acc, _depth, _start), do: Enum.reverse(acc)
@@ -112,8 +112,15 @@ defmodule Buenzli.Credo.NoDynamicAttrSpread do
   defp walk(<<q, tail::binary>>, off, :attrs, acc, depth, start) when q in [?", ?'],
     do: walk(tail, off + 1, {:quote, q}, acc, depth, start)
 
-  defp walk(<<"={", tail::binary>>, off, :attrs, acc, _depth, _start),
-    do: walk(tail, off + 2, {:brace, :value, off}, acc, 1, nil)
+  defp walk(<<"=", tail::binary>>, off, :attrs, acc, depth, start) do
+    value = String.trim_leading(tail)
+    at = off + 1 + byte_size(tail) - byte_size(value)
+
+    case value do
+      <<"{", rest::binary>> -> walk(rest, at + 1, {:brace, :value, off}, acc, 1, nil)
+      _ -> walk(value, at, :attrs, acc, depth, start)
+    end
+  end
 
   defp walk(<<"{", tail::binary>>, off, :attrs, acc, _depth, _start) do
     # the expression text is recovered by slicing `tail` up to the matching brace

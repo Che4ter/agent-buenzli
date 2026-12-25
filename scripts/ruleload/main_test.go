@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -145,27 +144,35 @@ func TestRenderElixir(t *testing.T) {
 	}
 }
 
-// The #init set is the minimal [elixir] form `fetch-rules --init` writes (setupcheck initBody):
-// every entry of the example config it names, and no other.
-func TestInitSetFollowsInitBody(t *testing.T) {
-	src, err := os.ReadFile("../../stacks/elixir/hooks/setupcheck/init.go")
-	if err != nil {
-		t.Fatal(err)
+// The #rules set is what `fetch-rules --init` lists: the rule files, no opt-in module.
+func TestElixirSetIncludes(t *testing.T) {
+	rule := elixirFile{Name: "ecto.md", Sources: []string{"stacks/elixir/rules/ecto.md"}}
+	module := elixirFile{Name: "oban.md", Sources: []string{"stacks/elixir/modules/oban.md"}}
+	tests := []struct {
+		name string
+		set  ruleSet
+		file elixirFile
+		want bool
+	}{
+		{"all takes a rule", setAll, rule, true},
+		{"all takes a module", setAll, module, true},
+		{"rules takes a rule", setRules, rule, true},
+		{"rules leaves a module", setRules, module, false},
 	}
-	_, body, ok := strings.Cut(string(src), "const initBody = `")
-	if !ok {
-		t.Fatal("init.go has no initBody")
-	}
-	body, _, _ = strings.Cut(body, "`")
-	want := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(?m)^name\s*=\s*"([^"]+)"`).FindAllStringSubmatch(body, -1) {
-		want[m[1]] = true
-	}
-	for _, name := range []string{"digest.md", "elixir.md", "review.md", "liveview.md", "testing.md"} {
-		t.Run(name, func(t *testing.T) {
-			if got := setInit.includes(elixirFile{Name: name}); got != want[name] {
-				t.Errorf("setInit.includes(%s) = %v, want %v", name, got, want[name])
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.set.includes(tt.file); got != tt.want {
+				t.Errorf("set %d includes(%s) = %v, want %v", tt.set, tt.file.Name, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPlaybookUsage(t *testing.T) {
+	var out, errOut bytes.Buffer
+	err := run(t.Context(), []string{"-playbook", "cobol", "a.cob"}, &out, &errOut)
+	const want = `usage: -playbook takes go, elixir or rust, got "cobol"`
+	if !errors.Is(err, errUsage) || err.Error() != want {
+		t.Errorf("run(-playbook cobol) = %v, want %s", err, want)
 	}
 }

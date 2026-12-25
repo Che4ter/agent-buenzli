@@ -87,3 +87,27 @@ def test_a_version_that_is_a_prefix_of_another_picks_the_exact_heading(tmp_path)
     assert r.returncode == 0
     assert r.stdout.startswith("Final notes.\n")
     assert "rc.4 lead" not in r.stdout
+
+
+def test_a_heading_inside_a_fence_neither_starts_nor_ends_a_section(tmp_path):
+    fenced = "```\n## v0.5.0-rc.3 (2026-12-10)\n## not a heading\n```\n"
+    text = CHANGELOG.replace("- Elixir change.\n", "- Elixir change.\n\n" + fenced)
+    r = run(tmp_path, "0.5.0-rc.4", text=text)
+    assert r.returncode == 0, r.stderr
+    assert "- Elixir change.\n\n" + fenced in r.stdout
+    assert "Older change" not in r.stdout
+    r = run(tmp_path, "0.5.0-rc.3", text=text)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("### core\n\n- Older change.\n")
+
+
+def test_an_unclosed_fence_exits_2(tmp_path):
+    r = run(tmp_path, "0.5.0-rc.4", text=CHANGELOG + "\n```\n")
+    assert r.returncode == 2 and r.stdout == ""
+    assert r.stderr == f"release-notes: {tmp_path / 'CHANGELOG.md'}: a code fence is not closed\n"
+
+
+def test_the_notes_of_a_real_release_hold_its_upgrading_section():
+    r = subprocess.run([sys.executable, str(TOOL), "0.7.0"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert "### Upgrading from 0.6.1\n" in r.stdout

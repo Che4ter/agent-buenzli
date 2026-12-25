@@ -4,6 +4,7 @@
 package versions
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -16,12 +17,72 @@ type V struct {
 	Pre                 string
 }
 
+// Compare orders v and w by SemVer 2.0.0 precedence (section 11): -1, 0 or +1.
+func (v V) Compare(w V) int {
+	return cmp.Or(cmp.Compare(v.Major, w.Major), cmp.Compare(v.Minor, w.Minor),
+		cmp.Compare(v.Patch, w.Patch), comparePre(v.Pre, w.Pre))
+}
+
+// comparePre orders two pre-release parts; none ("") is above any.
+func comparePre(a, b string) int {
+	switch {
+	case a == b:
+		return 0
+	case a == "":
+		return 1
+	case b == "":
+		return -1
+	}
+	return slices.CompareFunc(strings.Split(a, "."), strings.Split(b, "."), compareIdentifier)
+}
+
+// compareIdentifier orders two pre-release identifiers: numbers as numbers (of any length, they
+// have no leading zeros) and below the rest, which compares in ASCII order.
+func compareIdentifier(a, b string) int {
+	aNum, bNum := strings.Trim(a, "0123456789") == "", strings.Trim(b, "0123456789") == ""
+	switch {
+	case aNum && bNum:
+		return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
+	case aNum:
+		return -1
+	case bNum:
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
+// Release reads s as a final release and returns it with its tag, "v<major>.<minor>.<patch>";
+// ok is false for a pre-release and for what is not a version.
+func Release(s string) (v V, tag string, ok bool) {
+	v, err := Parse(s)
+	if err != nil || v.Pre != "" {
+		return V{}, "", false
+	}
+	return v, fmt.Sprintf("v%d.%d.%d", v.Major, v.Minor, v.Patch), true
+}
+
+// MinorTag is the minor version of v as "v<major>.<minor>"; a pre-release counts as its minor.
+func (v V) MinorTag() string { return fmt.Sprintf("v%d.%d", v.Major, v.Minor) }
+
+// IsMinorTag reports whether s is written as MinorTag writes a minor version.
+func IsMinorTag(s string) bool {
+	v, _, ok := Release(s + ".0")
+	return ok && v.MinorTag() == s
+}
+
+// AtLeastMinor reports whether pin is a version of minor major.minor or newer; a pre-release
+// counts as its minor, and a pin that is not a version (a commit, a branch, "") is not one.
+func AtLeastMinor(pin string, major, minor int) bool {
+	v, err := Parse(pin)
+	return err == nil && (v.Major > major || v.Major == major && v.Minor >= minor)
+}
+
 // Oldest and Newest bound the supported minor versions (Patch 0). A pre-release counts as its
 // minor. Newest follows VERSION: the release commit of a minor version raises both by hand
 // (core/process/public-release.md, section 5).
 var (
-	Oldest = V{Major: 0, Minor: 6}
-	Newest = V{Major: 0, Minor: 7}
+	Oldest = V{Major: 0, Minor: 7}
+	Newest = V{Major: 0, Minor: 8}
 )
 
 // headers lists the generated-rule-header versions this plugin reads.

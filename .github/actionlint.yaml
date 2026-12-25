@@ -1,0 +1,6 @@
+# Read by the gate suite `ci: actionlint` (scripts/check). GitHub offers this image, but actionlint v1.7.12, the latest
+# release (read 2026-12-25), does not know its label yet and calls it self-hosted. Remove the label, and this file with
+# it, when the pinned actionlint knows it.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

@@ -24,7 +24,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
-	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 )
 
@@ -177,7 +176,7 @@ func (s *Set) load(ctx context.Context) map[Key]struct{} {
 	return seen
 }
 
-func (s *Set) save(seen map[Key]struct{}) (err error) {
+func (s *Set) save(seen map[Key]struct{}) error {
 	list := make([]Key, 0, len(seen))
 	for k := range seen {
 		list = append(list, k)
@@ -195,53 +194,18 @@ func (s *Set) save(seen map[Key]struct{}) (err error) {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(s.dir, ".tmp-*.part")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp.Name()) // cleanup after a failure; the original error is what is returned
-		}
-	}()
-	if _, err = tmp.Write(doc); err != nil {
-		_ = tmp.Close() // the write error is what is returned
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if err = os.Chmod(tmp.Name(), 0o600); err != nil {
-		return err
-	}
-	return replace.File(tmp.Name(), s.path)
+	return replace.Write(s.dir, filepath.Base(s.path), doc, 0o700)
 }
 
 // prune removes the files of the folder that are older than maxAge: state files and leftover
 // temporary files, and a lock file only when its state file is gone (Record refreshes the lock it
 // holds, so an old lock file is held by no one). Best effort.
 func (s *Set) prune() {
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil || time.Since(info.ModTime()) <= maxAge { // TIME-01: file age is real-world time
-			continue
-		}
-		name := filepath.Join(s.dir, e.Name())
-		if state, isLock := strings.CutSuffix(name, ".lock"); isLock && fileio.IsFile(state) {
-			continue
-		}
-		_ = os.Remove(name) // best effort; a file that stays is pruned next time
-	}
+	// an unreadable folder is pruned next time; save has already logged a folder it cannot write
+	_ = replace.Prune(s.dir, maxAge, func(name string) bool {
+		state, isLock := strings.CutSuffix(name, ".lock")
+		return isLock && fileio.IsFile(filepath.Join(s.dir, state))
+	})
 }
 
 // Reset forgets what the agent agentID of the session (empty: the main agent) was told. An agent
@@ -255,16 +219,4 @@ func Reset(dataDir, sessionID, agentID string) error {
 		return err
 	}
 	return nil
-}
-
-// HandleReset is the hook core.reported_reset: on session start after clear or compact the agent
-// no longer has the earlier messages, so the session's findings are reported again.
-func HandleReset(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
-	if ev.Source != "clear" && ev.Source != "compact" {
-		return model.Decision{}, nil
-	}
-	if err := Reset(env.DataDir, ev.SessionID, ev.AgentID); err != nil {
-		hooklog.Event(ctx, map[string]any{"outcome": "reset_failed", "error": string(errkind.Of(err))}, "reported")
-	}
-	return model.Decision{}, nil
 }

@@ -24,7 +24,7 @@ func TestExplainRunsNoToolAndWritesNothing(t *testing.T) {
 	}
 	text := rep.String()
 	for _, want := range []string{"skipped, generated code", "module: " + root, "changed lines: whole file", "would run: gofmt -l a.go", "would run: go vet on the package in .",
-		"module cache: not probed by explain", "logs modules_missing"} {
+		"workspace: not probed by explain", "module cache: not probed by explain", "logs the cause (modules_missing", "not checked: with no go binary", "a lock or queue that cannot be used", "go list or go env that fails for another reason"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("explain report lacks %q:\n%s", want, text)
 		}
@@ -34,5 +34,24 @@ func TestExplainRunsNoToolAndWritesNothing(t *testing.T) {
 	}
 	if recs := logs(); len(recs) != 0 {
 		t.Errorf("explain logged %v", recs)
+	}
+}
+
+func TestExplainOtherPlatformFile(t *testing.T) {
+	root := module(t, map[string]string{"i_test.go": "//go:build integration\n\npackage m\n"})
+	rep := explain.New()
+	if _, err := (hook{tools: stubTools{}}).handle(t.Context(), edit(root, "i_test.go"), model.HookEnv{DataDir: t.TempDir(), Explain: rep}); err != nil {
+		t.Fatal(err)
+	}
+	text := rep.String()
+	for _, want := range []string{"would run: gofmt -l i_test.go", "go vet: not on this file, excluded by build constraints for this host", "decision: report the gofmt findings"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("explain report lacks %q:\n%s", want, text)
+		}
+	}
+	for _, unwanted := range []string{"would run: go vet", "workspace:", "vet findings", "module cache:", "not checked:"} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("explain report has %q for a file this host does not build:\n%s", unwanted, text)
+		}
 	}
 }

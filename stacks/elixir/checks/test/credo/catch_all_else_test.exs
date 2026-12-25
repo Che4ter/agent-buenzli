@@ -4,9 +4,12 @@ defmodule Buenzli.Credo.CatchAllElseTest do
   alias Buenzli.Credo.CatchAllElse
   alias Credo.Check.ConfigComment
   alias Credo.Check.ConfigCommentFinder
+  alias Credo.Execution
+  alias Credo.Execution.ExecutionIssues
 
   defp check(code), do: check(code, scope: :any)
-  defp check(code, params), do: code |> to_source_file() |> run_check(CatchAllElse, params)
+  defp check(%Credo.SourceFile{} = file, params), do: run_check(file, CatchAllElse, params)
+  defp check(code, params), do: code |> to_source_file() |> check(params)
 
   @writing [scope: :writing, context_prefix: "Demo.", write_prefixes: ["create", "update"]]
 
@@ -388,6 +391,124 @@ defmodule Buenzli.Credo.CatchAllElseTest do
       """
       |> check()
       |> refute_issues()
+    end
+  end
+
+  describe "which of CatchAllElse and NoCatchAllWithElse reports a site (both on defaults)" do
+    @writes "Demo.Accounts.create_user(attrs)"
+    @reads "Demo.Accounts.get_user(attrs)"
+    @both [:catch_all_else, :no_catch_all_with_else]
+
+    # {else clauses, the site is the first one, reported in a writing with, in a read-only with}
+    @sites [
+      {["_ -> :error"], [:catch_all_else], []},
+      {["_reason -> :error"], [:catch_all_else], []},
+      {["{:error, _} -> :error"], [:catch_all_else], []},
+      {["{:error, _why} -> :error"], [:catch_all_else], []},
+      {["{:error, why} -> :error"], [:catch_all_else], []},
+      {["other -> :error"], @both, [:no_catch_all_with_else]},
+      {["_ -> :error", ":x -> :x"], @both, [:no_catch_all_with_else]},
+      {["_reason -> :error", ":x -> :x"], @both, [:no_catch_all_with_else]},
+      {["{:error, _} -> :error", ":x -> :x"], @both, [:no_catch_all_with_else]},
+      {["{:error, why} -> :error", ":x -> :x"], [:catch_all_else], []},
+      {["other -> other"], [], []}
+    ]
+
+    defp reporters(head, clauses) do
+      source_file =
+        to_source_file("""
+        defmodule Sample do
+          def run(attrs) do
+            with {:ok, row} <- #{head} do
+              row
+            else
+              #{Enum.join(clauses, "\n        ")}
+            end
+          end
+        end
+        """)
+
+      for {name, check, params} <- [
+            {:catch_all_else, CatchAllElse,
+             [context_prefix: "Demo.", write_prefixes: ["create"]]},
+            {:no_catch_all_with_else, Buenzli.Credo.NoCatchAllWithElse, []}
+          ],
+          Enum.any?(run_check(source_file, check, params), &(&1.line_no == 6)),
+          do: name
+    end
+
+    test "the split the two explanations describe" do
+      wrong =
+        for {clauses, writing, read_only} <- @sites,
+            got = {reporters(@writes, clauses), reporters(@reads, clauses)},
+            got != {writing, read_only},
+            do: {clauses, got}
+
+      assert wrong == []
+    end
+  end
+
+  describe "a head call named like a write whose callee writes nothing (the run's index)" do
+    @requests [scope: :writing, context_prefix: "Demo.", write_prefixes: ["request"]]
+
+    defp adapter(body) do
+      """
+      defmodule Demo.Adapter do
+        def request_opts(ref), do: #{body}
+      end
+      """
+      |> to_source_file("lib/demo/adapter.ex")
+    end
+
+    defp caller(comment \\ "") do
+      """
+      defmodule Demo.Caller do
+        def run(ref) do
+          with {:ok, opts} <- Demo.Adapter.request_opts(ref) do
+            opts
+          else
+            #{comment}
+            _ -> :error
+          end
+        end
+      end
+      """
+      |> to_source_file("lib/demo/caller.ex")
+    end
+
+    defp run_all(files, file, extra \\ []) do
+      exec = Execution.build() |> Execution.put_source_files(files)
+      assert :ok = CatchAllElse.run_on_all_source_files(exec, [file], @requests ++ extra)
+      exec |> ExecutionIssues.get(file) |> Enum.map(& &1.line_no)
+    end
+
+    test "a read-only callee puts the with out of scope, with and without a filtered file list" do
+      file = caller()
+      assert run_all([file, adapter("%{ref: ref}")], file) == []
+      assert run_all([file, adapter("Application.get_env(:demo, ref)")], file) == []
+    end
+
+    test "a callee that writes is reported" do
+      file = caller()
+      assert run_all([file, adapter("GenServer.call(Demo.Server, ref)")], file) == [7]
+    end
+
+    test "a callee that is not in the run, or a one-file run, is decided by name" do
+      file = caller()
+      assert run_all([file], file) == [7]
+      assert run_all([file, adapter("Unknown.thing(ref)")], file) == [7]
+      file |> check(@requests) |> assert_issue()
+    end
+
+    test "a write_calls entry counts whatever the callee does" do
+      file = caller()
+      calls = [write_calls: [{Demo.Adapter, :request_opts}]]
+      assert run_all([file, adapter("%{ref: ref}")], file, calls) == [7]
+    end
+
+    test "the marker exempts a writing callee" do
+      file = caller("# else-ok: the caller only needs success or failure")
+      assert run_all([file, adapter("GenServer.call(Demo.Server, ref)")], file) == []
     end
   end
 end

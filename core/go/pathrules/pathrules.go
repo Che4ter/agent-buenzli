@@ -31,7 +31,8 @@
 // ("Read
 // .claude/rules/<name> before the next edit."). A rule is read only inside `.claude/rules/` (a
 // symlink that leaves the folder is skipped and logged) and is sent once per (root, session) and
-// content hash; the state lives in <data_dir>/path-rules/<sha256>.json (folder 0700, file 0600,
+// content hash, and again after clear or compact (core.reported_reset); the state lives in
+// <data_dir>/path-rules/<sha256>.json (folder 0700, file 0600,
 // written by an atomic replace, so two hooks of one session at once may both send a rule but
 // never corrupt the state; on Windows the modes carry no permissions and the private promise is the user's
 // profile folder, as in instlog). Without a data dir or a session id every match is sent every time.
@@ -47,7 +48,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -58,10 +58,10 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/globs"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
-	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/sentstate"
 )
 
 const (
@@ -89,24 +89,6 @@ func errorName(err error) string {
 		return v.Error()
 	}
 	return string(errkind.Of(err))
-}
-
-// relative is path relative to base as a "/"-separated string, by segments (no filesystem access,
-// like Path.relative_to); "." when they are equal; false when path is not under base.
-func relative(path, base string) (string, bool) {
-	ps, bs := strings.Split(pycompat.Path(path), "/"), strings.Split(pycompat.Path(base), "/")
-	if len(bs) > len(ps) {
-		return "", false
-	}
-	for i := range bs {
-		if ps[i] != bs[i] {
-			return "", false
-		}
-	}
-	if len(ps) == len(bs) {
-		return ".", true
-	}
-	return strings.Join(ps[len(bs):], "/"), true
 }
 
 func rulesDir(root string) string { return filepath.Join(root, ".claude", "rules") }
@@ -317,7 +299,7 @@ func readRule(ctx context.Context, rules, name string) (string, bool) {
 		if err != nil {
 			return "", err
 		}
-		if _, ok := relative(target, folder); !ok {
+		if !project.Inside(folder, target) {
 			return "", valueError("outside .claude/rules")
 		}
 		data, err := readRegular(target)
@@ -333,140 +315,15 @@ func readRule(ctx context.Context, rules, name string) (string, bool) {
 	return text, true
 }
 
-// StateName is the state file name of a (root, session): the SHA-256 of the JSON array
-// [root, session_id] as pycompat.JSONString writes each element (ASCII escapes, surrogates), joined with ", ".
-// The bytes are kept byte-identical with 0.4.0 so the sent-rule state carries over, and tests pin them: do not
-// replace this with json.Marshal.
-func StateName(root, sessionID string) string {
-	text := "[" + pycompat.JSONString(pycompat.Path(root)) + ", " + pycompat.JSONString(sessionID) + "]"
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:]) + ".json"
-}
-
-// State is the texts already sent in one (root, session): name -> sha256 of the text. The spec
-// phase hook keeps its own through NewState.
-type State struct {
-	path, root, sessionID, hook string // path "" = no state kept; hook names the log line of a failed write
-}
-
-func newState(dataDir, root, sessionID string) *State {
-	return NewState(dataDir, "path-rules", "path_rules", root, sessionID)
-}
-
-// NewState is the state file <dataDir>/<folder>/<StateName(root, sessionID)>; without a data dir or
-// a session id no state is kept (Sent is empty, Add is a no-op). A failed write is logged under hook.
-func NewState(dataDir, folder, hook, root, sessionID string) *State {
-	s := &State{root: root, sessionID: sessionID, hook: hook}
-	if dataDir != "" && sessionID != "" {
-		s.path = filepath.Join(dataDir, folder, StateName(root, sessionID))
-	}
-	return s
-}
-
-// Sent is the name -> sha256 map of what was sent.
-func (s *State) Sent() map[string]string { return s.sent() }
-
-// Add records what was sent now (never fails: a write error is logged).
-func (s *State) Add(ctx context.Context, added map[string]string) { s.add(ctx, added) }
-
-func (s *State) sent() map[string]string {
-	out := map[string]string{}
-	if s.path == "" {
-		return out
-	}
-	data, err := fileio.Read(s.path, MaxRuleBytes) // a sent mark is far smaller; over the cap it is unusable
-	if err != nil {
-		return out
-	}
-	var doc map[string]any
-	if json.Unmarshal(data, &doc) != nil {
-		return out
-	}
-	sent, _ := doc["sent"].(map[string]any)
-	for k, v := range sent {
-		if str, ok := v.(string); ok {
-			out[k] = str
-		}
-	}
-	return out
-}
-
-func (s *State) add(ctx context.Context, added map[string]string) {
-	if s.path == "" || len(added) == 0 {
-		return
-	}
-	if err := s.write(added); err != nil {
-		hooklog.Event(ctx, map[string]any{"outcome": "state_not_written", "error": string(errkind.Of(err))}, s.hook)
-	}
-}
-
-func (s *State) write(added map[string]string) (err error) {
-	folder := filepath.Dir(s.path)
-	// create the parents with default modes: only the folder itself is private
-	if err := os.MkdirAll(filepath.Dir(folder), 0o777); err != nil {
-		return err
-	}
-	if err := os.Mkdir(folder, 0o700); err != nil {
-		if info, statErr := os.Stat(folder); statErr != nil || !info.IsDir() {
-			return err
-		}
-	}
-	merged := s.sent()
-	for k, v := range added {
-		merged[k] = v
-	}
-	doc, err := json.Marshal(map[string]any{"root": pycompat.Path(s.root), "session_id": s.sessionID, "sent": merged})
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(folder, ".tmp-*.part")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp.Name()) // cleanup of a temp file after a failure; the original error is what is returned
-		}
-	}()
-	if _, err = tmp.Write(doc); err != nil {
-		_ = tmp.Close() // the write error is what is returned; a close error adds nothing
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if err = os.Chmod(tmp.Name(), 0o600); err != nil {
-		return err
-	}
-	return replace.File(tmp.Name(), s.path)
-}
-
-// relpaths is the edited paths relative to base, as given and as resolved.
+// relpaths is the edited paths relative to base.
 func relpaths(ev model.Event, base string) []string {
-	bases := []string{base}
-	if resolved := project.Lenient(base); pycompat.Path(resolved) != pycompat.Path(base) {
-		bases = append(bases, resolved)
-	}
 	found := []string{}
 	for _, edit := range ev.Edits {
-		// the folder resolved, never the file: a linked file keeps its own name
-		paths := []string{edit.Path, filepath.Join(project.Lenient(filepath.Dir(edit.Path)), filepath.Base(edit.Path))}
-		if rel, ok := firstRelative(paths, bases); ok {
+		if rel, ok := project.Rel(base, edit.Path); ok {
 			found = append(found, rel)
 		}
 	}
 	return found
-}
-
-func firstRelative(paths, bases []string) (string, bool) {
-	for _, p := range paths {
-		for _, b := range bases {
-			if rel, ok := relative(p, b); ok {
-				return rel, true
-			}
-		}
-	}
-	return "", false
 }
 
 // options are the hook's entry options.
@@ -552,15 +409,15 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decis
 	if rep.Enabled() {
 		explainMatches(rep, rels, m)
 	}
-	st := newState(env.DataDir, base, ev.SessionID)
+	st := sentstate.Open(env.DataDir, sentstate.PathRules, "path_rules", base, ev.SessionID)
 	budgetLeft := &room{budget: readOptions(env.Options).budgetChars, harness: env.Budget, harnessRoom: env.Room}
-	sel := selectRules(ctx, rep, base, m, st.sent(), budgetLeft)
+	sel := selectRules(ctx, rep, base, m, st.Sent(), budgetLeft)
 	sel.fitRestLines(env.Budget, budgetLeft)
 	if rep.Enabled() {
 		sel.explain(rep, env.Budget)
 		return model.Decision{}, nil
 	}
-	st.add(ctx, sel.added)
+	st.Add(ctx, sel.added)
 	blocks := sel.blocks
 	if len(sel.rest) > 0 {
 		blocks = append(blocks, restLines(sel.rest))

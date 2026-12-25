@@ -126,20 +126,3 @@ func (o Options) Int(name string, def int) int {
 	}
 	return def
 }
-
-// IntInRange is name when it is a JSON integer in the int64 range (strconv.ParseInt of its text);
-// def for any other value, an integer beyond int64 included (Int saturates it instead). A float64 a
-// Go caller puts in the map is truncated.
-func (o Options) IntInRange(name string, def int) int {
-	switch n := o.raw[name].(type) {
-	case json.Number:
-		if i, err := n.Int64(); err == nil {
-			return int(i)
-		}
-	case float64:
-		return int(n)
-	case int:
-		return n
-	}
-	return def
-}

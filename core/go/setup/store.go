@@ -19,19 +19,22 @@ import (
 // The decline store: the user's no to a setup item, written by `buenzli setup decline`
 // and read by the hook. One file in the plugin data folder:
 //
-//	{"version": 1, "declined": [{"item": "<id>"}, {"item": "<id>", "root": "<absolute root>"}]}
+//	{"version": 1, "declined": [{"item": "<id>"}, {"item": "<id>", "root": "<absolute root>"},
+//	  {"item": "<id>", "root": "<absolute root>", "for": "v<major>.<minor>"}]}
 //
 // A project item is declined for one root, a machine item (or a decline without a root) for the
-// whole machine. Roots are compared after filepath.Clean, filepath.EvalSymlinks when the path
+// whole machine. With "for" the no counts only while the plugin has that minor version, without it
+// for good. Roots are compared after filepath.Clean, filepath.EvalSymlinks when the path
 // resolves and, on Windows, case folding. The file is rewritten whole through a temp file in the
-// same folder and a rename (WRITE-01); a repeated decline of the same (id, root) is a no-op, the
+// same folder and a rename (WRITE-01); a repeated decline of the same (id, root, for) is a no-op, the
 // writer rejecting it against its own file (WRITE-02 natural key, WRITE-06). Two parallel
 // declines may lose one record (the last rename wins): accepted.
 
 // The fallback store: without a plugin data folder (hand registration, or a harness that gives
 // none) the same pairs are kept in the project, in FallbackFile under the project root, one JSON
-// object per line, {"id": "<id>", "root": "<absolute root>", "at": "<UTC time>"} ("root" absent
-// for a machine item). The key is the data store's: (id, normalised root), so both stores agree
+// object per line, {"id": "<id>", "root": "<absolute root>", "for": "v<major>.<minor>", "at": "<UTC time>"} ("root"
+// absent for a machine item, "for" as above). The key is the data store's: (id, normalised root,
+// for), so both stores agree
 // for one project; "at" is only for the reader. The hook reads the data folder first, then this
 // file, and honours either. The file is written only when the data folder is "". It belongs in
 // .gitignore: it holds absolute local paths, and a committed machine record would silence that
@@ -44,6 +47,7 @@ const FallbackFile = ".claude/buenzli-setup-declines"
 type fallbackRecord struct {
 	ID   string `json:"id"`
 	Root string `json:"root,omitempty"`
+	For  string `json:"for,omitempty"`
 	At   string `json:"at,omitempty"`
 }
 
@@ -58,6 +62,7 @@ const storeVersion = 1
 type record struct {
 	Item string `json:"item"`
 	Root string `json:"root,omitempty"`
+	For  string `json:"for,omitempty"`
 }
 
 type document struct {
@@ -65,9 +70,11 @@ type document struct {
 	Declined []record `json:"declined"`
 }
 
-// Declines is the declined (item, root) pairs read from the store; roots are normalised.
+// Declines is the declines read from the store; roots are normalised.
 type Declines struct {
 	list []record
+	// minor is the plugin's minor version ("v0.8"): a record for another one does not count.
+	minor string
 }
 
 // normRoot is root cleaned, with links resolved when it resolves and case folded on Windows.
@@ -89,11 +96,11 @@ func normRootFor(goos, root string) string {
 }
 
 // Has reports whether item is declined for root. A decline written without a root covers every
-// root; machine items are asked with root "".
+// root, one for a minor version counts for that one only; machine items are asked with root "".
 func (d Declines) Has(id, root string) bool {
 	root = normRoot(root)
 	for _, r := range d.list {
-		if r.Item != id {
+		if r.Item != id || r.For != "" && r.For != d.minor {
 			continue
 		}
 		if r.Root == "" || r.Root == root {
@@ -103,11 +110,11 @@ func (d Declines) Has(id, root string) bool {
 	return false
 }
 
-// Len is the number of declined pairs.
+// Len is the number of declines, those for another minor version included.
 func (d Declines) Len() int { return len(d.list) }
 
-func logStore(log hooklog.Logger, reason string, err error) {
-	rec := map[string]any{"event": "setup_check", "outcome": "skipped", "reason": reason, "file": StoreFile}
+func logStore(log hooklog.Logger, file, reason string, err error) {
+	rec := map[string]any{"event": "setup_check", "outcome": "skipped", "reason": reason, "file": file}
 	if err != nil {
 		rec["error"] = string(errkind.Of(err))
 	}
@@ -115,10 +122,24 @@ func logStore(log hooklog.Logger, reason string, err error) {
 }
 
 // errFutureVersion is a decline file written by a newer binary.
-var errFutureVersion = errors.New("decline file has a newer version")
+var errFutureVersion = errkind.New(errkind.Refused, "decline file has a newer version")
 
 // errTooLarge is a decline file over MaxStoreBytes.
-var errTooLarge = errors.New("decline file is over the size cap")
+var errTooLarge = errkind.New(errkind.TooLarge, "decline file is over the size cap")
+
+// UnreadableError is a decline file that cannot be read, so it is not written either;
+// `buenzli setup reset` without an item removes it.
+type UnreadableError struct {
+	File string // StoreFile or FallbackFile
+	Err  error
+}
+
+func (e *UnreadableError) Error() string {
+	return fmt.Sprintf("%s is not readable (%v)", e.File, e.Err)
+}
+
+// Unwrap is why the file cannot be read.
+func (e *UnreadableError) Unwrap() error { return e.Err }
 
 // read parses the store. A missing file is empty and no error.
 func read(dataDir string) (Declines, error) {
@@ -145,7 +166,7 @@ func read(dataDir string) (Declines, error) {
 		if r.Item == "" {
 			continue
 		}
-		out.list = append(out.list, record{Item: r.Item, Root: normRoot(r.Root)})
+		out.list = append(out.list, record{Item: r.Item, Root: normRoot(r.Root), For: r.For})
 	}
 	return out, nil
 }
@@ -159,30 +180,30 @@ func loadDeclines(log hooklog.Logger, dataDir string) Declines {
 	}
 	d, err := read(dataDir)
 	if err != nil {
-		logStore(log, "decline file not readable", err)
+		logStore(log, StoreFile, "decline file not readable", err)
 		return Declines{}
 	}
 	return d
 }
 
-// Decline records that item is declined for root ("" = the whole machine). added is false when the
-// pair is already there (nothing is written). A decline file that cannot be read is an error, not
+// Decline records that item is declined for root ("" = the whole machine) while the plugin has the
+// minor version minor ("v0.8"; "" = for good). added is false when the same decline is already there (nothing is written). A decline file that cannot be read is an error, not
 // overwritten: `buenzli setup reset` clears it.
-func Decline(dataDir, id, root string) (added bool, err error) {
+func Decline(dataDir, id, root, minor string) (added bool, err error) {
 	if dataDir == "" {
 		return false, errors.New("no data folder")
 	}
 	current, err := read(dataDir)
 	if err != nil {
-		return false, fmt.Errorf("%s is not readable (%w); run buenzli setup reset", StoreFile, err)
+		return false, &UnreadableError{StoreFile, err}
 	}
 	root = normRoot(root)
 	for _, r := range current.list {
-		if r.Item == id && r.Root == root {
+		if r.Item == id && r.Root == root && r.For == minor {
 			return false, nil
 		}
 	}
-	doc := document{Version: storeVersion, Declined: append(current.list, record{Item: id, Root: root})}
+	doc := document{Version: storeVersion, Declined: append(current.list, record{Item: id, Root: root, For: minor})}
 	return true, write(dataDir, doc)
 }
 
@@ -211,7 +232,7 @@ func ResetItem(dataDir, id, root string) (n int, err error) {
 	}
 	current, err := read(dataDir)
 	if err != nil {
-		return 0, fmt.Errorf("%s is not readable (%w); run buenzli setup reset", StoreFile, err)
+		return 0, &UnreadableError{StoreFile, err}
 	}
 	root = normRoot(root)
 	kept := []record{}
@@ -228,42 +249,14 @@ func ResetItem(dataDir, id, root string) (n int, err error) {
 	return n, write(dataDir, document{Version: storeVersion, Declined: kept})
 }
 
-// write replaces the store whole: a temp file in the same folder, then replace.File (the replace
-// step of every state file). The folder is
-// created 0700 and the file 0600 (POSIX).
+// write replaces the store whole with replace.Write. The folder is created 0700 and the file 0600
+// (POSIX).
 func write(dataDir string, doc document) error {
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(dataDir, StoreFile, append(data, '\n'))
-}
-
-// writeAtomic replaces dir/name with data through a temp file in dir and replace.File; dir is
-// created 0700 and the file is 0600.
-func writeAtomic(dir, name string, data []byte) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, name+".*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	_, err = tmp.Write(data)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(tmpName, 0o600)
-	}
-	if err == nil {
-		err = replace.File(tmpName, filepath.Join(dir, name)) // retries a transient Windows lock
-	}
-	if err != nil {
-		_ = os.Remove(tmpName) // cleanup of a temp file after a failure; the original error is what is returned
-	}
-	return err
+	return replace.Write(dataDir, StoreFile, append(data, '\n'), 0o700)
 }
 
 func fallbackPath(projectRoot string) string {
@@ -306,7 +299,8 @@ func writeFallback(projectRoot string, recs []fallbackRecord) error {
 		b.Write(line)
 		b.WriteByte('\n')
 	}
-	return writeAtomic(filepath.Dir(fallbackPath(projectRoot)), filepath.Base(fallbackPath(projectRoot)), []byte(b.String()))
+	path := fallbackPath(projectRoot)
+	return replace.Write(filepath.Dir(path), filepath.Base(path), []byte(b.String()), 0o700)
 }
 
 // loadAllDeclines reads the data folder store and then the project's fallback file; either
@@ -318,31 +312,31 @@ func loadAllDeclines(log hooklog.Logger, dataDir, projectRoot string) Declines {
 	}
 	recs, err := readFallback(projectRoot)
 	if err != nil {
-		logStore(log, "decline file not readable", err)
+		logStore(log, FallbackFile, "decline file not readable", err)
 		return d
 	}
 	for _, r := range recs {
-		d.list = append(d.list, record{Item: r.ID, Root: r.Root})
+		d.list = append(d.list, record{Item: r.ID, Root: r.Root, For: r.For})
 	}
 	return d
 }
 
 // DeclineFallback is Decline for the fallback file under projectRoot.
-func DeclineFallback(projectRoot, id, root string) (added bool, err error) {
+func DeclineFallback(projectRoot, id, root, minor string) (added bool, err error) {
 	if projectRoot == "" {
 		return false, errors.New("no project folder")
 	}
 	recs, err := readFallback(projectRoot)
 	if err != nil {
-		return false, fmt.Errorf("%s is not readable (%w); run buenzli setup reset", FallbackFile, err)
+		return false, &UnreadableError{FallbackFile, err}
 	}
 	root = normRoot(root)
 	for _, r := range recs {
-		if r.ID == id && r.Root == root {
+		if r.ID == id && r.Root == root && r.For == minor {
 			return false, nil
 		}
 	}
-	recs = append(recs, fallbackRecord{ID: id, Root: root, At: time.Now().UTC().Format(time.RFC3339)})
+	recs = append(recs, fallbackRecord{ID: id, Root: root, For: minor, At: time.Now().UTC().Format(time.RFC3339)})
 	return true, writeFallback(projectRoot, recs)
 }
 
@@ -354,7 +348,7 @@ func ResetFallback(projectRoot, id, root string) (n int, err error) {
 	}
 	recs, rerr := readFallback(projectRoot)
 	if rerr != nil && id != "" {
-		return 0, fmt.Errorf("%s is not readable (%w); run buenzli setup reset", FallbackFile, rerr)
+		return 0, &UnreadableError{FallbackFile, rerr}
 	}
 	root = normRoot(root)
 	kept := []fallbackRecord{}

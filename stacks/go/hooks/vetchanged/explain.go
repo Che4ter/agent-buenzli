@@ -11,7 +11,8 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/changes"
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
-	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/modcache"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
 // explainModule reports what the hook would do for the edited files of one module, without taking
@@ -25,8 +26,9 @@ func (h hook) explainModule(ctx context.Context, rep *explain.Report, dataDir, m
 		rep.Line(2, "lock: none (no data or cache folder; every run checks)")
 	}
 	var dirs []string
+	checked := false // a file has changed lines
 	for _, f := range files {
-		rel := relTo(mod, f)
+		rel := gotool.RelTo(mod, f)
 		rep.Line(2, "file: %s", rel)
 		lines, all, err := changes.LinesSinceHead(ctx, mod, f, lookupCap)
 		var le *changes.LookupError
@@ -52,15 +54,25 @@ func (h hook) explainModule(ctx context.Context, rep *explain.Report, dataDir, m
 			rep.Line(2, "changed lines: %s (since HEAD)", strings.Join(text, ", "))
 		}
 		rep.Line(2, "would run: gofmt -l %s (not run by explain)", rel)
-		if d := filepath.Dir(f); !slices.Contains(dirs, d) {
+		checked = true
+		if !buildsForHost(f) {
+			rep.Line(2, "go vet: not on this file, %s", reasonBuildIgnored)
+		} else if d := filepath.Dir(f); !slices.Contains(dirs, d) {
 			dirs = append(dirs, d)
 		}
 	}
 	for _, d := range dirs {
-		rep.Line(2, "would run: go vet on the package in %s, in %s with GOPROXY=off GOTOOLCHAIN=local (not run by explain)", relTo(mod, d), mod)
+		rep.Line(2, "would run: go vet on the package in %s, in %s with GOPROXY=off GOTOOLCHAIN=local (not run by explain)", gotool.RelTo(mod, d), mod)
 	}
 	if len(dirs) > 0 {
-		rep.Line(2, "decision: report the gofmt and vet findings on those lines, each once per session (silent while the package does not compile)")
-		rep.Line(2, "module cache: not probed by explain; when go vet cannot load the package because the module's dependencies are not in the module cache, the hook logs %s and tells it once per agent of a session (run go mod download)", modcache.Reason)
+		rep.Line(2, "workspace: not probed by explain; go vet runs with GOWORK=off when the go.work in effect does not list the module")
+	}
+	switch {
+	case checked && len(dirs) == 0:
+		rep.Line(2, "decision: report the gofmt findings on those lines, each once per session")
+	case checked:
+		rep.Line(2, "decision: report the gofmt and vet findings on those lines, each once per session (silent while the package does not load or parse)")
+		rep.Line(2, "module cache: not probed by explain; when go cannot load the package because of the module's dependencies, the hook logs the cause (%s, %s or %s) and tells it once per agent of a session with the command that fixes it", gonotice.CacheMissing, gonotice.SumMissing, gonotice.NotProvided)
+		rep.Line(2, "not checked: with no go binary or toolchain, output over the cap, out of time, a go vet, go list or go env that fails for another reason, or a lock or queue that cannot be used, the hook names the package folders, once per agent of a session per module and reason")
 	}
 }

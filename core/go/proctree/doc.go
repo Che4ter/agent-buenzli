@@ -1,4 +1,4 @@
-// Package proctree makes a child process's cancel end the whole tree it started, not only the
-// child: on Unix the child leads its own process group and the cancel kills the group, on Windows
-// the cancel runs taskkill on the tree.
+// Package proctree runs a child process so that the end of its context ends the child, and with it
+// the processes it started as far as the Scope says. AfterExit waits for the cancel a terminal
+// Ctrl-C is about to bring when it ended a child first.
 package proctree

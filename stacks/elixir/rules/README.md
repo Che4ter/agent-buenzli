@@ -35,23 +35,23 @@ done
 |---|---|
 | `digest.md` | always loaded, no `paths:` |
 | `elixir.md` | `lib/**`, `test/**`, `config/**`, `priv/repo/**`, `mix.exs` |
-| `ecto.md` | `lib/my_app/**`, seeds, `test/support/fixtures/**` |
+| `ecto.md` | `lib/my_app/**`, `priv/repo/seeds.exs`, `priv/repo/seeds/**`, `test/support/fixtures/**` |
 | `migrations.md` | `priv/repo/migrations/**` |
 | `failure-paths.md` | `lib/**` |
-| `otp.md` | `lib/my_app/**`, `lib/mix/tasks/**`, channels, `{presence,telemetry,endpoint}.ex` |
+| `otp.md` | `lib/my_app/**`, `lib/mix/tasks/**`, `lib/my_app_web/channels/**`, `lib/my_app_web/{presence,telemetry,endpoint}.ex` |
 | `pubsub.md` | `lib/**` (payload style: one module from `modules/`) |
 | `unsafe-apis.md` | `lib/**`, `priv/repo/**`, `test/support/**` |
 | `security.md` | `lib/my_app/**` |
 | `security-web.md` | `lib/my_app_web/**` |
-| `security-config.md` | `config/**`, `rel/**`, `mix.exs`, endpoint, router |
+| `security-config.md` | `config/**`, `rel/**`, `mix.exs`, `lib/my_app_web/endpoint.ex`, `lib/my_app_web/router.ex` |
 | `liveview.md` | `lib/my_app_web/**` (includes the form rules) |
 | `testing.md` | `test/**`, `config/test.exs` (Oban worker tests: module `oban.md`) |
-| `assets-js.md` | `assets/js/**` (colocated hooks: LV-29 points here) |
-| `choosing-the-tool.md` | `docs/**/specs/**`, `docs/**/plans/**`, application module, supervisors (design time) |
+| `assets-js.md` | `assets/js/**`, `assets/css/**` (colocated hooks: LV-29 points here) |
+| `choosing-the-tool.md` | `docs/**/specs/**`, `docs/**/plans/**`, `lib/my_app/application.ex`, `lib/**/*supervisor*.ex` (application module and supervisors, design time) |
 | `review.md` | `docs/**/specs/*.md`, `docs/**/plans/*.md` (the review entry point and the LiveView self-review checklist: the digest's "For X read Y" names it; it holds no rule lines) |
-| `writing-better-phoenix-code.md` | `lib/my_app_web/live/**`; an explanation, not rules: each item cites the id'd rules, which win on any difference |
+| `writing-better-phoenix-code.md` | `lib/my_app_web/live/**`; a pointer without rules (the output name is a contract): its content is in the id'd rules and `review.md` |
 
-**Load per edit:** a LiveView edit loads about 66 KB of generated rules (every file above, core files included), a context edit about 55 KB, a spec or plan about 27 KB (0.7.0; the numbers and how they are measured: [README.md](../README.md)). No rule moved off the edit load: Credo checks are chosen per project (Adopt step 2), so a check does not stand in for the rule text.
+**Load per edit:** a LiveView edit loads about 57 KB of generated rules (every file above, core files included), a context edit about 54 KB, a spec or plan about 29 KB (0.8.0; the numbers and how they are measured: [README.md](../README.md)). No rule moved off the edit load: Credo checks are chosen per project (Adopt step 2), so a check does not stand in for the rule text.
 
 Rule ids (`ECTO-06`, `LV-20`, ...) are stable; a project overlay cites them and never reuses one. `(policy)` marks a rule that rests on a project decision rather than a doc.
 

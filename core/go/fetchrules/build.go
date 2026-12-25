@@ -18,6 +18,9 @@ func coreGlobs(playbook string, stacks []string, otpApp *string) (map[string][]s
 	return table, err
 }
 
+// specRules is the playbook file with a text for projects with a UI and one for those without.
+const specRules = "core/rules/core-spec.md"
+
 // coreNone is the table row of a project with no stack (`stacks = []`).
 const coreNone = "None"
 
@@ -41,7 +44,11 @@ func coreGlobsRow(playbook string, stacks []string, otpApp *string) (map[string]
 			return nil, nil, errf("core/rules/README.md has no core-only globs row (`%s`); set `core = false` in %s or add the row to the playbook", coreNone, ConfigName)
 		}
 		if row == nil {
-			return nil, nil, errf("core/rules/README.md has no globs row for stack %s; set `core = false` in %s or add the row to the playbook", pyReprStr(stack), ConfigName)
+			way := "raise `ref` in " + ConfigName + " to a release that has it"
+			if slices.Contains(stacks, "elixir") {
+				way = raiseMixTag
+			}
+			return nil, nil, errf("core/rules/README.md has no globs row for stack %s: %s; %s, set `core = false` in %s or add the row to the playbook", pyReprStr(stack), noSuchStack, way, ConfigName)
 		}
 		for i, name := range files {
 			if i+1 >= len(row) {
@@ -373,7 +380,8 @@ func checkCodeReached(cfg *Config, use map[string]*codeUse) error {
 
 // render reads each output's source and returns the files to write (frontmatter, header, body),
 // the glob-table rows and the notes, skipping the outputs an override skips. A code-layer file
-// (`code: true`) takes the [code] globs after its own.
+// (`code: true`) takes the [code] globs after its own. The text is the one for the project's
+// `[spec] ui` (SelectUI).
 func render(root string, cfg *Config, playbook, sha string, outputs []output, appScoped map[string]bool) ([]outFile, []tableEntry, []string, error) {
 	var files []outFile
 	var table []tableEntry
@@ -388,6 +396,13 @@ func render(root string, cfg *Config, playbook, sha string, outputs []output, ap
 		src, err := readText(filepath.Join(playbook, o.rel))
 		if err != nil {
 			return nil, nil, nil, err
+		}
+		src, marked, err := SelectUI(src, cfg.Spec.HasUI())
+		if err != nil {
+			return nil, nil, nil, errf("%s: %v", o.rel, err)
+		}
+		if o.rel == specRules && !marked && !cfg.Spec.HasUI() {
+			notes = append(notes, fmt.Sprintf("note: [spec] ui = false: %s at this ref predates the text for a project without a UI, written as it is; raise ref (Elixir: the :buenzli_elixir version)", o.name))
 		}
 		srcPaths, code, body, err := splitFrontmatter(src)
 		if err != nil {

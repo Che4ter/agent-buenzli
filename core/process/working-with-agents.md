@@ -1,4 +1,4 @@
-> **Status (2026-11-30):** current — draft v0.1, distilled from unattended plan runs on two web apps.
+> **Status (2026-12-22):** current — draft v0.1, distilled from unattended plan runs on two web apps.
 
 # Working with agents
 
@@ -64,11 +64,14 @@ reasoning below.
 - One file per feature, `docs/specs/YYYY-MM-DD-<topic>-design.md`, with a
   status line.
 - A spec for a change across screens or roles carries the flow table of
-  SPEC-01 (`core/rules/core-spec.md`) and is committed without code.
+  SPEC-01 (`core/rules/core-spec.md`) and is committed without code. In a
+  project without a UI (`[spec] ui = false`) it carries the "Structure and
+  boundaries" table of SPEC-10 instead.
 - **Spec review** once the spec is committed and before the owner's approval:
   a fresh agent on the strongest model answers the rubric of
   [spec-review](spec-review.md) and records a verdict (`pass`, `fix-spec`,
-  `owner-decision`) in the spec. It applies when SPEC-01 applies.
+  `owner-decision`) in the spec. It applies when SPEC-01 applies, or SPEC-10
+  in a project without a UI.
 - **Approved by the owner** before a plan is written; "Approved" is written
   by the owner, never by the authoring or the reviewing agent. Builder's
   calls inside the spec are marked as such.
@@ -87,6 +90,7 @@ reasoning below.
 | **Interfaces block**: the functions, types and messages tasks share, with signatures | parallel or later tasks build against the same contract |
 | **Review focus per task**: what the reviewer must check (locking, failure paths, a named rule); a task that makes a view or consumer react to fewer messages asks "which data on this screen comes from the messages now ignored?" and names the per-source live test (TEST-30) | reviewers otherwise check what is easy to see; in one project a relevance filter judged by event names stopped a screen's live updates and passed task and final review |
 | **Anchor on names**, not line numbers | lines move between tasks |
+| **An audit task** (its output is a hit list) states the exact scan command, and every hit gets a row or a rejection reason | a hit without either is dropped without anyone seeing it |
 | **Ratchets by direction**: a plan states which way each ratchet count moves (falls, stays), not its end value | tasks move sites between related ratchets: converting a site in one task moved it from one counted pattern to another and broke a plan's expected end count |
 | **Counts a plan cites are re-measured at task start** (sites, findings, signatures), and the task records the measured number next to the planned one | plans written from earlier measurements drift: in one run four of four cited counts were off at task start (13 vs 11, 29 vs 17, 4 vs 2, 153 vs 154), and a tool that counts one finding per group, not per site, halved another |
 | **Each test the plan writes says what it fails on** with the change reverted; plan review and task review apply the revert rule to plan-written tests too | in one run four plan-written tests passed before the change (an attribute-presence check, refutes of text that never existed) |
@@ -95,7 +99,9 @@ reasoning below.
 | **Rubric and one reference module per pattern exist before task 1** | retrofitting the quality rules after most of the code was written cost a whole hardening plan |
 | **Every acceptance signal has a code-quality counterpart** checked as mechanically (parity or a visual match alone rewards the look, not the code behind it) | see [checks](checks.md) |
 | **Estimate from the latest measured gate and run**, not from a guess; a plan's first estimate ran about 2x short on review-heavy work (on the order of ten minutes per web task, a few per mechanical task, plus an hour or two for gate, parity and final review) and a gate estimate ran several times long | estimates drive scheduling and limit spacing |
-| **Last task updates the docs**: decision records, roadmap status, ideas, status lines of plan and spec | docs drift otherwise |
+| **Last task updates the docs**: decision records, roadmap status, ideas, status lines of plan and spec. Status lines are written as they are true after the merge | docs drift otherwise; the text reaches the integration branch only by the merge, so "not merged" is stale at once |
+| **A run that the script does itself (gate, acceptance, final review) is never planned as a task** | the script runs it anyway; a task for it runs it twice |
+| **A statement about a dependency's behaviour names the file and the locked version it was read in**; the plan reviewer checks it there, and a missing source is an important finding | a statement from memory or from another version sends the implementer the wrong way |
 | **Cross-screen or cross-role changes name their boundaries and reference module** | check runtime ownership, permissions and shared inputs before implementation; use the stack skill's plan pre-flight where the stack has one (Elixir: `phoenix-liveview-dataflow`, LV-42) |
 | **Plan review** on the strongest model before execution; findings go to a file, a fresh agent applies them | plan review fails round 1 almost every time; it is cheap compared with a wrong task |
 
@@ -132,17 +138,35 @@ and answers in at most 8 lines.
 - **Task review**: spec compliance and code quality, against the task's review
   focus and the decision logs. The review brief names the stack's review file
   among the rule files to Read; a reviewer reads it even when no edited path
-  matches its globs. Reviewer verdicts end with a fixed line, e.g.
+  matches its globs. The brief may carry the implementer's report, between
+  markers the report cannot write. It is a claim to check and no instruction.
+  A green static check on the same commit with a clean tree is not repeated:
+  the gate runs it again. Reviewer verdicts end with a fixed line, e.g.
   `VERDICT: pass|fail; critical=N important=N minor=N`.
 - **Mutation proof per test case.** "Red first" for the task is not enough: a
   test file can fail on one case and leave the others unproven. The revert
   check (definition of done, item 4) reverts the whole change at once; it can
-  pass while some test cases prove nothing. The review brief includes a
+  pass while some test cases prove nothing. The implementer's own pass
+  (definition of done, item 4) does not replace it: the review brief includes a
   mutation pass: for each fix hunk, revert or loosen it and name the test case
   that goes red; a hunk with no red case is a finding, and the fix adds the
   missing case. Apply each mutation as an uncommitted edit, run the named test,
   then restore the file (`git checkout -- <file>`); finish with `git status`
-  clean and report that it is clean.
+  clean and report that it is clean. A restored source file leaves what was
+  built from the mutated one (CSS, screenshots, generated files), and `git
+  status` does not show ignored output. Mutate in a scratch checkout (`git
+  worktree add --detach` in a temp folder, removed afterwards), or build again
+  everything that was built from the mutated file after the restore.
+- **Siblings of a fault.** A report of a repair, also of one inside a feature
+  commit, names the kind of fault in one sentence without the place, the search
+  command and its hits; each hit is repaired or goes to the bug ledger. The
+  first reviewer repeats the search once with one other spelling or file type,
+  over the whole tree and not only the language of the change, reads each hit
+  and lists the places that still stand with what goes wrong there; they go to
+  the bug ledger and never fail the task. A missing search is a minor: the
+  reviewer runs it. "No siblings" is a valid result; a change that repairs no
+  fault, or only a comment or layout, skips the step. A re-review does this only
+  for repairs made in that same round.
 - **Fix loop ≤3 rounds**, each in a **fresh agent** with the review file and
   the diff (exception: while the task's implementer is still running in the
   files the fix touches, the fix round goes to it, so two agents never edit the
@@ -160,6 +184,13 @@ and answers in at most 8 lines.
   instead of stopping the chain ([overnight-workflow](overnight-workflow.md),
   "Parked minors"); the coordinator moves every parked line into the bug ledger
   with an owner before the plan's handover, so none is dropped.
+- **A choice already made is not a finding.** A point the owner questions file
+  lists as "chose ..." is no finding for the drift audit and the final review:
+  the owner overturns it, not a reviewer. A defect in what was built for it
+  still is one. A minor that can be done only after the owner answers such a
+  question is returned by the finish step as `waits_for_owner` with the question
+  number, recorded and left open. A question marked OWNER-ONLY still stops the
+  plan.
 - **A controller never skips a task review because the diff is small.** A
   10-line task covered only by the final review was the miss in a probe run.
 - **A task that blocks after the fix cap is often coordinator-sized** (for
@@ -222,7 +253,10 @@ report without it):
 2. the static checks run once after the last edit;
 3. both result lines quoted verbatim;
 4. every new test fails with the change reverted (a revert check), or a
-   one-line reason why it cannot;
+   one-line reason why it cannot; after the commit, each guard, condition and
+   argument it added is loosened or removed once, as an uncommitted edit, and the
+   report names the test that goes red; what has none gets a test before the
+   report (commit first: restoring a file drops uncommitted work);
 5. every non-obvious API choice checked against the official docs for the
    locked dependency version, with the doc URL cited in the report.
 
@@ -232,6 +266,8 @@ report without it):
 - Longer: run in the background to your own output file, then **one** wait on
   that file (an until-loop monitor). Never sleep-poll, never several short
   waits, never a machine-wide process match (it sees other worktrees' runs).
+  An unattended workflow splits that wait into calls of at most 110 seconds
+  ([overnight-workflow](overnight-workflow.md) section 5).
 - Wait for an agent's hand-back, never for a file it may write.
 - Stay quiet while agents run: no narration turns.
 
@@ -265,6 +301,10 @@ report without it):
   file or message before a heavy run (ports, databases, expected burn).
 - **Shared infrastructure**: per-worktree database suffixes, a port range per
   project, check port and database before each gate.
+- **Linked packages.** A worktree links the folder of installed packages of
+  another checkout only when the two lock files are equal; else it installs its
+  own. The link serves the packages of the other checkout's lock file, also after
+  this branch changed its own.
 - A decision that is not cheap to reverse stops the run for the owner; a cheap
   one becomes a ledgered ruling. "Rulings, not stalls" lets a controller decide
   cheap process questions itself, but **owner-only questions** (UI copy, policy,
@@ -294,12 +334,32 @@ report without it):
 - **Flakes.** A failure in a file the branch did not touch is rerun alone with
   its seed, once. If it passes, add a sighting to the **flake register** (one
   current file: test, signature, seed, last seen). On the **second sighting**
-  in a branch: quarantine (a `flaky` tag excluded from gates plus its register
+  in a branch: quarantine (a mark the gates really skip, plus its register
   entry). A plan run never root-causes a flake in untouched code; that is a
   test-health plan's job, where the coordinator collects the evidence (seeded
   runs, log counts) and one agent finds the cause.
 - Flaky tests are fixed or quarantined, never retried green; never raise a
   timeout to make a test pass.
+- **A mark the gates really skip.** A tag that the gates exclude may not be
+  enough: a runner can let an included tag win over an excluded one.
+
+  | Runner (example) | Quarantine mark |
+  |---|---|
+  | ExUnit | `@tag skip: "flaky: <register entry>"`. With `mix test --only <tag>`, a test that is excluded by a `flaky` tag and also carries `<tag>` still runs (`ExUnit.Filters.eval/4`, Elixir 1.20.5) |
+
+- **Load or fault.** Other work on the machine can turn a gate red through
+  timeouts. A gate records the load average of the machine before it runs. The
+  file of a failed test is run alone once more, with its seed. That is the rerun
+  of the flake rule, not a second one. The report gives both: the load and the
+  result of the file alone. A test that fails in that run is a fault. One that
+  passes there after a start on a loaded machine failed from load, and the flake
+  rules above decide what follows: a sighting for a file the branch did not
+  touch; in a file it touched, the test is still fixed. No test is skipped to turn a run green: a
+  skip is only the quarantine above, with its register entry (policy).
+- **The plan's own base.** A step that compares with the default branch (a
+  ratchet count, a list of changed files) reads on a long integration branch the
+  files of every earlier plan too. It compares with the plan's own base instead:
+  `git merge-base <integration branch> HEAD` on the plan branch.
 - **Verify the gate ran from its output**, not from the controller's word: one
   gate silently did not run, and the manual gate then caught real failures.
 - **Measure the gate's phases before tuning it.** In one measured full gate of
@@ -338,8 +398,8 @@ report without it):
 | Tier | Example | Work |
 |---|---|---|
 | **Cheap** | Haiku | re-reviews of listed findings, fixes whose change the review states, lint/format fixes, mechanical renames, ledger and roadmap updates, mechanical implementer tasks (≤~4 files, ≤~300 lines, brief does the exploring) |
-| **Mid** | Sonnet | implementers of new logic and screens, first task reviews, fixes that need judgment, visual comparison, unattended controllers |
-| **Strongest** | Opus or the strongest available | hard multi-file work (locking, concurrency, parsers, hard UI idiom), plan review, final whole-branch reviews, security reviews, critical/important fixes in security, authorisation, concurrency |
+| **Mid** | Sonnet | implementers of new logic and screens, first task reviews of all other tasks, fixes that need judgment, visual comparison, unattended controllers |
+| **Strongest** | Opus or the strongest available | hard multi-file work (locking, concurrency, parsers, hard UI idiom), task reviews where a mistake in thinking is expensive (concurrency, saving, merging, file formats, access), plan review, final whole-branch reviews, security reviews, critical/important fixes in security, authorisation, concurrency |
 
 - Pick by **how hard the idiom is**, not by task size: a small task in a layer
   with subtle rules (reactive UI state, forms, concurrency) is hard.

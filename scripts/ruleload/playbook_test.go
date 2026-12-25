@@ -1,0 +1,147 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// TestPlaybookCommitInHook: the commit of the temporary playbook goes into its own repository, also
+// when ruleload runs in a git hook of a linked worktree, whose variables name the user's repository.
+func TestPlaybookCommitInHook(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	top := t.TempDir()
+	user, wt, playbook := filepath.Join(top, "user"), filepath.Join(top, "wt"), filepath.Join(top, "playbook")
+	for _, dir := range []string{user, playbook} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "a.md"), []byte(dir), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+		cmd.Dir = user
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	git("init", "-q", "-b", "base")
+	git("add", "-A")
+	git("commit", "-q", "-m", "own")
+	git("worktree", "add", "-q", "-b", "topic", wt)
+	state := func() string {
+		t.Helper()
+		return git("for-each-ref") + git("count-objects", "-v")
+	}
+	before := state()
+
+	t.Run("hook", func(t *testing.T) {
+		admin := filepath.Join(user, ".git", "worktrees", "wt")
+		t.Setenv("GIT_DIR", admin)
+		t.Setenv("GIT_INDEX_FILE", filepath.Join(admin, "index"))
+		sha, err := commitAll(t.Context(), playbook)
+		if err != nil {
+			t.Fatalf("commitAll: %v", err)
+		}
+		head, err := os.ReadFile(filepath.Join(playbook, ".git", "HEAD"))
+		if err != nil {
+			t.Fatalf("the playbook has no repository of its own: %v", err)
+		}
+		ref := strings.TrimSpace(strings.TrimPrefix(string(head), "ref: "))
+		tip, err := os.ReadFile(filepath.Join(playbook, ".git", filepath.FromSlash(ref)))
+		if got := strings.TrimSpace(string(tip)); err != nil || got != sha {
+			t.Errorf("commitAll = %q, want the playbook's own commit %q (%v)", sha, got, err)
+		}
+	})
+	if after := state(); after != before {
+		t.Errorf("the user's repository changed: got\n%swant\n%s", after, before)
+	}
+}
+
+func TestExampleConfigTooDeep(t *testing.T) {
+	err := writeElixirProject(t.Context(), "no-binary", t.TempDir(), "sha", strings.Repeat("a.", 32)+"a = 1\n", filepath.Join(t.TempDir(), "p"), setAll)
+	const want = "parse buenzli.toml.example: line 1: keys nested deeper than 32 levels; shorten the dotted key"
+	if err == nil || err.Error() != want {
+		t.Errorf("writeElixirProject(a key of 33 parts) = %v, want %s", err, want)
+	}
+}
+
+// moduleTree is a playbook tree of one stack with modules: two core files (core-a.md loads on the
+// stack's sources), a rule file and a module file on the same paths.
+func moduleTree(t *testing.T, stack, row, src string) string {
+	t.Helper()
+	tree := t.TempDir()
+	rule := func(body string) string { return "---\npaths:\n  - \"" + src + "\"\n---\n\n" + body + "\n" }
+	for name, text := range map[string]string{
+		"core/rules/README.md": "# core rules\n\n## Globs per stack\n\n| Stack | `core-a.md` |\n|---|---|\n| " + row +
+			" | `" + src + "` |\n",
+		"core/rules/core-a.md":                   "---\npaths:\n  - \"**/*\"\n---\n\ncore rule\n",
+		"stacks/" + stack + "/rules/code.md":     rule("a rule of the stack"),
+		"stacks/" + stack + "/modules/README.md": "# modules\n",
+		"stacks/" + stack + "/modules/extra.md":  rule("a rule of a module, longer than the other"),
+	} {
+		p := filepath.Join(tree, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tree
+}
+
+// playbookOutput is the stdout of `ruleload -playbook stack` on tree.
+func playbookOutput(t *testing.T, stack, tree string, paths ...string) string {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	var out, errOut bytes.Buffer
+	args := append([]string{"-playbook", stack, "-tree", tree}, paths...)
+	if err := run(t.Context(), args, &out, &errOut); err != nil {
+		t.Fatalf("run(%q): %v: %s", args, err, errOut.String())
+	}
+	return out.String()
+}
+
+// TestRunPlaybookGo pins the whole output for Go: one line per path, every module taken.
+func TestRunPlaybookGo(t *testing.T) {
+	got := playbookOutput(t, "go", moduleTree(t, "go", "Go", "**/*.go"), "a.go", "README.md")
+	const want = "a.go 819 819 819 core-a.md,go-code.md,go-extra.md\nREADME.md 0 0 0 \n"
+	if got != want {
+		t.Errorf("ruleload -playbook go = %q, want %q", got, want)
+	}
+}
+
+// TestRunPlaybookRust: two lines per path, every module and then none (#rules).
+func TestRunPlaybookRust(t *testing.T) {
+	tree := moduleTree(t, "rust", "Rust", "**/*.rs")
+	got := strings.Fields(playbookOutput(t, "rust", tree, "src/lib.rs"))
+	if len(got) != 10 {
+		t.Fatalf("ruleload -playbook rust = %q, want two lines of five fields", got)
+	}
+	all, rules := got[:5], got[5:]
+	names := []string{all[0], all[4], rules[0], rules[4]}
+	want := []string{"src/lib.rs", "core-a.md,rust-code.md,rust-extra.md", "src/lib.rs#rules", "core-a.md,rust-code.md"}
+	if !slices.Equal(names, want) {
+		t.Errorf("paths and files = %q, want %q", names, want)
+	}
+	for i := 1; i <= 3; i++ {
+		a, aerr := strconv.Atoi(all[i])
+		r, rerr := strconv.Atoi(rules[i])
+		if aerr != nil || rerr != nil || r >= a {
+			t.Errorf("column %d: #rules = %s, plain = %s, want smaller", i, rules[i], all[i])
+		}
+	}
+}

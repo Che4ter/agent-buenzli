@@ -27,7 +27,7 @@ if sys.argv[1:3] == ["release", "view"]:
     n = len(list(d.glob("seen-*"))) + 1
     (d / f"seen-{{n}}").write_text("")
     p = d / f"view{{n}}.json"
-    if not p.exists() or (d / "fail").exists():
+    if not p.exists():
         print("release not found", file=sys.stderr)
         sys.exit(1)
     print(p.read_text())
@@ -36,6 +36,13 @@ elif sys.argv[1:3] == ["release", "edit"]:
         print("HTTP 502", file=sys.stderr)
         sys.exit(1)
     sys.exit(0)
+elif sys.argv[1] == "api":
+    p = d / "immutable"
+    status, out = json.loads(p.read_text()) if p.exists() else (200, '{{"enabled": true}}')
+    print(out)
+    if status != 200:
+        print(f"gh: nope (HTTP {{status}})", file=sys.stderr)
+        sys.exit(1)
 else:
     sys.exit(3)
 """
@@ -83,6 +90,9 @@ def gh(tmp_path):
             if second is not None:
                 (d / "view2.json").write_text(json.dumps(second))
 
+        def immutable(self, status, out="{}"):
+            (d / "immutable").write_text(json.dumps([status, out]))
+
         def log(self):
             p = d / "log"
             return p.read_text().splitlines() if p.exists() else []
@@ -109,19 +119,18 @@ def test_publishes_complete_draft(gh):
     r = gh.run()
     assert r.returncode == 0, r.stderr
     assert gh.edits() == [f"release edit {TAG} --draft=false --repo Che4ter/agent-buenzli"]
-    assert f"release edit {TAG} --draft=false" in "\n".join(gh.log())
     assert "buenzli-linux-amd64" in r.stdout
 
 
 def test_repo_option_and_env(gh):
     gh.case(view(), published())
     assert gh.run("--repo", "o/n").returncode == 0
-    assert all("--repo o/n" in line for line in gh.log())
+    assert all("--repo o/n" in line or line == "api repos/o/n/immutable-releases" for line in gh.log())
     for p in gh.dir.glob("seen-*"):
         p.unlink()
     (gh.dir / "log").unlink()
     assert gh.run(env={"BUENZLI_RELEASE_REPO": "x/y"}).returncode == 0
-    assert all("--repo x/y" in line for line in gh.log())
+    assert all("--repo x/y" in line or line == "api repos/x/y/immutable-releases" for line in gh.log())
 
 
 def test_refuses_published(gh):
@@ -184,6 +193,7 @@ def test_edit_fails_published_incomplete(gh):
     r = gh.run()
     assert r.returncode == 1
     assert "published but incomplete" in r.stderr
+    assert len(gh.edits()) == 1
 
 
 def test_reread_fails_after_edit(gh):
@@ -262,6 +272,7 @@ def test_after_publish_not_immutable(gh):
     assert r.returncode == 1
     assert "published but incomplete" in r.stderr
     assert "immutable" in r.stderr
+    assert len(gh.edits()) == 1
 
 
 def test_after_publish_still_draft(gh):
@@ -270,6 +281,7 @@ def test_after_publish_still_draft(gh):
     assert r.returncode == 2
     assert "still a draft" in r.stderr
     assert "burn" not in r.stderr
+    assert len(gh.edits()) == 1
 
 
 def test_no_release(gh):
@@ -306,3 +318,65 @@ def test_bad_version(gh, bad):
 def test_usage(gh):
     assert gh.run(version=None).returncode == 2
     assert gh.run("--bogus").returncode == 2
+
+
+@pytest.mark.parametrize(
+    ("status", "out"),
+    [(404, "{}"), (200, '{"enabled": false}'), (200, '{"enabled": null}'), (200, '{"enabled": "false"}')],
+)
+def test_refuses_when_immutable_releases_are_off(gh, status, out):
+    gh.immutable(status, out)
+    gh.case(view(), published())
+    r = gh.run()
+    assert r.returncode == 1
+    assert "immutable releases" in r.stderr
+    assert gh.edits() == []
+
+
+def test_immutable_setting_unreadable_warns(gh):
+    gh.immutable(403)
+    gh.case(view(), published())
+    r = gh.run()
+    assert r.returncode == 0, r.stderr
+    assert "warning" in r.stderr
+    assert "immutable releases" in r.stderr
+    assert len(gh.edits()) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "out", "said"),
+    [(500, "{}", "HTTP 500"), (200, "[]", "no `enabled`"), (200, "no json", "no `enabled`")],
+)
+def test_immutable_setting_bad_answer_stops(gh, status, out, said):
+    gh.immutable(status, out)
+    gh.case(view(), published())
+    r = gh.run()
+    assert r.returncode == 2
+    assert "immutable-releases" in r.stderr
+    assert said in r.stderr
+    assert gh.edits() == []
+
+
+def test_duplicate_asset_is_named(gh):
+    gh.case(view(assets=assets([*names(), "SHA256SUMS"])))
+    r = gh.run()
+    assert r.returncode == 1
+    assert "duplicate: ['SHA256SUMS']" in r.stderr
+    assert "unexpected: []" not in r.stderr
+    assert gh.edits() == []
+
+
+@pytest.mark.parametrize("bad", ["x", "a/b/c", "o/..", "../n", "o/n?x=1", "o n/x"])
+@pytest.mark.parametrize("source", ["option", "env"])
+def test_bad_repo_is_usage(gh, bad, source):
+    r = gh.run("--repo", bad) if source == "option" else gh.run(env={"BUENZLI_RELEASE_REPO": bad})
+    assert r.returncode == 2
+    assert "OWNER/NAME" in r.stderr
+    assert gh.log() == []
+
+
+def test_not_found_names_the_draft_access(gh):
+    r = gh.run()
+    assert r.returncode == 2
+    assert "release not found" in r.stderr
+    assert "cannot see drafts" in r.stderr

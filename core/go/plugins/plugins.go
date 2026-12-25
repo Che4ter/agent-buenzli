@@ -37,12 +37,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/BurntSushi/toml"
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
+	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 )
 
 // MaxStateBytes is the read cap of one state or settings file, in bytes (rule INPUT-03).
@@ -161,33 +162,30 @@ func readCapped(file string) ([]byte, error) {
 	return data, err
 }
 
-func claudeConfigDir() string {
-	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		return dir
+// claudeConfigDir and codexHome are the harness's state folders: the variable, else the folder
+// below the home; ok is false when neither is known (the state is then unknown).
+func claudeConfigDir() (string, bool) { return stateDir("CLAUDE_CONFIG_DIR", ".claude") }
+
+func codexHome() (string, bool) { return stateDir("CODEX_HOME", ".codex") }
+
+func stateDir(env, name string) (string, bool) {
+	if dir := os.Getenv(env); dir != "" {
+		return dir, true
 	}
-	return filepath.Join(project.HomeDir(), ".claude")
+	home, ok := userdirs.AbsHome()
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(home, name), true
 }
 
-func codexHome() string {
-	if home := os.Getenv("CODEX_HOME"); home != "" {
-		return home
-	}
-	return filepath.Join(project.HomeDir(), ".codex")
-}
-
-// samePath compares two folders after resolving links (the harness records the path it was started
-// in; the binary's root may be the resolved one).
+// samePath reports whether a and b are one folder, by spelling or by identity (the harness records
+// the path it was started in; the binary's root may be spelled differently).
 func samePath(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
-	resolve := func(p string) string {
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			p = r
-		}
-		return filepath.Clean(p)
-	}
-	return resolve(a) == resolve(b)
+	return filepath.Clean(a) == filepath.Clean(b) || project.SameDir(a)(b)
 }
 
 type claudeEntry struct {
@@ -197,7 +195,11 @@ type claudeEntry struct {
 }
 
 func (r reader) claude(projectRoot string) State {
-	file := filepath.Join(claudeConfigDir(), "plugins", "installed_plugins.json")
+	config, ok := claudeConfigDir()
+	if !ok {
+		return State{}
+	}
+	file := filepath.Join(config, "plugins", "installed_plugins.json")
 	data, _, ok := r.readFile(file)
 	if !ok {
 		return State{}
@@ -228,7 +230,7 @@ func (r reader) claude(projectRoot string) State {
 			default:
 				continue
 			}
-			enabled, readable := r.claudeEnabled(id, projectRoot)
+			enabled, readable := r.claudeEnabled(id, config, projectRoot)
 			if !readable {
 				settingsOK = false
 			}
@@ -250,8 +252,8 @@ func (r reader) claude(projectRoot string) State {
 
 // claudeEnabled reports whether the settings of this project and the user do not switch id off;
 // readable is false when a settings file could not be used (then enabled is false too).
-func (r reader) claudeEnabled(id, projectRoot string) (enabled, readable bool) {
-	files := []string{filepath.Join(claudeConfigDir(), "settings.json")}
+func (r reader) claudeEnabled(id, config, projectRoot string) (enabled, readable bool) {
+	files := []string{filepath.Join(config, "settings.json")}
 	if projectRoot != "" {
 		files = append([]string{filepath.Join(projectRoot, ".claude", "settings.local.json"),
 			filepath.Join(projectRoot, ".claude", "settings.json")}, files...)
@@ -286,7 +288,10 @@ type codexConfig struct {
 }
 
 func (r reader) codex() State {
-	home := codexHome()
+	home, ok := codexHome()
+	if !ok {
+		return State{}
+	}
 	file := filepath.Join(home, "config.toml")
 	var cfg codexConfig
 	data, exists, ok := r.readFile(file)
@@ -294,7 +299,7 @@ func (r reader) codex() State {
 		return State{}
 	}
 	if exists {
-		if err := toml.Unmarshal(data, &cfg); err != nil { // rule INPUT-01
+		if _, err := tomlfile.Decode(string(data), &cfg); err != nil { // rule INPUT-01
 			r.skipped(file, err)
 			return State{}
 		}

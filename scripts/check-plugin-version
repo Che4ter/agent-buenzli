@@ -6,17 +6,25 @@ The release version is the one line of `VERSION` (X.Y.Z or a release candidate X
     (the Claude Code and Codex manifests, except those below a held-back 0.4 source folder: `scripts/held_back.py`; trees are built, not tracked; found by file name,
     so moving a manifest needs no change here),
   - `@version` in `stacks/elixir/checks/mix.exs`,
-  - the newest release heading `## v<X.Y.Z> (<YYYY-MM-DD>|unreleased)` of the root `CHANGELOG.md`,
-  - the README status line (`> **Status (<date>):** current: release v<X.Y.Z>. ...`).
+  - the newest release heading `## v<X.Y.Z> (<YYYY-MM-DD>|unreleased)` of the root `CHANGELOG.md`
+    outside a code fence,
+  - line 1 of the root `README.md`: `<!-- checked: v<X.Y.Z> -->`.
+
+With a final VERSION (X.Y.Z), no README line may call that version a candidate: `v<VERSION>-rc.`, or the version on a
+line that says "release candidate".
 
 Usage: scripts/check-plugin-version [--stamp] [--release] [ROOT]
   ROOT defaults to the repo of this script.
   --stamp    write VERSION into every plugin.json and into `@version`, then check. Never edits
-             CHANGELOG.md or README.md (their lines carry prose a person writes). A source it
+             CHANGELOG.md or README.md (a person writes them). A source it
              cannot parse is exit 2, nothing written for it.
-  --release  also refuse an "(unreleased)" newest heading (the public clone's check).
+  --release  also refuse an "(unreleased)" newest heading, and a newest CHANGELOG section without a
+             non-empty "### Upgrading from <previous final release>" ("No migration." is enough), and a CHANGELOG.md
+             with a code fence left open.
+             The public clone's check.
 
-Exit 0 consistent, 1 mismatch (one line per mismatch: "<file>: <found> != <VERSION>"),
+Exit 0 consistent, 1 mismatch (one line per mismatch: "<file>: <found> != <VERSION>",
+"README.md: line <N> calls <VERSION> a release candidate", or a "CHANGELOG.md: ..." line of --release),
 2 usage, missing VERSION or an unreadable or unparsable source.
 """
 
@@ -29,12 +37,13 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # a run inside a clone must leave no __pycache__
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import held_back  # noqa: E402  # reason: the sibling module, found through the path set above
+from changelog_sections import outside_fences, section_body  # noqa: E402  # reason: as held_back
 
 SEMVER = r"\d+\.\d+\.\d+(?:-rc\.\d+)?"
 MIX = "stacks/elixir/checks/mix.exs"
 MIX_RE = re.compile(r'^(\s*@version\s+")(' + SEMVER + r')(")', re.M)
-HEADING_RE = re.compile(r"^## v(" + SEMVER + r") \((\d{4}-\d{2}-\d{2}|unreleased)\)", re.M)
-STATUS_RE = re.compile(r"^> \*\*Status \(.*release v(" + SEMVER + r")", re.M)
+HEADING_RE = re.compile(r"^## v(" + SEMVER + r") \((\d{4}-\d{2}-\d{2}|unreleased)\)")
+MARKER_RE = re.compile(r"<!-- checked: v(" + SEMVER + r") -->")
 JSON_VERSION_RE = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 
 
@@ -108,6 +117,49 @@ def manifest_version_text(text, rel):
         raise SourceError(f"{rel}: stamping would break the JSON") from None
 
 
+def candidate_lines(text, version):
+    """The numbers of the lines that call the final `version` a release candidate."""
+    v = re.escape(version)
+    tag = re.compile(rf"v{v}-rc\.")
+    number = re.compile(rf"(?<![\d.]){v}(?!\.?\d)")
+    return [
+        n
+        for n, line in enumerate(text.split("\n"), 1)
+        if tag.search(line) or ("release candidate" in line.lower() and number.search(line))
+    ]
+
+
+def release_headings(lines):
+    """[(line index, match)] of the release headings outside code fences, newest first as written."""
+    return [(i, m) for i, (line, md) in enumerate(lines) if md and (m := HEADING_RE.match(line))]
+
+
+def upgrading_problem(lines, heads):
+    """What the newest section lacks towards its "Upgrading from" subsection, or None.
+
+    The previous release is the next older final one; without any, nothing is required.
+    """
+    start, version = heads[0][0], heads[0][1].group(1)
+
+    def number(v):
+        return tuple(int(part) for part in v.split("-")[0].split("."))
+
+    older = [m.group(1) for _, m in heads[1:]]
+    previous = next((v for v in older if "-" not in v and number(v) < number(version)), None)
+    if previous is None:
+        return None
+    want = f"### Upgrading from {previous}"
+    found = False
+    for line, md in section_body(lines, start):
+        if md and line.startswith("### "):
+            if found:
+                break
+            found = line.rstrip() == want
+        elif found and line.strip():
+            return None
+    return f"v{version}: '{want}' is empty" if found else f"v{version} has no '{want}' section"
+
+
 def check(root, version, release):
     bad = []
 
@@ -121,16 +173,26 @@ def check(root, version, release):
     if len(m) != 1:
         raise SourceError(f"{MIX}: expected exactly one @version")
     compare(MIX, m[0][1])
-    h = HEADING_RE.search(read(root, "CHANGELOG.md"))
-    if not h:
-        raise SourceError("CHANGELOG.md: no release heading '## v<X.Y.Z> (<date>|unreleased)'")
+    lines, unclosed = outside_fences(read(root, "CHANGELOG.md"))
+    heads = release_headings(lines)
+    if not heads:
+        why = "; a code fence is not closed" if unclosed else ""
+        raise SourceError(
+            f"CHANGELOG.md: no release heading '## v<X.Y.Z> (<date>|unreleased)' outside a code fence{why}"
+        )
+    h = heads[0][1]
     compare("CHANGELOG.md", h.group(1))
     if release and h.group(2) == "unreleased":
         bad.append(f"CHANGELOG.md: heading v{h.group(1)} is still (unreleased)")
-    s = STATUS_RE.search(read(root, "README.md"))
+    if release and (problem := "a code fence is not closed" if unclosed else upgrading_problem(lines, heads)):
+        bad.append(f"CHANGELOG.md: {problem}")
+    readme = read(root, "README.md")
+    s = MARKER_RE.fullmatch(readme.split("\n", 1)[0])
     if not s:
-        raise SourceError("README.md: no status line 'release v<X.Y.Z>'")
+        raise SourceError("README.md: line 1 is not '<!-- checked: v<X.Y.Z> -->'")
     compare("README.md", s.group(1))
+    if "-rc." not in version:
+        bad += [f"README.md: line {n} calls {version} a release candidate" for n in candidate_lines(readme, version)]
     return bad
 
 

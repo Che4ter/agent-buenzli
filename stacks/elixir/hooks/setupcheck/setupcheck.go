@@ -1,6 +1,6 @@
 // Package setupcheck holds the Elixir part of the session-start setup check (zero setup, design
-// 7.3): the Mix root walk (stack detector `elixir.mix_root`) and the six setup detectors
-// `elixir.package`, `elixir.config`, `elixir.rules`, `elixir.review_file`, `elixir.ci` and `elixir.version` behind the `[[setup]]`
+// 7.3): the Mix root walk (stack detector `elixir.mix_root`) and the setup detectors
+// `elixir.package`, `elixir.config`, `elixir.rules`, `elixir.review_file`, `elixir.ci`, `elixir.version` and `elixir.rules_refresh` behind the `[[setup]]`
 // items of stacks/elixir/stack.toml. The check itself (opt-outs, declines, the text) is
 // core/go/setup.
 //
@@ -12,11 +12,11 @@
 // Elixir item, nothing is guessed.
 //
 // Text checks only (no mix, no network). mix.exs is read through package mixscan, the one reader
-// it shares with the umbrella warning of fetch-rules. The dependency counts when the tuple
-// {:buenzli_elixir (the atom must end there) stands as code: not in a comment, string, heredoc or
-// sigil; prose mentions and a bare atom do not count. A dependency added through a variable or a
-// function is not seen; a multi-line tuple counts. A mix.exs over setup.MaxFileBytes is logged as
-// skipped and reads as no dependency.
+// it shares with `buenzli refresh` and the umbrella warning of fetch-rules. The dependency counts
+// when the tuple {:buenzli_elixir (the atom must end there) stands as code: not in a comment,
+// string, heredoc or sigil; prose mentions and a bare atom do not count. A dependency added through
+// a variable or a function is not seen; a multi-line tuple counts. A mix.exs over
+// setup.MaxFileBytes is logged as skipped and reads as no dependency.
 //
 // Every Elixir item reports "not missing" when .claude/rules holds hand-copied playbook rule
 // files (a file named like a playbook Elixir rule or module that also holds a playbook rule id)
@@ -42,16 +42,14 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
 
 // generatedHeader opens the header line of a file mix buenzli.rules_sync wrote.
 const generatedHeader = "<!-- GENERATED v1 by mix buenzli.rules_sync;"
 
-var (
-	dependencyRe   = regexp.MustCompile(`\{` + mixscan.PySpace + `*:buenzli_elixir([^A-Za-z0-9_?!]|$)`)
-	generatedAnyRe = regexp.MustCompile(`^<!-- GENERATED v[0-9]+ by `)
-)
+var generatedAnyRe = regexp.MustCompile(`^<!-- GENERATED v[0-9]+ by `)
 
 // tracer sees each root walk ("walk", the start) and each read of a rule file ("rule", its path),
 // so a test can count them per setup run. It travels in the run's context (withTracer); the
@@ -73,25 +71,19 @@ func trace(ctx context.Context, kind, path string) {
 }
 
 // readable reports whether path is readable as far as it matters here: a regular file that opens for
-// reading without blocking.
-func readable(path string) bool {
+// reading without blocking; one that does not leaves a log line.
+func readable(ctx context.Context, path string) bool {
 	f, err := fileio.Open(path)
 	if err != nil {
+		mixscan.LogSkipped(ctx, path, err)
 		return false
 	}
 	f.Close()
 	return true
 }
 
-func appsDir(ctx context.Context, path string) string { return appsDirOf(mixscan.Lines(ctx, path)) }
-
-func appsDirOf(lines []mixscan.Line) string {
-	for _, line := range lines {
-		if v, ok := line.AppsPath(); ok {
-			return v
-		}
-	}
-	return ""
+func appsDir(ctx context.Context, path string) string {
+	return mixscan.AppsDir(mixscan.Lines(ctx, path))
 }
 
 // headerHeadBytes bounds what ruleHeader reads of a rule file: the header sits at the start or
@@ -106,6 +98,7 @@ func ruleHeader(ctx context.Context, path string) string {
 	trace(ctx, "rule", path)
 	data, err := fileio.Head(path, headerHeadBytes)
 	if err != nil {
+		mixscan.LogSkipped(ctx, path, err)
 		return ""
 	}
 	text := pycompat.UniversalNewlines(pycompat.DecodeReplace(data))
@@ -163,7 +156,7 @@ func walkRoot(ctx context.Context, start, top string, isFile func(string) bool) 
 	nogit := top == ""
 	var isBound func(string) bool
 	if nogit {
-		isBound = project.SameDir(project.HomeDir()) // $HOME, else USERPROFILE on Windows
+		isBound = project.SameDir(userdirs.Home()) // $HOME, else USERPROFILE on Windows
 	} else {
 		isBound = project.SameDir(top)
 	}
@@ -210,7 +203,7 @@ func walkRoot(ctx context.Context, start, top string, isFile func(string) bool) 
 		if !umbrella {
 			continue
 		}
-		apps := appsDirOf(lines)
+		apps := mixscan.AppsDir(lines)
 		if apps == "" {
 			apps = "apps"
 		}
@@ -221,27 +214,31 @@ func walkRoot(ctx context.Context, start, top string, isFile func(string) bool) 
 	return root
 }
 
-// hasDependency: the root mix.exs or one app's mix.exs lists :buenzli_elixir. The apps folder's
-// children are those a glob "*" matches: hidden folders are skipped.
-func hasDependency(ctx context.Context, root string) bool {
+// mixFiles are the root mix.exs and those its apps can have. The apps folder's children are those a
+// glob "*" matches: hidden folders are skipped.
+func mixFiles(ctx context.Context, root string) []string {
 	apps := appsDir(ctx, filepath.Join(root, "mix.exs"))
 	if apps == "" {
 		apps = "apps"
 	}
 	files := []string{filepath.Join(root, "mix.exs")}
-	if entries, err := os.ReadDir(root + "/" + apps); err == nil {
-		for _, e := range entries { // ReadDir sorts by name, like sorted(glob)
-			if !strings.HasPrefix(e.Name(), ".") {
-				files = append(files, root+"/"+apps+"/"+e.Name()+"/mix.exs")
-			}
+	entries, err := os.ReadDir(root + "/" + apps)
+	if err != nil {
+		mixscan.LogSkipped(ctx, root+"/"+apps, err)
+	}
+	for _, e := range entries { // ReadDir sorts by name, like sorted(glob)
+		if !strings.HasPrefix(e.Name(), ".") {
+			files = append(files, root+"/"+apps+"/"+e.Name()+"/mix.exs")
 		}
 	}
-	for _, path := range files {
-		var code []string // the code of every line: comments, strings, heredocs and sigils blanked
-		for _, line := range mixscan.Lines(ctx, path) {
-			code = append(code, line.Code)
-		}
-		if dependencyRe.MatchString(strings.Join(code, " ")) {
+	return files
+}
+
+// hasDependency: the root mix.exs or one app's mix.exs lists :buenzli_elixir.
+func hasDependency(ctx context.Context, root string) bool {
+	for _, path := range mixFiles(ctx, root) {
+		// code: comments, strings, heredocs and sigils blanked
+		if _, code := mixscan.Join(mixscan.Lines(ctx, path)); len(mixscan.Dependencies(code)) > 0 {
 			return true
 		}
 	}
@@ -249,15 +246,23 @@ func hasDependency(ctx context.Context, root string) bool {
 }
 
 // ruleFiles are the *.md files of dir (hidden ones too, like pathlib's glob) that are regular files.
-func ruleFiles(dir string) []string {
+func ruleFiles(ctx context.Context, dir string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
+		mixscan.LogSkipped(ctx, dir, err)
 		return nil
 	}
 	var files []string
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".md") && fileio.IsFile(filepath.Join(dir, e.Name())) {
-			files = append(files, filepath.Join(dir, e.Name()))
+		if !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		info, err := os.Stat(path)
+		if err != nil {
+			mixscan.LogSkipped(ctx, path, err)
+		} else if info.Mode().IsRegular() {
+			files = append(files, path)
 		}
 	}
 	return files
@@ -265,7 +270,7 @@ func ruleFiles(dir string) []string {
 
 // generatedElixir tells whether .claude/rules of root holds a file mix buenzli.rules_sync wrote.
 func generatedElixir(ctx context.Context, root string) bool {
-	for _, path := range ruleFiles(filepath.Join(root, ".claude", "rules")) {
+	for _, path := range ruleFiles(ctx, filepath.Join(root, ".claude", "rules")) {
 		if strings.HasPrefix(ruleHeader(ctx, path), generatedHeader) {
 			return true
 		}

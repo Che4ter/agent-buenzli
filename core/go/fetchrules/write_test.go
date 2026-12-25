@@ -407,7 +407,7 @@ func TestRunWarnsAboutAnUmbrella(t *testing.T) {
 	if code != 0 || out != "rules: wrote 3 files\n" {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
-	if want := "fetch-rules: warning: mix.exs has apps_path (an umbrella) and buenzli.toml sets no [overrides.\"<file>\"] paths for core-input.md, core-time.md; their globs name lib/ and test/ of one app (core/rules/README.md, Elixir umbrellas)\n"; errs != want {
+	if want := "fetch-rules: warning: mix.exs has apps_path (an umbrella) and buenzli.toml sets no [overrides.\"<file>\"] paths for core-input.md, core-time.md; their globs name lib/ and test/ of one app (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#elixir-umbrellas)\n"; errs != want {
 		t.Errorf("stderr %q", errs)
 	}
 	if data, _ := os.ReadFile(filepath.Join(root, ".claude/rules/core-time.md")); !strings.Contains(string(data), "  - \"lib/demo_app/**\"\n") || !strings.Contains(string(data), sha) {
@@ -599,6 +599,35 @@ func TestCoreOnlyWritesCoreSpecOnly(t *testing.T) {
 	slices.Sort(names)
 	if diff := cmp.Diff([]string{"core-a.md", "core-spec.md"}, names); diff != "" {
 		t.Fatalf("build(core and a stack) file names mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// The error for a stack without a globs row names the likely cause and the way out of the mode the
+// config is in, and keeps the hint that core = false does without the table.
+func TestMissingGlobsRowNamesTheWayOut(t *testing.T) {
+	pb := t.TempDir()
+	put := filepath.Join(pb, "core", "rules", "README.md")
+	if err := os.MkdirAll(filepath.Dir(put), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(put, []byte("## Globs per stack\n| Stack | `core-a.md` |\n|---|---|\n| Elixir | `x` |\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const start = "core/rules/README.md has no globs row for stack 'rust': the pinned playbook has no such stack; "
+	const end = ", set `core = false` in buenzli.toml or add the row to the playbook"
+	for name, tt := range map[string]struct {
+		stacks []string
+		way    string
+	}{
+		"without elixir": {[]string{"rust"}, "raise `ref` in buenzli.toml to a release that has it"},
+		"with elixir":    {[]string{"elixir", "rust"}, "raise the tag of `buenzli_elixir` in mix.exs to a release that has it and run `mix deps.update buenzli_elixir`"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := coreGlobs(pb, tt.stacks, nil)
+			if want := start + tt.way + end; err == nil || err.Error() != want {
+				t.Errorf("coreGlobs(%v) = %v, want %q", tt.stacks, err, want)
+			}
+		})
 	}
 }
 
@@ -903,6 +932,7 @@ func TestPlaybookMarkedFiles(t *testing.T) {
 		"core/rules/core-fs.md", "core/rules/core-input.md", "core/rules/core-structure.md", "core/rules/core-time.md", "core/rules/core-writes.md",
 		"stacks/go/modules/library.md", "stacks/go/rules/api.md", "stacks/go/rules/concurrency.md",
 		"stacks/go/rules/errors.md", "stacks/go/rules/security.md",
+		"stacks/rust/rules/api.md", "stacks/rust/rules/errors.md", "stacks/rust/rules/security.md",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("code: true files mismatch (-want +got):\n%s", diff)

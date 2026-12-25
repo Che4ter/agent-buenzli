@@ -43,9 +43,10 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "harnesses"))
+sys.path[:0] = [str(ROOT / "harnesses"), str(ROOT / "scripts")]
 
 import build_lib  # noqa: E402  # reason: the sibling module, found through the path set above
+import git_env  # noqa: E402  # reason: the sibling module, found through the path set above
 
 SIX = build_lib.RELEASE_ASSETS  # the six binaries, one list in harnesses/build_lib.py
 VERSION_RE = build_lib.VERSION_RE
@@ -357,6 +358,7 @@ def main(argv):
     try:
         if not VERSION_RE.match(version):
             raise Refusal(f"version {version!r} is not X.Y.Z[-pre]")
+        git_env.leave_hook_repository()
         return release(version, Path(argv[1]), Path(argv[2]))
     except Refusal as e:
         print(f"publish-install-source: {e}", file=sys.stderr)

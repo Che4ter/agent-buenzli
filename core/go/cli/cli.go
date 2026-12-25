@@ -17,13 +17,14 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/refresh"
 	"github.com/Che4ter/agent-buenzli/core/go/rulecompare"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
 
-const usage = "usage: buenzli version | buenzli hook <harness> <event> | buenzli explain <harness> <event> | buenzli setup decline|reset ... | buenzli fetch-rules [options] | buenzli spec-check [--root <dir>] <spec.md>... | buenzli docs inventory [--root <dir>] [--json] | buenzli docs check [--root <dir>] | buenzli docs template --list | <name> | buenzli rules compare --root <dir> [--ref <ref>] [--repo <url>] [--json]\n"
+const usage = "usage: buenzli version | buenzli hook <harness> <event> | buenzli explain <harness> <event> | buenzli setup decline|reset ... | buenzli fetch-rules [options] | buenzli spec-check [--root <dir>] <spec.md>... | buenzli docs inventory [--root <dir>] [--json] | buenzli docs check [--root <dir>] | buenzli docs template --list | <name> | buenzli rules compare --root <dir> [--ref <ref>] [--repo <url>] [--json] | buenzli refresh [--root <dir>]\n"
 
 const explainUsage = `usage: buenzli explain <harness> <event> < payload.json
 
@@ -57,19 +58,23 @@ type Wiring struct {
 	SetupDetectors map[string]setup.Detector
 	// PinnedVersions are, by stack, how a project without `ref` in buenzli.toml pins its version.
 	PinnedVersions map[string]func(root string) (string, error)
+	// PinRefreshes are, by stack, the refresh answer for such a pin (setup.Options.PinRefreshes).
+	PinRefreshes map[string]func(context.Context, setup.Probe, string) (setup.Refresh, bool)
 	// Inits are the stacks' contributors to `fetch-rules --init`, by stack name.
 	Inits map[string]fetchrules.InitFunc
 	// UmbrellaReader is fetch-rules' mix.exs reader for the umbrella warning.
 	UmbrellaReader fetchrules.UmbrellaReader
 	// Resolvers are the stacks' spec resolvers, each with its stack and detector name.
 	Resolvers []speccheck.StackResolver
+	// Movers are, by stack, how `refresh` moves a pin that buenzli.toml does not hold.
+	Movers map[string]refresh.Mover
 }
 
 // Main runs one invocation under ctx (the binary's signal context) with w's tables and returns the
 // exit code.
 func (w Wiring) Main(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
-		fmt.Fprint(stdout, usage+"\nbuenzli <subcommand> --help prints the help of explain, setup, fetch-rules, spec-check, docs and rules.\n")
+		fmt.Fprint(stdout, usage+"\nbuenzli <subcommand> --help prints the help of explain, setup, fetch-rules, spec-check, docs, rules and refresh.\n")
 		return 0
 	}
 	if len(args) == 0 {
@@ -92,12 +97,16 @@ func (w Wiring) Main(ctx context.Context, args []string, stdin io.Reader, stdout
 		return speccheck.Options{Stacks: w.StackDetectors, Resolvers: w.Resolvers}.Main(ctx, args[1:], stdout, stderr)
 	case "rules":
 		return rulecompare.Main(ctx, args[1:], stdout, stderr)
+	case "refresh":
+		return w.refreshOptions().Main(ctx, args[1:], stdout, stderr)
 	case "docs":
 		return docs.Options{MaxBytes: setup.MaxFileBytes}.Main(ctx, args[1:], stdout, stderr)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2
 }
+
+func (w Wiring) refreshOptions() refresh.Options { return refresh.Options{Movers: w.Movers} }
 
 // exeHooksDir is where the hook files sit: <folder of the binary>/../hooks, symlinks resolved.
 func exeHooksDir() (string, error) {

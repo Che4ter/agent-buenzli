@@ -1,0 +1,83 @@
+{
+  "name": "inherited-edition",
+  "dispatch": "rust-fmt.json",
+  "env": {
+    "BUENZLI_RUST_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "cargo",
+      "script": "#!/bin/sh\ncase \"$1\" in\nmetadata)\necho \"$PWD $*\" >>@HOME@/cargo-calls\ncat <<'EOF'\n{\"packages\": [{\"name\": \"app\", \"version\": \"0.1.0\", \"id\": \"path+file://@PROJECT@/app#0.1.0\", \"manifest_path\": \"@PROJECT@/app/Cargo.toml\", \"edition\": \"2021\", \"dependencies\": [], \"features\": {}, \"targets\": [{\"kind\": [\"lib\"], \"name\": \"app\", \"src_path\": \"@PROJECT@/app/src/lib.rs\", \"test\": true}]}], \"workspace_root\": \"@PROJECT@\", \"version\": 1}\nEOF\n;;\nclippy)\nexit 1\n;;\nesac\n"
+    },
+    {
+      "bin": "rustfmt",
+      "script": "#!/bin/sh\ncat >/dev/null\necho \"$*\" >@HOME@/rustfmt-args\ncat <<'EOF'\nDiff in <stdin>:3:\n }\n \n pub fn two(v: Option<u32>) -> u32 {\n-    let   x=v.unwrap();\n+    let x = v.unwrap();\n     x\n }\n \nEOF\n"
+    },
+    {
+      "write": "Cargo.toml",
+      "text": "[workspace]\nmembers = [\"app\"]\nresolver = \"3\"\n\n[workspace.package]\nedition = \"2021\"\n"
+    },
+    {
+      "write": "app/Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition.workspace = true\n"
+    },
+    {
+      "write": "app/src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "app/src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n\npub fn two(v: Option<u32>) -> u32 {\n    let   x=v.unwrap();\n    x\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/app/src/lib.rs",
+        "tool_response.filePath": "@PROJECT@/app/src/lib.rs"
+      },
+      "expect": {
+        "exit": 0,
+        "project_unchanged": true,
+        "files": {
+          "@HOME@/rustfmt-args": "--check --color never --edition 2021 --config print_misformatted_file_names=false\n",
+          "@HOME@/cargo-calls": "@PROJECT@/app metadata --no-deps --offline --format-version 1\n"
+        },
+        "context": {
+          "event": "PostToolUse",
+          "equals": "rustfmt on the Rust lines this change touches:\n- app/src/lib.rs: line 6 is not formatted as rustfmt formats it\nFormat those lines (cargo fmt formats the whole package)."
+        },
+        "log": [
+          {
+            "hook": "rust.fmt_changed",
+            "outcome": "checked",
+            "issues": 1
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -48,7 +48,11 @@
             "reason": "mise cannot resolve mix",
             "error": "mise ls: TimeoutExpired"
           }
-        ]
+        ],
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Not checked (mise cannot resolve mix): lib/demo_app/a.ex"
+        }
       }
     }
   ]

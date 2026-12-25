@@ -195,8 +195,9 @@ func pyJoin(base, rel string) string {
 }
 
 // plan is every file the run writes: the rule files and glob-table.json last.
-func plan(ctx context.Context, root string, cfg *Config, mode *[2]string, stderr io.Writer) ([]outFile, error) {
-	playbook, sha, err := locate(ctx, root, cfg, mode, stderr)
+func plan(ctx context.Context, r WriteRequest, cfg *Config, mode *[2]string, stderr io.Writer) ([]outFile, error) {
+	root := r.Root
+	playbook, sha, err := locate(ctx, r.RepoBase, cfg, mode, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -261,36 +262,52 @@ func same(rel, found, expected string) bool {
 	return false
 }
 
-// check compares the files with the disk: 0 up to date, 1 drift.
-func check(root string, files []outFile, stale []string, regenerate string, stdout io.Writer) (int, error) {
+// difference is one file that is not what the configuration produces: missing, changed or extra.
+type difference struct{ rel, what string }
+
+// differences compares the files with the disk, sorted by path, the stale files last.
+func differences(root string, files []outFile, stale []string) ([]difference, error) {
 	sorted := append([]outFile(nil), files...)
 	slices.SortStableFunc(sorted, func(a, b outFile) int { return cmp.Compare(a.rel, b.rel) })
-	var problems []string
+	var found []difference
 	for _, f := range sorted {
 		path := filepath.Join(root, f.rel)
 		data, err := fileio.Read(path, MaxReadBytes)
 		var big *fileio.TooLargeError
 		switch {
 		case fileio.IsNotExist(err, path):
-			problems = append(problems, "rules: "+f.rel+" is missing")
+			found = append(found, difference{f.rel, "missing"})
 			continue
 		case errors.As(err, &big) || errors.Is(err, fileio.ErrNotRegular):
-			problems = append(problems, "rules: "+f.rel+" is changed") // never what fetch-rules writes
+			found = append(found, difference{f.rel, "changed"}) // never what fetch-rules writes
 			continue
 		case err != nil:
-			return 0, osCallFailed(path, "", err)
+			return nil, osCallFailed(path, "", err)
 		case !utf8.Valid(data):
-			problems = append(problems, "rules: "+f.rel+" is changed")
+			found = append(found, difference{f.rel, "changed"})
 			continue
 		}
 		if !same(f.rel, pycompat.UniversalNewlines(string(data)), f.text) {
-			problems = append(problems, "rules: "+f.rel+" is changed")
+			found = append(found, difference{f.rel, "changed"})
 		}
 	}
 	for _, rel := range stale {
-		problems = append(problems, "rules: "+rel+" is extra")
+		found = append(found, difference{rel, "extra"})
 	}
-	if len(problems) > 0 {
+	return found, nil
+}
+
+// check compares the files with the disk: 0 up to date, 1 drift.
+func check(root string, files []outFile, stale []string, regenerate string, stdout io.Writer) (int, error) {
+	found, err := differences(root, files, stale)
+	if err != nil {
+		return 0, err
+	}
+	if len(found) > 0 {
+		problems := make([]string, len(found))
+		for i, d := range found {
+			problems[i] = "rules: " + d.rel + " is " + d.what
+		}
 		fmt.Fprintf(stdout, "%s\nRun `%s` to regenerate.\n", strings.Join(problems, "\n"), regenerate)
 		return 1, nil
 	}
@@ -367,22 +384,19 @@ func warnUmbrella(umbrellaReader UmbrellaReader, root string, cfg *Config, files
 	}
 	slices.Sort(missing)
 	if len(missing) > 0 {
-		fmt.Fprintf(stderr, "fetch-rules: warning: mix.exs has apps_path (an umbrella) and %s sets no [overrides.\"<file>\"] paths for %s; their globs name lib/ and test/ of one app (core/rules/README.md, Elixir umbrellas)\n",
+		fmt.Fprintf(stderr, "fetch-rules: warning: mix.exs has apps_path (an umbrella) and %s sets no [overrides.\"<file>\"] paths for %s; their globs name lib/ and test/ of one app (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#elixir-umbrellas)\n",
 			ConfigName, strings.Join(missing, ", "))
 	}
 	return nil
 }
 
-// generate is the rest of a plain or Elixir-mode run after the option checks: plan, refuse, then
-// compare (--check) or write and prune. Returns the exit code.
-func (o Options) generate(ctx context.Context, root string, cfg *Config, opts options, stdout, stderr io.Writer) (int, error) {
-	var mode *[2]string
-	if opts.checkout != "" {
-		mode = &[2]string{opts.checkout, strings.ToLower(opts.sha)}
-	}
-	files, err := plan(ctx, root, cfg, mode, stderr)
+// prepare plans the files and the stale ones, and refuses, before the first write, everything that
+// must not be written or compared.
+func (o Options) prepare(ctx context.Context, r WriteRequest, cfg *Config, mode *[2]string, stderr io.Writer) ([]outFile, []string, error) {
+	root := r.Root
+	files, err := plan(ctx, r, cfg, mode, stderr)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	for _, f := range files { // a file another generator wrote is never overwritten, nor compared
 		if !strings.HasSuffix(f.rel, ".md") {
@@ -390,43 +404,81 @@ func (o Options) generate(ctx context.Context, root string, cfg *Config, opts op
 		}
 		gen, err := generatorOf(filepath.Join(root, f.rel))
 		if err != nil {
-			return 0, err
+			return nil, nil, err
 		}
 		if gen != "" && gen != generator {
-			return 0, errf("%s was generated by %s; this script will not overwrite or check it (remove it or skip it)", f.rel, gen)
+			return nil, nil, errf("%s was generated by %s; this script will not overwrite or check it (remove it or skip it)", f.rel, gen)
 		}
 		if gen == "" { // no header: hand-written, unless a non-UTF-8 file whose header reads from a lossy copy
 			if fi, err := os.Lstat(filepath.Join(root, f.rel)); err == nil && fi.Mode().IsRegular() {
 				lossy, err := lossyHeaderOf(filepath.Join(root, f.rel))
 				if err != nil {
-					return 0, err
+					return nil, nil, err
 				}
 				switch {
 				case lossy == generator: // its own file with a damaged body: drift, regenerated
 				case lossy != "":
-					return 0, errf("%s was generated by %s; this script will not overwrite or check it (remove it or skip it)", f.rel, lossy)
+					return nil, nil, errf("%s was generated by %s; this script will not overwrite or check it (remove it or skip it)", f.rel, lossy)
 				case olderGenerator(filepath.Join(root, f.rel)):
-					return 0, errf("%s carries the header of an older generator without a version (<!-- GENERATED by ...): it is that generator's output, not a hand copy. Remove that generator (its task, config and hook), delete the files it wrote, then run fetch-rules again", f.rel)
+					return nil, nil, errf("%s carries the header of an older generator without a version (<!-- GENERATED by ...): it is that generator's output, not a hand copy. Remove that generator (its task, config and hook), delete the files it wrote, then run fetch-rules again", f.rel)
 				default:
-					return 0, errf("%s has no GENERATED header (a hand-written file); fetch-rules will not overwrite or check it: rename it, or run the rules-migrate skill", f.rel)
+					return nil, nil, errf("%s has no GENERATED header (a hand-written file); fetch-rules will not overwrite or check it: rename it, or run the rules-migrate skill", f.rel)
 				}
 			}
 		}
 	}
 	stale, err := extras(root, files)
 	if err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	if err := warnUmbrella(o.UmbrellaReader, root, cfg, files, stderr); err != nil {
-		return 0, err
+		return nil, nil, err
 	}
 	for _, f := range files { // refuse before the first write, and under --check too (no write may fail later)
 		if err := inside(root, f.rel); err != nil {
-			return 0, err
+			return nil, nil, err
 		}
 		if fi, err := os.Lstat(filepath.Join(root, f.rel)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-			return 0, errf("%s is a symlink; remove it (the script never writes through or checks one)", f.rel)
+			return nil, nil, errf("%s is a symlink; remove it (the script never writes through or checks one)", f.rel)
 		}
+	}
+	return files, stale, nil
+}
+
+// writeAll writes the planned files and removes the stale ones.
+func writeAll(root string, files []outFile, stale []string, stderr io.Writer) error {
+	for _, f := range files {
+		if err := writeFile(filepath.Join(root, f.rel), f.text); err != nil {
+			return err
+		}
+	}
+	for _, rel := range stale {
+		if err := os.Remove(filepath.Join(root, rel)); err != nil {
+			return osCallFailed(filepath.Join(root, rel), "", err)
+		}
+		fmt.Fprintf(stderr, "fetch-rules: deleted %s (generated by this script, no longer configured)\n", rel)
+	}
+	return nil
+}
+
+func relsOf(files []outFile) []string {
+	rels := make([]string, len(files))
+	for i, f := range files {
+		rels[i] = f.rel
+	}
+	return rels
+}
+
+// generate is the rest of a plain or Elixir-mode run after the option checks: prepare, then
+// compare (--check) or write and prune. Returns the exit code.
+func (o Options) generate(ctx context.Context, root string, cfg *Config, opts options, stdout, stderr io.Writer) (int, error) {
+	var mode *[2]string
+	if opts.checkout != "" {
+		mode = &[2]string{opts.checkout, strings.ToLower(opts.sha)}
+	}
+	files, stale, err := o.prepare(ctx, WriteRequest{Root: root, RepoBase: root}, cfg, mode, stderr)
+	if err != nil {
+		return 0, err
 	}
 	if opts.check {
 		regenerate := generator
@@ -435,23 +487,11 @@ func (o Options) generate(ctx context.Context, root string, cfg *Config, opts op
 		}
 		return check(root, files, stale, regenerate, stdout)
 	}
-	for _, f := range files {
-		if err := writeFile(filepath.Join(root, f.rel), f.text); err != nil {
-			return 0, err
-		}
-	}
-	for _, rel := range stale {
-		if err := os.Remove(filepath.Join(root, rel)); err != nil {
-			return 0, osCallFailed(filepath.Join(root, rel), "", err)
-		}
-		fmt.Fprintf(stderr, "fetch-rules: deleted %s (generated by this script, no longer configured)\n", rel)
+	if err := writeAll(root, files, stale, stderr); err != nil {
+		return 0, err
 	}
 	fmt.Fprintf(stdout, "rules: wrote %d files\n", len(files))
-	rels := make([]string, len(files))
-	for i, f := range files {
-		rels[i] = f.rel
-	}
-	warnIgnored(ctx, root, rels, stderr)
+	warnIgnored(ctx, root, relsOf(files), stderr)
 	return 0, nil
 }
 

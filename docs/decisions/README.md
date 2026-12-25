@@ -1,8 +1,8 @@
-> **Status (2026-12-17):** current — the decision log index (MADR, https://adr.github.io/madr/).
+> **Status (2026-12-25):** current — the decision log index (MADR, https://adr.github.io/madr/).
 
 # Decisions
 
-One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.md). Numbers are monotonic and never reused; a changed decision gets a new record and the old one stays with `status: superseded by ADR-NNNN`. Reviewers read this index before reporting a finding: a finding that contradicts a record is not a finding unless it gives a "revisit if" reason.
+One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.md). Numbers are monotonic and never reused; a changed decision gets a new record and the old one stays with `status: superseded by ADR-NNNN`, or `accepted; partly superseded by ADR-NNNN (<what>)` when the rest of it stands. Reviewers read this index before reporting a finding: a finding that contradicts a record is not a finding unless it gives a "revisit if" reason.
 
 | ADR | Title | Category | Status | Date |
 |---|---|---|---|---|
@@ -14,7 +14,9 @@ One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.m
 | ADR-0006 | [One Go binary runs the hooks and `fetch-rules`](0006-one-go-binary.md) | architecture | accepted | 2026-12-09 |
 | ADR-0007 | [The release builds the binaries once; a separate repo is the install source](0007-release-pipeline-and-install-source.md) | process | accepted | 2026-12-09 |
 | ADR-0008 | [Hooks run the plugin's binary; every gate runs the binary the project pins](0008-gates-run-the-project-pinned-binary.md) | architecture | accepted | 2026-12-10 |
-| ADR-0009 | [The binary supports the last two minor releases and names the fix outside them](0009-supported-version-range.md) | architecture | accepted | 2026-12-10 |
+| ADR-0009 | [The binary supports the last two minor releases and names the fix outside them](0009-supported-version-range.md) | architecture | accepted; partly superseded by ADR-0011 (inside the range: silent) | 2026-12-25 |
 | ADR-0010 | [Structure rules at code time; review-time rules leave the edit load only on evidence](0010-structure-at-code-time.md) | architecture | accepted | 2026-12-17 |
+| ADR-0011 | [A rule refresh goes on a branch of its own that the project merges](0011-rule-refresh-on-a-branch.md) | architecture | accepted | 2026-12-25 |
+| ADR-0012 | [Rust: a strict lint profile, rustfmt after an edit and Clippy before a commit](0012-rust-lints-and-hooks.md) | architecture | accepted | 2026-12-25 |
 
 **Category legend** (every category a record uses is listed here; extend as needed): `architecture`, `process`.

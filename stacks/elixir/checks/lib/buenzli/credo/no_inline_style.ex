@@ -5,13 +5,13 @@ defmodule Buenzli.Credo.NoInlineStyle do
     param_defaults: [csp_allows_inline_style: true],
     explanations: [
       check: """
-      No new inline `style=` attribute in HEEx: with a Content-Security-Policy that has no
-      `style-src 'unsafe-inline'` a browser blocks the attribute, so a style that matters must
-      be a class. This enforces WEB-22; it follows from the CSP the
-      project ships. Enable it only for a project whose CSP forbids inline styles.
+      No new inline `style=` attribute in HEEx. This enforces WEB-22, which holds with or
+      without a Content-Security-Policy: a CSP without `style-src 'unsafe-inline'` makes a
+      browser block the attribute, and where the project allows inline styles today (or sends
+      no CSP) they break when a CSP tightens. A style that matters must be a class.
 
-      Scans every `~H` sigil of an `.ex` file and every `.heex` file for a `style=` attribute on
-      an HTML tag or a component call (`<.chart style="...">` reaches the DOM the same way; a
+      Scans every `~H` sigil of an `.ex` file (Credo reads no `.heex` template) for a `style=`
+      attribute on an HTML tag or a component call (`<.chart style="...">` reaches the DOM the same way; a
       component call's `style={@style}` or other non-string expression is the component's own
       attribute, a variant, and is not reported, except on the passthrough components
       `<.link>`, `<.button>`, `<.form>`, `<.focus_wrap>`, `<.dynamic_tag>` and the other
@@ -23,14 +23,14 @@ defmodule Buenzli.Credo.NoInlineStyle do
       required); every other inline style attribute is debt until it is a class.
 
       Two fixes work under a strict CSP: set the style from a JS hook through the CSSOM
-      (`el.style.width = ...`; MDN: properties set directly on the element's `style` are not
-      blocked by `style-src` without `'unsafe-inline'`, while `setAttribute("style", ...)` and
-      `style.cssText` are), or a finite set of classes.
+      (`el.style.width = ...` or `el.style.cssText = ...`: neither is blocked by `style-src`
+      without `'unsafe-inline'`, while `setAttribute("style", ...)` is; measured in Chrome 159
+      and Firefox 162, MDN says otherwise for `cssText`), or a finite set of classes.
 
       The param `csp_allows_inline_style:` (default `true`) says whether the project's CSP
       allows inline styles today. With `true` the message says the style will break when the CSP
       drops `'unsafe-inline'`; with `false` the CSP already blocks it. Any other value is
-      reported once per file, on line 1.
+      reported once per run, on line 1.
 
       Scope the check with Credo's `files:` (the web layer).
       """,

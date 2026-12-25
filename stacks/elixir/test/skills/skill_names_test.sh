@@ -4,7 +4,8 @@
 # no review-finding ids (I1, A2, X3, ...); each skill's `name:` is its folder name. Covers
 # the Claude Code plugin's skills and the Codex package's, as `harnesses/codex/build` assembles them
 # (the Codex-only skill harnesses/codex/manifests/agent-buenzli/skills/agent-buenzli-elixir/ joins the
-# stack's skills in OUT/agent-buenzli/skills/). Run from anywhere:
+# stack's skills in OUT/agent-buenzli/skills/). Also: the adopt skill keeps its step on the `AGENTS.md`
+# Phoenix generates, with the three rule ids and the yes before any change. Run from anywhere:
 #   sh stacks/elixir/test/skills/skill_names_test.sh
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,6 +36,24 @@ for f in "$here"/../../skills/*/SKILL.md "$codex"/package/agent-buenzli/skills/*
   [ -z "$bad" ] || { echo "FAIL $f: project-shaped module names (name the pattern, not a module): $bad"; fail=1; }
   bad=$(grep -noE '\b[IAX][0-9]{1,2}\b' "$f")
   [ -z "$bad" ] || { echo "FAIL $f: review-finding ids: $bad"; fail=1; }
+done
+for f in "$here/../../skills/adopt/SKILL.md" "$codex/package/agent-buenzli/skills/adopt/SKILL.md"; do
+  step=$(awk '/^## / { on = /AGENTS\.md/ } on' "$f")
+  for words in LV-16 LV-20 JS-03 'by meaning' \
+    'Show the user each line' 'with the rule it contradicts' 'offer to correct or remove' \
+    'Change nothing without a yes' 'say nothing'; do
+    case "$step" in
+      *"$words"*) ;;
+      *) echo "FAIL $f: the AGENTS.md step does not say '$words'"; fail=1 ;;
+    esac
+  done
+  # A run that follows the setup items ends before step 9: steps 0 and 5 point to it.
+  for n in 0 5; do
+    case "$(awk -v n="$n" '/^## / { on = index($0, "## " n ". ") == 1 } on' "$f")" in
+      *'step 9'*) ;;
+      *) echo "FAIL $f: step $n does not point to step 9"; fail=1 ;;
+    esac
+  done
 done
 [ "$fail" = 0 ] && echo "skill names: ok"
 exit "$fail"

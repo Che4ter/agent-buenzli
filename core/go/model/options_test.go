@@ -32,41 +32,40 @@ func optionText(value string) string {
 // The coercion contract, one row per JSON value: what each accessor gives for option "o".
 func TestOptionsAccessors(t *testing.T) {
 	type got struct {
-		Has        bool
-		String     string
-		StringOK   bool
-		Bool       bool
-		Strings    []string
-		Int        int
-		IntInRange int
-		SubV       string
-		Objects    []bool
+		Has      bool
+		String   string
+		StringOK bool
+		Bool     bool
+		Strings  []string
+		Int      int
+		SubV     string
+		Objects  []bool
 	}
 	cases := []struct {
 		value string
 		want  got
 	}{
-		{`-1`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: -1, IntInRange: -1}},
-		{`0`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 0, IntInRange: 0}},
-		{`true`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7, IntInRange: 7}},
-		{`false`, got{Has: true, String: "def", Bool: false, Strings: []string{"def"}, Int: 7, IntInRange: 7}},
-		{`"100"`, got{Has: true, String: "100", StringOK: true, Bool: true, Strings: []string{"def"}, Int: 7, IntInRange: 7}},
-		{`""`, got{Has: true, String: "", StringOK: true, Bool: true, Strings: []string{"def"}, Int: 7, IntInRange: 7}},
-		{`1.5`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7, IntInRange: 7}},
-		{`1e2`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7, IntInRange: 7}},
-		{`99999999999999999999`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: math.MaxInt64, IntInRange: 7}},
-		{`-99999999999999999999`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: math.MinInt64, IntInRange: 7}},
-		{`null`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7, IntInRange: 7}},
-		{`[]`, got{Has: true, String: "def", Bool: true, Int: 7, IntInRange: 7, Objects: []bool{}}},
-		{`["a", 1, null, "b", {}]`, got{Has: true, String: "def", Bool: true, Strings: []string{"a", "b"}, Int: 7, IntInRange: 7, Objects: []bool{false, false, false, false, true}}},
-		{`{}`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7, IntInRange: 7}},
-		{`{"v": "x"}`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7, IntInRange: 7, SubV: "x"}},
-		{``, got{String: "def", Bool: true, Strings: []string{"def"}, Int: 7, IntInRange: 7}},
+		{`-1`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: -1}},
+		{`0`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 0}},
+		{`true`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7}},
+		{`false`, got{Has: true, String: "def", Bool: false, Strings: []string{"def"}, Int: 7}},
+		{`"100"`, got{Has: true, String: "100", StringOK: true, Bool: true, Strings: []string{"def"}, Int: 7}},
+		{`""`, got{Has: true, String: "", StringOK: true, Bool: true, Strings: []string{"def"}, Int: 7}},
+		{`1.5`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7}},
+		{`1e2`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7}},
+		{`99999999999999999999`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: math.MaxInt64}},
+		{`-99999999999999999999`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: math.MinInt64}},
+		{`null`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7}},
+		{`[]`, got{Has: true, String: "def", Bool: true, Int: 7, Objects: []bool{}}},
+		{`["a", 1, null, "b", {}]`, got{Has: true, String: "def", Bool: true, Strings: []string{"a", "b"}, Int: 7, Objects: []bool{false, false, false, false, true}}},
+		{`{}`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7}},
+		{`{"v": "x"}`, got{Has: true, String: "def", Bool: true, Strings: []string{"def"}, Int: 7, SubV: "x"}},
+		{``, got{String: "def", Bool: true, Strings: []string{"def"}, Int: 7}},
 	}
 	for _, c := range cases {
 		o := decodeOptions(t, optionText(c.value))
 		g := got{Has: o.Has("o"), String: o.String("o", "def"), Bool: o.Bool("o", true), Strings: o.Strings("o", []string{"def"}),
-			Int: o.Int("o", 7), IntInRange: o.IntInRange("o", 7), SubV: o.Sub("o").String("v", "")}
+			Int: o.Int("o", 7), SubV: o.Sub("o").String("v", "")}
 		_, g.StringOK = o.StringOK("o")
 		if objs := o.Objects("o"); objs != nil {
 			g.Objects = []bool{}
@@ -83,9 +82,9 @@ func TestOptionsAccessors(t *testing.T) {
 // TestOptionsGoValues: a map built in Go (tests, the setup check's own items) may hold Go numbers.
 func TestOptionsGoValues(t *testing.T) {
 	o := NewOptions(map[string]any{"int": 5, "int64": int64(6), "float": 2.9})
-	got := []int{o.Int("int", 0), o.Int("int64", 0), o.Int("float", 0), o.IntInRange("int", 0), o.IntInRange("int64", 0), o.IntInRange("float", 0)}
-	if diff := cmp.Diff([]int{5, 6, 0, 5, 0, 2}, got); diff != "" {
-		t.Errorf("Int and IntInRange of int 5, int64 6, float64 2.9 (-want +got):\n%s", diff)
+	got := []int{o.Int("int", 0), o.Int("int64", 0), o.Int("float", 0)}
+	if diff := cmp.Diff([]int{5, 6, 0}, got); diff != "" {
+		t.Errorf("Int of int 5, int64 6, float64 2.9 (-want +got):\n%s", diff)
 	}
 }
 

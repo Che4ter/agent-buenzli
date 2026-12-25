@@ -16,7 +16,7 @@
     },
     {
       "bin": "git",
-      "script": "#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in\n    -*) ;;\n    rev-parse|diff|ls-files|status) break ;;\n    *) touch '@HOME@/git-mutated'; break ;;\n  esac\ndone\nexec '@BIN@/../pathonly/git' \"$@\"\n"
+      "script": "#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in\n    -*|diff.autoRefreshIndex=false) ;;\n    rev-parse|diff|ls-files|status) break ;;\n    *) touch '@HOME@/git-mutated'; break ;;\n  esac\ndone\nexec '@BIN@/../pathonly/git' \"$@\"\n"
     },
     {
       "bin": "mix",

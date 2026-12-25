@@ -1,0 +1,121 @@
+{
+  "name": "syntax-error-once-per-file",
+  "dispatch": "rust-fmt.json",
+  "env": {
+    "BUENZLI_RUST_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "rustfmt",
+      "script": "#!/bin/sh\ncat >/dev/null\ncat >&2 <<'EOF'\nerror: expected expression, found `;`\n --> <stdin>:2:13\n  |\n2 |     let x = ;\n  |             ^ expected expression\n\nEOF\nexit 1\n"
+    },
+    {
+      "write": "Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "src/a.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "write": "src/b.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "src/a.rs",
+      "text": "pub fn one() {\n    let x = ;\n}\n"
+    },
+    {
+      "write": "src/b.rs",
+      "text": "pub fn one() {\n    let x = ;\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/src/a.rs",
+        "tool_response.filePath": "@PROJECT@/src/a.rs"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Rust check skipped in the project root: rustfmt cannot parse src/a.rs as edition 2024. Fix the syntax error, or edition in Cargo.toml, then the checks resume."
+        },
+        "log": [
+          {
+            "hook": "rust.fmt_changed",
+            "outcome": "not_checked",
+            "reason": "syntax_error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/src/a.rs",
+        "tool_response.filePath": "@PROJECT@/src/a.rs"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "hook": "rust.fmt_changed",
+            "outcome": "not_checked",
+            "reason": "syntax_error"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/src/b.rs",
+        "tool_response.filePath": "@PROJECT@/src/b.rs"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Rust check skipped in the project root: rustfmt cannot parse src/b.rs as edition 2024. Fix the syntax error, or edition in Cargo.toml, then the checks resume."
+        },
+        "log": [
+          {
+            "hook": "rust.fmt_changed",
+            "outcome": "not_checked",
+            "reason": "syntax_error"
+          }
+        ]
+      }
+    }
+  ]
+}

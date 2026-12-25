@@ -20,7 +20,11 @@ defmodule Buenzli.Credo.UnboundedIdParse do
       capture (`Enum.map(ids, &Integer.parse/1)`) the clause head's variables count
       too. Minutes, days, indexes and status codes are not ids and are not flagged.
       A parse the names miss (`int_param(params["set"])`) is left to review.
+      Not flagged: an id the function only compares (`==`, `in`, `<`) or interpolates into a
+      string (a topic name), and an id the function bounds from above (`id <= @max_id`,
+      `id in 1..n`), wherever in the function the bound stands.
       Marker: `# id-parse-ok: <reason>` (an id with its own bound).
+      Advisory: not in the example config (fewer than 5 classified public hits).
       """,
       params: [
         helper: "The shared id parser the message points to.",
@@ -35,6 +39,7 @@ defmodule Buenzli.Credo.UnboundedIdParse do
   alias Credo.IssueMeta
 
   @parsers ["Integer.parse", "String.to_integer"]
+  @comparisons [:==, :!=, :===, :!==, :<, :>, :<=, :>=, :in]
 
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
@@ -48,7 +53,8 @@ defmodule Buenzli.Credo.UnboundedIdParse do
     issues =
       for {{name, _arity}, clauses} <- Calls.functions(ast),
           clause <- clauses,
-          {trigger, line, tokens} <- parses(clause, aliases),
+          {trigger, line, tokens, safe?} <- parses(clause, aliases),
+          not safe?,
           Enum.any?([name | tokens], &Render.name_matches?(&1, id_names)),
           not Common.marked?(lines, line, ["id-parse"]) do
         message =
@@ -60,7 +66,7 @@ defmodule Buenzli.Credo.UnboundedIdParse do
     Common.finish(issues, __MODULE__, source_file, issue_meta)
   end
 
-  # Every parse in the clause: {trigger, line, names around it}.
+  # Every parse in the clause: {trigger, line, names around it, harmless where it goes}.
   defp parses(clause, aliases) do
     body = Calls.unpipe(clause.body)
     bound = bindings(body)
@@ -70,7 +76,7 @@ defmodule Buenzli.Credo.UnboundedIdParse do
       Macro.prewalk(body, [], fn node, acc ->
         case Calls.call_of(node, aliases) do
           {:remote, mod, fun, _arity, line} when mod in ["Integer", "String"] ->
-            {node, add_parse(acc, node, {mod, fun, line}, bound, head)}
+            {node, add_parse(acc, node, {mod, fun, line}, bound, {head, body})}
 
           _ ->
             {node, acc}
@@ -80,20 +86,96 @@ defmodule Buenzli.Credo.UnboundedIdParse do
     acc
   end
 
-  defp add_parse(acc, node, {mod, fun, line}, bound, head) do
+  defp add_parse(acc, node, {mod, fun, line}, bound, {head, body}) do
     if Calls.call_matches?(mod, fun, @parsers) do
-      [{"#{mod}.#{fun}", line, parse_tokens(node, bound, head)} | acc]
+      vars = bound_to(bound, node)
+      safe? = harmless?(body, node, vars)
+      [{"#{mod}.#{fun}", line, parse_tokens(node, vars, head), safe?} | acc]
     else
       acc
     end
   end
 
-  defp parse_tokens({:&, _, _}, _bound, head), do: head
+  # The variables the result of this call is bound to.
+  defp bound_to(bound, node), do: for({^node, vars} <- bound, var <- vars, do: var)
 
-  defp parse_tokens({_call, _meta, args} = node, bound, _head),
-    do:
-      names(args) ++
-        Enum.flat_map(bound, fn {call, vars} -> if call == node, do: vars, else: [] end)
+  defp parse_tokens({:&, _, _}, _vars, head), do: head
+  defp parse_tokens({_call, _meta, args}, vars, _head), do: names(args) ++ vars
+
+  # The id cannot reach a query unbounded: the parse itself is only compared or
+  # interpolated, or what it is bound to is so everywhere, or bounded from above.
+  defp harmless?(body, parse, vars) do
+    ast = expressions(body, parse)
+    local = local_operands(ast)
+
+    parse in local_operands(body) or
+      Enum.any?(vars, &upper_bounded?(ast, &1)) or
+      (vars != [] and Enum.all?(vars, &only_local?(ast, local, &1)))
+  end
+
+  # The body without its patterns (guards stay) and without the parse itself.
+  defp expressions(body, parse) do
+    Macro.prewalk(body, fn
+      ^parse ->
+        :parsed
+
+      {:->, _, [args, clause]} ->
+        {:__block__, [], guards(args) ++ [clause]}
+
+      {op, _, [pattern, value]} when op in [:<-, :=] ->
+        {:__block__, [], guards([pattern]) ++ [value]}
+
+      node ->
+        node
+    end)
+  end
+
+  defp guards(patterns), do: for({:when, _, parts} <- patterns, do: List.last(parts))
+
+  # The operands of comparisons and the values interpolated into strings.
+  defp local_operands(ast) do
+    {_ast, acc} =
+      Macro.prewalk(ast, [], fn
+        {op, _, [left, right]} = node, acc when op in @comparisons ->
+          {node, [left, right | acc]}
+
+        {:"::", _, [{{:., _, [Kernel, :to_string]}, _, [value]}, _]} = node, acc ->
+          {node, [value | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    acc
+  end
+
+  # Every read of `var` is a local operand (a variable node carries its line and column, so
+  # equal nodes are the same read), and there is one.
+  defp only_local?(ast, local, var) do
+    {_ast, reads} =
+      Macro.prewalk(ast, [], fn
+        {^var, _, ctx} = node, acc when is_atom(ctx) -> {node, [node | acc]}
+        node, acc -> {node, acc}
+      end)
+
+    reads != [] and Enum.all?(reads, &(&1 in local))
+  end
+
+  defp upper_bounded?(ast, var) do
+    {_ast, found} =
+      Macro.prewalk(ast, false, fn node, acc -> {node, acc or upper_bound?(node, var)} end)
+
+    found
+  end
+
+  defp upper_bound?({op, _, [{var, _, ctx}, _]}, var) when op in [:<, :<=] and is_atom(ctx),
+    do: true
+
+  defp upper_bound?({op, _, [_, {var, _, ctx}]}, var) when op in [:>, :>=] and is_atom(ctx),
+    do: true
+
+  defp upper_bound?({:in, _, [{var, _, ctx}, {:.., _, _}]}, var) when is_atom(ctx), do: true
+  defp upper_bound?(_node, _var), do: false
 
   # {call_ast, vars} for `pattern <- call`, `pattern = call` and `case call do pattern -> ...`.
   defp bindings(body) do

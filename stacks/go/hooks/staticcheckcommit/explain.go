@@ -6,7 +6,8 @@ import (
 	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
-	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/modcache"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
 // explain reports what the hook would do for the folders of the command's `git commit`
@@ -30,12 +31,12 @@ func (h hook) explain(ctx context.Context, rep *explain.Report, dirs []string, b
 		}
 		mods, orphans := byModule(files, top)
 		for _, f := range orphans {
-			rep.Line(2, "file: %s: skipped, no go.mod above it", relTo(top, f))
+			rep.Line(2, "file: %s: skipped, no go.mod above it", gotool.RelTo(top, f))
 		}
 		for _, m := range mods {
 			rep.Line(2, "module: %s", m.root)
 			for _, f := range m.files {
-				rep.Line(2, "changed file: %s", relTo(m.root, f))
+				rep.Line(2, "changed file: %s", gotool.RelTo(m.root, f))
 			}
 			argv, source, err := ResolveTool(ctx, m.root)
 			if err != nil {
@@ -48,8 +49,10 @@ func (h hook) explain(ctx context.Context, rep *explain.Report, dirs []string, b
 			}
 			rep.Line(2, "would run: %s -f json %s in %s with GOPROXY=off GOTOOLCHAIN=local (not run by explain)",
 				strings.Join(argv, " "), strings.Join(m.patterns(), " "), m.root)
-			rep.Line(2, "decision: if the tool runs, report the findings on the changed lines, each once per agent of a session (silent for packages that do not compile)")
-			rep.Line(2, "module cache: not probed by explain; when every entry of the run is a compile error naming dependencies missing from the module cache, the hook logs %s and tells it once per agent of a session (run go mod download)", modcache.Reason)
+			rep.Line(2, "workspace: not probed by explain; staticcheck runs with GOWORK=off when the go.work in effect does not list the module")
+			rep.Line(2, "decision: if the tool runs, report the findings on the changed lines, each once per agent of a session (packages that do not compile add no finding)")
+			rep.Line(2, "module cache: not probed by explain; when every entry of the run is a compile error and one names dependencies that cannot be loaded, the hook logs the cause (%s, %s or %s) and tells it once per agent of a session with the command that fixes it", gonotice.CacheMissing, gonotice.SumMissing, gonotice.NotProvided)
+			rep.Line(2, "not checked: with no go binary or toolchain, a too old `go tool staticcheck`, output over the cap, a failed run, a run in which perhaps no package loaded or out of time, the hook names the package folders, and with a list of changed files that git cannot give it names the commit's root, once per agent of a session per module and reason (the budget's line: every run)")
 		}
 	}
 }

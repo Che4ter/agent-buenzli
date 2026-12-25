@@ -9,7 +9,7 @@ paths:
 
 `(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision.
 
-Each rule names a decision the spec (or, where the spec leaves it open, the plan) writes down before code; the ids in brackets are the code rules that hold the detail. The neutral spec rules (`core-spec.md`) still apply: an Android change with screens fills SPEC-01's flow table (the "Per stack" table below maps its columns), and a change without screens (a sync job, a data module) writes the `not applicable: <reason>` line and records the decisions below instead. A section that does not apply says so in one line with the reason.
+Each rule names a decision the spec (or, where the spec leaves it open, the plan) writes down before code; the ids in brackets are the code rules that hold the detail. The neutral spec rules (`core-spec.md`) still apply: an Android change with screens fills SPEC-01's flow table (the "Per stack" table below maps its columns), and a change without screens (a sync job, a data module) writes SPEC-01's `not applicable: <reason>` line and records the decisions below instead. With `[spec] ui = false` it has, in place of that line, the section `## Structure and boundaries` of SPEC-10 (ANDARCH-23 to ANDARCH-25 say what an Android spec records there) or SPEC-10's not-applicable line. A section that does not apply says so in one line with the reason.
 
 ## Modules and layers
 
@@ -36,12 +36,12 @@ Each rule names a decision the spec (or, where the spec leaves it open, the plan
 
 ## Background work
 
-- **ANDARCH-34** For each piece of work that outlives an action, the spec picks the API by the official decision tree for user-initiated and event-triggered tasks: asynchronous work (coroutines) when it may stop with the app, WorkManager when it must continue and may be deferred, an alternative API such as a user-initiated data transfer job before a foreground service, and a foreground service (`shortService` for short critical work) only when the work must not be deferred or interrupted (AND-15, KTCORO-03).
+- **ANDARCH-34** For each piece of work that outlives an action, the spec picks the API by the official decision tree for user-initiated and event-triggered tasks: asynchronous work (coroutines) when it may stop with the app, WorkManager when it must continue and may be deferred, an alternative API such as a user-initiated data transfer job (API 34+, AND-15) before a foreground service, and a foreground service (`shortService` for short critical work) only when the work must not be deferred or interrupted (AND-15, KTCORO-03).
 - **ANDARCH-35** For each WorkManager job, the spec states its unique name and existing-work policy, its constraints, and what makes it safe to retry (ANDDATA-14, ANDDATA-15).
 
 ## Dependency injection
 
-- **ANDARCH-36** The spec names the project's DI choice (manual, Metro, Hilt or Koin: the stack README, "Choosing dependency injection") from the decision record that made it; a spec that changes the choice records the new one with its reason (ANDARCH-13).
+- **ANDARCH-36** The spec names the project's DI choice (manual, Metro, Hilt or Koin: [Choosing dependency injection](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/android/README.md#choosing-dependency-injection)) from the decision record that made it; a spec that changes the choice records the new one with its reason (ANDARCH-13).
 - **ANDARCH-37** The spec lists each new object that holds shared mutable state or is expensive to build, with the container it lives in once (the app, a flow such as a signed-in session, or a navigation entry) (ANDARCH-14, ANDDATA-06).
 
 ## Permissions

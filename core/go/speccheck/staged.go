@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
@@ -23,7 +25,7 @@ type stagedChange struct {
 
 // CheckStaged checks what is staged in the index of the repository that holds root: SPEC-09 (a
 // spec added, modified or renamed into place together with files outside the allow-list; a
-// deletion never triggers it) and SPEC-01, SPEC-02 and SPEC-08 on every staged spec and plan,
+// deletion never triggers it) and SPEC-01 (with g.NoUI: SPEC-10), SPEC-02 and SPEC-08 on every staged spec and plan,
 // read from the index, not the work tree. It always looks at the whole commit, whatever folder root
 // is: paths are relative to the Git toplevel (findings name them so), and the globs match them (a path inside root also by its root-relative path). A
 // plan's `**Spec:**` path stays relative to root. starts are extra folders to detect stacks from
@@ -34,7 +36,7 @@ func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts .
 	if err != nil {
 		return nil, nil, err
 	}
-	out, errOut, code, err := project.RunGit(ctx, top, []string{"diff", "--cached", "--name-status", "-M", "-z"}, gitTimeout, true)
+	out, errOut, code, err := gitrun.Run(ctx, top, []string{"diff", "--cached", "--name-status", "-M", "-z"}, gitTimeout, true)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot read the Git index: %w", err)
 	}
@@ -45,7 +47,7 @@ func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts .
 
 	// A commit that concludes a merge holds everything of the other branch in its diff against HEAD
 	// (hooks cannot see the merge base): SPEC-09 is skipped, the specs and plans are still checked.
-	_, _, mergeCode, mergeErr := project.RunGit(ctx, top, []string{"rev-parse", "-q", "--verify", "MERGE_HEAD"}, gitTimeout, false)
+	_, _, mergeCode, mergeErr := gitrun.Run(ctx, top, []string{"rev-parse", "-q", "--verify", "MERGE_HEAD"}, gitTimeout, false)
 	merging := mergeErr == nil && mergeCode == 0
 
 	var findings []Finding
@@ -89,7 +91,7 @@ func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts .
 			notes = append(notes, Note{Rel: rel, Text: "not checked: cannot read the staged file"})
 			continue
 		}
-		f, n, err := checkPlanData(ctx, rel, planDirFromRoot(rootPrefix, rel), data, small, readSpec)
+		f, n, err := checkPlanData(ctx, rel, planDirFromRoot(rootPrefix, rel), data, small, g, readSpec)
 		findings, notes = append(findings, f...), append(notes, n...)
 		if err != nil {
 			return findings, notes, err
@@ -101,7 +103,7 @@ func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts .
 // gitToplevel is the Git toplevel of root (symlinks resolved) and root's slash path relative to it
 // ("." when root is the toplevel or outside it).
 func gitToplevel(ctx context.Context, root string) (top, rootPrefix string, err error) {
-	topOut, errOut, code, err := project.RunGit(ctx, root, []string{"rev-parse", "--show-toplevel"}, gitTimeout, false)
+	topOut, errOut, code, err := gitrun.Run(ctx, root, []string{"rev-parse", "--show-toplevel"}, gitTimeout, false)
 	if err != nil {
 		return "", "", fmt.Errorf("cannot read the Git index: %w", err)
 	}
@@ -113,10 +115,8 @@ func gitToplevel(ctx context.Context, root string) (top, rootPrefix string, err 
 		top = resolved
 	}
 	rootPrefix = "."
-	if resolvedRoot, err := filepath.EvalSymlinks(root); err == nil {
-		if rel, err := filepath.Rel(top, resolvedRoot); err == nil && !strings.HasPrefix(filepath.ToSlash(rel), "../") {
-			rootPrefix = filepath.ToSlash(rel)
-		}
+	if rel, ok := project.Rel(top, fileio.Lenient(root)); ok {
+		rootPrefix = rel
 	}
 	return top, rootPrefix, nil
 }
@@ -167,7 +167,7 @@ type stagedIndex struct{ top string }
 
 // show is the staged content of rel and whether it is within MaxFileBytes.
 func (idx stagedIndex) show(ctx context.Context, rel string) ([]byte, bool, error) {
-	out, errOut, code, err := project.RunGit(ctx, idx.top, []string{"show", ":" + rel}, gitTimeout, true)
+	out, errOut, code, err := gitrun.Run(ctx, idx.top, []string{"show", ":" + rel}, gitTimeout, true)
 	if err != nil {
 		return nil, true, err
 	}

@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/BurntSushi/toml"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
+	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 )
 
 // playbookDirs are the folders of a playbook tree that fetch-rules reads, per stack.
@@ -21,10 +23,15 @@ func playbookDirs(stack string) []string {
 	return []string{"core/rules", "stacks/" + stack + "/rules", "stacks/" + stack + "/modules"}
 }
 
-// runPlaybook builds a temporary project from the playbook tree and prints its measurements.
+// runPlaybook builds temporary projects from the playbook tree and prints their measurements.
 func runPlaybook(ctx context.Context, stdout io.Writer, stack, tree string, paths []string) error {
-	if stack != "go" && stack != "elixir" {
-		return fmt.Errorf("%w: -playbook takes go or elixir, got %q", errUsage, stack)
+	sets := []ruleSet{setAll, setRules}
+	switch stack {
+	case "go":
+		sets = sets[:1]
+	case "elixir", "rust":
+	default:
+		return fmt.Errorf("%w: -playbook takes go, elixir or rust, got %q", errUsage, stack)
 	}
 	root, err := repoRoot()
 	if err != nil {
@@ -53,23 +60,24 @@ func runPlaybook(ctx context.Context, stdout io.Writer, stack, tree string, path
 	if err != nil {
 		return err
 	}
-	if stack == "go" {
-		proj := filepath.Join(tmp, "project")
-		if err := writeGoProject(ctx, bin, repo, sha, proj); err != nil {
-			return err
+	var example []byte
+	if stack == "elixir" {
+		example, err = os.ReadFile(filepath.Join(tree, "stacks/elixir/checks/buenzli.toml.example"))
+		if err != nil {
+			return fmt.Errorf("read buenzli.toml.example: %w", err)
 		}
-		return measureAndPrint(stdout, filepath.Join(proj, ".claude", "rules"), "", paths)
 	}
-	example, err := os.ReadFile(filepath.Join(tree, "stacks/elixir/checks/buenzli.toml.example"))
-	if err != nil {
-		return fmt.Errorf("read buenzli.toml.example: %w", err)
-	}
-	for _, v := range []elixirSet{setAll, setRules, setInit} {
+	for _, v := range sets {
 		proj := filepath.Join(tmp, "project-"+strconv.Itoa(int(v)))
-		if err := writeElixirProject(ctx, bin, repo, sha, string(example), proj, v); err != nil {
+		if stack == "elixir" {
+			err = writeElixirProject(ctx, bin, repo, sha, string(example), proj, v)
+		} else {
+			err = writeModuleProject(ctx, bin, repo, sha, proj, stack, v)
+		}
+		if err != nil {
 			return err
 		}
-		suffix := [...]string{"", "#rules", "#init"}[v]
+		suffix := [...]string{"", "#rules"}[v]
 		if err := measureAndPrint(stdout, filepath.Join(proj, ".claude", "rules"), suffix, paths); err != nil {
 			return err
 		}
@@ -113,9 +121,12 @@ func copyTree(src, dst string) error {
 	})
 }
 
+// gitIn runs git in dir, a repository of ruleload's own: gitrun.ForeignEnv keeps it out of the
+// user's when ruleload runs in a git hook.
 func gitIn(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "user.name=ruleload", "-c", "user.email=ruleload@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = dir
+	cmd.Env = gitrun.ForeignEnv(cmd.Environ()) // Environ, after Dir: it sets PWD to dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
@@ -139,6 +150,9 @@ func buenzliBinary(ctx context.Context, root, tmp string) (string, error) {
 		return b, nil
 	}
 	out := filepath.Join(tmp, "buenzli")
+	if runtime.GOOS == "windows" {
+		out += ".exe" // exec finds no program without an extension there
+	}
 	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, "./core/go/cmd/buenzli")
 	cmd.Dir = root
 	if b, err := cmd.CombinedOutput(); err != nil {
@@ -149,50 +163,48 @@ func buenzliBinary(ctx context.Context, root, tmp string) (string, error) {
 
 func fetchRules(ctx context.Context, bin, repo, proj string, extra ...string) error {
 	cmd := exec.CommandContext(ctx, bin, append([]string{"fetch-rules", "--root", proj}, extra...)...)
-	cmd.Env = append(os.Environ(), "BUENZLI_CHECKOUT="+repo)
+	cmd.Env = append(gitrun.ForeignEnv(os.Environ()), "BUENZLI_CHECKOUT="+repo)
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("fetch-rules: %v: %s", err, strings.TrimSpace(string(b)))
 	}
 	return nil
 }
 
-func writeGoProject(ctx context.Context, bin, repo, sha, proj string) error {
+// writeModuleProject writes the rule files of a stack whose modules are listed in buenzli.toml:
+// every module for setAll, none for setRules.
+func writeModuleProject(ctx context.Context, bin, repo, sha, proj, stack string, set ruleSet) error {
 	if err := os.MkdirAll(proj, 0o755); err != nil {
 		return fmt.Errorf("make project: %w", err)
 	}
-	mods, err := os.ReadDir(filepath.Join(repo, "stacks/go/modules"))
+	mods, err := os.ReadDir(filepath.Join(repo, "stacks", stack, "modules"))
 	if err != nil {
-		return fmt.Errorf("read go modules: %w", err)
+		return fmt.Errorf("read %s modules: %w", stack, err)
 	}
 	var names []string
 	for _, m := range mods {
-		if n, ok := strings.CutSuffix(m.Name(), ".md"); ok && n != "README" {
+		if n, ok := strings.CutSuffix(m.Name(), ".md"); ok && n != "README" && set == setAll {
 			names = append(names, strconv.Quote(n))
 		}
 	}
 	slices.Sort(names)
-	cfg := fmt.Sprintf("repo = %q\nref = %q\nstacks = [\"go\"]\n\n[modules]\ngo = [%s]\n", repo, sha, strings.Join(names, ", "))
+	cfg := fmt.Sprintf("repo = %q\nref = %q\nstacks = [%q]\n\n[modules]\n%s = [%s]\n", repo, sha, stack, stack, strings.Join(names, ", "))
 	if err := os.WriteFile(filepath.Join(proj, "buenzli.toml"), []byte(cfg), 0o644); err != nil {
 		return fmt.Errorf("write buenzli.toml: %w", err)
 	}
 	return fetchRules(ctx, bin, repo, proj)
 }
 
-// elixirSet is a subset of the entries of the example config.
-type elixirSet int
+// ruleSet is the part of a stack's rule files a measurement takes.
+type ruleSet int
 
 const (
-	setAll   elixirSet = iota // every entry: rules and opt-in modules
-	setRules                  // the rule files, no modules
-	setInit                   // what `fetch-rules --init` lists (setupcheck initBody): digest.md, elixir.md and review.md
+	setAll   ruleSet = iota // every entry: rules and opt-in modules
+	setRules                // the rule files, no modules: what `fetch-rules --init` lists
 )
 
-func (s elixirSet) includes(f elixirFile) bool {
-	switch s {
-	case setRules:
+func (s ruleSet) includes(f elixirFile) bool {
+	if s == setRules {
 		return len(f.Sources) > 0 && strings.HasPrefix(f.Sources[0], "stacks/elixir/rules/")
-	case setInit:
-		return f.Name == "digest.md" || f.Name == "elixir.md" || f.Name == "review.md"
 	}
 	return true
 }
@@ -212,7 +224,7 @@ type elixirFile struct {
 // writeElixirProject writes the rule files of the example config as `mix buenzli.rules_sync`
 // would (playbook sources only), the core files through fetch-rules in Elixir mode, and the
 // merged glob table; set picks which entries of the example are written.
-func writeElixirProject(ctx context.Context, bin, repo, sha, example, proj string, set elixirSet) error {
+func writeElixirProject(ctx context.Context, bin, repo, sha, example, proj string, set ruleSet) error {
 	example = strings.ReplaceAll(example, "demo_app", "my_app")
 	if err := os.MkdirAll(proj, 0o755); err != nil {
 		return fmt.Errorf("make project: %w", err)
@@ -221,7 +233,7 @@ func writeElixirProject(ctx context.Context, bin, repo, sha, example, proj strin
 		return fmt.Errorf("write buenzli.toml: %w", err)
 	}
 	var cfg elixirConfig
-	if _, err := toml.Decode(example, &cfg); err != nil {
+	if _, err := tomlfile.Decode(example, &cfg); err != nil {
 		return fmt.Errorf("parse buenzli.toml.example: %w", err)
 	}
 	if err := fetchRules(ctx, bin, repo, proj, "--checkout", repo, "--sha", sha); err != nil {

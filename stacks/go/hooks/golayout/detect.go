@@ -16,6 +16,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 )
 
 // codeRowName is the generated rule file whose glob-table.json row is the Go code layer.
@@ -32,7 +33,7 @@ const maxNamed = 5
 //
 // A project with Git whose root buenzli.toml lists "go" counts as a Go project even when the walk
 // finds no go.mod (the modules are nested): the root is the Git root. Shell events, which detect
-// from the working folder only, rely on this; the config is read once per call.
+// from the working folder or that of a commit, rely on this; the config is read once per call.
 func ModuleRoot(ctx context.Context, start, top string) (string, error) {
 	root, err := walkUp(ctx.Err, start, top, "go.mod", "go.work")
 	if root != "" || top == "" || ctx.Err() != nil {
@@ -58,7 +59,7 @@ func walkUp(stop func() error, start, top string, names ...string) (string, erro
 	nogit := top == ""
 	var isBound func(string) bool
 	if nogit {
-		isBound = project.SameDir(project.HomeDir())
+		isBound = project.SameDir(userdirs.Home())
 	} else {
 		isBound = project.SameDir(top)
 	}
@@ -116,7 +117,7 @@ func detectCodeGlobsWithin(ctx context.Context, p setup.Probe, maxEntries int) (
 	roots := []string{root}
 	if mods, err := moduleRoots(ctx, p); err == nil {
 		for _, m := range mods {
-			if !slices.Contains(roots, m) {
+			if !slices.ContainsFunc(roots, project.SameDir(m)) {
 				roots = append(roots, m)
 			}
 		}

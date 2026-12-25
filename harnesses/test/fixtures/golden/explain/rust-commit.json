@@ -1,0 +1,92 @@
+{
+  "name": "rust-commit",
+  "dispatch": "explain-rust.json",
+  "steps": [
+    {
+      "bin": "cargo",
+      "script": "#!/bin/sh\necho ran >>@HOME@/cargo-ran\nexit 1\n"
+    },
+    {
+      "bin": "rustfmt",
+      "script": "#!/bin/sh\necho ran >>@HOME@/rustfmt-ran\nexit 1\n"
+    },
+    {
+      "write": "@PROJECT@/Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "@PROJECT@/src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "@PROJECT@/src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    2\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -m x"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "in_order": [
+            "buenzli explain claude pre_shell\n",
+            "\npayload\n",
+            "\nproject\n",
+            "\nstacks\n",
+            "\nhooks",
+            "\noutput budget\n"
+          ],
+          "contains": [
+            "rust: present (Cargo.toml at @PROJECT@;",
+            "clippy_commit",
+            "git commit in: @PROJECT@\n",
+            "file: src/lib.rs, 1 changed line\n",
+            "workspace: @PROJECT@ ",
+            "would run: cargo clippy",
+            "shell snapshot: explain takes none",
+            "would send: nothing"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        },
+        "log_absent": [
+          {}
+        ],
+        "project_unchanged": true,
+        "files": {
+          "@HOME@/cargo-ran": "absent",
+          "@HOME@/rustfmt-ran": "absent"
+        }
+      }
+    }
+  ]
+}

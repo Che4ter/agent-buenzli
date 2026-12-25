@@ -24,7 +24,7 @@ jobs:
   build:
     name: Build, verify and zip
     if: github.repository == 'Che4ter/agent-buenzli'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -68,7 +68,7 @@ jobs:
     name: Attest and draft the release
     if: github.repository == 'Che4ter/agent-buenzli'
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: write

@@ -2,13 +2,18 @@ package main
 
 import (
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrefresh"
 )
 
 // stackFile is the part of a stack.toml the wiring answers for: the stack's `detect` and the
@@ -86,5 +91,42 @@ func TestWireCoversDispatchNames(t *testing.T) {
 		if !slices.ContainsFunc(defs, func(d stacks.Def) bool { return d.Name == f.Name && d.Detect == f.Detect }) {
 			t.Errorf("wire(): no resolver for stack %s with detector %q; have %v", f.Name, f.Detect, defs)
 		}
+	}
+}
+
+// TestRustHandlersComeFromTheirPackages: each Rust call reaches the package of its own name. Both
+// handlers have one type, so a swap compiles and every name stays wired.
+func TestRustHandlersComeFromTheirPackages(t *testing.T) {
+	w := wire()
+	for call, pkg := range map[string]string{"rust.fmt_changed": "/fmtchanged.", "rust.clippy_commit": "/clippycommit."} {
+		t.Run(call, func(t *testing.T) {
+			h, ok := w.Handlers[call]
+			if !ok {
+				t.Fatalf("wire(): no handler for call %q", call)
+			}
+			if name := runtime.FuncForPC(reflect.ValueOf(h).Pointer()).Name(); !strings.Contains(name, pkg) {
+				t.Errorf("wire().Handlers[%q] = %s, want a function of %s", call, name, pkg)
+			}
+		})
+	}
+}
+
+// TestSetupDetectorsRefusesADuplicateName: two stacks that wire one detector name are a wiring
+// bug that panics at start-up, naming the detector.
+func TestSetupDetectorsRefusesADuplicateName(t *testing.T) {
+	m := map[string]setup.Detector{"demo.item": nil}
+	defer func() {
+		if got, want := recover(), "setup detector wired twice: demo.item"; got != want {
+			t.Errorf("setupDetectors(m, m) panicked with %v, want %q", got, want)
+		}
+	}()
+	setupDetectors(m, m)
+}
+
+// TestWireMovesTheElixirPin: `buenzli refresh` reaches the Mix pin.
+func TestWireMovesTheElixirPin(t *testing.T) {
+	want := mixrefresh.Mover{}
+	if got := wire().Movers; len(got) != 1 || got["elixir"] != want {
+		t.Errorf("wire().Movers = %+v, want only %+v for elixir", got, want)
 	}
 }

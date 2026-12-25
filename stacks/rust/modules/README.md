@@ -1,0 +1,14 @@
+# modules
+
+Opt-in rule files. A project lists the modules it takes and copies those into `.claude/rules/` like the stack's `rules/` files, renamed to `rust-<file>.md` (procedure: [../rules/README.md](../rules/README.md)). Each file opens with a **Use when** paragraph: read it to decide. The `clippy.toml` entries that a module's rules ask for are in [../README.md](../README.md#bans-per-module).
+
+| File | Loads on (`paths:`) | Ids | Take when |
+|---|---|---|---|
+| `library.md` | `**/src/**/*.rs`, `**/Cargo.toml` | `RS-27`–`RS-44` | a crate is a library that other code builds on |
+| `cli.md` | `**/src/main.rs`, `**/src/bin/**/*.rs`, `**/src/cli.rs`, `**/src/cli/**/*.rs` | `RS-45`–`RS-56` | the project ships a command-line program |
+| `async.md` | `**/src/**/*.rs` | `RSASYNC-01`–`RSASYNC-18` | the project has async code |
+| `http-client.md` | `**/src/**/*{client,http,api,fetch,download}*.rs`, `**/src/**/{client,http,api}/**/*.rs` | `RS-57`–`RS-65` | the project calls HTTP services or downloads over HTTP |
+
+The globs of `http-client.md` go by file name. For a client in a file named for what it does, list the paths under `[overrides."rust-http-client.md"]` in `buenzli.toml`; the list replaces the globs.
+
+No module yet for services, `unsafe` with FFI, graphical programs, performance or procedural macros.

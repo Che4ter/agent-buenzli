@@ -297,10 +297,12 @@ def test_checkout_missing_core_or_stack_folder_named(tmp_path):
     root = project(tmp_path / "one", stacks='["elixir", "android"]')
     r = run(root, "--checkout", pb, "--sha", sha)
     assert r.returncode == 2 and "stacks/android/ not found in the dependency checkout" in r.stderr
+    assert "raise the tag of `buenzli_elixir` in mix.exs" in r.stderr and "`ref`" not in r.stderr
     pb2, sha2 = playbook_without(tmp_path / "two", "core")
     root2 = project(tmp_path / "two")
     r = run(root2, "--checkout", pb2, "--sha", sha2)
     assert r.returncode == 2 and "core/ not found in the dependency checkout" in r.stderr
+    assert "buenzli_elixir" not in r.stderr and "`ref`" not in r.stderr
 
 
 def test_uppercase_sha_stamps_lowercase(tmp_path):

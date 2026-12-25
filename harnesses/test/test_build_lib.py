@@ -198,14 +198,14 @@ def test_hooks_json_from_entries():
     assert set(merged) == {"SessionStart", "SubagentStart", "InstructionsLoaded", "PreToolUse", "PostToolUse"}
     # the entries of one event run one after the other: the registration waits for the sum
     assert merged["SubagentStart"] == [{"hooks": [{**command(root, "subagent_start"), "timeout": 20}]}]
-    # PostToolUse: the spec phase (10), the Credo check (90), the flow reminder (10) and the Go vet check (45) share the edit event, Credo and Go vet on Bash
+    # PostToolUse: the spec phase (10), the Credo check (90), the flow reminder (10), the Go vet check (45) and the Rust format check (20) share the edit event; Credo, Go vet and the format check on Bash
     assert merged["PostToolUse"] == [
-        {"matcher": "Edit|Write|MultiEdit", "hooks": [{**command(root, "post_edit"), "timeout": 155}]},
-        {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "post_shell"), "timeout": 135}]},
+        {"matcher": "Edit|Write|MultiEdit", "hooks": [{**command(root, "post_edit"), "timeout": 175}]},
+        {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "post_shell"), "timeout": 155}]},
     ]
-    # PreToolUse: the Credo (90) and Go vet (45) snapshots and staticcheck before a commit (45)
+    # PreToolUse: the Credo (90), Go vet (45) and Rust format (20) snapshots, staticcheck (45) and Clippy (45) before a commit
     assert merged["PreToolUse"] == [
-        {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "pre_shell"), "timeout": 180}]}
+        {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "pre_shell"), "timeout": 245}]}
     ]
 
 
@@ -834,7 +834,7 @@ def test_setup_registration_pin_ignores_other_registries():
 
 def test_every_repo_setup_detector_is_registered():
     # the core detectors are the built-in table coreDetectors (detectors.go), the stacks' the tables
-    # of setupcheck.Detectors, golayout.Detectors and staticcheckcommit.Detectors (wired by main.go;
+    # of setupcheck.Detectors, golayout.Detectors, staticcheckcommit.Detectors and lintsetup.Detectors (wired by main.go;
     # TestWireCoversDispatchNames checks the wiring)
     registered = set()
     for rel in (
@@ -842,6 +842,7 @@ def test_every_repo_setup_detector_is_registered():
         "stacks/elixir/hooks/setupcheck/detectors.go",
         "stacks/go/hooks/golayout/detect.go",
         "stacks/go/hooks/staticcheckcommit/setup.go",
+        "stacks/rust/hooks/lintsetup/lintsetup.go",
     ):
         registered |= setup_registrations((REPO / rel).read_text("utf-8"))
     detects = {item.detect for stack in build_lib.read_all(REPO) for item in stack.setup}
@@ -875,6 +876,43 @@ def test_golden_setup_check_dispatch_matches_build():
     hooks = [h for h in doc["hooks"] if h["call"] == "core.setup_check"]
     assert golden["stacks"] == doc["stacks"]
     assert golden["hooks"] == hooks
+
+
+def test_golden_dispatch_copies_carry_current_setup_texts():
+    """Every golden dispatch file that copies a real setup item carries its current message and fix
+    (of the Claude or the Codex build), so a stale or reverted text in a stack.toml is red."""
+    plugin = build_lib.read_plugin(REPO)
+    built: dict[str, list[tuple[str, str]]] = {}
+    for harness in ("claude", "codex"):
+        for item in setup_entry(plugin, harness):
+            built.setdefault(item["id"], []).append((item["message"], item["fix"]))
+    checked = set()
+    stale = []
+    for path in sorted((REPO / "harnesses/test/fixtures/golden/dispatch-files").glob("*.json")):
+        for hook in json.loads(path.read_text("utf-8")).get("hooks", []):
+            # some cases carry deliberately malformed entries
+            options = hook.get("options") if isinstance(hook, dict) else None
+            if not isinstance(options, dict):
+                continue
+            for item in options.get("setup_items", []):
+                if item["id"] not in built:
+                    continue  # an item made up for a case
+                checked.add((path.name, item["id"]))
+                if (item["message"], item["fix"]) not in built[item["id"]]:
+                    stale.append((path.name, item["id"]))
+    for name in ("budget-real.json", "explain-all.json", "setup-check.json"):
+        assert (name, "elixir.config") in checked
+    assert not stale
+
+
+def test_rust_hooks_get_the_rust_files():
+    """The suffixes decide which changed files reach a hook: with another one the hook stays
+    silent, and neither the delivery table nor the timeouts show it."""
+    stack = next(s for s in build_lib.read_all(REPO) if s.name == "rust")
+    assert [(h.name, h.call, list(h.suffixes)) for h in stack.hooks] == [
+        ("fmt_changed", "rust.fmt_changed", [".rs"]),
+        ("clippy_commit", "rust.clippy_commit", []),
+    ]
 
 
 def test_update_texts_derived():

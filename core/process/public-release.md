@@ -1,4 +1,4 @@
-> **Status (2026-12-01):** current — draft v0.3, the scrub contract this repo itself follows.
+> **Status (2026-12-22):** current — draft v0.3, the scrub contract this repo itself follows.
 
 # Public release
 
@@ -133,14 +133,16 @@ scripts/public-release <public clone>             # commit and tag in the clone,
 
 `--commit REV` to refuse a HEAD that is not the commit meant for release,
 `--message TEXT` for the commit message (default `export <date>`),
-`--no-fetch` to work offline (the upstream is then as of the last fetch, the
+`--confirm-exemption NAME` (repeatable) to let an exempted pin through (step 1),
+`--no-fetch` to leave the clone's remote alone (the pin check of step 1 still
+needs the network; the upstream is then as of the last fetch, the
 verdict says the push state is unknown and the tags are not checked against
 the remote, and a real run refuses when the clone has no remote-tracking ref
 for its branch). A failed fetch refuses a real run ("rerun when it works, or
 pass --no-fetch"); a dry run warns and goes on.
 A clone with no remote is allowed: the push lines are left out with a note.
 Exit 0 done
-or nothing to do, 1 hits, a version mismatch or a stamp to commit, 2 refusal
+or nothing to do, 1 hits, a version mismatch, an outdated pin or a stamp to commit, 2 refusal
 or setup error; each failure names its step. Its tests are `scripts/test/public-release-test.sh`.
 What it does, in order (the reference for a run by hand):
 
@@ -152,6 +154,13 @@ What it does, in order (the reference for a run by hand):
    repo, and it stops before anything is staged or logged, so the export tree
    is always a committed tree. `--dry-run` runs the check without `--stamp`,
    reports what the stamp would change and stops (exit 1) without writing.
+   Then, also in a dry run, `scripts/check-freshness --release`: a pinned tool
+   with a known security problem that a newer version fixes, one whose newer
+   version has been out for more than 14 days, or a failed lookup stops the run
+   (exit 1). A dated line of `harnesses/toolchain-exemptions.txt` lets a pin
+   through only with `--confirm-exemption NAME`, given for each run: every line
+   of the file needs its own, needed or not, the runner images included. A line covers a known security problem only when its reason names
+   every advisory id the run reports.
    The public clone is on
    a branch with no change, untracked or ignored file. Then
    `git fetch --prune --no-tags <remote>` (only remote-tracking refs change)
@@ -161,7 +170,9 @@ What it does, in order (the reference for a run by hand):
    in batch mode. Every commit any ref of the clone reaches
    (branches, remote-tracking refs, tags) has its tree in the export log, every
    tag points at a commit, and the branch's upstream is an ancestor of `HEAD`
-   (else `git pull --ff-only` first).
+   (else `git pull --ff-only` first). When this run will make the release tag
+   (step 6), a tag `v<VERSION>` of this checkout on another commit is refused
+   (exit 2).
 2. Empty the clone except `.git` and run `scripts/export-stage <clone>` (the
    scan of the copy and the log row are part of it).
 3. `git add -A` and one commit under the public identity: author and
@@ -177,6 +188,12 @@ What it does, in order (the reference for a run by hand):
    identity. An unchanged version gets no tag. Older `<plugin>--v<semver>`
    tags stay as history; the run neither requires nor deletes them.
 7. `scripts/denylist-scan --public-repo <clone>` again: it also scans tags.
+   Then, only when step 6 made the release tag, the source tag: an annotated,
+   unsigned `v<VERSION>` in this checkout on the exported commit (not on the
+   export-log commit after it), under the checkout's own identity and without
+   hooks. One already on that commit is kept. It names the source of a release
+   for the maintainers and is never pushed. `--dry-run` prints `would tag the
+   source commit <sha>`.
 8. Print the upstream it compared against (its sha, and whether as of this
    run's fetch or the last one), the release tag's state (created now; the
    remote lacks it, never pushed or deleted there, where a withdrawn version
@@ -188,7 +205,7 @@ What it does, in order (the reference for a run by hand):
    hand.
 
 A failure after step 1 resets the clone to where it started (unpushed export
-commits stay) and deletes the tag of the run (never an older one); the export log keeps the row and its commit, which does no harm. A run with
+commits stay) and deletes the tags of the run, the source tag included (never an older one); the export log keeps the row and its commit, which does no harm. A run with
 nothing new (and nothing waiting to be pushed) makes no commit and no tag and
 exits 0.
 
@@ -219,28 +236,31 @@ Rules the script encodes, from earlier runs:
 
 **A CI workflow that never ran is untested.** Before announcing a release with
 a new or changed workflow, run it once (a manual dispatch on a private mirror,
-or a private fork; `release.yml` through a release candidate, section 5). Pin the runner image (`ubuntu-24.04`, not `ubuntu-latest`)
+or a private fork; `release.yml` through a release candidate, section 5). Pin the runner image (`ubuntu-26.04`, not `ubuntu-latest`)
 for every action that maps the image to prebuilt toolchains, and keep action
-pins current.
+pins current. In a private repo the macOS and Windows jobs of `ci.yml`
+(`setup-scripts`, `go-windows`) are skipped on a push and run only by hand
+(`gh workflow run ci.yml --ref <branch>`): start them once before the export
+of a release that changes the installers or Windows code.
 
 `scripts/denylist-scan --export PATH` fails closed: exit 2 when a list is
 missing, the local list is short or fails the canary self-test, any path
 has a path component starting with `evidence` (any case), PATH does not exist or a folder below it
 cannot be read; symlinks (files and folders), unreadable files, `_build/`,
 `deps/`, `node_modules/` folders and any `.git` folder below the top of PATH
-are hits. While the pin is the placeholder, the old plugin folders export-stage keeps from the public clone (section 5, step 1; the list comes from `scripts/held_back.py`, which must sit next to the scan, else exit 2) are exempt from the dead-link rule only: they are byte copies of the public tree, whose links point into it. Exit 0 clean, 1 hits, 2 setup error.
+are hits. While the pin is the placeholder, the old plugin folders export-stage keeps from the public clone (section 5, step 1; the list comes from `scripts/held_back.py`, which must sit next to the scan, else exit 2) are exempt from the dead-link rule only: they are byte copies of the public tree, whose links point into it. The dead-link rule also reads no link inside a fenced code block (`scripts/md_fence.py`, which must sit next to the scan, else exit 2); every other rule reads fenced blocks. Exit 0 clean, 1 hits, 2 setup error.
 
 ## 5. Releases (plugin versions and tags)
 
-The repo has one release version: the single line of `VERSION` (`X.Y.Z`). It is equal in every `plugin.json` (Claude Code manifests and generated trees, the Codex package; found by file name, excluding `evidence/` and `fixtures/`), in `@version` of `stacks/elixir/checks/mix.exs`, in the newest release heading `## v<X.Y.Z> (<date>|unreleased)` of the root `CHANGELOG.md`, and in the README status line (`current: release v<X.Y.Z>`). A release changes `VERSION` and stamps the rest (`scripts/check-plugin-version --stamp`; it never edits the CHANGELOG or the README, whose lines a person writes). The per-stack CHANGELOGs are frozen; every entry goes to the root `CHANGELOG.md` under the release heading, in the subsection of its area. The marketplace entries carry no version.
+The repo has one release version: the single line of `VERSION` (`X.Y.Z`). It is equal in every `plugin.json` (the Claude Code and Codex manifests; found by file name, excluding `evidence/` and `fixtures/`), in `@version` of `stacks/elixir/checks/mix.exs`, in the newest release heading `## v<X.Y.Z> (<date>|unreleased)` of the root `CHANGELOG.md` outside a code fence, and in the marker on line 1 of the root `README.md` (`<!-- checked: v<X.Y.Z> -->`). A release changes `VERSION` and stamps the rest (`scripts/check-plugin-version --stamp`; it never edits the CHANGELOG or the README, which a person writes). The per-stack CHANGELOGs are frozen; every entry goes to the root `CHANGELOG.md` under the release heading, in the subsection of its area. The marketplace entries carry no version.
 
 Consumers update a plugin only when its version changes, and every plugin carries the release version, so a release bumps all of them together (major for a breaking change to a hook contract or a marker, minor for a new hook, skill or check, patch for a fix). The Codex package carries the same version in its `harnesses/codex/manifests/agent-buenzli/plugin.json`. Every build input of a plugin is declared in `core/stack.toml` or `stacks/<stack>/stack.toml` and read by `harnesses/build_lib.py`.
 
-Tag scheme: one annotated tag `v<VERSION>` per release, for example `v0.4.0`, on the release commit of the public repo, under the public identity, pushed by hand like every public push; `scripts/public-release` creates it when the clone has none yet (section 4, step 6). Releases before 0.4.0 were tagged per plugin (`<plugin>--v<semver>`, for example a tag of one of the retired per-plugin names); those tags stay as history, and no new ones are made. The entry for the version goes in the root `CHANGELOG.md` under its release heading (the per-stack CHANGELOGs are frozen).
+Tag scheme: one annotated tag `v<VERSION>` per release, for example `v0.4.0`, on the release commit of the public repo, under the public identity, pushed by hand like every public push; `scripts/public-release` creates it when the clone has none yet (section 4, step 6), and tags the exported commit in the private checkout with the same name (step 7; local, never pushed). Releases before 0.4.0 were tagged per plugin (`<plugin>--v<semver>`, for example a tag of one of the retired per-plugin names); those tags stay as history, and no new ones are made. The entry for the version goes in the root `CHANGELOG.md` under its release heading (the per-stack CHANGELOGs are frozen).
 
-`scripts/check-plugin-version [--stamp] [--release] [ROOT]` fails when any version source above differs from `VERSION` (exit 1, one line `<file>: <found> != <VERSION>` per mismatch; exit 2 on a missing `VERSION` or an unreadable or unparsable source; there is no tag diff). `--stamp` writes `VERSION` into every `plugin.json` and `@version`, then checks. `--release` also refuses an `(unreleased)` newest heading. `scripts/public-release` runs it with `--stamp` on the private checkout (step 1; a stamp that changes a file stops the run until it is committed) and with `--release` on the public clone (step 5) before every push. Its tests are `scripts/test/test_check_plugin_version.py`.
+`scripts/check-plugin-version [--stamp] [--release] [ROOT]` fails when any version source above differs from `VERSION` (exit 1, one line `<file>: <found> != <VERSION>` per mismatch; exit 2 on a missing `VERSION` or an unreadable or unparsable source; there is no tag diff). With a final `VERSION` it also reports (exit 1) a README line that calls that version a candidate (`v<VERSION>-rc.`, or the version on a line that says "release candidate"). `--stamp` writes `VERSION` into every `plugin.json` and `@version`, then checks. `--release` also refuses an `(unreleased)` newest heading, and a newest section without a non-empty `### Upgrading from <previous final release>` (a heading inside a code fence does not count; a candidate names the previous final release too). Every release section carries that subsection, with the steps a consumer takes per stack, or `No migration.`. `scripts/public-release` runs it with `--stamp` on the private checkout (step 1; a stamp that changes a file stops the run until it is committed) and with `--release` on the public clone (step 5) before every push. Its tests are `scripts/test/test_check_plugin_version.py`.
 
-The supported range of the setup check is not stamped: the release commit of a new minor version raises it by hand (the decision record on the supported version range: the last two minors). Set `versions.Newest` in `core/go/versions/versions.go` to the new minor and `versions.Oldest` to the one before, change the range lines in `core/hooks/README.md` ("Version range") and the root `README.md` (setup check) and the `Supported range:` line of the new CHANGELOG section (`TestRangeFollowsVersionFile` and the CHANGELOG test of `core/go/versions/` fail until they agree with `VERSION`), and update the golden cases of `harnesses/test/fixtures/golden/setup_check/` that print the range.
+The supported range of the setup check is not stamped: the release commit of a new minor version raises it by hand (the decision record on the supported version range: the last two minors). Set `versions.Newest` in `core/go/versions/versions.go` to the new minor and `versions.Oldest` to the one before, change the range lines in `core/hooks/README.md` ("Version range") and the root `README.md` (setup check) and the `Supported range:` line of the new CHANGELOG section (`TestRangeFollowsVersionFile` and the CHANGELOG test of `core/go/versions/` fail until they agree with `VERSION`), and update the golden cases of `harnesses/test/fixtures/golden/setup_check/` that print the range and those that pin the current minor version so that the setup check stays silent (an older minor gets the refresh offer).
 
 ### Release assets and SHA256SUMS
 
@@ -271,18 +291,18 @@ Checks, on the published candidate:
 2. A workflow uses `Che4ter/agent-buenzli/setup@<sha of the candidate tag>` with attestation on (`verify-attestation` left at `"true"`); run it with no `repository` input, it must pass.
 3. `install.sh` and `install.ps1` run with `--version <version>-rc.<n>` (`-Version` for PowerShell) and attestation required; `install.ps1` also runs under Constrained Language Mode on Windows PowerShell 5.1 (`$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'` first) and downloads the candidate through the system `curl.exe` (the fake-curl test covers the arguments, only this check covers the real download).
 
-Newest-tag pickers skip a candidate: the adopt skill filters tags with a `-`, and `scripts/check-plugin-version` accepts `X.Y.Z-rc.N` in `VERSION`, `@version`, the manifests, the CHANGELOG heading and the README status line.
+Newest-tag pickers skip a candidate: the adopt skill filters tags with a `-`, and `scripts/check-plugin-version` accepts `X.Y.Z-rc.N` in `VERSION`, `@version`, the manifests, the CHANGELOG heading and the README marker.
 
 ### Release order with the binaries
 
 A release ships six binaries (`scripts/build-binaries`), the plugin trees and the Go source. Two public repos take part: the source repo (this export, default branch `main`) and the separate install-source repo (`agent-buenzli-marketplace`, default branch `main`), which only `scripts/publish-install-source` writes and which holds no build of its own: its content is the release zip, unpacked. The order, with the owner's steps marked:
 
 1. **Stamp** (`scripts/public-release`, step 1): besides the version sources, the stamp holds the root `SHA256SUMS` (the digests of a fresh `scripts/build-binaries`). A stale or missing file is written and the run stops with exit 1: commit it (with `export/manifest.txt` if the allow-list changed), then rerun. `--dry-run` reports the difference and writes nothing. Untracked Go source or module files are refused first (the build would read them). While the catalogue to export (`.claude-plugin/marketplace.json`) still carries the all-zero placeholder pin, step 2 of the run keeps the public clone's own catalogue (`HEAD`) in the export instead, before the scan and before the log tree is computed, so the logged tree is the committed one; a clone without that file is refused. The local plugin folders that kept catalogue names (the two 0.4 plugin folders) are kept the same way, taken from the clone's `HEAD` (a missing folder refuses), because the export no longer holds them and the clone is emptied before the copy; and the exported README says at the top of its Install section that agent-buenzli is not installable yet. So public `main` stays installable for 0.4 users until the pin export, and the notice and the old folders go with it. The placeholder catalogue (with `renames`) never goes public: a 0.4 user's `marketplace update` would drop the old plugins with nothing installable behind them. The new catalogue goes public with the pin export of step 6.
-2. **Export and tag** (owner): `scripts/public-release <clone>` as in section 4, then the push commands it prints (branch, then the tag `v<VERSION>`). Push public `main` first and wait for its CI, including `go-windows`, to be green before the tag is pushed; a local tag that `public-release` left on a red commit is deleted before the re-export.
+2. **Export and tag** (owner): `scripts/public-release <clone>` as in section 4, then the push commands it prints (branch, then the tag `v<VERSION>`). Push public `main` first and wait for its CI, including `go-windows`, to be green before the tag is pushed; a local tag that `public-release` left on a red commit is deleted before the re-export, in the clone and in this checkout (`git tag -d v<VERSION>` in each; the source tag on the old commit is refused otherwise).
 3. **Public CI drafts**: the pushed tag starts `.github/workflows/release.yml` in the public repo only. Job `build` (read-only token) builds the six binaries, runs `scripts/verify-binaries --sums SHA256SUMS dist` against the committed file, and builds `agent-buenzli-<version>.zip` with `scripts/build-release-zip` (the Claude tree, the Codex package, the Codex catalogue and `SHA256SUMS` in the install-source layout; each tree keeps its own `src/`, because a Claude git-subdir install fetches only `claude/agent-buenzli/`; sorted entries, the commit time of the tag commit as the one mtime, modes 755 for `bin/*` and for the files that are executable in git (`src/scripts/*`), 644 else, so a rerun gives the same hash on one Python/zlib toolchain, which is all the workflow needs). Job `draft-release` (the only job with `contents`, `id-token` and `attestations` write) attests the six binaries and the zip (`actions/attest`, SLSA build provenance) and creates a **draft** release with the binaries as standalone assets named `buenzli-<goos>-<goarch>[.exe]`, `SHA256SUMS` and the zip. The notes of the draft are the version's section of the root `CHANGELOG.md` plus the verify lines, printed by `scripts/release-notes <version>` (the section `scripts/check-plugin-version --release` already requires). The notes of releases published before this workflow (the rc.1 to rc.4 releases) are edited by hand; `scripts/release-notes <version>` prints the text. Nothing pushes a branch.
-4. **Publish** (owner): `scripts/publish-release <version>`; never create or publish a release in the GitHub UI. It checks the draft (named as the tag, notes not empty, prerelease flag matches the version, exactly the six binaries, `SHA256SUMS` and `agent-buenzli-<version>.zip`), publishes it with `gh release edit --draft=false` and reads it again (not a draft, immutable, the same assets). Immutable releases are switched on in the public repo settings: a published release's assets and tag cannot change, so the pin below stays true, and one published without its files (as rc.8 was) is deleted, its version burned and the next rc stamped. Needs gh 2.76.0 or newer.
+4. **Publish** (owner): `scripts/publish-release <version>`; never create or publish a release in the GitHub UI. It checks the draft (named as the tag, notes not empty, prerelease flag matches the version, exactly the six binaries, `SHA256SUMS` and `agent-buenzli-<version>.zip`) and that the repo has immutable releases on (a token that may not read that setting is a warning), publishes it with `gh release edit --draft=false` and reads it again (not a draft, immutable, the same assets). Immutable releases are switched on in the public repo settings: a published release's assets and tag cannot change, so the pin below stays true, and one published without its files (as rc.8 was) is deleted, its version burned and the next rc stamped. Needs gh 2.76.0 or newer.
 5. **Install source** (owner): `scripts/publish-install-source <version> <source clone> <install-source clone>` downloads the published (not draft) assets with `gh release download` (it also reads `isImmutable` through `gh release view --json`: gh 2.76.0 or newer, the release whose notes added that field; 2.106.1 tested), checks every binary, and the one inside each tree of the zip, against `SHA256SUMS` of the tag commit (`git show v<version>:SHA256SUMS` in the source clone), unpacks the zip into the install-source clone (the Codex catalogue `.agents/plugins/marketplace.json`, local source `./codex/agent-buenzli`, comes from the zip; a root `src/` is refused), commits under the public identity (the binary sizes in the message, the trailer `Release: v<version>`) and prints the commit id and the push command. A re-run with the same content makes no commit (exit 0); the same version with different content exits 1. The owner pushes the install-source repo by hand.
-6. **Pin commit and second export** (owner): put the printed commit id into `sha` of `harnesses/install-source.json`, regenerate the Claude catalogue with `harnesses/claude/build --catalogue`, commit both, then run `scripts/public-release <clone>` again and push the branch only: the version has its tag, so the run makes no second tag. Claude users get the new install source when `claude plugin marketplace update agent-buenzli` sees the new pin; Codex users with `codex plugin marketplace upgrade`. A version whose pin is wrong is fixed by a new version, never by moving a tag.
+6. **Pin commit and second export** (owner): put the printed commit id into `sha` of `harnesses/install-source.json`, regenerate the Claude catalogue with `harnesses/claude/build --catalogue`, commit both, then run `scripts/public-release <clone>` again and push the branch only: the version has its tag, so the run makes no second tag. When a pin turned red since the tag, the check of step 1 stays and the pin is **not** raised here: a raised Go pin changes `SHA256SUMS` for a version that is already tagged. Add a dated exemption with its question number to `harnesses/toolchain-exemptions.txt` (for a security problem the reason names every advisory id), commit it, run `scripts/public-release <clone>` with one `--confirm-exemption NAME` for each line of that file, the runner images included, and raise the pin in the next version. Claude users get the new install source when `claude plugin marketplace update agent-buenzli` sees the new pin; Codex users with `codex plugin marketplace upgrade`. A version whose pin is wrong is fixed by a new version, never by moving a tag.
 
 A user checks a download in two steps: `scripts/verify-binaries --sums SHA256SUMS <downloaded folder>` (the binaries against the committed digests; it also rebuilds from a checkout of the tag) and `gh attestation verify <file> --repo Che4ter/agent-buenzli` for any binary or the zip (the file was built by this repo's release workflow).
 

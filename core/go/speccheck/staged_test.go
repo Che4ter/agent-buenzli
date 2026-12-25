@@ -348,3 +348,39 @@ func TestLoadGlobsKeepsKind(t *testing.T) {
 		t.Errorf("kind %q, want decode (%v)", got, err)
 	}
 }
+
+func TestStagedNoUI(t *testing.T) {
+	root := repo(t)
+	put(t, root, "buenzli.toml", "[spec]\nui = false\n")
+	put(t, root, "docs/specs/a.md", okSpec)
+	put(t, root, "docs/specs/b.md", noUISpec)
+	put(t, root, "docs/plans/p.md", planDoc("### Task 1: x\n"))
+	git(t, root, "add", "docs")
+	f, n := staged(t, root)
+	if len(f) != 1 || f[0].Rel != "docs/specs/a.md" || f[0].Rule != "SPEC-10" || len(n) != 0 {
+		t.Errorf("CheckStaged(ui = false) = %v, %v; want one SPEC-10 on docs/specs/a.md and no note", f, n)
+	}
+}
+
+func TestStagedLinkedSubfolderRoot(t *testing.T) {
+	top := repo(t)
+	put(t, top, "backend/docs/specs/b.md", "# no section\n")
+	git(t, top, "add", ".")
+	dir := t.TempDir()
+	for name, target := range map[string]string{"top": top, "sub": filepath.Join(top, "backend")} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Skip("no symlinks here:", err)
+		}
+	}
+	for _, c := range []struct{ name, root string }{
+		{"through a link to the repository", filepath.Join(dir, "top", "backend")},
+		{"a link to the subfolder", filepath.Join(dir, "sub")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, prefix, err := gitToplevel(t.Context(), c.root)
+			if err != nil || got != top || prefix != "backend" {
+				t.Errorf("gitToplevel(%s) = %q, %q, %v, want %q, \"backend\"", c.root, got, prefix, err, top)
+			}
+		})
+	}
+}

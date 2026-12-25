@@ -1,0 +1,47 @@
+{
+  "name": "stacks-missing-no-stack",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.8.0\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "has `repo` and `ref` but no `stacks`, so fetch-rules refuses it and no rules are delivered.",
+            "add `stacks = []` (the core rules). Then run @LAUNCHER_Q@ fetch-rules --root @PROJECT_Q@ and propose the commit."
+          ]
+        }
+      }
+    }
+  ]
+}

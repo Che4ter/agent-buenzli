@@ -11,7 +11,9 @@
 # checks package (stacks/elixir/checks, path dep) and enables one blocking check
 # (NoSystemClock). Then: a bad edit (a wall-clock read) exits 2 naming the check;
 # a good edit exits 0 silently; a non-Elixir file and a broken payload exit 0; the same bad and
-# good file named by an apply_patch payload exit 2 with the check on stderr and 0 silently.
+# good file named by an apply_patch payload exit 2 with the check on stderr and 0 silently; a file
+# Credo could not parse, or not in time, and a project without fetched dependencies, are told as
+# "Not checked".
 # Needs elixir/mix and python3; the first run fetches Credo from Hex.
 # BUENZLI_CREDO_TEST_KEEP=1 keeps the temp project and prints its path.
 set -u
@@ -57,16 +59,9 @@ cp "$fixtures/good.ex.fixture" "$target"
 # resolve Mix. A temp project has no Mise config: then setup and hook both use the
 # Mix of the path without Mise (as on a machine without Mise).
 if command -v mise >/dev/null 2>&1 && ! (cd "$proj" && mise which mix >/dev/null 2>&1); then
-  plain=
-  old_ifs=$IFS; IFS=:
-  for dir in $PATH; do
-    [ -x "$dir/mise" ] && continue
-    case "$dir" in */mise/shims) continue ;; esac
-    plain=${plain:+$plain:}$dir
-  done
-  IFS=$old_ifs
-  PATH=$plain
-  export PATH
+  # shellcheck source=stacks/elixir/test/hide_mise.sh
+  . "$repo/stacks/elixir/test/hide_mise.sh"
+  hide_mise "$codex/path" || { echo "FAIL setup: the links that take mise off the PATH"; exit 1; }
   command -v mix >/dev/null 2>&1 || { echo "FAIL setup: Mise cannot resolve mix in the fixture and no plain mix is on the path"; exit 1; }
 fi
 
@@ -120,5 +115,44 @@ cp "$fixtures/good.ex.fixture" "$target"
 out=$(patch_json lib/hook_fixture.ex | codex_hook 2>&1); code=$?
 [ "$code" = 0 ] && [ -z "$out" ] || { echo "FAIL codex good patch: exit $code: $out"; fail=1; }
 
-[ "$fail" = 0 ] && echo "credo_changed hook (bin/buenzli hook claude post_edit and hook codex post_edit): 6 cases passed"
+# A file Credo leaves out is told as not checked, with and without the package's check. This pins the
+# warnings the hook reads (runner.go, unreadWarnings) against the locked Credo. parse_timeout 0 and a
+# file of 2000 functions: never parsed in time.
+credo_config() {
+  cat > "$proj/.credo.exs" <<CREDO
+%{
+  configs: [
+    %{
+      name: "default",
+      parse_timeout: $1,
+      files: %{included: ["lib/"], excluded: []},
+      checks: %{enabled: [{Buenzli.Credo.NoSystemClock, []}$2]}
+    }
+  ]
+}
+CREDO
+}
+unread() { # unread <case> <reason>
+  out=$(edit_json "$target" "$(sed -n 2p "$target")" | hook 2>&1); code=$?
+  if [ "$code" != 0 ] || ! echo "$out" | grep -qF "Not checked ($2): lib/hook_fixture.ex"; then
+    echo "FAIL $1: exit $code: $out"; fail=1
+  fi
+}
+for check in '' ', {Buenzli.Credo.UnreadSourceFile, []}'; do
+  python3 -c 'print("defmodule HookFixture do")
+for n in range(2000): print(f"  def f{n}, do: DateTime.utc_now()")
+print("end")' > "$target"
+  credo_config 0 "$check"
+  unread "timed-out file (config: NoSystemClock$check)" "parse timeout"
+  printf 'defmodule HookFixture do\n  def a, do: DateTime.utc_now()\n' > "$target"
+  credo_config 60000 "$check"
+  unread "unparsable file (config: NoSystemClock$check)" "it does not parse"
+done
+
+# A project without its fetched dependencies, as a fresh worktree is: Mix stops before Credo. This
+# pins the text the hook reads (runner.go, depsMissing) against the Elixir of .tool-versions.
+rm -rf "$proj/deps"
+unread "no fetched dependencies" "dependencies missing, run mix deps.get"
+
+[ "$fail" = 0 ] && echo "credo_changed hook (bin/buenzli hook claude post_edit and hook codex post_edit): 11 cases passed"
 exit "$fail"

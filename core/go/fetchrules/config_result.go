@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 )
 
 // The typed form of a buenzli.toml. It is decoded from the text only after validate (or, for a
@@ -66,7 +68,7 @@ var elixirDefaults = map[string]string{"house_dir": "rules/house", "edits_file":
 // the struct holds); it is kept for a check that lets a type through (a bug), reported as such and
 // pinned by TestDecodeAfterTheChecksReportsADisagreement.
 func (pc *ParsedConfig) decode(v any) (toml.MetaData, error) {
-	md, err := toml.Decode(pc.text, v)
+	md, err := tomlfile.Decode(pc.text, v)
 	if err != nil {
 		return md, fmt.Errorf("%s: decode after the checks accepted it: %w", ConfigName, err)
 	}
@@ -112,7 +114,7 @@ func (pc *ParsedConfig) decodeConfig() (*Config, error) {
 
 // elixirResult is the ElixirTable of a checked [elixir] table, the defaults filled.
 func elixirResult(f elixirFile) *ElixirTable {
-	out := &ElixirTable{HouseDir: cmp.Or(f.HouseDir, elixirDefaults["house_dir"]), EditsFile: cmp.Or(f.EditsFile, elixirDefaults["edits_file"])}
+	out := &ElixirTable{HouseDir: cmp.Or(f.HouseDir, elixirDefaults["house_dir"]), EditsFile: cmp.Or(f.EditsFile, elixirDefaults["edits_file"]), HouseDirSet: f.HouseDir != "", EditsFileSet: f.EditsFile != ""}
 	for _, item := range f.Files {
 		paths := []string{}
 		if item.Paths != nil {

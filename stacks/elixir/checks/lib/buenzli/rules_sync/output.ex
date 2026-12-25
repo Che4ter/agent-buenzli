@@ -5,6 +5,7 @@ defmodule Buenzli.RulesSync.Output do
   Internal to `Buenzli.RulesSync`; not a public API.
   """
 
+  alias Buenzli.Files
   alias Buenzli.RulesSync
   alias Buenzli.RulesSync.Options
 
@@ -79,11 +80,8 @@ defmodule Buenzli.RulesSync.Output do
   # hand-written (and non-UTF-8) files have none. An unknown header version is an error.
   @doc false
   def generated_files(opts) do
-    opts
-    |> Options.abs_path(Path.join(opts.out_dir, "*.md"))
-    |> Path.wildcard()
-    |> Enum.sort()
-    |> Enum.map(&Options.relative_or_absolute(&1, opts.root))
+    opts.root
+    |> Files.list(Path.join(opts.out_dir, "*.md"))
     |> Enum.reduce_while({:ok, []}, fn rel, {:ok, acc} ->
       with {:ok, text} <- File.read(Options.abs_path(opts, rel)),
            {:error, {:unknown_version, version}} <- RulesSync.parse_header(text) do
@@ -137,16 +135,20 @@ defmodule Buenzli.RulesSync.Output do
 
   defp diff(opts, rel, content) do
     case File.read(Options.abs_path(opts, rel)) do
-      {:ok, ^content} ->
-        nil
-
       {:ok, found} ->
-        if same_table?(rel, found, content), do: nil, else: %{path: rel, kind: :changed}
+        if same_text?(found, content) or same_table?(rel, found, content),
+          do: nil,
+          else: %{path: rel, kind: :changed}
 
       {:error, _} ->
         %{path: rel, kind: :missing}
     end
   end
+
+  # A Windows checkout (autocrlf) has CRLF; `fetch-rules --check` ignores it too.
+  defp same_text?(found, content), do: lf(found) == lf(content)
+
+  defp lf(text), do: String.replace(text, "\r\n", "\n")
 
   # Two generators in one project write the table in different orders: compare its content.
   defp same_table?(rel, found, content) do

@@ -2,6 +2,8 @@ defmodule Buenzli.Credo.CommonWritesTest do
   use Credo.Test.Case
 
   alias Buenzli.Credo.{BangInEvent, CatchAllElse, OneWritePerEvent, SwallowedChangesetError}
+  alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.ProjectIndex
   alias Buenzli.Credo.Common.Writes
 
   test "the default write prefixes leave out the verbs that name lookups as often as writes" do
@@ -350,12 +352,175 @@ defmodule Buenzli.Credo.CommonWritesTest do
     test "the explain text states the schema rule and the hook limit" do
       text = OneWritePerEvent.explanations()[:check] |> String.split() |> Enum.join(" ")
 
-      assert text =~ "Not a write: a name ending in `_changeset`"
+      assert text =~
+               "Not a write: a callee that, over the files of the run, reaches no repo write"
+
+      assert text =~ "a name ending in `_changeset`"
       assert text =~ "whose `defmacro __using__` brings it in"
       assert text =~ "A quote outside `__using__` does not count."
 
       assert text =~
-               "Hook limit: a one-file run (the Credo hook after an edit) sees no schema module of another file"
+               "Hook limit: a one-file run (the Credo hook after an edit) sees no schema module or callee of another file"
+    end
+  end
+
+  describe "max_writes/4 through OneWritePerEvent" do
+    # The writes on the worst path of a handler with `body`; `helpers` follow it in the module.
+    defp writes(body, helpers \\ "") do
+      code = """
+      defmodule MyAppWeb.Page do
+        alias MyApp.Ctx
+
+        def handle_event("save", p, s) do
+          #{body}
+        end
+
+        #{helpers}
+      end
+      """
+
+      ctx = %{
+        aliases: %{Ctx: [:MyApp, :Ctx], __MODULE__: [:MyAppWeb, :Page]},
+        funs: code |> Code.string_to_quoted!() |> Calls.functions(),
+        prefix: "MyApp.",
+        writes: Writes.default_write_prefixes()
+      }
+
+      [clause] = ctx.funs[{:handle_event, 3}]
+      {count, names} = Writes.max_writes(clause.body, ctx, 4, MapSet.new())
+      assert length(names) == count
+      count
+    end
+
+    test "three spellings of one write in an `Enum.each` count the same" do
+      for fun <- [
+            "&Ctx.delete_x/1",
+            "&Ctx.delete_x(&1)",
+            "fn x -> Ctx.delete_x(x) end",
+            "&drop/1",
+            "&drop(&1)"
+          ] do
+        helper = "defp drop(x), do: Ctx.delete_x(x)"
+
+        assert writes("Enum.each(p, #{fun})", helper) == 1
+        assert writes("Ctx.update_y(p)\nEnum.each(p, #{fun})", helper) == 2
+      end
+    end
+
+    test "a capture without a write counts nothing" do
+      for fun <- ["& &1.id", "&(&1 / 2)", "&Ctx.get_x/1", "&{&1, Ctx.get_x(&1)}"],
+          do: assert(writes("Enum.map(p, #{fun})") == 0)
+    end
+
+    test "one clause of `receive` runs, or its `after`" do
+      assert writes("""
+             receive do
+               :a -> Ctx.update_a(p)
+               :b -> Ctx.update_b(p)
+             after
+               10 -> Ctx.update_c(p)
+             end
+             """) == 1
+
+      assert writes("""
+             receive do
+               :a -> Ctx.update_a(p)
+             end
+
+             Ctx.update_b(p)
+             """) == 2
+    end
+
+    test "one of the `rescue`, `catch` and `else` clauses of a `try` runs" do
+      assert writes("""
+             try do
+               Ctx.get_a(p)
+             rescue
+               ArgumentError -> Ctx.update_a(p)
+               KeyError -> Ctx.update_b(p)
+             catch
+               :exit, _ -> Ctx.update_c(p)
+             else
+               :a -> Ctx.update_d(p)
+               :b -> Ctx.update_e(p)
+             end
+             """) == 1
+    end
+
+    test "the `do` part of a `try` adds to its `rescue` and its `after`" do
+      assert writes("""
+             try do
+               Ctx.update_a(p)
+             rescue
+               _ -> Ctx.update_b(p)
+             end
+             """) == 2
+
+      assert writes("""
+             try do
+               Ctx.update_a(p)
+             after
+               Ctx.update_b(p)
+             end
+             """) == 2
+    end
+
+    test "the `rescue` clauses of a function are exclusive too, in the handler and in a helper" do
+      rescues = """
+      Ctx.get_a(p)
+      rescue
+        ArgumentError -> Ctx.update_a(p)
+        KeyError -> Ctx.update_b(p)
+      """
+
+      assert writes(rescues) == 1
+      assert writes("save(p)", "defp save(p) do\n#{rescues}\nend") == 1
+      assert writes("Ctx.update_c(p)\nsave(p)", "defp save(p) do\n#{rescues}\nend") == 2
+    end
+
+    test "an own function by its full name counts what it does, else its name" do
+      helper = "def save(p, _o \\\\ []), do: Ctx.update_a(Ctx.update_b(p))"
+
+      for call <- ["save(p)", "__MODULE__.save(p)", "MyAppWeb.Page.save(p)"],
+          do: assert(writes(call, helper) == 2)
+
+      assert writes("Ctx.save(p)", helper) == 1
+    end
+
+    test "a function whose body a macro fills in counts nothing" do
+      assert writes("save(p)", "def save(p), unquote(body)") == 0
+    end
+
+    test "a recursion ends" do
+      helper = "defp save(p, n \\\\ 0), do: save(Ctx.update_a(p))"
+      assert writes("save(p)", helper) == 1
+    end
+  end
+
+  describe "write_call/2 with an index of the run" do
+    @builders """
+    defmodule MyApp.Ctx do
+      def update_c(x), do: Ecto.Changeset.change(x)
+      def save_c(x), do: MyApp.Repo.insert(x)
+    end
+    """
+
+    test "a callee that writes nothing is no write; without the index the name decides" do
+      index =
+        @builders
+        |> to_source_file("lib/ctx.ex")
+        |> List.wrap()
+        |> ProjectIndex.build(fn _funs -> MapSet.new() end)
+
+      ctx = %{aliases: %{}, prefix: "MyApp.", writes: ~w(update save)}
+      call = fn code -> Code.string_to_quoted!(code) end
+
+      assert Writes.write_call(call.("MyApp.Ctx.update_c(x)"), Map.put(ctx, :index, index)) == nil
+
+      assert Writes.write_call(call.("MyApp.Ctx.save_c(x)"), Map.put(ctx, :index, index)) ==
+               "MyApp.Ctx.save_c"
+
+      assert Writes.write_call(call.("MyApp.Ctx.update_c(x)"), ctx) == "MyApp.Ctx.update_c"
     end
   end
 end

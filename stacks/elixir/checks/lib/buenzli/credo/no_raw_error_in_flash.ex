@@ -47,6 +47,7 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ErrorReason
   alias Credo.IssueMeta
 
@@ -56,7 +57,7 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
     lines = Credo.SourceFile.lines(source_file)
     flash = Params.get(params, :flash_calls, __MODULE__)
     gettext = Params.get(params, :gettext_calls, __MODULE__)
-    ast = Credo.SourceFile.ast(source_file)
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
     describe = Params.get(params, :describe, __MODULE__)
     modules = params |> Params.get(:safe_reason_calls, __MODULE__) |> ErrorReason.safe_modules!()
     safe = {modules, Aliases.aliases(ast)}
@@ -88,9 +89,14 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
 
   defp walk({_, meta, args} = node, binders, acc, flash, gettext, safe) when is_list(args) do
     cond do
-      call?(node, flash) -> scan([List.last(args)], :flash, meta[:line], {binders, safe}, acc)
-      call?(node, gettext) -> scan(args, :gettext, meta[:line], {binders, safe}, acc)
-      true -> acc
+      call?(node, flash, elem(safe, 1)) ->
+        scan([List.last(args)], :flash, meta[:line], {binders, safe}, acc)
+
+      call?(node, gettext, elem(safe, 1)) ->
+        scan(args, :gettext, meta[:line], {binders, safe}, acc)
+
+      true ->
+        acc
     end
   end
 
@@ -104,36 +110,46 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
     end)
   end
 
-  defp call?({name, _, args}, specs) when is_atom(name) and is_list(args),
+  defp call?({name, _, args}, specs, _aliases) when is_atom(name) and is_list(args),
     do: name in specs
 
-  defp call?({{:., _, [{:__aliases__, _, segments}, name]}, _, args}, specs)
-       when is_atom(name) and is_list(args),
-       do: Enum.any?(specs, &remote_match?(&1, segments, name))
+  # An Erlang module (`:my_flash.put(...)`) is written as the atom the param holds.
+  defp call?({{:., _, [module, name]}, _, args}, specs, _aliases)
+       when is_atom(module) and is_list(args),
+       do: {module, name} in specs
 
-  defp call?(_node, _specs), do: false
+  defp call?({{:., _, [{:__aliases__, _, parts} = module, name]}, _, args}, specs, aliases)
+       when is_atom(name) and is_list(args) do
+    # a module without a knowable name (`unquote(web).Gettext`) is read as written
+    last = last_segment(Calls.module_name(module, aliases)) || to_string(List.last(parts))
+    Enum.any?(specs, &remote_match?(&1, last, name))
+  end
 
-  defp remote_match?({module, name}, segments, name) when is_atom(module),
-    do: List.last(segments) == module |> Module.split() |> List.last() |> String.to_atom()
+  defp call?(_node, _specs, _aliases), do: false
 
-  defp remote_match?({module, name}, segments, name) when is_binary(module),
-    do: List.last(segments) == module |> String.split(".") |> List.last() |> String.to_atom()
+  defp last_segment(nil), do: nil
+  defp last_segment(module), do: module |> String.split(".") |> List.last()
+
+  defp remote_match?({module, name}, last, name) when is_atom(module),
+    do: remote_match?({inspect(module), name}, last, name)
+
+  defp remote_match?({module, name}, last, name) when is_binary(module),
+    do: last == last_segment(module)
 
   # a gettext macro called on a backend (`MyAppWeb.Gettext.gettext/2`)
-  defp remote_match?(name, segments, name) when is_atom(name), do: List.last(segments) == :Gettext
+  defp remote_match?(name, last, name) when is_atom(name), do: last == "Gettext"
 
-  defp remote_match?(_spec, _segments, _name), do: false
+  defp remote_match?(_spec, _last, _name), do: false
 
-  defp raw(
-         {{:., _, [{:__aliases__, _, [:Exception]}, :message]}, meta, args} = ast,
-         acc,
-         ctx
-       ),
-       do:
-         if(atom_arg?(args, ctx),
-           do: {ast, acc},
-           else: {ast, [{"Exception.message", meta[:line]} | acc]}
-         )
+  defp raw({_, meta, args} = ast, acc, {_binders, {_modules, aliases}} = ctx)
+       when elem(ast, 0) != :inspect do
+    with {"Exception", :message} <- Calls.target(ast, aliases),
+         false <- atom_arg?(args, ctx) do
+      {ast, [{"Exception.message", meta[:line]} | acc]}
+    else
+      _ -> {ast, acc}
+    end
+  end
 
   defp raw({:inspect, meta, [_ | _] = args} = ast, acc, ctx),
     do: if(atom_arg?(args, ctx), do: {ast, acc}, else: {ast, [{"inspect", meta[:line]} | acc]})

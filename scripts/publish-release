@@ -10,10 +10,13 @@ never be reused. This script is the only way the owner publishes; never create o
 GitHub UI.
 
 Steps, each checked; the first failure stops before anything changes:
+  0. `--repo` (or the environment variable) has the form OWNER/NAME;
   1. `gh release view v<version> --json isDraft,isPrerelease,name,assets,body`: a draft, named exactly the tag,
      a body that is not empty, isPrerelease equal to ("-" in version);
   2. the asset names are exactly the six binaries (build_lib.RELEASE_ASSETS, the one list), SHA256SUMS and
-     agent-buenzli-<version>.zip: none missing, none extra;
+     agent-buenzli-<version>.zip: none missing, none extra, none twice;
+     then `gh api repos/<repo>/immutable-releases` must say they are enabled (404: they are not); a token that may
+     not read the setting (403) is a warning, and step 4 still checks the result;
   3. it prints what will be published, then `gh release edit v<version> --draft=false`;
   4. it reads the release again: not a draft, isImmutable true, the same asset names, each asset state "uploaded"
      with size > 0. Still a draft: exit 2 "still a draft, nothing was published". Published otherwise wrong: exit 1
@@ -26,6 +29,7 @@ draft after the edit, or "the release may be published" after a failed re-read.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +43,7 @@ import build_lib  # noqa: E402  # reason: the sibling module, found through the 
 SIX = build_lib.RELEASE_ASSETS  # the six binaries, one list in harnesses/build_lib.py
 VERSION_RE = build_lib.VERSION_RE
 DEFAULT_REPO = "Che4ter/agent-buenzli"
+REPO_RE = re.compile(r"(?!\.\.?/)[A-Za-z0-9_.-]+/(?!\.\.?\Z)[A-Za-z0-9_.-]+")  # OWNER/NAME, goes into an API path
 USAGE = "usage: publish-release <version> [--repo OWNER/NAME]"
 
 
@@ -51,8 +56,36 @@ class Refusal(Exception):
 def run(cmd):
     r = subprocess.run(cmd, capture_output=True)
     if r.returncode != 0:
-        raise Refusal(f"{' '.join(map(str, cmd[:4]))}: {r.stderr.decode(errors='replace').strip() or 'failed'}")
+        err = r.stderr.decode(errors="replace").strip() or "failed"
+        if "release not found" in err:
+            err += " (a token without draft access, such as a fine-grained one with Contents: read, cannot see drafts)"
+        raise Refusal(f"{' '.join(map(str, cmd[:4]))}: {err}")
     return r
+
+
+def check_immutable(repo):
+    """Refuse when the repo has immutable releases off. A token that may not read the setting only warns:
+    the read after the publish still reports a release that is not immutable."""
+    r = subprocess.run(["gh", "api", f"repos/{repo}/immutable-releases"], capture_output=True)
+    err = r.stderr.decode(errors="replace").strip()
+    off = f"immutable releases are not enabled in {repo}; switch them on in the repo settings"
+    if r.returncode != 0:
+        if "(HTTP 403)" in err:
+            print(
+                f"publish-release: warning: cannot tell whether immutable releases are enabled ({err}); "
+                "the release is checked after the publish",
+                file=sys.stderr,
+            )
+            return
+        if "(HTTP 404)" in err:
+            raise Refusal(f"{off} (GitHub also answers 404 to a token that cannot see the repo)", code=1)
+        raise Refusal(f"gh api repos/{repo}/immutable-releases: {err or 'failed'}")
+    try:
+        enabled = json.loads(r.stdout)["enabled"]
+    except (ValueError, KeyError, TypeError):
+        raise Refusal(f"gh api repos/{repo}/immutable-releases: the answer has no `enabled`") from None
+    if enabled is not True:
+        raise Refusal(off, code=1)
 
 
 def view(tag, repo, fields):
@@ -79,7 +112,10 @@ def asset_problems(meta, tag, version):
     names = sorted(a["name"] for a in assets)
     want = sorted([*SIX, "SHA256SUMS", f"agent-buenzli-{version}.zip"])
     out = []
-    if names != want:
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        out.append(f"duplicate: {twice}")
+    if set(names) != set(want):
         out.append(f"unexpected: {sorted(set(names) - set(want))}, missing: {sorted(set(want) - set(names))}")
     for a in assets:
         size = a.get("size")
@@ -131,6 +167,7 @@ def publish(version, repo):
     if problems:
         raise Refusal(f"release {tag}: the assets are not right; {'; '.join(problems)}", code=1)
     names = sorted(a["name"] for a in asset_list(meta, tag))
+    check_immutable(repo)
 
     print(f"publish-release: publishing {tag} in {repo} ({'prerelease' if want_pre else 'release'}); assets:")
     for n in names:
@@ -175,6 +212,9 @@ def main(argv):
         del args[i : i + 2]
     if len(args) != 1 or args[0].startswith("-"):
         print(f"publish-release: {USAGE}", file=sys.stderr)
+        return 2
+    if not REPO_RE.fullmatch(repo):
+        print(f"publish-release: the repo {repo!r} is not OWNER/NAME; {USAGE}", file=sys.stderr)
         return 2
     version = args[0]
     try:

@@ -82,6 +82,26 @@ defmodule Buenzli.Credo.CommonProjectIndexTest do
     assert index([bad, good]) |> Map.keys() == ["MyApp.Good"]
   end
 
+  test "a call that leaves out a default argument is followed into another module, once" do
+    files = [
+      file("handler", """
+      defmodule MyApp.Handler do
+        def run, do: MyApp.Notes.load(1)
+      end
+      """),
+      file("notes", """
+      defmodule MyApp.Notes do
+        def load(id, opts \\\\ []), do: load(Repo.get(id, opts))
+      end
+      """)
+    ]
+
+    assert reached(files, remote_depth: 1) == [
+             {"MyApp.Notes", :load, 1, 2},
+             {"Repo", :get, 2, 2}
+           ]
+  end
+
   test "public_function/3 is :error for a defp, an unknown module and a wrong arity" do
     idx =
       index([

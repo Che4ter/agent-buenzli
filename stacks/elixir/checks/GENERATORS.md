@@ -7,23 +7,35 @@ the app and web namespaces from their module arguments).
 
 - `buenzli.gen.live_list`, `buenzli.gen.form`, `buenzli.gen.context_write`
   (+ `Mix.Tasks.Buenzli.Gen.Common`): `Mix.Generator` templates in the shape the
-  checks require (stream with counts, reset only in `handle_params`, broadcast handlers
+  checks require (stream with ids and a count, reset only in `handle_params`, broadcast handlers
   that re-insert one row; changeset form with the `{:error, %Ecto.Changeset{}}` clause;
-  one `Repo.transact/2` with a `with` and no catch-all else). Bad arguments (wrong count,
+  one `Repo.transact/2` with a `with` and no catch-all else). They presume a Phoenix 1.8
+  app with a configured scope (`mix phx.gen.auth` writes one): every context call, the
+  subscription included, passes `socket.assigns.current_scope` first, and the context
+  function of `context_write` starts with `%Scope{} = scope` (`<App>.Accounts.Scope`). The
+  functions and broadcast messages the views expect are those of `mix phx.gen.live`
+  (`get_note!(scope, id)`, `change_note(scope, note, attrs)`,
+  `update_note(scope, note, attrs)`, `list_notes(scope)`, `subscribe_notes(scope)`;
+  `{:created | :updated | :deleted, row}`); each task's `mix help` states its part. A view
+  goes to `lib/<app>_web/live/`, its test to `test/<app>_web/live/`. Bad arguments (wrong count,
   unknown switch, a module not matching `\A[A-Z]\w*(\.[A-Z]\w*)*\z`, a name not
   `snake_case`) print the usage and exit 2 without writing; the app prefix
   (`<App>.Repo`, `<App>.DataCase`) and the web prefix (`<Web>.ConnCase`,
-  `<Web>.LiveAssert`) are the first segments of the module arguments. `live_list` takes
+  `<Web>.LiveAssert`) are the first segments of the module arguments. `live_list` cuts
+  one `s` off the list name for the singular, or takes it from `--singular NAME`, and takes
   `--helper Mod.fun` (default `<App>.Messages.ignore`): the generated catch-all
   `handle_info(message, socket)` calls that shared helper (OTP-17) and writes no private
   copy; pass the project's own helper, the one HandleInfoCatchAllViaHelper's `helper:`
   names. The package test
   `test/mix/buenzli_gen_test.exs` runs every check in scope (from
-  `config.credo.exs.example`) on the output: zero issues.
+  `config.credo.exs.example`) on the output (zero issues), and compiles it without a warning against an app with the
+  context of `phx.gen.live` (`test/fixtures/scoped_app.ex.txt`).
 - `buenzli.credo_baseline`: print / `--check` / `--write` the per-file baseline
-  (`config/buenzli_baseline.exs`, or `BUENZLI_BASELINE_FILE`).
+  (`config/buenzli_baseline.exs`, or `BUENZLI_BASELINE_FILE`). `--write` refuses a count that
+  rose; `--write --allow-rise` writes it.
 - `buenzli.ratchets` (`--write`): the source ratchet counts of
-  `Buenzli.Ratchets` (TEST_SUPPORT.md), paths from its options.
+  `Buenzli.Ratchets` (TEST_SUPPORT.md), paths from its options. `--write` refuses a count that
+  rose; `--write --allow-rise` writes it.
 - `buenzli.rules_sync` (`--check` for CI): writes `.claude/rules/*.md` and
   `glob-table.json` from `buenzli.toml` at the project root (read by `buenzli fetch-rules --elixir-config`, which validates it and prints the Elixir part as JSON; the binary is downloaded and checked by the package, or comes from `BUENZLI_BIN`), then runs `fetch-rules` in Elixir mode for the core rules and any other listed stack: the playbook dependency
   (its checkout root, `deps/buenzli_elixir` unless `deps_path:` moves it, also for
@@ -37,7 +49,8 @@ the app and web namespaces from their module arguments).
   duplicates; a symlink at a write target fails the run, files are written through a temp
   file and renamed; the symlink check guards against a stray link, it is not race-proof
   against an attacker writing into these folders at the same moment), `[[elixir.files]]` (`name`, `sources`, `paths`, `house`; the table order is the output order;
-  `paths` hold globs or `":oban_workers"`, which expands to the files with `use Oban.Worker`). Source paths and
+  `paths` hold globs or `":oban_workers"`, which expands to the files with `use Oban.Worker` or `use Oban.Pro.Worker` under `lib/` and an umbrella's `apps/*/lib/`; `paths` that expand to nothing stop the task, and a token that finds no file beside globs is named in one line;
+  a configured `house` file must exist and be readable). Source paths and
   `house_dir:` must not contain whitespace. A write deletes generated files the config no
   longer produces; an unknown generated-header version in the folder fails the run. Never
   writes when a source is missing or the playbook is not in `mix.lock`

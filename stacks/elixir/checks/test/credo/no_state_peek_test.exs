@@ -143,6 +143,28 @@ defmodule Buenzli.Credo.NoStatePeekTest do
     |> refute_issues()
   end
 
+  test "a marker alias exempts on the binding line and on the use line" do
+    """
+    defmodule SampleTest do
+      test "x", %{pid: pid} do
+        # internal: socket size budget
+        state = :sys.get_state(pid)
+        assert state.socket
+      end
+
+      test "y", %{pid: pid} do
+        other = :sys.get_state(pid)
+        # internal: socket size budget
+        assert other.socket
+        assert other.events == []
+      end
+    end
+    """
+    |> to_source_file()
+    |> run_check(NoStatePeek, marker_aliases: ["internal"])
+    |> assert_issue(fn issue -> assert issue.line_no == 12 end)
+  end
+
   test "state-peek-ok on the use line exempts only that use" do
     """
     defmodule SampleTest do

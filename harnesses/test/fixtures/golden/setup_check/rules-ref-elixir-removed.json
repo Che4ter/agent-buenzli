@@ -1,0 +1,54 @@
+{
+  "name": "rules-ref-elixir-removed",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule Demo.MixProject do\n  def project, do: [app: :demo, deps: [{:buenzli_elixir, git: \"x\"}]]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "ref = \"v0.3.1\"\nstacks = [\"elixir\"]\notp_app = \"demo\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "buenzli.toml pins v0.3.1; this plugin supports 0.7 to 0.8.",
+            "Fix: Remove `ref` from buenzli.toml, keeping every other line: mix.lock pins the playbook where `stacks` lists elixir. Then run mix buenzli.rules_sync in @PROJECT_Q@."
+          ],
+          "not_contains": [
+            "Bump ref"
+          ]
+        }
+      }
+    }
+  ]
+}

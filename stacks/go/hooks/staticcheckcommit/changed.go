@@ -10,12 +10,20 @@ import (
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/golayout"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
 // errGit is a git call that failed or timed out while listing the changed files.
 var errGit = errors.New("git")
+
+// goFiles is the pathspec of every .go file. The magic holds under GIT_GLOB_PATHSPECS, and
+// gitOutput's --no-literal-pathspecs under GIT_LITERAL_PATHSPECS (git(1), gitglossary "pathspec");
+// git then runs no filter on other files.
+const goFiles = ":(glob)**/*.go"
 
 // changedGoFiles is the Git root of dir and the .go files changed against HEAD below it as
 // absolute paths, sorted: staged, unstaged and untracked-not-ignored, existing regular files only,
@@ -26,16 +34,20 @@ func changedGoFiles(ctx context.Context, dir string) (top string, files []string
 	if top == "" {
 		return "", nil, nil
 	}
-	diff, code, err := gitLines(ctx, top, "diff", "--name-only", "-z", "--no-renames", "HEAD", "--")
+	// --numstat, not --name-only: see gitrun.ReadOnly
+	out, _, err := gitOutput(ctx, top, "diff", "--numstat", "-z", "--no-renames", "HEAD", "--", goFiles)
+	diff := gitrun.NumstatPaths(out)
 	if err != nil {
-		return top, nil, err
-	}
-	if code != 0 { // no HEAD commit yet: everything tracked is new
-		if diff, _, err = gitLines(ctx, top, "ls-files", "-z", "--cached"); err != nil {
+		// Only a repository without a commit yet makes every tracked file new. rev-parse says that
+		// with exit 1 (https://git-scm.com/docs/git-rev-parse, --verify and -q).
+		if _, code, _ := gitOutput(ctx, top, "rev-parse", "-q", "--verify", "HEAD"); code != 1 {
+			return top, nil, err
+		}
+		if diff, err = gitLines(ctx, top, "ls-files", "-z", "--cached", "--", goFiles); err != nil {
 			return top, nil, err
 		}
 	}
-	untracked, _, err := gitLines(ctx, top, "ls-files", "-z", "--others", "--exclude-standard")
+	untracked, err := gitLines(ctx, top, "ls-files", "-z", "--others", "--exclude-standard", "--", goFiles)
 	if err != nil {
 		return top, nil, err
 	}
@@ -50,21 +62,28 @@ func changedGoFiles(ctx context.Context, dir string) (top string, files []string
 	return top, files, nil
 }
 
-// gitLines runs one git call in top under ctx and splits its NUL-separated output.
-func gitLines(ctx context.Context, top string, args ...string) (lines []string, code int, err error) {
-	out, errOut, code, err := project.RunGit(ctx, top, args, 0, false)
-	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %s: %w", errGit, args[0], err)
-	}
-	if code != 0 && args[0] != "diff" {
-		return nil, code, fmt.Errorf("%w: %s exit %d: %s", errGit, args[0], code, firstLine(string(errOut)))
-	}
+// gitLines is gitOutput split into its NUL-terminated names.
+func gitLines(ctx context.Context, top string, args ...string) (lines []string, err error) {
+	out, _, err := gitOutput(ctx, top, args...)
 	for _, p := range bytes.Split(out, []byte{0}) {
 		if len(p) > 0 {
 			lines = append(lines, string(p))
 		}
 	}
-	return lines, code, nil
+	return lines, err
+}
+
+// gitOutput runs one git call in top under ctx, its pathspecs not literal. A non-zero exit is an
+// error that holds the first line of stderr; code is then the exit code.
+func gitOutput(ctx context.Context, top string, args ...string) (out []byte, code int, err error) {
+	out, errOut, code, err := gitrun.Run(ctx, top, append([]string{"--no-literal-pathspecs"}, args...), 0, false)
+	if err != nil {
+		return nil, code, fmt.Errorf("%w: %s: %w", errGit, args[0], err)
+	}
+	if code != 0 {
+		return nil, code, fmt.Errorf("%w: %s exit %d: %s", errGit, args[0], code, gotool.FirstLine(string(errOut)))
+	}
+	return out, 0, nil
 }
 
 // vendored reports whether the slash path rel lies below a testdata or vendor folder (the go
@@ -94,6 +113,38 @@ func (m module) patterns() []string {
 		out = append(out, "./"+filepath.ToSlash(rel))
 	}
 	return out
+}
+
+// split is the folders of m whose pattern is in patterns, and the others, each in their order.
+func (m module) split(patterns []string) (in, rest []string) {
+	for i, p := range m.patterns() {
+		if slices.Contains(patterns, p) {
+			in = append(in, m.dirs[i])
+		} else {
+			rest = append(rest, m.dirs[i])
+		}
+	}
+	return in, rest
+}
+
+// belowConfig is the folders of m at or below the folder of a file that a config entry names, and
+// the others, each in their order.
+func (m module) belowConfig(config []diagnostic) (below, rest []string) {
+	for _, dir := range m.dirs {
+		if slices.ContainsFunc(config, func(d diagnostic) bool {
+			if d.Location.File == "" {
+				return false
+			}
+			top := gonotice.Resolve(filepath.Dir(gotool.InModule(m.root, filepath.FromSlash(d.Location.File))))
+			resolved := gonotice.Resolve(dir)
+			return resolved == top || gotool.RelTo(top, resolved) != resolved
+		}) {
+			below = append(below, dir)
+		} else {
+			rest = append(rest, dir)
+		}
+	}
+	return below, rest
 }
 
 // byModule groups files by the nearest go.mod at or above each file's folder, up to top, in the

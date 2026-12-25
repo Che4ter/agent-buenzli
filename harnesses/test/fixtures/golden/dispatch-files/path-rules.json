@@ -1,6 +1,7 @@
 {
   "plugin": "golden",
   "hooks": [
-    {"name": "pr", "call": "core.path_rules", "events": ["post_edit"], "options": {}}
+    {"name": "pr", "call": "core.path_rules", "events": ["post_edit"], "options": {}},
+    {"name": "rr", "call": "core.reported_reset", "events": ["session_start"], "sources": ["clear", "compact"]}
   ]
 }

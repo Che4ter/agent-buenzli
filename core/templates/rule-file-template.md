@@ -26,7 +26,7 @@ Rule-line grammar (one line per rule):
   renumbered, re-prefixed or reused; a retired rule stays as one line,
   `- **<ID>** Retired: <reason>; see <ID>.`, where its text was. To split a
   rule, keep the id on one part and give the other part the next free id.
-  Next free id: grep -rhoE '\*\*<PREFIX>-[0-9]+' core/rules stacks | sort -t- -k2 -n | tail -1
+  Next free id: scripts/next-rule-id <PREFIX>
 - `(policy)` right after the id when the rule is a project decision, not an official doc.
 - `*prevents*` (optional): the defect the rule stops.
 - One enforcement annotation at the end (optional for a review-only rule, whose

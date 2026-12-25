@@ -142,6 +142,87 @@ def test_no_bare_repo_path_in_consumer_text():
     assert not hits, "bare repo path in consumer text (link it on GitHub instead):\n" + "\n".join(hits)
 
 
+# Private ledgers and plan files by name. The ledger file name alone is a normal project path (a
+# template offers it), so only a numbered entry or the "real-install check" form is a citation.
+LEDGER = re.compile(r"\bOWNER-QUESTIONS(\.md)?(,? \d|, real-install)")
+PLAN_FILE = re.compile(r"\bp\d+[a-z]?-[\w-]+\.md\b", re.I)
+# The two decision records that name their evidence files (as maintainers' evidence).
+PLAN_FILE_ALLOWED = (
+    "docs/decisions/0006-one-go-binary.md",
+    "docs/decisions/0007-release-pipeline-and-install-source.md",
+)
+
+
+def private_name_lines(rel, text):
+    """The line numbers of text (file rel) that name a private ledger entry or plan file."""
+    patterns = [LEDGER] if rel in PLAN_FILE_ALLOWED else [LEDGER, PLAN_FILE]
+    return [n for n, line in enumerate(text.splitlines(), 1) if any(p.search(line) for p in patterns)]
+
+
+def test_private_name_reader():
+    text = (
+        "(OWNER-QUESTIONS 27)\n(OWNER-QUESTIONS.md 37)\nOWNER-QUESTIONS, 4\n(OWNER-QUESTIONS.md, real-install check)\n"
+        "see p2-install-source.md\nP6b-design.md\n"
+        "docs/plans/OWNER-QUESTIONS.md>\nstep-2-source.md\np2p.md\n"
+    )
+    assert private_name_lines("x.md", text) == [1, 2, 3, 4, 5, 6]
+    assert private_name_lines(PLAN_FILE_ALLOWED[0], "p2-verify.md\nOWNER-QUESTIONS 4") == [2]
+
+
+def test_no_private_ledger_or_plan_name():
+    hits = [
+        f"{rel}:{n}" for rel in _files() for n in private_name_lines(rel, "\n".join(line for _, line in _lines(rel)))
+    ]
+    assert not hits, "private ledger or plan file named in public text (say the point in words):\n" + "\n".join(hits)
+
+
+# A README the reader of delivered text does not have: the playbook folder around a rule file is
+# not in a consumer project. A README with its folder path is a different case (an origin line
+# names it for whoever copies the file by hand); a link is removed before the search. A section
+# pointer (`README "Tools"`, `the README section X`) is a hit too, except of the "package README",
+# which a consumer has in deps/ with the Mix package.
+MISSING_README = re.compile(
+    r"(?<![\w/.-])README\.md\b|(?<![\w-])\.\./README\.md\b|\bstack README\b"
+    r'|(?<![\w/.-])(?<!package )README(?:,? ["\u201c]|,? section\b)'
+)
+
+
+def missing_readme_lines(rel, text):
+    """The line numbers of delivered text (file rel) that point at a README the reader lacks."""
+    return [
+        n
+        for n, line in enumerate(text.splitlines(), 1)
+        if not (rel.endswith(".toml") and line.lstrip().startswith("#"))
+        and MISSING_README.search(URL.sub("", LINKED.sub("", line)))
+    ]
+
+
+def test_missing_readme_finder():
+    text = (
+        'see ../README.md\n<!-- a.md · see ../../README.md -->\nthe stack README, "Tools"\n(README.md, "Markers")\n'
+        "see `stacks/x/rules/README.md`\n`docs/README.md` and docs-README.md\n"
+        "[Tools](https://github.com/o/r/blob/main/stacks/x/README.md#tools)\n[package README](https://x.test/a)\n"
+        '(README "Exemptions and markers")\n(README section CI, https://x.test/a)\nthe README, section "CI"\n'
+        'the package README, "Markers"\n'
+    )
+    assert missing_readme_lines("a.md", text) == [1, 2, 3, 4, 9, 10, 11]
+    assert missing_readme_lines("s.toml", '# see README.md\nfix = "README.md"') == [2]
+
+
+def test_no_missing_readme_in_delivered_text():
+    hits = [
+        f"{rel}:{n}"
+        for rel in _consumer_files()
+        for n in missing_readme_lines(rel, (ROOT / rel).read_text(encoding="utf-8"))
+    ]
+    hits += [
+        f"core/templates/{name}:{n}"
+        for name in embedded_templates()
+        for n in missing_readme_lines(name, (ROOT / "core/templates" / name).read_text(encoding="utf-8"))
+    ]
+    assert not hits, "delivered text points at a README the reader lacks (link it on GitHub):\n" + "\n".join(hits)
+
+
 # The binary's own text and the embedded templates also reach a consumer: the `--help` output of
 # every subcommand (the built binary, found in BUENZLI_BIN as `scripts/check` exports it) and the
 # docs templates that core/templates/embed.go embeds. Go comments are not consumer text and are

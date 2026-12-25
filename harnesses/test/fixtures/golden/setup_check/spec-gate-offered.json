@@ -21,7 +21,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0-rc.1\"\nstacks = [\"go\"]\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0-rc.1\"\nstacks = [\"go\"]\n"
     },
     {
       "write": "@PROJECT@/.claude/rules/go-a.md",
@@ -61,8 +61,13 @@
           "contains": [
             "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional.",
             "Optional:",
-            "Add the line b=$(command -v buenzli || echo .tools/buenzli/buenzli); [ -x \"$b\" ] || { echo \"buenzli not found: run setup/install.sh --version 0.6.0-rc.1 --dir .tools/buenzli (see the agent-buenzli README)\" >&2; exit 1; }; \"$b\" spec-check --staged || exit 1 exactly as given to the pre-commit hook: create or edit ",
+            "Add the line b=$(command -v buenzli || echo .tools/buenzli/buenzli); [ -x \"$b\" ] || { echo \"buenzli not found: run setup/install.sh --version 0.7.0-rc.1 --dir .tools/buenzli (see https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin)\" >&2; exit 1; }; \"$b\" spec-check --staged || exit 1 exactly as given to the pre-commit hook: create or edit ",
             "@LAUNCHER_Q@ setup decline core.spec_gate --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "mix.lock",
+            "mix deps.get",
+            "{note}"
           ]
         }
       }

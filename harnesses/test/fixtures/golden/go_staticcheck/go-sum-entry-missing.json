@@ -1,0 +1,74 @@
+{
+  "name": "go-sum-entry-missing",
+  "dispatch": "go-staticcheck.json",
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "staticcheck",
+      "script": "#!/bin/sh\necho '{\"code\":\"compile\",\"severity\":\"error\",\"location\":{\"file\":\"a.go\",\"line\":3,\"column\":8},\"end\":{\"file\":\"\",\"line\":0,\"column\":0},\"message\":\"missing go.sum entry for module providing package example.com/dep\"}'\nexit 0\n"
+    },
+    {
+      "write": "go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n\nrequire example.com/dep v1.0.0\n"
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\nimport \"example.com/dep\"\n\n// Greet calls the dependency.\nfunc Greet() { dep.Do() }\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PreToolUse",
+          "equals": "Go checks skipped in the module at the project root: go.sum or go.mod is missing entries for its dependencies. Run go mod tidy there, then the checks resume."
+        },
+        "log": [
+          {
+            "hook": "go.staticcheck_commit",
+            "tool": "staticcheck",
+            "source": "PATH",
+            "outcome": "skipped",
+            "reason": "go_sum_missing",
+            "detail": "missing go.sum entry for module providing package example.com/dep",
+            "packages": 1
+          }
+        ]
+      }
+    }
+  ]
+}

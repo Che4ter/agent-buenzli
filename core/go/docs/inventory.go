@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
 
@@ -313,19 +314,24 @@ func decisionLog(p *probe) Capability {
 
 var madrName4 = regexp.MustCompile(`^\d{4}-`)
 
-var mdLink = regexp.MustCompile(`\]\(([^)\s#]+)(?:#[^)\s]*)?(?:\s+"[^"]*")?\)`)
-
 // linkTargets are the relative link targets of a Markdown file, resolved against its folder.
 func linkTargets(rel string, data []byte) map[string]bool {
 	out := map[string]bool{}
-	for _, m := range mdLink.FindAllSubmatch(data, -1) {
-		t := string(m[1])
-		if strings.Contains(t, "://") || strings.HasPrefix(t, "/") {
-			continue
+	for _, l := range mdscan.Links(string(data)) {
+		if t, ok := resolveLink(rel, l.Target); ok {
+			out[t] = true
 		}
-		out[path.Clean(path.Join(path.Dir(rel), t))] = true
 	}
 	return out
+}
+
+// resolveLink is the path a link of the file rel points at; ok is false for a URL, an absolute
+// path and a link to an anchor of rel itself.
+func resolveLink(rel, target string) (string, bool) {
+	if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "/") {
+		return "", false
+	}
+	return path.Clean(path.Join(path.Dir(rel), target)), true
 }
 
 func decisionIndex(p *probe) Capability {

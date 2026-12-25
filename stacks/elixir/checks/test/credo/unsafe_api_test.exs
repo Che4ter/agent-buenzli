@@ -31,11 +31,12 @@ defmodule Buenzli.Credo.UnsafeApiTest do
   # the example and these tests fails.
   {example, _} = Code.eval_file("config.credo.exs.example")
 
-  @classes hd(
-             for %{checks: %{extra: extra}} <- example.configs,
-                 {Buenzli.Credo.UnsafeApi, params} <- extra,
-                 do: params[:sobelow]
-           )
+  @example_params hd(
+                    for %{checks: %{extra: extra}} <- example.configs,
+                        {Buenzli.Credo.UnsafeApi, params} <- extra,
+                        do: params
+                  )
+  @classes @example_params[:sobelow]
 
   # Every class of Sobelow 0.19.0 (`lib/sobelow.ex` `get_mod/1`), written from the Hex tarball.
   @sobelow_classes "../fixtures/sobelow_classes_0.19.0.txt"
@@ -84,6 +85,31 @@ defmodule Buenzli.Credo.UnsafeApiTest do
     do: "defmodule A do\n  alias MyApp.Db\n\n  def f(x) do\n#{code}\n  end\nend\n"
 
   defp raw(sql), do: "    Db.raw!(#{sql})"
+
+  test "the shipped table reports identifier and constant inside a fragment, not splice" do
+    source = """
+    defmodule A do
+      def f(q, ids, name) do
+        where(q, [p], fragment(
+          "? in (?)",
+          identifier(^name),
+          splice(^ids)
+        ))
+
+        where(q, [p], fragment("? in (?)", p.id, splice([constant(^name), p.id])))
+      end
+    end
+    """
+
+    triggers =
+      source
+      |> to_source_file("lib/x.ex")
+      |> run_check(UnsafeApi, Keyword.put(@example_params, :placeholders, :allow))
+      |> Enum.map(& &1.trigger)
+      |> Enum.sort()
+
+    assert triggers == ["constant", "fragment", "fragment", "identifier"]
+  end
 
   test "with the default table nothing but Sobelow skips is read" do
     "defmodule A do\n  def f(x), do: String.to_atom(x)\nend\n"
@@ -502,6 +528,14 @@ defmodule Buenzli.Credo.UnsafeApiTest do
     assert [] == scan("defmodule A do\n  def f(x), do: run_sql(x)\nend\n")
   end
 
+  test "uses: an aliased `use` counts by its full name, a namesake does not" do
+    body = "  use Change\n  def up, do: run_sql(\"CREATE EXTENSION ext\")\nend\n"
+
+    assert [issue] = scan("defmodule C do\n  alias MyApp.Schema.Change\n" <> body)
+    assert issue.message =~ "run_sql"
+    assert [] == scan("defmodule C do\n  alias MyApp.Other.Change\n" <> body)
+  end
+
   describe "sobelow skips (UNSAFE-19)" do
     test "a skip comment without a marker is reported at its line" do
       source = """
@@ -702,7 +736,7 @@ defmodule Buenzli.Credo.UnsafeApiTest do
   end
 
   describe "the example table" do
-    defp scan_example(source) do
+    defp example_categories do
       {config, _} = Code.eval_file("config.credo.exs.example")
 
       [categories] =
@@ -710,9 +744,13 @@ defmodule Buenzli.Credo.UnsafeApiTest do
             {UnsafeApi, params} <- extra,
             do: params[:categories]
 
+      categories
+    end
+
+    defp scan_example(source) do
       source
       |> to_source_file("lib/x.ex")
-      |> run_check(UnsafeApi, categories: categories, placeholders: :allow)
+      |> run_check(UnsafeApi, categories: example_categories(), placeholders: :allow)
     end
 
     for call <- ~w[:zstd.decompress(b) :zip.unzip(b) :zlib.gunzip(b) :erl_tar.extract(b)] do
@@ -746,17 +784,10 @@ defmodule Buenzli.Credo.UnsafeApiTest do
     # The example table without its `fragment` row: a policy that allows compile-time literal
     # fragments without a marker.
     defp scan_policy(source) do
-      {config, _} = Code.eval_file("config.credo.exs.example")
-
-      [categories] =
-        for %{checks: %{extra: extra}} <- config.configs,
-            {UnsafeApi, params} <- extra,
-            do: params[:categories]
-
       source
       |> to_source_file("lib/x.ex")
       |> run_check(UnsafeApi,
-        categories: Enum.reject(categories, &(&1[:locals] == ["fragment"])),
+        categories: Enum.reject(example_categories(), &(&1[:locals] == ["fragment"])),
         placeholders: :allow
       )
     end
@@ -1003,6 +1034,46 @@ defmodule Buenzli.Credo.UnsafeApiTest do
       """
 
       assert [] == detect(source, [:path])
+    end
+
+    test "path: Path.safe_join ends the trace of the joined path, Path.join does not" do
+      source = """
+      defmodule MyAppWeb.SampleLive do
+        def mount(params, _session, socket) do
+          {:ok, path} = Path.safe_join(@root, params["file"])
+          File.read!(path)
+          File.read!(Path.join(@root, params["file"]))
+          {:ok, socket}
+        end
+
+        def handle_event("open", %{"name" => name}, socket) do
+          with {:ok, path} <- @root |> Path.safe_join(name), do: File.read(path)
+
+          case Path.safe_join(@root, name) do
+            {:ok, path} -> File.read(path)
+            :error -> File.read(Path.join(@root, name))
+          end
+
+          {:noreply, socket}
+        end
+      end
+      """
+
+      assert [%{line_no: 5}, %{line_no: 14}] = detect(source, [:path])
+    end
+
+    test "path: Path.safe_join does not check its root, so data there is reported" do
+      source = """
+      defmodule MyAppWeb.SampleLive do
+        def mount(params, _session, socket) do
+          {:ok, path} = Path.safe_join(params["dir"], "index.html")
+          File.read!(path)
+          {:ok, socket}
+        end
+      end
+      """
+
+      assert [%{line_no: 4}] = detect(source, [:path])
     end
 
     test "a sobelow_skip comment above a function covers the sites in it" do

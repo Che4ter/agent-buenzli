@@ -22,6 +22,7 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
       A rescued variable passed to a safe describer (`describers:`, e.g. a
       `defdelegate` of `ErrorText.describe_error/1` in another module) is fine.
       Marker: `# raw-error-ok: <reason>`.
+      Advisory: not in the example config (fewer than 5 classified hits).
       """,
       params: [
         describe:
@@ -42,16 +43,17 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
     issue_meta = IssueMeta.for(source_file, params)
     describe = Params.get(params, :describe, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
-    ast = Credo.SourceFile.ast(source_file)
-    safe = {Aliases.aliases(ast), Params.get(params, :describers, __MODULE__)}
+    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
+    aliases = Aliases.aliases(ast)
+    safe = {aliases, Params.get(params, :describers, __MODULE__)}
 
     issues =
       for {_key, clauses} <- Calls.functions(ast),
           clause <- clauses,
-          logger_calls = logger_calls(clause.body),
+          logger_calls = logger_calls(clause.body, aliases),
           logger_calls != [],
           {trigger, line} <-
-            bound_messages(clause.body) ++ rescued_in_logger(clause.body, logger_calls, safe),
+            bound_messages(clause.body, aliases) ++ rescued_in_logger(clause.body, safe),
           not Common.marked?(lines, line, ["raw-error"]) do
         Common.issue(
           issue_meta,
@@ -65,12 +67,11 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
     Common.finish(issues, __MODULE__, source_file, issue_meta)
   end
 
-  defp logger_calls(body) do
+  defp logger_calls(body, aliases) do
     {_ast, acc} =
       Macro.prewalk(body, [], fn
-        {{:., _, [{:__aliases__, _, [:Logger]}, level]}, _, args} = node, acc
-        when level in @levels and is_list(args) ->
-          {node, [args | acc]}
+        {_, _, args} = node, acc ->
+          if logger?(node, aliases), do: {node, [args | acc]}, else: {node, acc}
 
         node, acc ->
           {node, acc}
@@ -78,16 +79,25 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
 
     acc
   end
+
+  defp logger?(node, aliases),
+    do: match?({"Logger", level} when level in @levels, Calls.target(node, aliases))
 
   # Exception.message outside any Logger call (inside one, NoRawErrorInLogger reports it).
-  defp bound_messages(body) do
+  defp bound_messages(body, aliases) do
     {_ast, acc} =
       Macro.prewalk(body, [], fn
-        {{:., _, [{:__aliases__, _, [:Logger]}, level]}, _, _}, acc when level in @levels ->
-          {:skip, acc}
+        {_, meta, _} = node, acc ->
+          cond do
+            logger?(node, aliases) ->
+              {:skip, acc}
 
-        {{:., _, [{:__aliases__, _, [:Exception]}, :message]}, meta, _} = node, acc ->
-          {node, [{"Exception.message", meta[:line]} | acc]}
+            Calls.target(node, aliases) == {"Exception", :message} ->
+              {node, [{"Exception.message", meta[:line]} | acc]}
+
+            true ->
+              {node, acc}
+          end
 
         node, acc ->
           {node, acc}
@@ -96,54 +106,48 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
     acc
   end
 
-  defp rescued_in_logger(body, logger_calls, safe) do
-    rescued = rescued_vars(body)
-
-    for args <- logger_calls,
-        var <- rescued,
+  # A rescued name is bound in its own clause only: the same name elsewhere in the function
+  # (an `else error ->`, a `{:error, error}` clause) is another value.
+  defp rescued_in_logger(body, {aliases, _describers} = safe) do
+    for {pattern, clause_body} <- rescue_clauses(body),
+        var <- rescue_var(pattern),
+        args <- logger_calls(clause_body, aliases),
         line = var_line(args, var, safe),
         line != nil,
         do: {"the rescued `#{var}`", line}
   end
 
-  defp rescued_vars(body) do
+  defp rescue_clauses(body) do
     {_ast, acc} =
       Macro.prewalk(body, [], fn
         {:rescue, clauses} = node, acc when is_list(clauses) ->
-          vars =
-            for {:->, _, [[pattern], _]} <- clauses,
-                var <- rescue_var(pattern),
-                do: var
-
-          {node, vars ++ acc}
+          {node,
+           acc ++ for({:->, _, [[pattern], clause_body]} <- clauses, do: {pattern, clause_body})}
 
         node, acc ->
           {node, acc}
       end)
 
-    Enum.uniq(acc)
+    acc
   end
 
   defp rescue_var({:in, _, [{name, _, ctx}, _]}) when is_atom(name) and is_atom(ctx), do: [name]
   defp rescue_var({name, _, ctx}) when is_atom(name) and is_atom(ctx), do: [name]
   defp rescue_var(_), do: []
 
+  defp safe_form?({"Exception", :message}, _describers), do: true
+  defp safe_form?({mod, fun}, describers), do: Calls.call_matches?(mod, fun, describers)
+  defp safe_form?(nil, _describers), do: false
+
   # Inside `Exception.message(...)` NoRawErrorInLogger reports it; a describer call and
   # `e.__struct__` are the safe forms.
   defp var_line(args, var, {aliases, describers}) do
     {_ast, line} =
       Macro.prewalk(args, nil, fn
-        {{:., _, [{:__aliases__, _, [:Exception]}, :message]}, _, _}, acc ->
-          {:skip, acc}
-
-        {{:., _, [{:__aliases__, ameta, parts}, fun]}, _, _} = node, acc when is_atom(fun) ->
-          if Calls.call_matches?(
-               Aliases.full_name(parts, aliases, ameta[:line]),
-               fun,
-               describers
-             ),
-             do: {:skip, acc},
-             else: {node, acc}
+        {{:., _, [_, fun]}, _, _} = node, acc when fun != :__struct__ ->
+          if safe_form?(Calls.target(node, aliases), describers),
+            do: {:skip, acc},
+            else: {node, acc}
 
         {{:., _, [_, :__struct__]}, _, _}, acc ->
           {:skip, acc}

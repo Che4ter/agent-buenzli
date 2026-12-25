@@ -13,7 +13,7 @@ paths:
 - **GRADLE-01** Every version lives in `gradle/libs.versions.toml`; no inline versions. *(planned check: NoInlineVersions)*
 - **GRADLE-02** No unused or misdeclared dependencies (`api` versus `implementation`). *(check: Dependency Analysis Gradle Plugin `buildHealth`)*
 - **GRADLE-03** No debug-only libraries in release: tooling goes in `debugImplementation`. *(check: Dependency Analysis Gradle Plugin `buildHealth`)*
-- **GRADLE-04** Keep `targetSdk` and `compileSdk` at the latest available; guard newer APIs with version checks. *(check: lint NewApi, ObsoleteSdkInt)*
+- **GRADLE-04** Keep `targetSdk` and `compileSdk` at the latest available; guard newer APIs with version checks. `OldTargetApi` reports once Lint knows a newer platform: set it to `informational`, so that GRADLE-05 does not turn a new release into a build break, and raise the target as a planned change (policy). *(check: lint NewApi, ObsoleteSdkInt, OldTargetApi)*
 - **GRADLE-05** Lint runs with `warningsAsErrors`, `abortOnError` and `checkDependencies = true` in the app module. A baseline carries its reason in the build conventions, and baselines only shrink. *(planned check: LintBaselineOnlyShrinks)*
 - **GRADLE-06** `(policy)` Dependency updates come from a scheduled versions report, never from a mid-task bump and never as a build break.
 - **GRADLE-07** Use no non-SDK interfaces. *(check: lint DiscouragedPrivateApi, PrivateApi)*

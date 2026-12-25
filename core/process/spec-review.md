@@ -1,10 +1,12 @@
 # Spec-architecture review
 
-The review stage between the spec and the owner's approval (`core/process/working-with-agents.md`, section 2). It applies when SPEC-01 applies; a spec with the not-applicable line gets question 0 only. The rules it checks are `core/rules/core-spec.md` (SPEC-01 to SPEC-09).
+The review stage between the spec and the owner's approval (`core/process/working-with-agents.md`, section 2). It applies when SPEC-01 applies, or SPEC-10 in a project without a UI (`[spec] ui = false`); a spec with the not-applicable line gets question 0 only. The rules it checks are `core/rules/core-spec.md` (SPEC-01 to SPEC-10).
 
 **Who:** a fresh agent on the strongest model, never the author. **Input:** the spec and the repository, not the author's reasoning. **Output:** a verdict and findings written to a file; a fresh agent applies the findings to the spec. Answer each question with file:line evidence.
 
 ## Questions
+
+Without a UI, questions 1, 2, 3, 5 and 6 need a screen and are skipped, and question 0 asks instead: does the change add or change a unit (package, module, command, job)? If yes, the not-applicable line is a finding (SPEC-10). Questions 4 and 7 apply.
 
 0. Does the not-applicable line hold: does the change add or change a route, a screen, a role's access or data shown on two screens? If yes, the line is a finding (SPEC-01).
 1. For each row, open the Reference module. Does the proposed boundary match it? If not, does the stated reason hold? (SPEC-02, SPEC-07)

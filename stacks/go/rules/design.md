@@ -9,7 +9,7 @@ paths:
 
 `(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision.
 
-Each rule names a decision the spec (or, where the spec leaves it open, the plan) writes down before code; the ids in brackets are the code rules that hold the detail. The neutral spec rules (`core-spec.md`) still apply: a Go change without screens (a library, a command, a hook) writes SPEC-01's `not applicable: <reason>` line, and the decisions below are what it records instead. A section that does not apply says so in one line with the reason.
+Each rule names a decision the spec (or, where the spec leaves it open, the plan) writes down before code; the ids in brackets are the code rules that hold the detail. The neutral spec rules (`core-spec.md`) still apply: a Go change without screens (a library, a command, a hook) writes SPEC-01's `not applicable: <reason>` line, and the decisions below are what it records instead. With `[spec] ui = false` it has, in place of that line, the section `## Structure and boundaries` of SPEC-10 (GODESIGN-01 to GODESIGN-04 say what a Go spec records there) or SPEC-10's not-applicable line. A section that does not apply says so in one line with the reason.
 
 ## Package layout
 
@@ -23,7 +23,7 @@ Each rule names a decision the spec (or, where the spec leaves it open, the plan
 
 ## Error strategy
 
-- **GODESIGN-05** Per package boundary, the spec names the failures callers branch on, each as a sentinel (`errors.Is`) or a type (`errors.As`), and every other failure stays opaque, added to with `%v` (GOERR-16, GOERR-17).
+- **GODESIGN-05** Per package boundary, the spec names the failures callers branch on, each as a sentinel (`errors.Is`) or a type (`errors.AsType`, Go 1.26; `errors.As` for a lower `go` line), and every other failure stays opaque, added to with `%v` (GOERR-16, GOERR-17).
 - **GODESIGN-06** The spec names the layer that logs an error (all others return it) and each place a panic is recovered: a package's own exported entry, one crash guard per process or goroutine boundary, or a call into a third-party dependency known to panic on bad input (GOERR-07, GOERR-10).
 
 ## Context and cancellation
@@ -64,7 +64,7 @@ Applies when the module has commands. GO-48 to GO-51 are rules of the `cli` modu
 
 | Neutral term | Go |
 |---|---|
-| Screen | an HTTP handler and its template (most Go specs have none: SPEC-01's not-applicable line) |
+| Screen | an HTTP handler and its template (most Go specs have none: SPEC-01's not-applicable line, or with `[spec] ui = false` SPEC-10) |
 | SPEC-03, SPEC-04 | the "must not see" filter is one function in the domain package, not in a handler or template |
 | SPEC-05 | the least-mechanism order: language, standard library, dependency (GODESIGN-18) |
 | SPEC-07 | subcommands share one entry shape (`Main`, GO-49 in the `cli` module) |

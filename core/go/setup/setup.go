@@ -29,7 +29,9 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
 // DefaultDeadline is the time all detectors of one event share (the hook's own timeout is 10 s).
@@ -48,10 +50,15 @@ type Options struct {
 	// agent-buenzli version at a root (the Elixir form: mix.lock): the pinned version ("" when none
 	// can be read) or an error. The docs and spec offers read them.
 	PinnedVersions map[string]func(root string) (string, error)
+	// PinRefreshes are, by stack, what the items on such a pin take from Probe.Refresh at a root,
+	// with the stack's own filters; false for no offer. For a stack whose pin PinnedVersions reads,
+	// core.stacks asks it in place of Probe.Refresh and offers no refresh without it.
+	PinRefreshes map[string]func(ctx context.Context, p Probe, root string) (Refresh, bool)
 
 	goos     string                            // the OS the commands are rendered for; "" = runtime.GOOS (tests)
 	exePath  func() string                     // the running binary; nil = runningBinary (tests)
 	readFile func(path string) ([]byte, error) // reads a root's buenzli.toml; nil = readConfigFile (tests)
+	binary   string                            // the binary's version; "" = version.String() (tests)
 }
 
 func (o Options) deadline() time.Duration {
@@ -116,6 +123,10 @@ type Probe struct {
 	goos string
 	// pinned are the run's pinned-version readers by stack (Options.PinnedVersions).
 	pinned map[string]func(root string) (string, error)
+	// pinRefresh are the run's pin refreshes by stack (Options.PinRefreshes).
+	pinRefresh map[string]func(ctx context.Context, p Probe, root string) (Refresh, bool)
+	// binary is the binary's version ("" = version.String()).
+	binary string
 }
 
 func (p Probe) targetOS() string {
@@ -165,6 +176,9 @@ type Result struct {
 	// Vars fill the placeholders {name} of the item's message and fix; only the names listed in the
 	// item's options.vars are used.
 	Vars map[string]string
+	// DeclineFor is the plugin's minor version ("v0.8") when a no to this finding holds only for
+	// it; the printed decline command carries it. "" is a no for good.
+	DeclineFor string
 }
 
 // Detector tells whether one item is missing. It must only read; an error means "could not tell".
@@ -346,8 +360,11 @@ func pluginRoot(env model.HookEnv) string {
 func (o Options) evaluate(ctx context.Context, log hooklog.Logger, ev model.Event, env model.HookEnv, items []item) []evaluated {
 	present := func(it item) bool { return it.Stack == "core" || slices.Contains(env.Stacks, it.Stack) }
 	declines := loadAllDeclines(log, env.DataDir, eventRoot(ev))
+	if v, err := versions.Parse(cmp.Or(o.binary, version.String())); err == nil {
+		declines.minor = v.MinorTag()
+	}
 	base := Probe{Harness: ev.Harness, Start: ev.Start, Top: ev.Root, DataDir: env.DataDir, PluginRoot: pluginRoot(env),
-		Stacks: env.Stacks, StackRoots: env.StackRoots, Declined: declines.Has, configs: newConfigCache(o.readFile), memo: &runMemo{keys: map[string]*memoEntry{}}, log: log, goos: o.targetOS(), pinned: o.PinnedVersions}
+		Stacks: env.Stacks, StackRoots: env.StackRoots, Declined: declines.Has, configs: newConfigCache(o.readFile), memo: &runMemo{keys: map[string]*memoEntry{}}, log: log, goos: o.targetOS(), pinned: o.PinnedVersions, pinRefresh: o.PinRefreshes, binary: o.binary}
 	dctx, cancel := context.WithTimeout(ctx, o.deadline())
 	defer cancel()
 	chans := o.startDetectors(dctx, base, items, present)
@@ -625,6 +642,9 @@ func (o Options) render(log hooklog.Logger, ev model.Event, env model.HookEnv, m
 		decline := named + " setup decline " + e.it.ID
 		if e.it.Scope == "project" {
 			decline += " --root " + quotedRoot
+		}
+		if e.res.DeclineFor != "" {
+			decline += " --for " + e.res.DeclineFor
 		}
 		if env.DataDir != "" {
 			decline += " --data-dir " + sh.quote(env.DataDir)

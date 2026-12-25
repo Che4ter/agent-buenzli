@@ -66,6 +66,8 @@ defmodule Buenzli.Credo.SizeGuard do
 
   alias Buenzli.Credo.Baseline
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Calls
   alias Credo.Check.Params
   alias Credo.IssueMeta
 
@@ -280,14 +282,18 @@ defmodule Buenzli.Credo.SizeGuard do
   @web_kinds [:live_view, :live_component, :html]
 
   defp live_view?(ast, web_module) do
+    aliases = Aliases.aliases(ast)
+
     {_, found} =
       Macro.prewalk(ast, false, fn
-        {:use, _, [{:__aliases__, _, parts}, kind]} = node, acc when kind in @web_kinds ->
-          {node, acc or Enum.join(parts, ".") == web_module}
+        {:use, _, [{:__aliases__, meta, parts}, kind]} = node, acc when kind in @web_kinds ->
+          {node, acc or Aliases.full_name(parts, aliases, meta[:line]) == web_module}
 
-        {:use, _, [{:__aliases__, _, [:Phoenix, mod]} | _]} = node, _
-        when mod in [:LiveView, :LiveComponent] ->
-          {node, true}
+        {:use, _, [mod | _]} = node, acc ->
+          phoenix? =
+            Calls.module_name(mod, aliases) in ["Phoenix.LiveView", "Phoenix.LiveComponent"]
+
+          {node, acc or phoenix?}
 
         node, acc ->
           {node, acc}

@@ -7,8 +7,8 @@ defmodule Mix.Tasks.Buenzli.Gen.Common do
 
   @doc """
   Parses `args` (strict `switches`) into `{opts, positional}`. Anything but exactly
-  `length(kinds)` positional arguments of the given kinds (`:module` or `:name`), an
-  unknown switch or an invalid value raises `Mix.Error` with exit status 2 and the
+  `length(kinds)` positional arguments of the given kinds (`:module`, `:view` (a module
+  below the web namespace) or `:name`), an unknown switch or an invalid value raises `Mix.Error` with exit status 2 and the
   usage line; nothing is written.
   """
   def parse(args, switches, kinds, usage) do
@@ -25,6 +25,7 @@ defmodule Mix.Tasks.Buenzli.Gen.Common do
   end
 
   defp valid?(:module, value), do: Regex.match?(@module_regex, value)
+  defp valid?(:view, value), do: valid?(:module, value) and String.contains?(value, ".")
   defp valid?(:name, value), do: Regex.match?(@name_regex, value)
 
   # `--helper Mod.fun`
@@ -39,8 +40,13 @@ defmodule Mix.Tasks.Buenzli.Gen.Common do
     end
   end
 
-  defp valid_switches?(opts),
-    do: Enum.all?(opts, fn {key, value} -> key != :helper or valid?(:helper, value) end)
+  defp valid_switches?(opts) do
+    Enum.all?(opts, fn
+      {:helper, value} -> valid?(:helper, value)
+      {:singular, value} -> valid?(:name, value)
+      _ -> true
+    end)
+  end
 
   defp usage_error(usage), do: Mix.raise("usage: " <> usage, exit_status: 2)
 
@@ -54,4 +60,15 @@ defmodule Mix.Tasks.Buenzli.Gen.Common do
 
   def test_path(root, module),
     do: Path.join([root, "test", Macro.underscore(module) <> "_test.exs"])
+
+  @doc "The file of a LiveView: `lib/<app>_web/live/...`, where `phx.gen.live` writes."
+  def live_path(root, module), do: Path.join([root, "lib", below_live(module) <> ".ex"])
+
+  def live_test_path(root, module),
+    do: Path.join([root, "test", below_live(module) <> "_test.exs"])
+
+  defp below_live(module) do
+    [web | rest] = module |> Macro.underscore() |> Path.split()
+    Path.join([web, "live" | rest])
+  end
 end

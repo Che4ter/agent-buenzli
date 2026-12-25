@@ -1,0 +1,86 @@
+{
+  "name": "shell-edit",
+  "dispatch": "rust-fmt.json",
+  "env": {
+    "BUENZLI_RUST_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "rustfmt",
+      "script": "#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\nDiff in <stdin>:3:\n }\n \n pub fn two(v: Option<u32>) -> u32 {\n-    let   x=v.unwrap();\n+    let x = v.unwrap();\n     x\n }\n \nEOF\n"
+    },
+    {
+      "write": "Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "sed -i s/1/2/ src/lib.rs",
+        "tool_use_id": "t1"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_shell",
+      "payload_file": "claude/post_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_use_id": "t1"
+      },
+      "steps": [
+        {
+          "write": "src/lib.rs",
+          "text": "pub fn one() -> u32 {\n    1\n}\n\npub fn two(v: Option<u32>) -> u32 {\n    let   x=v.unwrap();\n    x\n}\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "rustfmt on the Rust lines this change touches:\n- src/lib.rs: line 6 is not formatted as rustfmt formats it\nFormat those lines (cargo fmt formats the whole package)."
+        },
+        "log": [
+          {
+            "hook": "rust.fmt_changed",
+            "outcome": "checked",
+            "issues": 1
+          }
+        ]
+      }
+    }
+  ]
+}

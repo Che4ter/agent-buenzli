@@ -1,6 +1,6 @@
 ---
-status: accepted
-date: 2026-12-10
+status: accepted; partly superseded by ADR-0011 (inside the range: silent)
+date: 2026-12-25
 decision-makers: owner
 category: architecture
 accepted-risk: false

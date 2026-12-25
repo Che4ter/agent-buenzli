@@ -14,6 +14,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/plugins"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
 
@@ -42,11 +43,13 @@ var coreDetectors = map[string]Detector{
 	"core.team_settings": detectTeamSettings,
 	"core.rule_header":   detectRuleHeader,
 	"core.rules_ref":     detectRulesRef,
+	"core.rules_refresh": detectRulesRefresh,
 	"core.hand_copy":     detectHandCopy,
 	"core.rules":         detectRules,
 	"core.ci_command":    detectCICommand,
 	"core.spec_gate":     detectSpecGate,
 	"core.config":        detectConfig,
+	"core.stacks":        detectStacks,
 	"core.docs":          detectDocs,
 	"core.spec_format":   detectSpecFormat,
 }
@@ -75,7 +78,7 @@ func projectRoots(p Probe) []string {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		if r := p.StackRoots[name]; r != "" && !slices.Contains(roots, r) {
+		if r := p.StackRoots[name]; r != "" && !slices.ContainsFunc(roots, project.SameDir(r)) {
 			roots = append(roots, r)
 		}
 	}
@@ -117,6 +120,16 @@ type configState struct {
 	ok     bool // parsed
 	ref    string
 	stacks []string
+	// stacksSet is whether `stacks` is written at all: absent and empty are two different configs.
+	stacksSet bool
+	// stacksErr refuses a `stacks` that is present and not a list of strings; stacks then holds
+	// the strings there are, for the lenient readers.
+	stacksErr error
+	// hasRepo and hasRef are whether `repo` and `ref` are written at all, hasOTPApp the same for
+	// `otp_app`; coreOff is `core = false`; hasElixirTable is a written `elixir` key,
+	// hasElixirFiles a written [[elixir.files]] entry.
+	// They decide what advice makes the file valid.
+	hasRepo, hasRef, hasOTPApp, coreOff, hasElixirTable, hasElixirFiles bool
 	// choices are the [docs] and [spec] answers; choicesErr is their refusal (an invalid value,
 	// `format` without `choice`, an unknown top-level key), kept apart so the lenient readers of
 	// the other items are not affected.
@@ -125,6 +138,8 @@ type configState struct {
 	// spec is the validated [spec] table (nil when absent), specErr its refusal.
 	spec    *fetchrules.SpecTable
 	specErr error
+	// parsed is the parsed text, nil when there is none.
+	parsed *fetchrules.ParsedConfig
 }
 
 // globs are the spec globs of the config: the [spec] table over the defaults.
@@ -193,14 +208,27 @@ func loadConfig(read func(string) ([]byte, error), root string) (configState, er
 	if err != nil {
 		return configState{exists: true}, err
 	}
-	st := configState{exists: true, ok: true}
+	st := configState{exists: true, ok: true, parsed: pc}
 	raw := pc.Raw()
 	st.ref, _ = raw["ref"].(string)
-	if list, isList := raw["stacks"].([]any); isList {
+	_, st.hasRepo = raw["repo"]
+	_, st.hasRef = raw["ref"]
+	_, st.hasOTPApp = raw["otp_app"]
+	st.coreOff = raw["core"] == false
+	_, st.hasElixirTable = raw["elixir"]
+	elixir, _ := raw["elixir"].(map[string]any)
+	files, _ := elixir["files"].([]any)
+	st.hasElixirFiles = len(files) > 0
+	if value, has := raw["stacks"]; has {
+		st.stacksSet = true
+		list, isList := value.([]any)
 		for _, v := range list {
 			if s, isStr := v.(string); isStr {
 				st.stacks = append(st.stacks, s)
 			}
+		}
+		if !isList || len(st.stacks) != len(list) {
+			st.stacksErr = errStacksNotStrings
 		}
 	}
 	st.choices, st.choicesErr = pc.Choices()

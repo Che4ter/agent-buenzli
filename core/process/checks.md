@@ -1,4 +1,4 @@
-> **Status (2026-11-29):** current — draft v0.1, from tightening ~30 custom checks measured on two codebases.
+> **Status (2026-12-25):** current — draft v0.1, from tightening ~30 custom checks measured on two codebases.
 
 # Checks
 
@@ -9,12 +9,15 @@ check, or a written `review-only: <why>`.
 
 ## 1. Precision before enforcement
 
-- Before a check is enforced (fails the build), run it on the **whole
-  codebase** and classify every hit, or a sample of at least 20, as TRUE
-  (a real violation), MARKER (a legitimate exception that must carry a
-  marker) or FP (false positive).
-- **≥80% correct (TRUE + MARKER) per check**, or fix the trigger first. Never
-  hand the noise to a baseline.
+- Before a check is enforced (fails the build), run it on the **whole codebase** and classify every hit, or a sample of at least 20:
+  - **TRUE:** the rule wants the code changed.
+  - **MARKER:** a justified exception whose reason is not at the site. What the check guards against is there and accepted on purpose, so a reason is owed.
+  - **STATED:** a justified exception whose code already states the reason in a form the rule accepts (a message the rule asks for, such as Rust's `expect("why it holds")`; a comment at the site that names the invariant). The reader checks that the reason is true; a false one is TRUE.
+  - **FP:** the code is right and owes no reason: the risk is visibly absent (a guard in the same function), or the finding is taste.
+  - **UNCLEAR:** the reader cannot tell.
+- **Precision = (TRUE + MARKER) / (TRUE + MARKER + FP), at least 80 % per check,** or fix the trigger first. A justified exception counts as correct for every check and every third-party lint alike. STATED and UNCLEAR are left out and reported as counts next to the number. Never hand the noise to a baseline.
+- **Fewer than 3 judged hits without STATED and UNCLEAR is "thin":** the count proves nothing either way. With few hits the check keeps the level of its group and is watched. When most hits are STATED, it is on or off only for a named reason (a real defect it reports, a contract it enforces), and that reason stands next to it in the configuration.
+- A setting that changes what the check reports (a threshold, a list of allowed types) is part of the trigger: the number holds only with it, and it ships with the check.
 - **Measured on every consuming codebase.** A check shared by several projects
   is measured on each; one measured 36% TRUE overall on its first version, and
   three checks that were precise on one codebase were under 15% TRUE on the next.
@@ -38,7 +41,9 @@ Common causes of noise and their fix:
 - A new check on an old codebase starts with a **baseline** (the current
   violations, committed) or a **ratchet** (a committed count).
 - **Ratchets only fall.** The gate fails when a count rises; when it falls,
-  the merge step lowers the committed number. Never raise one to merge.
+  the merge step lowers the committed number. A count rises only through a
+  flag of the tool that writes it, for a new or changed check, with the reason
+  in the commit, never to get a change merged.
 - A baseline entry is a debt item with an owner, not an exemption.
 
 ## 3. Markers need a reason

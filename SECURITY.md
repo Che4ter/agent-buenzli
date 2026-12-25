@@ -16,7 +16,7 @@ injection, a write outside the project root, or a hook that exposes data it shou
 
 The maintainer reads reports as time allows and answers through the advisory. There is no
 service-level promise; this is a small project. A fix lands in the next export and is
-recorded in the CHANGELOG of the affected stack.
+recorded in the root `CHANGELOG.md`, under the area of the change.
 
 ## Supported versions
 

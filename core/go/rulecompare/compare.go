@@ -28,7 +28,7 @@ const (
 	Covered    = "covered"    // the playbook has the id with the same list item (ruleids.Line.Item)
 	Edited     = "edited"     // the playbook has the id with another item text or body
 	Retired    = "retired"    // the playbook line of the id is retired; See names its successors
-	Unknown    = "unknown"    // a registered prefix whose id the playbook at that ref does not have
+	Unknown    = "unknown"    // a registered prefix whose id the playbook at that ref does not have for this project ([spec] ui)
 	Own        = "own"        // an unregistered prefix: the project's own rule
 	Unreadable = "unreadable" // the whole file: not UTF-8, over the read cap or not readable
 )
@@ -112,10 +112,15 @@ type localFile struct {
 
 // Compare builds the Report. Notes that do not stop the run (the file cap) go to stderr.
 func Compare(ctx context.Context, opts Options, stderr io.Writer) (Report, error) {
-	repo, ref, err := source(opts)
+	pc, err := fetchrules.ReadConfig(opts.Root)
 	if err != nil {
 		return Report{}, err
 	}
+	spec, err := pc.Spec()
+	if err != nil {
+		return Report{}, err
+	}
+	repo, ref := source(opts, pc)
 	files, stacks, err := readHandCopies(opts.Root, stderr)
 	if err != nil {
 		return Report{}, err
@@ -129,7 +134,7 @@ func Compare(ctx context.Context, opts Options, stderr io.Writer) (Report, error
 			fmt.Fprintf(stderr, "rules compare: warning: the playbook at %s has no stacks/%s/; its rule lines are unknown\n", ref, s)
 		}
 	}
-	index, names, pbLines, err := playbookIndex(dir, stacks)
+	index, names, pbLines, err := playbookIndex(dir, stacks, spec.HasUI())
 	if err != nil {
 		return Report{}, err
 	}
@@ -285,20 +290,14 @@ func judge(l ruleids.Line, index map[string]entry) Row {
 
 // source is the repo and ref to compare against: the options, else the root's buenzli.toml (repo,
 // ref; an Elixir-form file has neither), else fetchrules.DefaultRepo at v<the binary's version>.
-func source(opts Options) (repo, ref string, err error) {
+func source(opts Options, pc *fetchrules.ParsedConfig) (repo, ref string) {
 	repo, ref = opts.Repo, opts.Ref
-	if repo == "" || ref == "" {
-		pc, err := fetchrules.ReadConfig(opts.Root)
-		if err != nil {
-			return "", "", err
-		}
-		raw := pc.Raw()
-		if s, ok := raw["repo"].(string); ok && repo == "" {
-			repo = s
-		}
-		if s, ok := raw["ref"].(string); ok && ref == "" {
-			ref = s
-		}
+	raw := pc.Raw()
+	if s, ok := raw["repo"].(string); ok && repo == "" {
+		repo = s
+	}
+	if s, ok := raw["ref"].(string); ok && ref == "" {
+		ref = s
 	}
 	if repo == "" {
 		repo = fetchrules.DefaultRepo
@@ -306,14 +305,15 @@ func source(opts Options) (repo, ref string, err error) {
 	if ref == "" {
 		ref = "v" + version.String()
 	}
-	return repo, ref, nil
+	return repo, ref
 }
 
 // playbookIndex reads the rule lines of every rule file a generator would write from the fetched
 // playbook (core/rules/core-*.md, stacks/<s>/rules/*.md and stacks/<s>/modules/*.md, no README):
 // id -> line (the first one in path order wins), the set of output names, and the set of their
-// non-blank lines, whitespace collapsed (rest reads it).
-func playbookIndex(dir string, stacks []string) (map[string]entry, map[string]bool, map[string]bool, error) {
+// non-blank lines, whitespace collapsed (rest reads it). ui selects the text of a source with ui and
+// no-ui blocks, as the generators do (fetchrules.SelectUI).
+func playbookIndex(dir string, stacks []string, ui bool) (map[string]entry, map[string]bool, map[string]bool, error) {
 	folders := []string{"core/rules"}
 	for _, s := range stacks {
 		folders = append(folders, "stacks/"+s+"/rules", "stacks/"+s+"/modules")
@@ -346,13 +346,17 @@ func playbookIndex(dir string, stacks []string) (map[string]entry, map[string]bo
 			if !utf8.Valid(data) {
 				return nil, nil, nil, fmt.Errorf("%s: not valid UTF-8", rel)
 			}
+			text, _, err := fetchrules.SelectUI(string(data), ui)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("%s: %v", rel, err)
+			}
 			names[name] = true
-			for _, line := range strings.Split(string(data), "\n") {
+			for _, line := range strings.Split(text, "\n") {
 				if l := strings.Join(strings.Fields(line), " "); l != "" {
 					lines[l] = true
 				}
 			}
-			for _, l := range ruleids.Parse(string(data)) {
+			for _, l := range ruleids.Parse(text) {
 				if _, seen := index[l.ID]; !seen {
 					index[l.ID] = entry{line: l, file: rel}
 				}

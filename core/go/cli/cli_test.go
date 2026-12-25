@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
+	"github.com/Che4ter/agent-buenzli/core/go/refresh"
 )
 
 func TestVersion(t *testing.T) {
@@ -209,5 +210,20 @@ func TestExplainAcceptsHarnessEventNames(t *testing.T) {
 	}
 	if _, _, errs := run("PostToolUse"); !strings.HasPrefix(errs, "PostToolUse is post_edit or post_shell; name one\n") {
 		t.Errorf("PostToolUse stderr = %q", errs)
+	}
+}
+
+func TestRefreshIsRouted(t *testing.T) {
+	var out, errb strings.Builder
+	if code := (Wiring{}).Main(t.Context(), []string{"refresh", "--help"}, strings.NewReader(""), &out, &errb); code != 0 || !strings.Contains(out.String(), "usage: buenzli refresh [--root <dir>]") {
+		t.Errorf("refresh --help = %d, %q, %q, want the help", code, out.String(), errb.String())
+	}
+	out.Reset()
+	if code := (Wiring{}).Main(t.Context(), []string{"--help"}, strings.NewReader(""), &out, &errb); code != 0 || !strings.Contains(out.String(), "buenzli refresh [--root <dir>]") || !strings.Contains(out.String(), "rules and refresh") {
+		t.Errorf("--help = %q, want it to list refresh", out.String())
+	}
+	movers := map[string]refresh.Mover{"other": nil}
+	if got := (Wiring{Movers: movers}).refreshOptions().Movers; len(got) != 1 {
+		t.Errorf("movers of the refresh = %v, want the wiring's", got)
 	}
 }

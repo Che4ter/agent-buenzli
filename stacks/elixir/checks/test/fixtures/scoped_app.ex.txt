@@ -1,0 +1,140 @@
+# The app the generated code of buenzli_gen_test.exs is compiled against. The heads of
+# GenApp.Notes are those of the context `phx.gen.live` writes in an app with a scope
+# (phoenix 1.8.19, priv/templates/phx.gen.context/schema_access_scope.ex.eex); the scope and
+# the fixtures are those of `phx.gen.auth`. Ecto is no dependency of the package: the two
+# names the output needs are stand-ins, and `GenAppWeb.ChangesetForm.to_form/2` stands for
+# phoenix_ecto's form of a changeset.
+defmodule Ecto.Changeset do
+  defstruct [:data, params: %{}, errors: [], valid?: true]
+end
+
+defmodule GenApp.Accounts.User do
+  defstruct [:id]
+end
+
+defmodule GenApp.Accounts.Scope do
+  alias GenApp.Accounts.User
+
+  defstruct user: nil
+
+  def for_user(%User{} = user), do: %__MODULE__{user: user}
+end
+
+defmodule GenApp.AccountsFixtures do
+  alias GenApp.Accounts.{Scope, User}
+
+  def user_scope_fixture, do: Scope.for_user(%User{id: 1})
+end
+
+defmodule GenApp.Notes.Note do
+  defstruct [:id, :title, :user_id]
+end
+
+defmodule GenApp.Notes do
+  alias GenApp.Accounts.Scope
+  alias GenApp.Notes.Note
+
+  def subscribe_notes(%Scope{} = scope) do
+    send(self(), {:subscribed, scope.user.id})
+    :ok
+  end
+
+  def list_notes(%Scope{} = scope), do: [%Note{id: 1, user_id: scope.user.id}]
+
+  def get_note!(%Scope{} = scope, id), do: %Note{id: id, user_id: scope.user.id}
+
+  def update_note(%Scope{} = scope, %Note{} = note, attrs) do
+    true = note.user_id == scope.user.id
+
+    if attrs["title"] == "",
+      do: {:error, %{change_note(scope, note, attrs) | errors: [title: {"blank", []}], valid?: false}},
+      else: {:ok, %{note | title: attrs["title"]}}
+  end
+
+  def change_note(%Scope{} = scope, %Note{} = note, attrs \\ %{}) do
+    true = note.user_id == scope.user.id
+    %Ecto.Changeset{data: note, params: attrs}
+  end
+end
+
+defmodule GenApp.Repo do
+  def transact(fun), do: fun.()
+end
+
+defmodule GenApp.Messages do
+  def ignore(_message, socket), do: {:noreply, socket}
+end
+
+defmodule GenAppWeb.Gettext do
+  defmacro gettext(text), do: text
+end
+
+defmodule GenAppWeb.CoreComponents do
+  use Phoenix.Component
+
+  attr(:field, Phoenix.HTML.FormField, required: true)
+  attr(:type, :string, default: "text")
+  attr(:label, :string, default: nil)
+  def input(assigns), do: ~H"<input id={@field.id} name={@field.name} type={@type} />"
+
+  slot(:inner_block, required: true)
+  def button(assigns), do: ~H"<button>{render_slot(@inner_block)}</button>"
+end
+
+defmodule GenAppWeb.Layouts do
+  use Phoenix.Component
+
+  attr(:flash, :map, required: true)
+  attr(:current_scope, :map, default: nil)
+  slot(:inner_block, required: true)
+  def app(assigns), do: ~H"<main>{render_slot(@inner_block)}</main>"
+end
+
+defmodule GenAppWeb.ChangesetForm do
+  def to_form(%Ecto.Changeset{} = changeset, opts \\ []) do
+    form =
+      Phoenix.Component.to_form(changeset.params, [as: :note, errors: changeset.errors] ++ opts)
+
+    %{form | source: changeset, data: changeset.data}
+  end
+end
+
+defmodule GenAppWeb do
+  defmacro __using__(:live_view) do
+    quote do
+      use Phoenix.LiveView
+      import Phoenix.Component, except: [to_form: 1, to_form: 2]
+      import GenAppWeb.ChangesetForm
+      import GenAppWeb.CoreComponents
+      import GenAppWeb.Gettext
+      alias GenAppWeb.Layouts
+    end
+  end
+end
+
+defmodule GenAppWeb.LiveAssert do
+  defdelegate capture_renders(view, fun), to: Buenzli.LiveAssert
+  defdelegate stream_ops(renders), to: Buenzli.LiveAssert
+end
+
+# `register: false`: the generated test modules are compiled, never run by this suite.
+defmodule GenApp.DataCase do
+  defmacro __using__(opts) do
+    quote do
+      use ExUnit.Case, unquote(Keyword.put(opts, :register, false))
+    end
+  end
+end
+
+defmodule GenAppWeb.ConnCase do
+  defmacro __using__(opts) do
+    quote do
+      use ExUnit.Case, unquote(Keyword.put(opts, :register, false))
+      import Phoenix.ConnTest
+      import GenAppWeb.ConnCase
+      @endpoint GenAppWeb.Endpoint
+    end
+  end
+
+  def register_and_log_in_user(context), do: context
+end

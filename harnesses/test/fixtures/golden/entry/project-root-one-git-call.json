@@ -21,7 +21,7 @@
           "root": "@PROJECT@"
         },
         "files": {
-          "@HOME@/git-calls": "rev-parse --show-toplevel\n"
+          "@HOME@/git-calls": "--no-optional-locks -c diff.autoRefreshIndex=false rev-parse --show-toplevel\n"
         }
       }
     },
@@ -42,7 +42,7 @@
           "root": null
         },
         "files": {
-          "@HOME@/git-calls": "rev-parse --show-toplevel\n"
+          "@HOME@/git-calls": "--no-optional-locks -c diff.autoRefreshIndex=false rev-parse --show-toplevel\n"
         }
       }
     }

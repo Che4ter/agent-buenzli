@@ -9,7 +9,7 @@ paths:
 
 # OTP
 
-`(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision.
+`(policy)`: a project decision, not an official doc; a project overlay may differ.
 
 ## When a process
 
@@ -23,9 +23,9 @@ paths:
 ## Calls, exits, init
 
 - **OTP-06** `(policy)` A public wrapper around `GenServer.call` documents what a dead or slow server means, and never `catch :exit, _ -> :ok`.
-- **OTP-22** `(policy)` A wrapper that a LiveView or a user action calls catches `:exit` and returns a tagged error covering `:noproc`, `:timeout` and `{:shutdown, _}`/`:normal`; a boot-critical server's wrapper may instead let the exit crash the caller. *(check: ExitCatchAll)*
+- **OTP-22** `(policy)` A wrapper that a LiveView or a user action calls catches every `:exit` and returns a tagged error (a crash reason of the callee and `:killed` too, not only `:noproc` and `:timeout`); a boot-critical server's wrapper may instead let the exit crash the caller. *(check: ExitCatchAll)*
 - **OTP-07** `(policy)` Every blocking wait has a chosen bound (`GenServer.call/3` default 5000 ms, `Task.await/2`, `Task.yield/2`). A `GenServer.call`, `Task.await` or `Task.yield` with `:infinity` carries `# infinity-ok: <reason>`; `Task.async_stream` with `timeout: :infinity` is fine when each item is bounded. A caller that catches a call timeout ignores the late `{ref, reply}`. *(check: InfinityNeedsReason)*
-- **OTP-08** `(policy)` `init/1` blocks `start_link` and the supervisor. Slow I/O goes to `handle_continue/2`. I/O in `init/1` only when the app must not start without the resource, with `# init-io-ok: <reason>`. A resource that may be absent is retried with a timer, not by crashing. `handle_continue` does not prevent a crash loop: its crash counts against the same restart budget. *(advisory check: NoIoInInit)*
+- **OTP-08** `(policy)` `init/1` blocks `start_link` and the supervisor. Slow I/O goes to `handle_continue/2`. I/O in `init/1` only when the app must not start without the resource, with `# init-io-ok: <reason>`. A resource that may be absent is retried with a timer, not by crashing. `handle_continue` does not prevent a crash loop: its crash counts against the same restart budget. *(check: NoIoInInit)*
 
 ## Tasks
 
@@ -37,7 +37,7 @@ paths:
 
 - **OTP-12** Name singletons by module and per-entity processes with `{:via, Registry, {Reg, key}}`; never atoms from ids (UNSAFE-06).
 - **OTP-13** Each process sits under the supervisor whose lifetime it shares, after the processes it depends on (Repo, PubSub, Registry); shutdown runs in reverse.
-- **OTP-23** A one-off mix task or release script that needs the application starts it in a role that skips the main node's boot recovery, job queues and sweepers (a config value set before the start), or starts only what it needs (`Mix.Task.run("app.config")`, then the repo). *prevents* a maintenance task that resets the running node's in-flight jobs or sweeps its data. *(planned check: TaskStartsFullApp)*
+- **OTP-23** A one-off mix task or release script that needs the application starts it in a role that skips the main node's boot recovery, job queues and sweepers (a config value set before the start), or starts only what it needs (`Mix.Task.run("app.config")`, then the repo). *prevents* a maintenance task that resets the running node's in-flight jobs or sweeps its data.
 - **OTP-24** A self-scheduled message (`Process.send_after/3`: tick, deadline, idle timer) carries a token (`make_ref/0`) that the process stores per timer key; the handler drops a message whose token is not the stored one. *prevents* acting on a stale timer: `Process.cancel_timer/1` does not remove a message that was already sent. *(review: can a cancelled or replaced timer's message still arrive and act?)*
 
 ## ETS and persistent_term

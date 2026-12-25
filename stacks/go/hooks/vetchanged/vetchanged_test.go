@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -13,21 +14,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
-	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/modcache"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
 // stubTools answers the toolchain calls from fields; vetOut is the JSON of go vet -json.
 type stubTools struct {
 	rootErr     error
 	unformatted bool
+	gofmtErr    error
+	listErr     error // go list's error
 	vetOut      string
 	vetStderr   string // go vet's stderr; with vetCode the run of a package that does not load
 	vetCode     int
 	vetBlocks   bool                                       // vet waits for ctx to end, then times out
 	onVet       func(ctx context.Context, ip string) error // called first by vet; an error is vet's
+	onRoot      func()                                     // called by goroot before it returns
+	onModule    func() error                               // called by forModule; its error is forModule's
 	calls       *[]string
 }
 
@@ -39,16 +47,26 @@ func (s stubTools) note(call string) {
 
 func (s stubTools) goroot(context.Context, string) (string, error) {
 	s.note("goroot")
+	if s.onRoot != nil {
+		s.onRoot()
+	}
 	return "/goroot", s.rootErr
+}
+
+func (s stubTools) forModule(context.Context, string) (tools, error) {
+	if s.onModule != nil {
+		return s, s.onModule()
+	}
+	return s, nil
 }
 
 func (s stubTools) gofmt(_ context.Context, _, file string) (bool, error) {
 	s.note("gofmt " + filepath.Base(file))
-	return s.unformatted, nil
+	return s.unformatted, s.gofmtErr
 }
 
 func (s stubTools) importPath(_ context.Context, mod, dir string) (string, error) {
-	return "example.com/m/" + filepath.ToSlash(relTo(mod, dir)), nil
+	return "example.com/m/" + filepath.ToSlash(gotool.RelTo(mod, dir)), s.listErr
 }
 
 func (s stubTools) vet(ctx context.Context, _, ip string) (vetRun, error) {
@@ -141,6 +159,56 @@ func TestHandleReportsVetAndGofmt(t *testing.T) {
 	}
 }
 
+// TestGofmtOnOtherPlatformFile: a file this host does not build is formatted all the same; only
+// go vet leaves it out.
+func TestGofmtOnOtherPlatformFile(t *testing.T) {
+	other := "x_windows.go"
+	if runtime.GOOS == "windows" {
+		other = "x_linux.go"
+	}
+	tests := []struct {
+		name  string
+		files map[string]string
+		edits []string
+		want  []string // the tool calls
+	}{
+		{"name of another platform", map[string]string{other: "package m\n"}, []string{other},
+			[]string{"goroot", "gofmt " + other}},
+		{"build tag not set", map[string]string{"i_test.go": "//go:build integration\n\npackage m\n"}, []string{"i_test.go"},
+			[]string{"goroot", "gofmt i_test.go"}},
+		{"beside a file of this host", map[string]string{other: "package m\n", "a.go": "package m\n"}, []string{other, "a.go"},
+			[]string{"goroot", "gofmt " + other, "gofmt a.go", "vet example.com/m/."}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := logLines(t)
+			root := module(t, tc.files)
+			var calls []string
+			h := hook{tools: stubTools{unformatted: true, vetOut: "{}", calls: &calls}}
+			ev := edit(root, tc.edits[0])
+			for _, rel := range tc.edits[1:] {
+				ev.Edits = append(ev.Edits, edit(root, rel).Edits...)
+			}
+			d := mustHandle(t, h, ev, model.HookEnv{DataDir: t.TempDir()})
+			if diff := cmp.Diff(tc.want, calls); diff != "" {
+				t.Errorf("tool calls (-want +got):\n%s", diff)
+			}
+			want := header
+			for _, rel := range tc.edits {
+				want += "\n" + rel + " is not gofmt-formatted; run gofmt -w " + rel
+			}
+			if diff := cmp.Diff([]string{want}, d.Context); diff != "" {
+				t.Errorf("context (-want +got):\n%s", diff)
+			}
+			// the first edit of each row is the file this host does not build
+			skipped := map[string]any{"tool": "vet", "file": tc.edits[0], "outcome": "skipped", "reason": string(reasonBuildIgnored)}
+			if recs := logs(); !hasRecord(recs, skipped) {
+				t.Errorf("log = %v, want a record %v", recs, skipped)
+			}
+		})
+	}
+}
+
 func TestRepeatSuppressedInTheSession(t *testing.T) {
 	root := module(t, map[string]string{"a.go": "package m\n"})
 	h := hook{tools: stubTools{vetOut: printfLine}}
@@ -227,22 +295,28 @@ func TestMoreLineKeepsItsRoom(t *testing.T) {
 	}
 }
 
-func TestToolchainAndMissingGoAreLoggedSkips(t *testing.T) {
+// TestToolchainAndMissingGoAreTold: the skip is logged and, since no setup item reports a missing
+// toolchain or go, told once per agent of a session with the folders of the edited files.
+func TestToolchainAndMissingGoAreTold(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		err    error
-		reason string
+		name, reason, notice string
+		err                  error
 	}{
-		{"toolchain", fmt.Errorf("%w: go.mod requires go >= 1.99", errToolchain), "toolchain not available"},
-		{"no go", errNoGo, "no go binary"},
+		{"toolchain", "toolchain not available", "Not checked (toolchain not available): ., sub", fmt.Errorf("%w: go.mod requires go >= 1.99", gotool.ErrToolchain)},
+		{"no go", "no go binary", "Not checked (no go binary): ., sub", errNoGo},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := logLines(t)
-			root := module(t, map[string]string{"a.go": "package m\n"})
+			root := module(t, map[string]string{"a.go": "package m\n", "sub/b.go": "package b\n"})
 			h := hook{tools: stubTools{rootErr: tc.err, vetOut: printfLine}}
-			d, err := h.handle(t.Context(), edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()})
-			if err != nil || len(d.Context) != 0 {
-				t.Errorf("handle = %q, %v, want silence", d.Context, err)
+			ev := edit(root, "a.go")
+			ev.Edits = append(ev.Edits, edit(root, "sub/b.go").Edits...)
+			env := model.HookEnv{DataDir: t.TempDir()}
+			if d := mustHandle(t, h, ev, env); len(d.Context) != 1 || d.Context[0] != tc.notice {
+				t.Errorf("handle = %q, want [%q]", d.Context, tc.notice)
+			}
+			if d := mustHandle(t, h, ev, env); len(d.Context) != 0 {
+				t.Errorf("handle(again) = %q, want silence", d.Context)
 			}
 			if recs := logs(); !hasRecord(recs, map[string]any{"outcome": "skipped", "reason": tc.reason}) {
 				t.Errorf("log = %v, want a skipped record with reason %q", recs, tc.reason)
@@ -251,26 +325,191 @@ func TestToolchainAndMissingGoAreLoggedSkips(t *testing.T) {
 	}
 }
 
+// TestOverCapIsTold: go list and go vet with output over the cap name the package folder once; a
+// gofmt finding of the same run is told before it.
+func TestOverCapIsTold(t *testing.T) {
+	over := func(context.Context, string) error { return errCut }
+	for _, tc := range []struct {
+		name  string
+		tools stubTools
+		want  func(root string) string
+	}{
+		{"go vet", stubTools{onVet: over}, func(string) string { return "Not checked (output over the cap): sub" }},
+		{"go list", stubTools{listErr: errCut}, func(string) string { return "Not checked (output over the cap): sub" }},
+		{"go env", stubTools{rootErr: errCut}, func(string) string { return "Not checked (output over the cap): sub" }},
+		{"beside a finding", stubTools{onVet: over, unformatted: true}, func(string) string {
+			b := filepath.Join("sub", "b.go")
+			return header + "\n" + b + " is not gofmt-formatted; run gofmt -w " + b + "\nNot checked (output over the cap): sub"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := module(t, map[string]string{"sub/b.go": "package b\n"})
+			d := mustHandle(t, hook{tools: tc.tools}, edit(root, "sub/b.go"), model.HookEnv{DataDir: t.TempDir()})
+			if want := tc.want(root); len(d.Context) != 1 || d.Context[0] != want {
+				t.Errorf("handle = %q, want [%q]", d.Context, want)
+			}
+		})
+	}
+}
+
+func TestOverCapIsToldOnce(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	h := hook{tools: stubTools{onVet: func(context.Context, string) error { return errCut }}}
+	env := model.HookEnv{DataDir: t.TempDir()}
+	if d := mustHandle(t, h, edit(root, "a.go"), env); len(d.Context) != 1 {
+		t.Fatalf("handle = %q, want the notice", d.Context)
+	}
+	if d := mustHandle(t, h, edit(root, "a.go"), env); len(d.Context) != 0 {
+		t.Errorf("handle(again) = %q, want silence", d.Context)
+	}
+}
+
+// TestNotCheckedNoticeNeedsRoom: the notice never takes the room of a finding, and a notice that
+// did not fit is told by a later run.
+func TestNotCheckedNoticeNeedsRoom(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	h := hook{tools: stubTools{unformatted: true, onVet: func(context.Context, string) error { return errCut }}}
+	data := t.TempDir()
+	want := header + "\na.go is not gofmt-formatted; run gofmt -w a.go"
+	env := model.HookEnv{DataDir: data, Budget: model.Budget{Unit: model.Bytes, Max: 1000}, Room: len(want) + 5}
+	if d := mustHandle(t, h, edit(root, "a.go"), env); len(d.Context) != 1 || d.Context[0] != want {
+		t.Errorf("handle(room for the finding) = %q, want [%q]", d.Context, want)
+	}
+	env.Room = 1000
+	const notice = "Not checked (output over the cap): ."
+	if d := mustHandle(t, h, edit(root, "a.go"), env); len(d.Context) != 1 || d.Context[0] != notice {
+		t.Errorf("handle(next run) = %q, want [%q]", d.Context, notice)
+	}
+	env.Room = 5
+	env.DataDir = t.TempDir()
+	if d := mustHandle(t, h, edit(root, "a.go"), env); len(d.Context) != 0 {
+		t.Errorf("handle(no room at all) = %q, want silence", d.Context)
+	}
+}
+
+func TestVetTimeoutIsTold(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		tools stubTools
+	}{
+		{"go vet", stubTools{vetBlocks: true}},
+		{"gofmt", stubTools{gofmtErr: errTimeout}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := module(t, map[string]string{"a.go": "package m\n"})
+			h := hook{tools: tc.tools, total: 200 * time.Millisecond}
+			d := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()})
+			if want := "Not checked (time): ."; len(d.Context) != 1 || d.Context[0] != want {
+				t.Errorf("handle = %q, want [%q]", d.Context, want)
+			}
+		})
+	}
+}
+
+// TestLookupTimeoutIsTold: a file whose changed lines were not looked up in time was not checked.
+func TestLookupTimeoutIsTold(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	t0 := time.Now()
+	late := false
+	h := hook{ // the clock jumps past the deadline once go env has answered
+		tools: stubTools{onRoot: func() { late = true }},
+		clock: func() time.Time {
+			if late {
+				return t0.Add(time.Hour)
+			}
+			return t0
+		},
+	}
+	logs := logLines(t)
+	d := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()})
+	if want := "Not checked (time): ."; len(d.Context) != 1 || d.Context[0] != want {
+		t.Errorf("handle = %q, want [%q]", d.Context, want)
+	}
+	if want := map[string]any{"tool": "gofmt", "file": "a.go", "outcome": "skipped", "reason": "time"}; !hasRecord(logs(), want) {
+		t.Errorf("log = %v, want a record %v", logs(), want)
+	}
+}
+
+// TestRequeuedFilesAreNotTold: files the deadline cut off but queued again are checked by the next
+// run, so no notice names them; the edited files are not queued again and are named.
+func TestRequeuedFilesAreNotTold(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n", "sub/b.go": "package b\n"})
+	data := t.TempDir()
+	h := hook{tools: stubTools{vetBlocks: true}, total: 300 * time.Millisecond}
+	_, queue := h.statePaths(data, root)
+	if err := os.MkdirAll(filepath.Dir(queue), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !enqueue(t.Context(), &projlock.PutBack{}, root, queue, []string{filepath.Join(root, "sub", "b.go")}) {
+		t.Fatal("enqueue failed")
+	}
+	d := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: data})
+	if want := "Not checked (time): ."; len(d.Context) != 1 || d.Context[0] != want {
+		t.Errorf("handle = %q, want [%q]", d.Context, want)
+	}
+}
+
+// TestQueuedForTheNextRunIsNotTold: a run cut off before its first check, in go env or in the
+// go.work question, queues its files; without a queue they are dropped and named.
+func TestQueuedForTheNextRunIsNotTold(t *testing.T) {
+	pass := func() { time.Sleep(300 * time.Millisecond) }
+	for _, tc := range []struct {
+		name  string
+		tools stubTools
+	}{
+		{"go env", stubTools{rootErr: errTimeout, onRoot: pass}},
+		{"go.work", stubTools{onModule: func() error { pass(); return nil }}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := module(t, map[string]string{"a.go": "package m\n"})
+			h := hook{tools: tc.tools, total: 200 * time.Millisecond}
+			if d := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()}); len(d.Context) != 0 {
+				t.Errorf("handle = %q, want silence", d.Context)
+			}
+			h.cacheDir = func() (string, error) { return "", errors.New("no cache folder") }
+			d := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{})
+			if want := "Not checked (time): ."; len(d.Context) != 1 || d.Context[0] != want {
+				t.Errorf("handle(no state folder) = %q, want [%q]", d.Context, want)
+			}
+		})
+	}
+}
+
+// TestUnchangedFileIsNotTold: a file without changed lines has nothing to check.
+func TestUnchangedFileIsNotTold(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if d := mustHandle(t, hook{tools: stubTools{}}, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()}); len(d.Context) != 0 {
+		t.Errorf("handle(unchanged file) = %q, want silence", d.Context)
+	}
+}
+
 func TestUndecodableVetOutputLogsTheDecodeKind(t *testing.T) {
 	logs := logLines(t)
 	root := module(t, map[string]string{"a.go": "package m\n"})
 	h := hook{tools: stubTools{vetOut: "a.go:1:1: not json\n"}}
-	if d := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()}); len(d.Context) != 0 {
-		t.Errorf("handle = %q, want silence", d.Context)
-	}
+	mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()})
 	if recs := logs(); !hasRecord(recs, map[string]any{"tool": "vet", "outcome": "error", "error": "decode"}) {
 		t.Errorf("log = %v, want a vet error record of kind decode", recs)
 	}
 }
 
-func TestDeadlineEndsTheRunSilently(t *testing.T) {
+func TestDeadlineEndsTheRun(t *testing.T) {
 	logs := logLines(t)
 	root := module(t, map[string]string{"a.go": "package m\n"})
 	h := hook{tools: stubTools{vetBlocks: true}, total: 200 * time.Millisecond}
 	t0 := time.Now()
 	d, err := h.handle(t.Context(), edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()})
-	if err != nil || len(d.Context) != 0 {
-		t.Errorf("handle = %q, %v, want silence", d.Context, err)
+	if err != nil || len(d.Context) != 1 {
+		t.Errorf("handle = %q, %v, want the not-checked notice alone", d.Context, err)
 	}
 	if elapsed := time.Since(t0); elapsed > 5*time.Second {
 		t.Errorf("handle took %v, want about the 200 ms budget", elapsed)
@@ -398,8 +637,9 @@ func TestQueueLeftForTheNextRunAtTheDeadline(t *testing.T) {
 	tests := []struct {
 		name   string
 		margin time.Duration
-		// blockB makes the vet of package b wait for the deadline.
-		blockB bool
+		// endAtB ends the run when the vet of package b starts (the caller's ctx, as the deadline
+		// does), so no case waits on a real budget.
+		endAtB bool
 		want   []string // calls
 	}{
 		// b.go is queued during the check of a.go, then the deadline is within the margin: not drained.
@@ -414,19 +654,21 @@ func TestQueueLeftForTheNextRunAtTheDeadline(t *testing.T) {
 			data := t.TempDir()
 			queue := queuePathAt(t, hook{}, data, root)
 			bPath := filepath.Join(root, "b", "b.go")
-			onVet := func(ctx context.Context, ip string) error {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			onVet := func(_ context.Context, ip string) error {
 				if ip != "example.com/m/b" {
 					return projlock.Enqueue(t.Context(), queue, bPath)
 				}
-				if tc.blockB {
-					<-ctx.Done()
+				if tc.endAtB {
+					cancel()
 					return errTimeout
 				}
 				return nil
 			}
 			var calls []string
-			h := hook{tools: stubTools{calls: &calls, onVet: onVet}, margin: tc.margin, total: 500 * time.Millisecond}
-			if _, err := h.handle(t.Context(), edit(root, "a.go"), model.HookEnv{DataDir: data}); err != nil {
+			h := hook{tools: stubTools{calls: &calls, onVet: onVet}, margin: tc.margin}
+			if _, err := h.handle(ctx, edit(root, "a.go"), model.HookEnv{DataDir: data}); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(calls, tc.want) {
@@ -436,6 +678,36 @@ func TestQueueLeftForTheNextRunAtTheDeadline(t *testing.T) {
 				t.Errorf("queue after the run = %v, %v; want [%s]", left, err, bPath)
 			}
 		})
+	}
+}
+
+// The run ends (here: the caller's ctx, as the deadline does) while goroot runs, and goroot still
+// answers: no check has run, so the edited file is queued for the next run.
+func TestRunEndedAfterGorootQueuesTheEditedFiles(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	data := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls []string
+	logs := logLines(t)
+	asked := false
+	h := hook{tools: stubTools{calls: &calls, onRoot: cancel, onModule: func() error { asked = true; return nil }}}
+	if _, err := h.handle(ctx, edit(root, "a.go"), model.HookEnv{DataDir: data}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"goroot"}; !slices.Equal(calls, want) {
+		t.Errorf("calls = %v, want %v (no check after the run ended)", calls, want)
+	}
+	if asked {
+		t.Error("forModule was called after the run ended, want no go.work question")
+	}
+	if want := map[string]any{"outcome": "timeout", "step": "goroot", "requeued": float64(1)}; !hasRecord(logs(), want) {
+		t.Errorf("log %v, want a record %v", logs(), want)
+	}
+	_, queue := h.statePaths(data, root)
+	want := []string{filepath.Join(root, "a.go")}
+	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, want) {
+		t.Errorf("queue after the run = %v, %v; want %v", left, err, want)
 	}
 }
 
@@ -460,32 +732,6 @@ func TestLockWaitEndedByTheDeadlineQueuesTheFiles(t *testing.T) {
 	want := []string{filepath.Join(root, "a.go")}
 	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, want) {
 		t.Errorf("queue = %v, %v; want %v", left, err, want)
-	}
-}
-
-func TestInModuleMapsSymlinkResolvedPaths(t *testing.T) {
-	real := t.TempDir()
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Skipf("no symlinks: %v", err)
-	}
-	resolved, err := filepath.EvalSymlinks(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := filepath.Join(t.TempDir(), "x.go")
-	tests := []struct{ name, file, want string }{
-		{"relative", "a.go", filepath.Join(link, "a.go")},
-		{"absolute under the module", filepath.Join(link, "a.go"), filepath.Join(link, "a.go")},
-		{"absolute under the resolved folder", filepath.Join(resolved, "b", "a.go"), filepath.Join(link, "b", "a.go")},
-		{"outside", other, other},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := inModule(link, tc.file); got != tc.want {
-				t.Errorf("inModule(%q, %q) = %q, want %q", link, tc.file, got, tc.want)
-			}
-		})
 	}
 }
 
@@ -528,11 +774,36 @@ func TestModulesMissingToldOnce(t *testing.T) {
 	if d := mustHandle(t, h, sub, env); len(d.Context) != 1 {
 		t.Errorf("handle(modules missing, subagent) = %q, want the notice", d.Context)
 	}
-	if unseen := reported.Open(env.DataDir, "s1", "").Unseen(t.Context(), []reported.Key{modcache.Key(root)}); len(unseen) != 0 {
-		t.Errorf("modcache.Key(root) unseen after the notice, want it recorded (the key staticcheck_commit shares)")
+	if unseen := reported.Open(env.DataDir, "s1", "").Unseen(t.Context(), []reported.Key{gonotice.Key(root, gonotice.CacheMissing)}); len(unseen) != 0 {
+		t.Errorf("gonotice.Key(root, CacheMissing) unseen after the notice, want it recorded (the key staticcheck_commit shares)")
 	}
 	want := map[string]any{"tool": "vet", "outcome": "skipped", "reason": "modules_missing",
 		"detail": "a.go:9:2: module lookup disabled by GOPROXY=off"}
+	if recs := logs(); !hasRecord(recs, want) {
+		t.Errorf("log = %v, want a record %v", recs, want)
+	}
+}
+
+// TestVetGoListModuleMissing: a module below go 1.17 fails in go list, not in go vet, when its
+// dependency is not in the module cache; the cause is told all the same.
+func TestVetGoListModuleMissing(t *testing.T) {
+	logs := logLines(t)
+	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOWORK", "off")
+	const sum = "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	root := module(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.16\n\nrequire example.com/dep v1.0.0\n",
+		"go.sum": "example.com/dep v1.0.0 " + sum + "\nexample.com/dep v1.0.0/go.mod " + sum + "\n",
+		"a.go":   "package m\n\nimport \"example.com/dep\"\n\nfunc f() { dep.Do() }\n",
+	})
+	ev := edit(root, "a.go")
+	ev.Root = root
+	d := mustHandle(t, hook{}, ev, model.HookEnv{DataDir: t.TempDir()})
+	if len(d.Context) != 1 || d.Context[0] != noticeOf {
+		t.Errorf("handle(go 1.16, empty module cache) = %q, want [%q]", d.Context, noticeOf)
+	}
+	want := map[string]any{"tool": "vet", "outcome": "skipped", "reason": "modules_missing"}
 	if recs := logs(); !hasRecord(recs, want) {
 		t.Errorf("log = %v, want a record %v", recs, want)
 	}
@@ -556,8 +827,8 @@ func TestModulesMissingKeyFollowsSymlinks(t *testing.T) {
 	if d := mustHandle(t, h, ev, env); len(d.Context) != 1 || d.Context[0] != noticeOf {
 		t.Errorf("handle(symlinked module) = %q, want [%q]", d.Context, noticeOf)
 	}
-	if unseen := reported.Open(env.DataDir, "s1", "").Unseen(t.Context(), []reported.Key{modcache.Key(root)}); len(unseen) != 0 {
-		t.Errorf("modcache.Key(resolved root) unseen after a notice through the symlink, want it recorded")
+	if unseen := reported.Open(env.DataDir, "s1", "").Unseen(t.Context(), []reported.Key{gonotice.Key(root, gonotice.CacheMissing)}); len(unseen) != 0 {
+		t.Errorf("gonotice.Key(resolved root, CacheMissing) unseen after a notice through the symlink, want it recorded")
 	}
 }
 
@@ -605,6 +876,22 @@ func TestGenuineCompileErrorStaysSilent(t *testing.T) {
 	}
 }
 
+// TestOwnPackageImportStaysSilent: an import of a missing package of the module itself is a
+// compile error, not a dependency to get.
+func TestOwnPackageImportStaysSilent(t *testing.T) {
+	logs := logLines(t)
+	root := module(t, map[string]string{"go.mod": "module example.com/m\n\ngo 1.27\n", "a.go": "package m\n"})
+	const stderr = "a.go:3:8: no required module provides package example.com/m/nothing; to add it:\n\tgo get example.com/m/nothing\n"
+	h := hook{tools: stubTools{vetStderr: stderr, vetCode: 1}}
+	if d := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()}); len(d.Context) != 0 {
+		t.Errorf("handle(missing own package) = %q, want silence", d.Context)
+	}
+	want := map[string]any{"tool": "vet", "outcome": "skipped", "reason": "does not compile"}
+	if recs := logs(); !hasRecord(recs, want) {
+		t.Errorf("log = %v, want a record %v", recs, want)
+	}
+}
+
 // holdGuard holds the guard of the queue file at queue (projlock's lock next to it) and releases
 // it after d, as another hook run reading or writing the queue would.
 func holdGuard(t *testing.T, queue string, d time.Duration) {
@@ -646,7 +933,7 @@ func TestModuleReachedAfterTheDeadlineQueuesItsFiles(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // the run's deadline has passed
 	files := []string{filepath.Join(root, "a.go"), filepath.Join(root, "b.go")}
-	if out := h.checkModule(ctx, &projlock.PutBack{}, data, root, files); len(out) != 0 {
+	if out := h.checkModule(ctx, &projlock.PutBack{}, data, root, files, &gonotice.Unchecked{}); len(out) != 0 {
 		t.Errorf("checkModule(done ctx) = %v, want no findings", out)
 	}
 	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, files) {
@@ -676,8 +963,9 @@ func TestPutBackBoundPerRun(t *testing.T) {
 	}
 	ev.Cwd = roots[0]
 	t0 := time.Now()
-	if d := mustHandle(t, h, ev, model.HookEnv{DataDir: data}); len(d.Context) != 0 {
-		t.Errorf("handle(ten modules past the deadline) = %q, want silence", d.Context)
+	// the files that could not be queued are dropped, so each module's are named as not checked
+	if d := mustHandle(t, h, ev, model.HookEnv{DataDir: data}); len(d.Context) != 1 || strings.Count(d.Context[0], "Not checked (time): ") != len(roots) {
+		t.Errorf("handle(ten modules past the deadline) = %q, want a not-checked line per module", d.Context)
 	}
 	if el := time.Since(t0); el > putBackWait+time.Second {
 		t.Errorf("handle(ten modules, held guards) took %v; want under %v", el, putBackWait+time.Second)
@@ -688,5 +976,241 @@ func TestPutBackBoundPerRun(t *testing.T) {
 		if !hasRecord(recs, want) {
 			t.Errorf("log = %v, want a record %v", recs, want)
 		}
+	}
+}
+
+// TestVetModuleOutsideWorkspace: a module beside the ones go.work lists is checked, and one that
+// go.work lists still loads the sibling module it needs.
+func TestVetModuleOutsideWorkspace(t *testing.T) {
+	const printf = "\nimport \"fmt\"\n\nfunc F() { fmt.Printf(\"%d\", \"x\") }\n"
+	tests := []struct{ name, work, modFile, file string }{
+		{"not listed", "go 1.22\n\nuse ./a\n", "module example.com/b\n\ngo 1.22\n", "package b\n" + printf},
+		{"listed, needs a", "go 1.22\n\nuse (\n\t./a\n\t./b\n)\n", "module example.com/b\n\ngo 1.22\n\nrequire example.com/a v0.0.0\n",
+			"package b\n\nimport _ \"example.com/a\"\n" + printf},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOFLAGS", "")
+			t.Setenv("GOWORK", "")
+			logs := logLines(t)
+			root := module(t, map[string]string{"go.work": tc.work, "a/go.mod": "module example.com/a\n\ngo 1.22\n", "a/a.go": "package a\n",
+				"b/go.mod": tc.modFile, "b/b.go": tc.file})
+			d := mustHandle(t, hook{}, edit(root, "b/b.go"), model.HookEnv{DataDir: t.TempDir()})
+			if len(d.Context) != 1 || !strings.Contains(d.Context[0], "fmt.Printf format %d has arg \"x\" of wrong type string") {
+				t.Errorf("handle(printf bug in b) = %q, want the finding", d.Context)
+			}
+			if recs := logs(); !hasRecord(recs, map[string]any{"tool": "vet", "outcome": "checked", "issues": float64(1)}) {
+				t.Errorf("log = %v, want vet checked with 1 issue", recs)
+			}
+		})
+	}
+}
+
+// TestUnknownWorkspaceIsLoggedOnce: when the go.work question has no answer the module is checked
+// in the environment as it is, with one line in the log; it is asked once for all its packages.
+func TestUnknownWorkspaceIsLoggedOnce(t *testing.T) {
+	logs := logLines(t)
+	root := module(t, map[string]string{"a.go": "package m\n", "p/b.go": "package p\n"})
+	asked := 0
+	h := hook{tools: stubTools{vetOut: printfLine, onModule: func() error { asked++; return errors.New("go env GOWORK: boom") }}}
+	ev := edit(root, "a.go")
+	ev.Edits = append(ev.Edits, model.EditedFile{Path: filepath.Join(root, "p", "b.go"), ByDiff: true})
+	if d := mustHandle(t, h, ev, model.HookEnv{DataDir: t.TempDir()}); len(d.Context) != 1 {
+		t.Errorf("handle(unknown workspace) = %q, want the vet finding", d.Context)
+	}
+	lines := 0
+	for _, r := range logs() {
+		if r["step"] == "go.work" {
+			lines++
+		}
+	}
+	if asked != 1 || lines != 1 {
+		t.Errorf("handle(two packages) asked %d times and logged %d go.work lines, want 1 and 1", asked, lines)
+	}
+}
+
+// TestRunEndedInTheWorkspaceQuestionQueuesTheEditedFiles: the run ends while the go.work question
+// is open; the edited files are queued for the next run, not lost.
+func TestRunEndedInTheWorkspaceQuestionQueuesTheEditedFiles(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	data := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h := hook{tools: stubTools{onModule: func() error { cancel(); return context.Canceled }}}
+	if _, err := h.handle(ctx, edit(root, "a.go"), model.HookEnv{DataDir: data}); err != nil {
+		t.Fatal(err)
+	}
+	_, queue := h.statePaths(data, root)
+	want := []string{filepath.Join(root, "a.go")}
+	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, want) {
+		t.Errorf("queue after the run = %v, %v; want %v", left, err, want)
+	}
+}
+
+// toldOnce runs the hook twice on one edit with one data folder: the first run says want (nothing
+// when empty), the second nothing.
+func toldOnce(t *testing.T, h hook, root, rel, data, want string) {
+	t.Helper()
+	env := model.HookEnv{DataDir: data}
+	var first []string
+	if want != "" {
+		first = []string{want}
+	}
+	for _, wanted := range [][]string{first, nil} {
+		d := mustHandle(t, h, edit(root, rel), env)
+		if diff := cmp.Diff(wanted, d.Context); diff != "" {
+			t.Errorf("handle context (-want +got):\n%s", diff)
+		}
+	}
+}
+
+// TestFailedVetIsTold: a go vet, go list or go env that fails for another reason than code that
+// does not load or parse left the package unchecked.
+func TestFailedVetIsTold(t *testing.T) {
+	broke := func(context.Context, string) error { return fmt.Errorf("%w: go vet exit 1", errFailed) }
+	for _, tc := range []struct {
+		name  string
+		tools stubTools
+	}{
+		{"vet does not run", stubTools{onVet: broke}},
+		{"vet fails on the machine", stubTools{vetStderr: "go: creating work dir: stat /x: permission denied\n", vetCode: 1}},
+		{"vet output not decodable", stubTools{vetOut: "nonsense"}},
+		{"go.mod cannot be read", stubTools{vetStderr: "go: open /m/go.mod: permission denied\n", vetCode: 1}},
+		{"list fails on the machine", stubTools{listErr: &loadError{stderr: "go: creating work dir: permission denied\n"}}},
+		{"list does not run", stubTools{listErr: fmt.Errorf("%w: package folder outside the module", errFailed)}},
+		{"go env fails", stubTools{rootErr: fmt.Errorf("%w: go env GOROOT: go: unknown flag", errFailed)}},
+		// A trace of a crashed tool names .go files too, but none as a diagnostic does.
+		{"vet panics", stubTools{vetStderr: "panic: runtime error: index out of range\n\ngoroutine 1 [running]:\nmain.main()\n\t/usr/lib/go/src/cmd/vet/main.go:12 +0x1d\n", vetCode: 1}},
+		{"vet dies of a fatal error", stubTools{vetStderr: "fatal error: runtime: out of memory\n\t/usr/lib/go/src/runtime/panic.go:1023 +0x5c\n", vetCode: 1}},
+		{"list panics", stubTools{listErr: &loadError{stderr: "panic: boom\n\t/usr/lib/go/src/cmd/go/main.go:12\n"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := logLines(t)
+			root := module(t, map[string]string{"a.go": "package m\n"})
+			toldOnce(t, hook{tools: tc.tools}, root, "a.go", t.TempDir(), "Not checked (go vet failed): .")
+			if !hasRecord(logs(), map[string]any{"outcome": "error"}) {
+				t.Errorf("log = %v, want an error record", logs())
+			}
+		})
+	}
+}
+
+// TestCompileErrorStaysSilent: code that does not load or parse is left to the agent, which sees
+// it from its own edits; so is a file gofmt cannot read.
+func TestCompileErrorStaysSilent(t *testing.T) {
+	outputs := []string{
+		"# example.com/m\nvet: ./a.go:3:2: undefined: x\n",
+		"go.mod:3: unknown directive: requir\n",
+		"go.work:2: unknown directive: us\n",
+		"go: errors parsing go.mod:\n",
+		"found packages m (a.go) and n (b.go) in /m\n",
+		"no Go files in /m\n",
+		"no non-test Go files in /m\n",
+		"build constraints exclude all Go files in /m\n",
+		"package x/y is not in std (/goroot/src/x/y)\n",
+		"import cycle not allowed\n",
+		"case-insensitive import collision: \"a\" and \"A\"\n",
+	}
+	cases := []struct {
+		name  string
+		tools stubTools
+	}{
+		{"gofmt", stubTools{gofmtErr: fmt.Errorf("%w: gofmt: a.go:3:1: expected declaration", errFailed), vetOut: "{}"}},
+		{"go env", stubTools{rootErr: fmt.Errorf("%w: go env GOROOT: go: errors parsing go.mod:", errFailed)}},
+	}
+	for _, out := range outputs {
+		cases = append(cases, struct {
+			name  string
+			tools stubTools
+		}{"vet " + out, stubTools{vetStderr: out, vetCode: 1}}, struct {
+			name  string
+			tools stubTools
+		}{"list " + out, stubTools{listErr: &loadError{stderr: out}}})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := module(t, map[string]string{"a.go": "package m\n"})
+			toldOnce(t, hook{tools: tc.tools}, root, "a.go", t.TempDir(), "")
+		})
+	}
+}
+
+// TestUnusableLockIsTold: without the module's lock nothing is checked.
+func TestUnusableLockIsTold(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		block func(t *testing.T, lock string)
+	}{
+		{"the state folder is a file", func(t *testing.T, lock string) {
+			if err := os.WriteFile(filepath.Dir(lock), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"the lock file is a folder", func(t *testing.T, lock string) {
+			if err := os.MkdirAll(lock, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := module(t, map[string]string{"a.go": "package m\n"})
+			data := t.TempDir()
+			lock, _ := hook{}.statePaths(data, root)
+			tc.block(t, lock)
+			var calls []string
+			toldOnce(t, hook{tools: stubTools{calls: &calls}}, root, "a.go", data, "Not checked (lock unusable): .")
+			if len(calls) != 0 {
+				t.Errorf("tool calls = %v, want none without the lock", calls)
+			}
+		})
+	}
+}
+
+// heldLock takes the lock of root's module in data, as a running check would, and returns the
+// module's queue file.
+func heldLock(t *testing.T, data, root string) (queue string) {
+	t.Helper()
+	lock, queue := hook{}.statePaths(data, root)
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	release, got, err := projlock.Acquire(t.Context(), lock)
+	if err != nil || !got {
+		t.Fatalf("Acquire(%s) = %v, %v", lock, got, err)
+	}
+	t.Cleanup(release)
+	return queue
+}
+
+// TestUnwritableQueueIsTold: behind a busy lock, a file that cannot be queued is checked by no run.
+func TestUnwritableQueueIsTold(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		h    hook
+		want string
+	}{
+		{"the wait is over", hook{wait: 10 * time.Millisecond}, "Not checked (queue not writable): ."},
+		{"the deadline ended the wait", hook{total: 300 * time.Millisecond}, "Not checked (time): ."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := module(t, map[string]string{"a.go": "package m\n"})
+			data := t.TempDir()
+			if err := os.MkdirAll(heldLock(t, data, root), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			toldOnce(t, tc.h, root, "a.go", data, tc.want)
+		})
+	}
+}
+
+// TestBusyLockStaysSilent: queued files are checked by the run that holds the lock or the next one.
+func TestBusyLockStaysSilent(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	data := t.TempDir()
+	queue := heldLock(t, data, root)
+	toldOnce(t, hook{wait: 10 * time.Millisecond}, root, "a.go", data, "")
+	want := []string{filepath.Join(root, "a.go")}
+	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, want) {
+		t.Errorf("queue = %v, %v; want %v", left, err, want)
 	}
 }

@@ -290,7 +290,24 @@ class Errors(Base):
         self.config(f'repo = "{self.repo}"\nref = "{sha}"\nstacks = ["android"]\n')
         r = self.fr(env={"BUENZLI_CHECKOUT": copy})
         self.assertEqual(r.returncode, 2)
-        self.assertIn("no globs row for stack 'android'", r.stderr)
+        self.assertIn("no globs row for stack 'android': the pinned playbook has no such stack; "
+                      "raise `ref` in buenzli.toml", r.stderr)
+
+    def test_a_listed_stack_the_pinned_commit_lacks(self):
+        # a committed copy of the playbook without stacks/android, its globs row still there
+        copy = os.path.join(self.tmp, "pb-nostack")
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(self.repo, copy)
+        shutil.rmtree(os.path.join(copy, "stacks/android"))
+        run(["git", "add", "-A"], copy)
+        run(["git", "commit", "-q", "-m", "no stack"], copy)
+        sha = run(["git", "rev-parse", "HEAD"], copy).stdout.strip()
+        self.config(f'repo = "{copy}"\nref = "{sha}"\nstacks = ["android"]\n')
+        r = self.fr()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn(f"stacks/android/ does not exist at {sha}", r.stderr)
+        self.assertIn("the pinned playbook has no such stack; raise `ref` in buenzli.toml", r.stderr)
+        self.assertEqual(self.rules(), [])
 
     def test_bad_argv(self):
         self.base_config()

@@ -1,12 +1,16 @@
-// Package mixscan is the one reader of a mix.exs: the setup check (stacks/elixir/hooks/setupcheck)
-// and the umbrella warning of `buenzli fetch-rules` (wired in core/go/cmd/buenzli, so core imports
-// no stack) read apps_path:, app: and the :buenzli_elixir dependency through it. Lines end at "\n",
-// "\r\n" and a lone "\r" only. Unlike pycompat.SplitLines,
-// these are not line ends here: \v, \f, U+001C to U+001E, U+0085, U+2028 and U+2029.
+// Package mixscan is the one scanner of a mix.exs: the setup check (stacks/elixir/hooks/setupcheck),
+// the pin edit of `buenzli refresh` (stacks/elixir/hooks/mixrefresh) and the umbrella warning of
+// `buenzli fetch-rules` (wired in core/go/cmd/buenzli, so core imports no stack) scan it and find
+// the :buenzli_elixir dependency and its tag through it. The setup check and fetch-rules read apps_path:
+// through it too; the pin edit reads apps_path: itself, more strictly, since it refuses what it
+// cannot read for certain. Lines end at "\n", "\r\n" and a lone "\r"
+// only. Unlike pycompat.SplitLines, these are not line ends here: \v, \f, U+001C to U+001E, U+0085,
+// U+2028 and U+2029.
 package mixscan
 
 import (
 	"context"
+	"path"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -27,6 +31,12 @@ const PySpace = `[\t\n\v\f\r \x{1c}-\x{1f}\x{85}\p{Z}]`
 // appsPathRe is the apps_path: keyword with its string value.
 var appsPathRe = regexp.MustCompile(`apps_path:` + PySpace + `*"([^"]*)"`)
 
+// Dependency is the name of the Mix dependency that holds the pin.
+const Dependency = "buenzli_elixir"
+
+// dependencyRe is the start of a {:buenzli_elixir, ...} tuple; the atom ends there.
+var dependencyRe = regexp.MustCompile(`\{` + PySpace + `*:` + Dependency + `([^A-Za-z0-9_?!]|$)`)
+
 // Line is one line of a mix.exs: Raw as written (without its line end), Code the same line with
 // every comment, string, charlist, sigil and heredoc span blanked to spaces (same byte length), so
 // a keyword is found only where Elixir would read it as code.
@@ -37,16 +47,22 @@ type Line struct{ Raw, Code string }
 // (core/go/fileio: never a blocking open).
 func ReadCapped(path string) ([]byte, error) { return fileio.Read(path, setup.MaxFileBytes) }
 
+// LogSkipped is the setup check's hook log line for a file or folder at path that cannot be read,
+// through the hooklog.Logger of ctx (rule INPUT-01); one that is not there leaves none.
+func LogSkipped(ctx context.Context, path string, err error) {
+	if !fileio.IsNotExist(err, path) {
+		hooklog.Event(ctx, map[string]any{"event": "setup_check", "outcome": "skipped", "file": path,
+			"reason": err.Error(), "error": string(errkind.Of(err))}, "setup_check")
+	}
+}
+
 // Lines reads a mix.exs (at most setup.MaxFileBytes; a larger or unreadable file is logged as
 // skipped through the hooklog.Logger of ctx, rules INPUT-01 and INPUT-03, and gives nil, like a missing
 // one).
 func Lines(ctx context.Context, path string) []Line {
 	data, err := ReadCapped(path)
 	if err != nil {
-		if !fileio.IsNotExist(err, path) {
-			hooklog.Event(ctx, map[string]any{"event": "setup_check", "outcome": "skipped", "file": path,
-				"reason": err.Error(), "error": string(errkind.Of(err))}, "setup_check")
-		}
+		LogSkipped(ctx, path, err)
 		return nil
 	}
 	return Decode(data)
@@ -54,6 +70,41 @@ func Lines(ctx context.Context, path string) []Line {
 
 // Decode is the one way file bytes reach the scanner (invalid UTF-8 becomes U+FFFD).
 func Decode(data []byte) []Line { return scan(pycompat.DecodeReplace(data)) }
+
+// Join returns the Raw and the Code of lines as one text each, with "\n" between the lines; an
+// offset means the same place in both.
+func Join(lines []Line) (raw, code string) {
+	var r, c strings.Builder
+	for i, l := range lines {
+		if i > 0 {
+			r.WriteByte('\n')
+			c.WriteByte('\n')
+		}
+		r.WriteString(l.Raw)
+		c.WriteString(l.Code)
+	}
+	return r.String(), c.String()
+}
+
+// Dependencies returns the offset of the "{" of each {:buenzli_elixir, ...} tuple in code, a text
+// of Join.
+func Dependencies(code string) []int {
+	var at []int
+	for _, m := range dependencyRe.FindAllStringIndex(code, -1) {
+		at = append(at, m[0])
+	}
+	return at
+}
+
+// AppsDir is the first AppsPath of lines, "" when there is none.
+func AppsDir(lines []Line) string {
+	for _, line := range lines {
+		if v, ok := line.AppsPath(); ok {
+			return v
+		}
+	}
+	return ""
+}
 
 // UmbrellaFile reads the mix.exs at path through ReadCapped and reports IsUmbrella of it: the
 // reader fetch-rules' umbrella warning is wired to (a missing file is an fs.ErrNotExist error, one
@@ -90,14 +141,16 @@ func closerOf(c byte) byte {
 	return c
 }
 
-// stringEnd is the index after the closer of a string whose body starts at j. With esc a backslash
-// escapes the next byte and "#{...}" is skipped as code (its own strings and braces nest).
-func stringEnd(text string, j int, closer string, esc bool) int {
+// stringEnd is the index after the closer of a string whose body starts at j. A backslash takes
+// the next byte with it, so an escaped closer does not end the string (an uppercase sigil reads
+// only that escape, deprecated, and keeps both bytes of the others). With interp "#{...}" is
+// skipped as code (its own strings and braces nest).
+func stringEnd(text string, j int, closer string, interp bool) int {
 	for j < len(text) {
 		switch {
-		case esc && text[j] == '\\':
+		case text[j] == '\\':
 			j += 2
-		case esc && strings.HasPrefix(text[j:], "#{"):
+		case interp && strings.HasPrefix(text[j:], "#{"):
 			j = interpEnd(text, j+2)
 		case strings.HasPrefix(text[j:], closer):
 			return j + len(closer)
@@ -145,11 +198,11 @@ func span(text string, i int) int {
 		return i + j
 	case c == '~' && sigilStart(rest) > 0:
 		n := sigilStart(rest) // bytes of "~" and the letters
-		esc := rest[1] >= 'a' && rest[1] <= 'z'
+		interp := rest[1] >= 'a' && rest[1] <= 'z'
 		if strings.HasPrefix(rest[n:], `"""`) || strings.HasPrefix(rest[n:], `'''`) {
-			return stringEnd(text, i+n+3, rest[n:n+3], esc)
+			return stringEnd(text, i+n+3, rest[n:n+3], interp)
 		}
-		return stringEnd(text, i+n+1, string(closerOf(rest[n])), esc)
+		return stringEnd(text, i+n+1, string(closerOf(rest[n])), interp)
 	case strings.HasPrefix(rest, `"""`) || strings.HasPrefix(rest, `'''`):
 		return stringEnd(text, i+3, rest[:3], true)
 	case c == '"' || c == '\'':
@@ -169,7 +222,7 @@ func span(text string, i int) int {
 // scan blanks the non-code spans of a mix.exs. It approximates Elixir's lexer for the reads of
 // app:, apps_path:, the umbrella check and the dependency only: comments, "..." and '...' strings
 // with nested "#{...}", heredocs, ?c character literals and sigils (~s(...), uppercase and
-// multi-letter ones such as ~HEEX without escapes).
+// multi-letter ones such as ~HEEX without interpolation).
 func scan(text string) []Line {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
@@ -223,11 +276,15 @@ func isIdentByte(b byte) bool {
 // IsUmbrella reports a mix.exs line that holds apps_path: as code.
 func (l Line) IsUmbrella() bool { return strings.Contains(l.Code, "apps_path:") }
 
-// AppsPath is the "apps_path:" string value of a line whose apps_path: is code, "" when none.
+// AppsPath is the "apps_path:" string value of a line whose apps_path: is code, cleaned as a slash
+// path ("./apps" and "apps/" are "apps"); "" when empty, false when the line has none.
 func (l Line) AppsPath() (string, bool) {
 	for _, loc := range appsPathRe.FindAllStringSubmatchIndex(l.Raw, -1) {
 		if l.Code[loc[0]:loc[0]+len("apps_path:")] == "apps_path:" {
-			return l.Raw[loc[2]:loc[3]], true
+			if value := l.Raw[loc[2]:loc[3]]; value != "" {
+				return path.Clean(value), true
+			}
+			return "", true
 		}
 	}
 	return "", false

@@ -4,22 +4,36 @@ defmodule Mix.Tasks.Buenzli.Gen.LiveList do
   Generates a LiveView that shows a growing list as a stream, the shape the
   guardrail checks require:
 
-    * rows only in the stream; the socket keeps a count (StreamRowsInAssigns)
+    * rows only in the stream; the socket keeps the ids and their count (StreamRowsInAssigns)
     * `reset: true` only in `handle_params/3` (StreamResetPlacement)
     * subscribe in `mount/3` when connected; a broadcast re-inserts or deletes
       the one row from its payload, with no database read (NoReadInBroadcastHandler)
     * `render/1` only formats assigns (NoWorkInRender); a catch-all `handle_info/2` that ends
       in the project's shared helper (HandleInfoCatchAllViaHelper, OTP-17)
 
-      mix buenzli.gen.live_list MyAppWeb.NoteLive.Index MyApp.Notes notes [--path DIR] [--helper Mod.fun]
+      mix buenzli.gen.live_list MyAppWeb.NoteLive.Index MyApp.Notes notes [--path DIR] [--singular NAME] [--helper Mod.fun]
 
-  Arguments: the LiveView module, the context module (which must offer
-  `list_<name>/1` taking the filter params and `subscribe_<name>/0` broadcasting
-  `{:<singular>_saved, row}` and `{:<singular>_deleted, row}`) and the plural list
-  name. Writes the module and a test file below `--path` (default `.`). `--helper` names the
-  shared function `fun(message, socket)` that logs an unhandled message and returns
-  `{:noreply, socket}` (default `<App>.Messages.ignore`, the app being the first segment of the context module; the same module and function as the
-  `helper:` param of HandleInfoCatchAllViaHelper). The generator writes no private copy of it.
+  Arguments: the LiveView module, the context module and the plural list name. Writes
+  `lib/my_app_web/live/note_live/index.ex` and
+  `test/my_app_web/live/note_live/index_test.exs` below `--path` (default `.`). The singular
+  name is the list name without its last `s`; `--singular` sets it (`access`, `entries`).
+
+  The app is a Phoenix 1.8 app with a configured scope (`mix phx.gen.auth` writes one), and
+  the route sits in a `live_session` that sets `current_scope` and requires the login. Both
+  context calls take the scope (SEC-01, PUB-03), so the context must offer
+  `list_<name>(scope)` and `subscribe_<name>(scope)`. The latter subscribes to a topic of that
+  scope, on which the context's create, update and delete functions broadcast
+  `{:created, row}`, `{:updated, row}` and `{:deleted, row}`: the functions and messages
+  `mix phx.gen.live` writes. Never add a variant without the scope to make the view compile.
+  For a filter from the URL, give `list_<name>` a second argument and pass the params.
+  With a filtered `list_<name>` the view still inserts every broadcast row: filter in `handle_info/2`.
+  The view trusts the payload: a project on the ping-reread module (PING-01) re-reads the row instead.
+
+  `--helper` names the shared function `fun(message, socket)` that logs an unhandled message
+  and returns `{:noreply, socket}` (default `<App>.Messages.ignore`, the app being the first
+  segment of the context module; the same module and function as the `helper:` param of
+  HandleInfoCatchAllViaHelper). The generator writes no private copy of it.
+
   The web namespace (`MyAppWeb`) is the first segment of the LiveView module (`use <Web>,
   :live_view`, `<Web>.ConnCase`, `<Web>.LiveAssert`). Bad arguments print the usage and exit 2.
   """
@@ -27,16 +41,21 @@ defmodule Mix.Tasks.Buenzli.Gen.LiveList do
 
   import Mix.Generator
 
-  @usage "mix buenzli.gen.live_list AppWeb.SomeLive.Index App.Context names [--path DIR] [--helper Mod.fun]"
+  @usage "mix buenzli.gen.live_list AppWeb.SomeLive.Index App.Context names [--path DIR] [--singular NAME] [--helper Mod.fun]"
 
   alias Mix.Tasks.Buenzli.Gen.Common
 
   @impl Mix.Task
   def run(args) do
     {opts, [module, context, name]} =
-      Common.parse(args, [path: :string, helper: :string], [:module, :module, :name], @usage)
+      Common.parse(
+        args,
+        [path: :string, singular: :string, helper: :string],
+        [:view, :module, :name],
+        @usage
+      )
 
-    singular = String.trim_trailing(name, "s")
+    singular = opts[:singular] || String.replace_suffix(name, "s", "")
 
     binding = [
       module: module,
@@ -50,8 +69,8 @@ defmodule Mix.Tasks.Buenzli.Gen.LiveList do
 
     root = opts[:path] || "."
 
-    create_file(Common.lib_path(root, module), live_list_template(binding))
-    create_file(Common.test_path(root, module), live_list_test_template(binding))
+    create_file(Common.live_path(root, module), live_list_template(binding))
+    create_file(Common.live_test_path(root, module), live_list_test_template(binding))
   end
 
   embed_template(:live_list, """
@@ -63,34 +82,43 @@ defmodule Mix.Tasks.Buenzli.Gen.LiveList do
 
     @impl true
     def mount(_params, _session, socket) do
-      if connected?(socket), do: <%= @alias %>.subscribe_<%= @name %>()
+      if connected?(socket), do: <%= @alias %>.subscribe_<%= @name %>(socket.assigns.current_scope)
 
-      {:ok, socket |> assign(:<%= @singular %>_count, 0) |> stream(:<%= @name %>, [])}
+      {:ok, socket |> assign_ids(MapSet.new()) |> stream(:<%= @name %>, [])}
     end
 
     @impl true
-    def handle_params(params, _uri, socket) do
-      rows = <%= @alias %>.list_<%= @name %>(params)
+    def handle_params(_params, _uri, socket) do
+      rows = <%= @alias %>.list_<%= @name %>(socket.assigns.current_scope)
 
       {:noreply,
        socket
-       |> assign(:<%= @singular %>_count, length(rows))
+       |> assign_ids(MapSet.new(rows, & &1.id))
        |> stream(:<%= @name %>, rows, reset: true)}
     end
 
     @impl true
-    def handle_info({:<%= @singular %>_saved, row}, socket),
-      do: {:noreply, stream_insert(socket, :<%= @name %>, row)}
-
-    def handle_info({:<%= @singular %>_deleted, row}, socket) do
+    def handle_info({type, row}, socket) when type in [:created, :updated] do
       {:noreply,
        socket
-       |> update(:<%= @singular %>_count, &max(&1 - 1, 0))
+       |> assign_ids(MapSet.put(socket.assigns.<%= @singular %>_ids, row.id))
+       |> stream_insert(:<%= @name %>, row)}
+    end
+
+    def handle_info({:deleted, row}, socket) do
+      {:noreply,
+       socket
+       |> assign_ids(MapSet.delete(socket.assigns.<%= @singular %>_ids, row.id))
        |> stream_delete(:<%= @name %>, row)}
     end
 
     # OTP-17: a message nobody handles goes through the shared helper, never dropped silently.
     def handle_info(message, socket), do: <%= @helper %>(message, socket)
+
+    # The ids keep the count right when a row arrives twice (from the read and by broadcast).
+    defp assign_ids(socket, ids) do
+      socket |> assign(:<%= @singular %>_ids, ids) |> assign(:<%= @singular %>_count, MapSet.size(ids))
+    end
 
     @impl true
     def render(assigns) do
@@ -118,11 +146,11 @@ defmodule Mix.Tasks.Buenzli.Gen.LiveList do
     setup :register_and_log_in_user
 
     @tag :skip
-    test "a saved row is inserted once and nothing else is re-streamed", %{conn: conn} do
+    test "a created row is inserted once and nothing else is re-streamed", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/replace-with-the-route")
       row = %{id: 1}
 
-      renders = LiveAssert.capture_renders(view, fn -> send(view.pid, {:<%= @singular %>_saved, row}) end)
+      renders = LiveAssert.capture_renders(view, fn -> send(view.pid, {:created, row}) end)
 
       assert LiveAssert.stream_ops(renders) == %{<%= @name %>: %{inserts: 1, deletes: 0, reset?: false}}
     end

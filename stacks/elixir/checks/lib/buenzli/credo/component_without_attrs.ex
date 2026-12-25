@@ -31,6 +31,7 @@ defmodule Buenzli.Credo.ComponentWithoutAttrs do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Heex
   alias Credo.Check.Params
@@ -39,38 +40,49 @@ defmodule Buenzli.Credo.ComponentWithoutAttrs do
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
     issue_meta = IssueMeta.for(source_file, params)
-    ctx = {issue_meta, Params.get(params, :follow_plain_calls, __MODULE__)}
 
     source_file
-    |> Credo.Code.prewalk(&walk(&1, &2, ctx))
+    |> Credo.SourceFile.ast()
+    |> undeclared(Params.get(params, :follow_plain_calls, __MODULE__))
+    |> Enum.map(fn {name, line} ->
+      format_issue(issue_meta,
+        message:
+          "Function component `#{name}/1` has no `attr`/`slot` declaration: declare its assigns, or make it a plain function with arguments.",
+        trigger: Atom.to_string(name),
+        line_no: line
+      )
+    end)
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
-  defp walk({:defmodule, _, [_name, [do: body]]} = ast, issues, ctx) do
-    {ast, check_body(body, issues, ctx)}
+  # The function components of every module in `ast` that lack `attr`/`slot`, as `{name, line}`:
+  # the one list of this check and of the `components_without_attrs` count of `Buenzli.Ratchets`.
+  @doc false
+  def undeclared(ast, follow_plain_calls?) do
+    follow = {follow_plain_calls?, Aliases.aliases(ast)}
+
+    {_ast, found} =
+      Macro.prewalk(ast, [], fn
+        {:defmodule, _, [_name, [do: body]]} = node, acc ->
+          {node, undeclared_in(body, follow) ++ acc}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
   end
 
-  defp walk(ast, issues, _ctx), do: {ast, issues}
-
-  defp check_body(body, issues, {issue_meta, follow?}) do
+  defp undeclared_in(body, {follow?, aliases}) do
     statements = statements(body)
     {candidates, declared} = scan(statements, false, MapSet.new(), [], MapSet.new())
 
-    covered = if follow?, do: plain_helpers(statements, candidates, declared), else: MapSet.new()
+    covered =
+      if follow?, do: plain_helpers(statements, candidates, declared, aliases), else: MapSet.new()
 
-    candidates
-    |> Enum.reject(fn {name, kind, _line} -> kind == :defp and MapSet.member?(covered, name) end)
-    |> Enum.reduce(issues, fn {name, _kind, line}, acc ->
-      [
-        format_issue(issue_meta,
-          message:
-            "Function component `#{name}/1` has no `attr`/`slot` declaration: declare its assigns, or make it a plain function with arguments.",
-          trigger: Atom.to_string(name),
-          line_no: line
-        )
-        | acc
-      ]
-    end)
+    for {name, kind, line} <- candidates,
+        not (kind == :defp and MapSet.member?(covered, name)),
+        do: {name, line}
   end
 
   defp statements({:__block__, _, statements}), do: statements
@@ -116,10 +128,10 @@ defmodule Buenzli.Credo.ComponentWithoutAttrs do
   # `name(%{...})`) from a covered function: one that declares attrs, `render/1`, or a
   # covered private candidate (least fixpoint, so clauses that only call each other stay
   # uncovered). A module with external templates may use any of them as `<.name>`: none.
-  defp plain_helpers(statements, candidates, declared) do
+  defp plain_helpers(statements, candidates, declared, aliases) do
     private = for {name, :defp, _line} <- candidates, into: MapSet.new(), do: name
 
-    if MapSet.size(private) == 0 or Common.external_templates?(statements) do
+    if MapSet.size(private) == 0 or Common.external_templates?(statements, aliases) do
       MapSet.new()
     else
       uses = uses(statements, private)

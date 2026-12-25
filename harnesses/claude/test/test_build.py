@@ -4,6 +4,7 @@ harnesses/test/test_build_lib.py), its local catalogue and the public catalogue.
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -205,8 +206,10 @@ def test_hooks_json_matcher_and_command():
         "core.team_settings",
         "core.rule_header",
         "core.rules_ref",
+        "core.rules_refresh",
         "core.hand_copy",
         "core.config",
+        "core.stacks",
         "core.docs",
         "core.spec_format",
         "core.rules",
@@ -264,3 +267,56 @@ def test_the_built_tree_holds_the_icon_its_manifest_names(tmp_path):
     assert icon == "./assets/buenzli-256.png"
     assert (root / icon).read_bytes() == (REPO / "docs/assets/buenzli/buenzli-256.png").read_bytes()
     assert sorted(p.name for p in (root / "assets").iterdir()) == ["buenzli-256.png"]
+
+
+# A shell line that an agent runs: `grep` with its pattern after `--` fails in Claude Code's shell (grep
+# is a function there that runs ugrep), and a pipeline around it still exits 0. `git grep` takes
+# paths after `--` and is not the shell's grep.
+GREP_AFTER_DASHES = re.compile(r"(?<!git )\bgrep\b(?:[ \t]+-(?!-[ \t])[^ \t`|;]*(?:[ \t]+\d+)?)*[ \t]+--[ \t]")
+
+
+def delivered_shell_texts():
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.md", "*/stack.toml", ":!evidence", ":!**/fixtures/**", ":!**/testdata/**"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    ).stdout
+    for rel in filter(None, listed.split("\0")):
+        if not rel.endswith("CHANGELOG.md") and (REPO / rel).is_file():
+            yield rel, (REPO / rel).read_text()
+
+
+def test_grep_after_dashes_finder():
+    assert GREP_AFTER_DASHES.search("git ls-remote x | grep -v -- '-' | sort")
+    assert GREP_AFTER_DASHES.search("grep -- -x file")
+    # an option that takes its number as a separate word
+    assert GREP_AFTER_DASHES.search("grep -m 1 -- '-' f")
+    assert GREP_AFTER_DASHES.search("grep -m 1 -v -- '-'")
+    assert GREP_AFTER_DASHES.search("grep -A 3 -- -x f")
+    assert not GREP_AFTER_DASHES.search("grep -v -e '-' | sort")
+    assert not GREP_AFTER_DASHES.search("git grep -n x -- '*.md'")
+    assert not GREP_AFTER_DASHES.search("grep -rn 'defmodule X' lib")
+
+
+def test_no_delivered_shell_line_greps_a_pattern_after_dashes():
+    texts = dict(delivered_shell_texts())
+    assert "stacks/elixir/skills/adopt/SKILL.md" in texts and "stacks/elixir/README.md" in texts
+    hits = [
+        f"{rel}:{n}"
+        for rel, text in texts.items()
+        for n, line in enumerate(text.splitlines(), 1)
+        if GREP_AFTER_DASHES.search(line)
+    ]
+    assert hits == []
+
+
+def test_readmes_name_the_snippet_placeholder():
+    import build_lib
+
+    for rel in ("core/hooks/README.md", "stacks/elixir/hooks/README.md"):
+        text = (REPO / rel).read_text()
+        assert f"`{build_lib.SNIPPET_ROOT}`" in text, rel
+        assert "<playbook>" not in text, rel

@@ -107,9 +107,9 @@ func TestMixRootUnreachableStartIsAnError(t *testing.T) {
 	}
 }
 
-// TestWalkStopsBelowTheHomeOfProjectHomeDir: outside Git the walk stops below the home folder of
-// project.HomeDir, the one home lookup: $HOME, else USERPROFILE on Windows.
-func TestWalkStopsBelowTheHomeOfProjectHomeDir(t *testing.T) {
+// TestWalkStopsBelowTheHomeOfUserdirsHome: outside Git the walk stops below the home folder of
+// userdirs.Home, the one home lookup: $HOME, else USERPROFILE on Windows.
+func TestWalkStopsBelowTheHomeOfUserdirsHome(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -233,5 +233,19 @@ func TestWalkNeverProbesFSRoot(t *testing.T) {
 		if d := filepath.Dir(p); filepath.Dir(d) == d {
 			t.Errorf("probed %s in the file-system root", p)
 		}
+	}
+}
+
+func TestMixRootAppsPathSpellings(t *testing.T) {
+	for _, value := range []string{"apps", "apps/", "./apps"} {
+		t.Run(value, func(t *testing.T) {
+			base := t.TempDir()
+			writeFile(t, filepath.Join(base, "mix.exs"), "defmodule U.MixProject do\n  def project, do: [apps_path: \""+value+"\"]\nend\n")
+			writeFile(t, filepath.Join(base, "apps", "x", "mix.exs"), "defmodule X.MixProject do\nend\n")
+			start := filepath.Join(base, "apps", "x")
+			if got, err := MixRoot(t.Context(), start, base); err != nil || got != base {
+				t.Errorf("MixRoot(%s) = %q, %v; want %q", start, got, err, base)
+			}
+		})
 	}
 }

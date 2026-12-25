@@ -83,7 +83,9 @@ defmodule Buenzli.Credo.UnsafeApi do
             function clause: the params of `handle_event/3`, `handle_params/3`, `mount/3` or a
             controller action `(conn, params)`, a variable named `params` or `*_params`,
             `conn.params`/`path_params`/`query_params`/`body_params`, or a variable bound from
-            those; `Path.safe_relative/2` ends the trace, a server-built path is no site
+            those; `Path.safe_relative/2` ends the trace, and so does `Path.safe_join/2`
+            (Elixir 1.21) unless its first argument, the root, traces to outside data;
+            a server-built path is no site
           * `:html`: `raw/1`, `Phoenix.HTML.raw/1` or `{:safe, _}` of a non-literal (not the
             keyword pair `safe: v`; not a bare `raw/1` when the module defines its own `raw/1`),
             also in `~H` templates
@@ -174,7 +176,7 @@ defmodule Buenzli.Credo.UnsafeApi do
     categories =
       params
       |> Params.get(:categories, __MODULE__)
-      |> Enum.filter(&applies?(&1, file, ast))
+      |> Enum.filter(&applies?(&1, file, ast, aliases))
 
     marker_text? = marker_text?(lines)
     bindings = if marker_text?, do: pipeline_bindings(ast), else: []
@@ -383,10 +385,10 @@ defmodule Buenzli.Credo.UnsafeApi do
     first || 0
   end
 
-  defp applies?(cat, file, ast) do
+  defp applies?(cat, file, ast, aliases) do
     in_paths?(file, Map.get(cat, :paths)) and
       not Enum.any?(Map.get(cat, :except, []), &String.starts_with?(file, &1)) and
-      (is_nil(cat[:uses]) or Calls.uses?(ast, [cat.uses]))
+      (is_nil(cat[:uses]) or Calls.uses?(ast, [cat.uses], aliases))
   end
 
   defp in_paths?(_file, nil), do: true
@@ -611,20 +613,27 @@ defmodule Buenzli.Credo.UnsafeApi do
   defp literal_list?(_list), do: false
 
   defp node_hits(node, cat, aliases) do
-    case Calls.call_of(node, aliases) do
-      {:remote, mod, fun, _arity, line} when is_binary(mod) ->
-        remote_hits(node, cat, mod, fun, line)
-
-      {:local, name, _arity, line} ->
-        local_hits(node, cat, Atom.to_string(name), line, aliases)
-
-      nil ->
-        sigil_hits(node, cat, aliases) ++ receiver_hits(node, cat)
-
-      _ ->
-        []
+    case Calls.readings(node, aliases) do
+      [] -> sigil_hits(node, cat, aliases) ++ receiver_hits(node, cat)
+      calls -> first_hits(calls, node, cat, aliases)
     end
   end
+
+  # One site, one reading: a row may name an own function in `calls:` and in `locals:`.
+  defp first_hits(calls, node, cat, aliases) do
+    Enum.find_value(calls, [], fn call ->
+      case call_hits(call, node, cat, aliases) do
+        [] -> nil
+        hits -> hits
+      end
+    end)
+  end
+
+  defp call_hits({:remote, mod, fun, _arity, line}, node, cat, _aliases),
+    do: remote_hits(node, cat, mod, fun, line)
+
+  defp call_hits({:local, name, _arity, line}, node, cat, aliases),
+    do: local_hits(node, cat, Atom.to_string(name), line, aliases)
 
   # A sigil (`~r/.../`) is a special form for `Calls.call_of/2`; a row names it in
   # `locals:` by its function name (`sigil_r`).

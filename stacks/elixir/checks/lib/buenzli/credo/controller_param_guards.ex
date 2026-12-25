@@ -17,23 +17,56 @@ defmodule Buenzli.Credo.ControllerParamGuards do
 
       Not flagged: a route path segment (`/downloads/:token`) of the action, read
       from the router file (`router:`): the router only dispatches when the segment is
-      present and it is always a binary.
+      present and it is always a binary. Read are the verb macros and `match`, `resources`
+      (`only:`, `except:`, `param:`, `name:`, `singleton:`, nested blocks) and `scope`
+      paths, written as literal or interpolated strings (the segments of the literal
+      parts). A route counts for the controller of its full module name: the router's
+      `alias` lines and the alias of every enclosing `scope` (`alias: false` resets it, on a
+      route it leaves the scope's alias out). Where the file does not say the full name (a
+      route inside a macro or inside the block of an unknown call, a scope alias that is no
+      literal module), it counts for every controller of that last name. A router file that
+      cannot be read or parsed exempts nothing and is reported once per run.
       A variable bound to a whole sub-map by a map pattern (`%{"join" => %{...} = p}`)
       is a map by the match and needs no guard.
       """,
       params: [router: "The router source file whose path segments are exempt (nil: none)."]
     ]
 
+  alias Buenzli.Credo.Baseline
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Credo.IssueMeta
+
+  # Verb macros and `resources` actions as `Phoenix.Router` (1.8.19) defines them.
+  @verbs [:get, :post, :put, :patch, :delete, :options, :connect, :trace, :head]
+  @actions [:index, :edit, :new, :show, :create, :update, :delete]
+  @member_actions [:show, :edit, :update, :delete]
+  # Blocks that add no scope alias; any other call with a `do:` block may (a router macro).
+  @transparent [:defmodule, :if, :unless, :for, :case, :cond, :with, :live_session]
+
+  # An unreadable router joins the findings: the first file carries the notice.
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    Common.notice_once(
+      exec,
+      source_files,
+      params,
+      __MODULE__,
+      match?({:error, _}, routes(Params.get(params, :router, __MODULE__))),
+      Keyword.put(params, :config_notice, false),
+      &super(exec, &1, &2)
+    )
+  end
 
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
-    path_params = path_params(Params.get(params, :router, __MODULE__), controller_name(ast))
+    router = Params.get(params, :router, __MODULE__)
+    routes = routes(router)
+    path_params = path_params(routes, controller_name(ast))
 
     issues =
       for {{name, 2}, clauses} <- Calls.functions(ast),
@@ -53,8 +86,23 @@ defmodule Buenzli.Credo.ControllerParamGuards do
         Common.issue(issue_meta, __MODULE__, problem, clause.line, "#{name}")
       end
 
-    Common.finish(issues, __MODULE__, source_file, issue_meta)
+    Common.finish(issues, __MODULE__, source_file, issue_meta) ++
+      router_notice(routes, router, params, issue_meta)
   end
+
+  defp router_notice({:error, reason}, router, params, issue_meta) do
+    if Keyword.get(params, :config_notice, true) do
+      message =
+        "#{inspect(__MODULE__)}: the router file #{inspect(router)} (param :router) #{reason}, " <>
+          "so no path segment is exempt; point router: at your router or set it to nil."
+
+      [Common.issue(issue_meta, __MODULE__, message, 1)]
+    else
+      []
+    end
+  end
+
+  defp router_notice(_routes, _router, _params, _issue_meta), do: []
 
   defp problems(name, vars, clause) do
     guarded = guarded_vars(clause.guard)
@@ -98,52 +146,219 @@ defmodule Buenzli.Credo.ControllerParamGuards do
 
   defp controller_name(ast) do
     case ast do
-      {:defmodule, _, [{:__aliases__, _, parts}, _]} -> List.last(parts)
+      {:defmodule, _, [{:__aliases__, _, parts}, _]} -> unprefixed(Aliases.full_name(parts, %{}))
       _ -> nil
     end
   end
 
-  # action => [path segment names] of the routes to `controller` in the router file.
-  defp path_params(nil, _controller), do: %{}
-  defp path_params(_router, nil), do: %{}
+  # action => [path segment names] of the routes to the module `controller`.
+  defp path_params(_routes, nil), do: %{}
 
-  defp path_params(router, controller) do
-    router
-    |> routes()
-    |> Enum.filter(fn {ctrl, _action, _segments} -> ctrl == Atom.to_string(controller) end)
+  defp path_params({:ok, routes}, controller) do
+    last = controller |> String.split(".") |> List.last()
+
+    routes
+    |> Enum.filter(fn {ctrl, _action, _segments} ->
+      ctrl == controller or ctrl == {:last, last}
+    end)
     |> Enum.group_by(&elem(&1, 1), &elem(&1, 2))
     |> Map.new(fn {action, segs} -> {action, segs |> List.flatten() |> Enum.uniq()} end)
   end
 
-  @route ~r/^\s*(?:get|post|put|patch|delete|head|options)\s+"([^"]*)",\s*([\w.]+),\s*:(\w+)/m
+  defp path_params(_no_routes, _controller), do: %{}
 
-  defp read_routes(router) do
-    case File.read(router) do
-      {:ok, text} -> parse_routes(text)
-      {:error, _reason} -> []
-    end
-  end
-
-  defp parse_routes(text) do
-    for [_, path, ctrl, action] <- Regex.scan(@route, text) do
-      segments = for [_, seg] <- Regex.scan(~r/[:*](\w+)/, path), do: seg
-      {ctrl |> String.split(".") |> List.last(), String.to_atom(action), segments}
-    end
-  end
+  # `{:ok, [{controller, action, segments}]}` or `{:error, what is wrong}`, read once per
+  # version of the file. `controller` is the full module name, or `{:last, last name}` where
+  # the file does not say the full one.
+  defp routes(nil), do: {:ok, []}
 
   defp routes(router) do
-    key = {__MODULE__, :routes, router}
+    key = {__MODULE__, :routes, Path.expand(router)}
+    stamp = Baseline.file_stamp(router)
 
     case :persistent_term.get(key, nil) do
-      nil ->
-        routes = read_routes(router)
-        :persistent_term.put(key, routes)
+      {^stamp, routes} ->
         routes
 
-      routes ->
+      _stale ->
+        routes = read_routes(router)
+        :persistent_term.put(key, {stamp, routes})
         routes
     end
   end
+
+  defp read_routes(router) do
+    with {:ok, text} <- File.read(router),
+         # `string_to_quoted` raises on text that is not UTF-8.
+         true <- String.valid?(text),
+         {:ok, ast} <- Code.string_to_quoted(text) do
+      context = %{path: [], scope: [], aliases: Aliases.aliases(ast)}
+      {:ok, routes_in(ast, context)}
+    else
+      {:error, reason} when is_atom(reason) -> {:error, "cannot be read (#{reason})"}
+      _unparsable -> {:error, "does not parse"}
+    end
+  end
+
+  # The routes below `ast`. `context` holds what the enclosing scopes add: `path` their path
+  # segments, `scope` their controller aliases (:unknown when the file does not say them).
+  defp routes_in({:scope, _, args}, context) when is_list(args) do
+    {positional, opts} = arguments(args)
+
+    {path, scope} =
+      case positional do
+        [] -> {opts[:path], option_scope(context, opts)}
+        [path] -> {path, path_scope(context, path, opts)}
+        [path, scope | _] -> {path, join_scope(context, scope)}
+      end
+
+    routes_in(opts[:do], %{context | path: context.path ++ segments(path), scope: scope})
+  end
+
+  defp routes_in({:resources, _, [path, {:__aliases__, _, _} = plug | rest]}, context) do
+    {_positional, opts} = arguments(rest)
+    ctrl = last_name(plug)
+    name = controller(context, plug, true)
+    singleton? = opts[:singleton] == true
+    param = string_option(opts, :param, "id")
+    base = context.path ++ segments(path)
+
+    routes =
+      for action <- resource_actions(opts, singleton?) do
+        member = if action in @member_actions and not singleton?, do: [param], else: []
+        {name, action, base ++ member}
+      end
+
+    nested =
+      if singleton?,
+        do: [],
+        else: ["#{string_option(opts, :name, resource_name(ctrl))}_#{param}"]
+
+    # `alias:` of `resources` is the scope of its block, not of its own routes.
+    inner = %{context | path: base ++ nested, scope: option_scope(context, opts)}
+    routes ++ routes_in(opts[:do], inner)
+  end
+
+  defp routes_in({:match, _, [_verb | args]}, context), do: route(args, context)
+
+  defp routes_in({verb, _, args}, context) when verb in @verbs and is_list(args),
+    do: route(args, context)
+
+  # A `quote` too: its routes land where the macro is called.
+  defp routes_in({form, _, args}, context) do
+    context =
+      if form not in @transparent and block_call?(args),
+        do: %{context | scope: :unknown},
+        else: context
+
+    routes_in(form, context) ++ routes_in(args, context)
+  end
+
+  defp routes_in({left, right}, context),
+    do: routes_in(left, context) ++ routes_in(right, context)
+
+  defp routes_in(list, context) when is_list(list),
+    do: Enum.flat_map(list, &routes_in(&1, context))
+
+  defp routes_in(_literal, _context), do: []
+
+  defp block_call?(args) when is_list(args), do: Keyword.has_key?(arguments(args) |> elem(1), :do)
+  defp block_call?(_context), do: false
+
+  defp route([path, {:__aliases__, _, _} = plug, action | rest], context) when is_atom(action) do
+    {_positional, opts} = arguments(rest)
+    name = controller(context, plug, Keyword.get(opts, :alias, true))
+    [{name, action, context.path ++ segments(path)}]
+  end
+
+  defp route(_args, _context), do: []
+
+  # The module a route dispatches to; `apply?` is the route's `alias:` option.
+  defp controller(context, plug, apply?) do
+    scope = if apply? in [false, nil], do: [], else: context.scope
+    name = module_name(context, plug)
+
+    cond do
+      name == nil or apply? not in [true, false, nil] -> {:last, last_name(plug)}
+      scope == :unknown -> {:last, last_name(plug)}
+      true -> Enum.join(scope ++ [name], ".")
+    end
+  end
+
+  defp module_name(context, {:__aliases__, meta, parts}),
+    do: unprefixed(Aliases.full_name(parts, context.aliases, meta[:line]))
+
+  # `Elixir.MyAppWeb` and `MyAppWeb` are one module (`Module.concat/2` drops the prefix).
+  defp unprefixed(nil), do: nil
+  defp unprefixed(name), do: String.replace_prefix(name, "Elixir.", "")
+
+  defp last_name({:__aliases__, _, parts}), do: Atom.to_string(List.last(parts))
+
+  # `scope path: p, alias: a` and the options of a positional form: no `alias:` keeps the
+  # outer scope.
+  defp option_scope(context, opts), do: join_scope(context, opts[:alias])
+
+  # `scope x do`: a literal path keeps the scope; anything else may hold the options.
+  defp path_scope(context, path, opts) do
+    if path?(path) or Keyword.keys(opts) != [:do],
+      do: option_scope(context, opts),
+      else: :unknown
+  end
+
+  # What `Phoenix.Router.Scope` does with an alias: false resets, nil keeps, else appends.
+  defp join_scope(_context, false), do: []
+  defp join_scope(context, nil), do: context.scope
+  defp join_scope(%{scope: :unknown}, _alias), do: :unknown
+
+  defp join_scope(context, {:__aliases__, _, _} = alias_ast) do
+    case module_name(context, alias_ast) do
+      nil -> :unknown
+      name -> context.scope ++ [name]
+    end
+  end
+
+  defp join_scope(_context, _not_literal), do: :unknown
+
+  # `{positional arguments, keyword arguments (the `do:` block included)}` of a router macro.
+  defp arguments(args) do
+    {keywords, positional} = Enum.split_with(args, &Keyword.keyword?/1)
+    {positional, Enum.concat(keywords)}
+  end
+
+  defp path?({:<<>>, _, _}), do: true
+  defp path?(path), do: is_binary(path)
+
+  defp segments(path) when is_binary(path),
+    do: for([_, segment] <- Regex.scan(~r/[:*](\w+)/, path), do: segment)
+
+  # An interpolated path: its literal parts, kept apart so that no name spans a `#{}`.
+  defp segments({:<<>>, _, parts}),
+    do: parts |> Enum.map_join(&if(is_binary(&1), do: &1, else: "#")) |> segments()
+
+  defp segments(_not_literal), do: []
+
+  # A list that is not a literal keeps every action: an action without a route is never
+  # dispatched, so its exemption changes nothing that runs.
+  defp resource_actions(opts, singleton?) do
+    all = if singleton?, do: @actions -- [:index], else: @actions
+
+    case {opts[:only], opts[:except]} do
+      {only, _} when is_list(only) -> Enum.filter(all, &(&1 in only))
+      {nil, except} when is_list(except) -> all -- except
+      _ -> all
+    end
+  end
+
+  defp string_option(opts, key, default) do
+    case opts[key] do
+      value when is_binary(value) -> value
+      _ -> default
+    end
+  end
+
+  # `Phoenix.Naming.resource_name(controller, "Controller")`.
+  defp resource_name(ctrl),
+    do: ctrl |> String.replace_suffix("Controller", "") |> Macro.underscore()
 
   defp guarded_vars(nil), do: []
 

@@ -43,7 +43,7 @@ func TestOptionCoercionBundledRulesFile(t *testing.T) {
 	t.Setenv("BUENZLI_CREDO_LOG", filepath.Join(t.TempDir(), "hook.log"))
 	want := map[string]string{`"100"`: "100", `"x"`: "x"}
 	for _, v := range []string{`-1`, `0`, `true`, `false`, `"100"`, `"x"`, `1.5`, `null`, `[]`, `{}`, ``, `""`} {
-		_, got, _, _ := bundledRulesToSend(t.Context(), specEnv(rawOptions(t, "file", v, ""), plugin), root, nil)
+		_, got, _, _ := bundledRulesToSend(t.Context(), specEnv(rawOptions(t, "file", v, ""), plugin), root, false, nil)
 		wanted, ok := want[v]
 		if !ok {
 			wanted = bundledRules

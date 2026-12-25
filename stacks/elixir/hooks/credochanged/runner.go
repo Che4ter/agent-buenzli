@@ -1,80 +1,75 @@
 package credochanged
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/Che4ter/agent-buenzli/core/go/errkind"
-	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/capbuf"
+	"github.com/Che4ter/agent-buenzli/core/go/proctree"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
 )
 
 // credoRunner runs one Credo call (runCredo in the binary).
-type credoRunner func(ctx context.Context, root, rel string, budget time.Duration, mix mixCommand) (issues []credoIssue, ok bool, err error)
-
-// mixCommand is how Mix runs: runner is its name in the log ("mix" or "mise"), prefix the argv
-// before the Mix task.
-type mixCommand struct {
-	runner string
-	prefix []string
-}
+type credoRunner func(ctx context.Context, root, rel string, budget time.Duration, mix mixrun.Command) (issues []credoIssue, err error)
 
 // errTimeout is a Credo run that hit its budget.
 var errTimeout = errors.New("credo run timed out")
 
-// noRunner is Mise managing Elixir or Erlang for the project but unable to resolve Mix, or the
-// lookup itself failing (untrusted config, timeout). A probe that failed to run names its error
-// kind in msg (errkind.Of: "timeout" for a ctx that ran out or was cancelled by the caller).
-type noRunner struct{ msg string }
+// The other ways a run checks nothing; runCredoCapped has logged each of them.
+var (
+	errFailed      = errors.New("credo run failed")
+	errOverCap     = errors.New("credo output over cap")
+	errNoReport    = errors.New("no credo json")
+	errDepsMissing = errors.New("mix dependencies are missing")
+)
 
-func (e *noRunner) Error() string { return e.msg }
-
-// probe runs one short Mise command in root with its output captured, at most timeout. A timeout
-// returns context.DeadlineExceeded, a ctx cancelled by the caller context.Canceled (Mise killed in
-// both cases: Unix the process, Windows the tree). A Mise that a Ctrl-C ended before the caller's
-// ctx was cancelled is classified as the cancel (project.AfterExit on the caller's ctx); a Mise that
-// fails on its own before timeout reports its exit, even with less than the grace left.
-func probe(parent context.Context, root string, timeout time.Duration, name string, args ...string) (stdout []byte, code int, err error) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = root
-	out := &capBuffer{limit: maxProbeBytes}
-	cmd.Stdout = out // captured, never inherited
-	cmd.Stderr = nil
-	confine(cmd)                   // the caller's process group (Unix) or a taskkill of the tree on cancel (Windows): a timeout kills Mise
-	cmd.WaitDelay = probeWaitDelay // after confine, which sets the longer killWait
-	runErr := cmd.Run()
-	ended := ctx.Err() // the timeout or the caller's cancel ended the run
-	if ended == nil {
-		project.AfterExit(parent, runErr, true)
-		ended = parent.Err() // the caller's cancel only: the timeout's own clock no longer counts
-	}
-	if ended != nil {
-		return nil, -1, ended
-	}
-	var exit *exec.ExitError
-	if errors.As(runErr, &exit) {
-		return out.buf.Bytes(), exit.ExitCode(), nil
-	}
-	if runErr != nil {
-		return nil, -1, runErr
-	}
-	return out.buf.Bytes(), 0, nil
+// depsMissing reports whether the stderr of a failed run says that Mix stopped on dependencies
+// that are not fetched (elixir 1.20.5, Mix.Dep.format_status/1 and Mix.Tasks.Deps.Loadpaths:
+// the fixes that fetch are written `run "mix deps.get"`, with MIX_ENV in front outside dev).
+func depsMissing(stderr string) bool {
+	return strings.Contains(stderr, "Can't continue due to errors on dependencies") &&
+		strings.Contains(stderr, `mix deps.get"`)
 }
 
-// maxProbeBytes caps a probe's captured stdout (rule INPUT-03; `mise ls` and `mise which` print a few
-// lines).
-const maxProbeBytes = 1 << 20
+// unreadError is a Credo run that left the file out: no check saw it, so its empty report says
+// nothing about the file. reason is the text for the reader.
+type unreadError struct{ reason string }
+
+func (e *unreadError) Error() string { return "credo did not read the file: " + e.reason }
+
+// unreadCheck is the package's check that reports a file Credo left out.
+const unreadCheck = "UnreadSourceFile"
+
+// unreadWarnings are the warnings Credo prints on stderr when it leaves files out, with exit 0 and
+// an empty report (credo 1.7.19, Credo.CLI.Output; the fixture test credo_changed_test.sh pins them
+// against the locked version).
+var unreadWarnings = [...]struct{ text, reason string }{
+	{"Some source files were not parsed in the time allotted", "parse timeout"},
+	{"Some source files could not be parsed correctly and are excluded", "it does not parse"},
+}
+
+// unread is the *unreadError of a run on one file with the warnings stderr and the report issues,
+// or nil when Credo read the file. The warning names the reason; the check's issue alone (a Credo
+// that words the warning differently) does not.
+func unread(stderr string, issues []credoIssue) error {
+	for _, w := range unreadWarnings {
+		if strings.Contains(stderr, w.text) {
+			return &unreadError{w.reason}
+		}
+	}
+	for _, i := range issues {
+		if check, _ := i.checkName(); check == unreadCheck { // "" for a check that is no string
+			return &unreadError{"Credo did not read it"}
+		}
+	}
+	return nil
+}
 
 // maxCredoBytes caps Credo's captured stdout (rule INPUT-03); a run over it is logged as "credo output
 // over cap" and fails open. stderrKeep is how much of the end of stderr is kept, at least the
@@ -83,24 +78,6 @@ const (
 	maxCredoBytes = 16 << 20
 	stderrKeep    = 64 << 10
 )
-
-// capBuffer keeps the first limit bytes written to it and drops the rest (over is then true); a
-// write never fails, so the child is never killed by a broken pipe.
-type capBuffer struct {
-	buf   bytes.Buffer
-	limit int
-	over  bool
-}
-
-func (c *capBuffer) Write(p []byte) (int, error) {
-	if room := c.limit - c.buf.Len(); len(p) > room {
-		c.over = true
-		c.buf.Write(p[:max(room, 0)])
-	} else {
-		c.buf.Write(p)
-	}
-	return len(p), nil
-}
 
 // tailBuffer keeps the last keep bytes written to it and counts them all.
 type tailBuffer struct {
@@ -126,103 +103,24 @@ func (t *tailBuffer) tail() ([]byte, bool) {
 	return t.data, t.total > len(t.data)
 }
 
-// truthy is the truth value of a decoded JSON value: false, 0, "", null and an empty list or object are false.
-func truthy(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return x
-	case json.Number:
-		f, err := strconv.ParseFloat(string(x), 64)
-		return err != nil || f != 0
-	case string:
-		return x != ""
-	case []any:
-		return len(x) > 0
-	case map[string]any:
-		return len(x) > 0
-	}
-	return true
-}
-
-// miseManagesBeam is true when the project's Mise config requests elixir or erlang. `mise ls
-// --current --json elixir erlang` lists the versions the loaded config files request (installed or
-// not); an empty list means Mise is used for other tools only. A failed or slow lookup (an untrusted
-// config in paranoid mode, a broken config, a cold start) is a *noRunner.
-func miseManagesBeam(ctx context.Context, mise, root string, timeout time.Duration) (bool, error) {
-	out, code, err := probe(ctx, root, timeout, mise, "ls", "--current", "--json", "elixir", "erlang")
-	if err != nil {
-		return false, &noRunner{"mise ls: " + string(errkind.Of(err))}
-	}
-	if code != 0 {
-		return false, &noRunner{fmt.Sprintf("mise ls: exit %d", code)}
-	}
-	text := string(out)
-	if text == "" {
-		text = "[]"
-	}
-	dec := json.NewDecoder(strings.NewReader(text))
-	dec.UseNumber()
-	var requested any
-	if dec.Decode(&requested) != nil || dec.More() {
-		return false, &noRunner{"mise ls: unreadable output"}
-	}
-	if m, ok := requested.(map[string]any); ok { // one key per tool
-		for _, v := range m {
-			if truthy(v) {
-				return true, nil
-			}
-		}
-		return false, nil
-	}
-	return truthy(requested), nil
-}
-
-// mixRunner is the command for Mix. Without Mise, or with a Mise that manages no
-// Elixir or Erlang for the project (Elixir from asdf, nix or the distro), plain `mix` from the path.
-// When Mise does manage them, Mix runs through `mise exec`, and a Mise that cannot resolve Mix within
-// timeout (2 s) is a *noRunner: a system Elixir from the path could compile into the project's _build.
-func mixRunner(ctx context.Context, root string, timeout time.Duration) (mixCommand, error) {
-	plain := mixCommand{runner: "mix", prefix: []string{"mix"}}
-	mise, lookErr := exec.LookPath("mise")
-	if lookErr != nil {
-		return plain, nil
-	}
-	managed, err := miseManagesBeam(ctx, mise, root, timeout)
-	if err != nil {
-		return mixCommand{}, err
-	}
-	if !managed {
-		return plain, nil
-	}
-	_, code, err := probe(ctx, root, timeout, mise, "which", "mix")
-	if err != nil {
-		return mixCommand{}, &noRunner{string(errkind.Of(err))}
-	}
-	if code != 0 {
-		return mixCommand{}, &noRunner{fmt.Sprintf("exit %d", code)}
-	}
-	return mixCommand{runner: "mise", prefix: []string{mise, "exec", "--", "mix"}}, nil
-}
-
-// runCredo runs `<mix.prefix> credo ...` for rel in root, at most budget. The issue list, or ok false
-// when the run failed (logged here); errTimeout when the budget ran out (the run is killed: Unix the
+// runCredo runs `<mix.Args> credo ...` for rel in root, at most budget. The issue list, or
+// errFailed, errDepsMissing, errOverCap or errNoReport when the run checked nothing (logged here);
+// errTimeout when the budget ran out (the run is killed: Unix the
 // process, which Mise and the Elixir launcher exec into the BEAM, Windows the tree; the same when ctx
 // is cancelled by the caller), errIssueNotObject for a report of a clean run
-// whose issues list holds something other than a JSON object, another error when the run could
-// not start.
-func runCredo(ctx context.Context, root, rel string, budget time.Duration, mix mixCommand) (issues []credoIssue, ok bool, err error) {
+// whose issues list holds something other than a JSON object, an *unreadError for a clean run that
+// left the file out, another error when the run could not start.
+func runCredo(ctx context.Context, root, rel string, budget time.Duration, mix mixrun.Command) (issues []credoIssue, err error) {
 	return runCredoCapped(ctx, root, rel, budget, mix, maxCredoBytes)
 }
 
 // runCredoCapped is runCredo with Credo's stdout captured up to stdoutCap bytes. A run that a
-// Ctrl-C ended before the caller's ctx was cancelled is classified as the cancel (project.AfterExit
+// Ctrl-C ended before the caller's ctx was cancelled is classified as the cancel (proctree.AfterExit
 // on the caller's ctx); a run that fails on its own before the budget ran out is logged as a
 // failure, even with less than the grace left.
-func runCredoCapped(parent context.Context, root, rel string, budget time.Duration, mix mixCommand, stdoutCap int) (issues []credoIssue, ok bool, err error) {
-	runner := mix.runner
-	argv := append(append([]string(nil), mix.prefix...), "credo", "--strict", "--format", "json", "--mute-exit-status", rel)
+func runCredoCapped(parent context.Context, root, rel string, budget time.Duration, mix mixrun.Command, stdoutCap int) (issues []credoIssue, err error) {
+	runner := mix.Runner
+	argv := append(append([]string(nil), mix.Args...), "credo", "--strict", "--format", "json", "--mute-exit-status", rel)
 	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -230,25 +128,31 @@ func runCredoCapped(parent context.Context, root, rel string, budget time.Durati
 	// No scheduler busy-wait: a short-lived BEAM otherwise burns ~60 s of CPU across all cores per
 	// run on a machine shared with a running workflow.
 	flags := strings.TrimSpace(os.Getenv("ERL_FLAGS") + " +sbwt none +sbwtdcpu none +sbwtdio none")
-	cmd.Env = append(os.Environ(), "ERL_FLAGS="+flags)
-	stdout, stderr := &capBuffer{limit: stdoutCap}, &tailBuffer{keep: stderrKeep}
+	// root is the user's folder, and the hook writes nothing there: `mise exec` else installs each
+	// missing tool and, with Mise's lockfile setting, rewrites mise.lock
+	// (https://mise.jdx.dev/configuration/settings.html, exec_auto_install, read 2026-12-24), and a
+	// BEAM that outlives a killed hook writes erl_crash.dump, which it does not attempt with a size
+	// of 0 (https://www.erlang.org/doc/apps/erts/erl_cmd.html, ERL_CRASH_DUMP_BYTES, read 2026-12-25).
+	cmd.Env = append(cmd.Environ(), "ERL_FLAGS="+flags, // Environ, after Dir: it sets PWD to root
+		"MISE_EXEC_AUTO_INSTALL=false", "ERL_CRASH_DUMP_BYTES=0")
+	stdout, stderr := capbuf.New(stdoutCap), &tailBuffer{keep: stderrKeep}
 	cmd.Stdout, cmd.Stderr = stdout, stderr // captured (bounded), never inherited: stdout is the response only
-	confine(cmd)                            // the caller's process group (Unix: a timeout kills the BEAM, which Mise execs into) or a taskkill of the tree on cancel (Windows)
-	runErr := cmd.Run()
+	cmd.WaitDelay = killWait
+	runErr := proctree.Run(ctx, cmd, proctree.Process)
 	ended := ctx.Err() != nil // the budget ran out or the caller cancelled: the same timeout branch
 	if !ended {
-		project.AfterExit(parent, runErr, true)
+		proctree.AfterExit(parent, runErr, true)
 		ended = parent.Err() != nil // the caller's cancel only: the budget's own clock no longer counts
 	}
 	if ended {
-		return nil, false, errTimeout
+		return nil, errTimeout
 	}
 	code := 0
 	var exit *exec.ExitError
 	if errors.As(runErr, &exit) {
 		code = exit.ExitCode()
 	} else if runErr != nil {
-		return nil, false, runErr
+		return nil, runErr
 	}
 	errRaw, cut := stderr.tail()
 	errText := pycompat.UniversalNewlines(pycompat.DecodeReplace(errRaw))
@@ -256,16 +160,16 @@ func runCredoCapped(parent context.Context, root, rel string, budget time.Durati
 	if cut {
 		stderrBytes = stderr.total // only the end was kept: the raw byte count
 	}
-	if stdout.over {
+	if stdout.Cut() {
 		rec := map[string]any{"file": rel, "outcome": "error", "runner": runner,
 			"error": "credo output over cap", "exit": code, "stderr_bytes": stderrBytes}
 		if os.Getenv("BUENZLI_CREDO_LOG_STDERR") == "1" {
 			rec["stderr"] = tailChars(errText, stderrTail)
 		}
 		logEvent(parent, rec)
-		return nil, false, nil
+		return nil, errOverCap
 	}
-	out := pycompat.UniversalNewlines(pycompat.DecodeReplace(stdout.buf.Bytes()))
+	out := pycompat.UniversalNewlines(pycompat.DecodeReplace(stdout.Bytes()))
 	issues, found, err := parseIssues(out)
 	if !found || code != 0 { // a failed run's report is not read, so its issues are never a decode error
 		rec := map[string]any{"file": rel, "outcome": "error", "runner": runner,
@@ -277,12 +181,21 @@ func runCredoCapped(parent context.Context, root, rel string, budget time.Durati
 			rec["stderr"] = tailChars(errText, stderrTail)
 		}
 		logEvent(parent, rec)
-		return nil, false, nil
+		switch {
+		case code != 0 && depsMissing(errText):
+			return nil, errDepsMissing
+		case code != 0:
+			return nil, errFailed
+		}
+		return nil, errNoReport
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return issues, true, nil
+	if err := unread(errText, issues); err != nil {
+		return nil, err
+	}
+	return issues, nil
 }
 
 // tailChars is the last n characters (code points) of s.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 )
 
 // Names of the config contract: the config file names and the key sets.
@@ -54,16 +55,25 @@ type ElixirFile struct {
 type ElixirTable struct {
 	HouseDir  string
 	EditsFile string
-	Files     []ElixirFile
+	// HouseDirSet is whether buenzli.toml wrote `house_dir`: a written one must exist, the default may not.
+	HouseDirSet bool
+	// EditsFileSet is whether buenzli.toml wrote `edits_file`: a written one must exist, the default may not.
+	EditsFileSet bool
+	Files        []ElixirFile
 }
 
 // SpecTable is the validated `[spec]` table: the globs of `buenzli spec-check` and the spec hook.
 // A key that is not set stays nil (the reader applies its default).
 type SpecTable struct {
 	Specs, Plans, GateAllow []string
-	UI                      *bool // `ui`; nil when not set (a UI is assumed), false lifts the SPEC-01 flow table
+	UI                      *bool // `ui`; nil when not set; read it through HasUI
 	Choice                  Choice
 }
+
+// HasUI reports whether the project has a UI: true unless the table sets `ui = false` (a nil table
+// or an unset key is a UI). Without one, core-spec.md is written with its no-ui text (SelectUI) and
+// spec-check asks for SPEC-10 in place of SPEC-01.
+func (st *SpecTable) HasUI() bool { return st == nil || st.UI == nil || *st.UI }
 
 // Choice is the recorded answer of one offer (`choice` and `format` of [docs] or [spec]); Set is
 // false when the table or both keys are absent.
@@ -162,7 +172,7 @@ func ParseConfig(data []byte, path string) (*ParsedConfig, error) {
 		return nil, errf("%s: Invalid statement (at line 1, column 1)", ConfigName)
 	}
 	var raw map[string]any
-	md, err := toml.Decode(string(data), &raw)
+	md, err := tomlfile.Decode(string(data), &raw)
 	if err != nil {
 		return nil, errf("%s: %s", ConfigName, tomlDetail(err))
 	}
@@ -219,6 +229,26 @@ func (pc *ParsedConfig) Spec() (*SpecTable, error) {
 		return nil, err
 	}
 	return specResult(&f.Spec), nil
+}
+
+// RefreshAuto is `auto` of the [refresh] table, validating that table only; false without it.
+func (pc *ParsedConfig) RefreshAuto() (bool, error) {
+	if pc == nil {
+		return false, nil
+	}
+	if pc.topErr != nil {
+		return false, pc.topErr
+	}
+	v, ok := pc.raw["refresh"]
+	if !ok {
+		return false, nil
+	}
+	if err := checkRefresh(v); err != nil {
+		return false, err
+	}
+	table, _ := v.(map[string]any) // a table: checkRefresh accepted it
+	auto, _ := table["auto"].(bool)
+	return auto, nil
 }
 
 // Choices validates only the [docs] and [spec] answers.

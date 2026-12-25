@@ -55,31 +55,6 @@ func TestUnknownStateChecked(t *testing.T) {
 	}
 }
 
-func TestNoUILiftsFlowTable(t *testing.T) {
-	noUI := Globs{NoUI: true}
-	table := "## Screens, actors and data flow\n\n" + header + sep + "| Reserve | existing | r | a | x | y | z | none |\n"
-	cases := []struct {
-		name string
-		data string
-		g    Globs
-		want int // SPEC-01 findings
-	}{
-		{"ui absent, no section", "# T\n\nNothing.\n", DefaultGlobs(), 1},
-		{"ui = false, no section", "# T\n\nNothing.\n", noUI, 0},
-		{"ui = false, table anyway", "# T\n\n" + table, noUI, 0},
-		{"ui = false, not-applicable line", "# T\n\nScreens, actors and data flow: not applicable: no UI\n", noUI, 0},
-		{"ui = false, section and not-applicable", "# T\n\n" + table + "\nScreens, actors and data flow: not applicable: x\n", noUI, 0},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			fs, _, err := Options{}.checkSpecData(t.Context(), t.TempDir(), "docs/specs/s.md", []byte(c.data), true, c.g, nil)
-			if err != nil || len(fs) != c.want {
-				t.Errorf("checkSpecData(%s) = %v, %v; want %d findings", c.name, fs, err, c.want)
-			}
-		})
-	}
-}
-
 func TestGlobsOfUI(t *testing.T) {
 	no, yes := false, true
 	for _, c := range []struct {

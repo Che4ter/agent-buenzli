@@ -21,6 +21,10 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
+
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
+
+	"github.com/Che4ter/agent-buenzli/core/go/proctree/proctreetest"
 )
 
 func issue(check string, line int, msg string) credoIssue {
@@ -297,9 +301,9 @@ func report(issues ...credoIssue) string {
 func TestACrashLogsExitAndStderrSize(t *testing.T) {
 	s := newSandbox(t)
 	s.mix("echo \"** (Mix) boom\" >&2\nexit 1")
-	issues, ok, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
-	if issues != nil || ok || err != nil {
-		t.Fatalf("%v %v %v", issues, ok, err)
+	issues, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
+	if issues != nil || !errors.Is(err, errFailed) {
+		t.Fatalf("%v %v", issues, err)
 	}
 	e := s.logEntries(t)[0]
 	if e["error"] != "no credo json" || e["exit"] != float64(1) || e["stderr_bytes"] != float64(14) || e["hook"] != "buenzli_hooks" {
@@ -315,8 +319,8 @@ func TestErlFlagsKeepTheCallersAndAddNoBusyWait(t *testing.T) {
 	t.Setenv("ERL_FLAGS", "+K true")
 	out := filepath.Join(s.root, "flags")
 	s.mix("echo \"$ERL_FLAGS\" > '" + out + "'\necho '{\"issues\":[]}'")
-	if _, ok, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}}); !ok || err != nil {
-		t.Fatalf("%v %v", ok, err)
+	if _, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}}); err != nil {
+		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(out)
 	if strings.TrimSpace(string(raw)) != "+K true +sbwt none +sbwtdcpu none +sbwtdio none" {
@@ -326,149 +330,14 @@ func TestErlFlagsKeepTheCallersAndAddNoBusyWait(t *testing.T) {
 
 const managed = "[ \"$1\" = ls ] && echo '[{\"version\":\"1.19\"}]' && exit 0\n"
 
-func (s *sandbox) runnerWith(t *testing.T, mise string) (string, []string, error) {
-	t.Helper()
-	if mise != "" {
-		script(t, filepath.Join(s.bin, "mise"), mise)
-	}
-	mix, err := mixRunner(t.Context(), s.root, 2*time.Second)
-	return mix.runner, mix.prefix, err
-}
-
-func TestWithoutMisePlainMixRuns(t *testing.T) {
-	name, prefix, err := newSandbox(t).runnerWith(t, "")
-	if err != nil || name != "mix" || len(prefix) != 1 || prefix[0] != "mix" {
-		t.Fatalf("%v %v %v", name, prefix, err)
-	}
-}
-
-func TestMiseThatCannotResolveMixSkips(t *testing.T) {
-	_, _, err := newSandbox(t).runnerWith(t, managed+"[ \"$1\" = which ] && exit 1\nexec \"$@\"")
-	var nr *noRunner
-	if !errors.As(err, &nr) || nr.msg != "exit 1" {
-		t.Fatalf("%v", err)
-	}
-}
-
-func TestMiseThatResolvesMixRunsThroughMise(t *testing.T) {
-	s := newSandbox(t)
-	name, prefix, err := s.runnerWith(t, managed+"[ \"$1\" = which ] && exit 0\nshift 2\nexec \"$@\"")
-	if err != nil || name != "mise" || len(prefix) != 4 || filepath.Base(prefix[0]) != "mise" || strings.Join(prefix[1:], " ") != "exec -- mix" {
-		t.Fatalf("%v %v %v", name, prefix, err)
-	}
-}
-
-func TestMiseWithoutElixirOrErlangRunsPlainMix(t *testing.T) {
-	for _, listing := range []string{"[]", "{}", "{\"elixir\":[],\"erlang\":[]}", "null"} {
-		t.Run(fmt.Sprintf("%q", listing), func(t *testing.T) {
-			name, _, err := newSandbox(t).runnerWith(t, "[ \"$1\" = ls ] && echo '"+listing+"' && exit 0\nexit 1")
-			if err != nil || name != "mix" {
-				t.Errorf("%q: %v %v", listing, name, err)
-			}
-		})
-	}
-}
-
-func TestMiseWithNoListingAtAllRunsPlainMix(t *testing.T) {
-	name, _, err := newSandbox(t).runnerWith(t, "[ \"$1\" = ls ] && exit 0\nexit 1")
-	if err != nil || name != "mix" {
-		t.Fatalf("%v %v", name, err)
-	}
-}
-
-func TestMiseObjectListingWithAToolRunsThroughMise(t *testing.T) {
-	name, _, err := newSandbox(t).runnerWith(t, "[ \"$1\" = ls ] && echo '{\"elixir\":[{\"version\":\"1\"}]}' && exit 0\n[ \"$1\" = which ] && exit 0\nexit 1")
-	if err != nil || name != "mise" {
-		t.Fatalf("%v %v", name, err)
-	}
-}
-
-func TestUntrustedOrBrokenMiseConfigSkips(t *testing.T) {
-	for _, body := range []string{
-		"[ \"$1\" = ls ] && echo \"not trusted\" >&2 && exit 1\nexit 0",
-		"[ \"$1\" = ls ] && echo \"not json\" && exit 0\nexit 0",
-		"[ \"$1\" = ls ] && echo '[] x' && exit 0\nexit 0"} {
-		t.Run(fmt.Sprintf("%q", body), func(t *testing.T) {
-			_, _, err := newSandbox(t).runnerWith(t, body)
-			var nr *noRunner
-			if !errors.As(err, &nr) || !strings.HasPrefix(nr.msg, "mise ls: ") {
-				t.Errorf("%q: %v", body, err)
-			}
-		})
-	}
-}
-
-func TestSlowMiseSkips(t *testing.T) {
-	s := newSandbox(t)
-	script(t, filepath.Join(s.bin, "mise"), "exec sleep 5")
-	t0 := time.Now()
-	_, err := mixRunner(t.Context(), s.root, 300*time.Millisecond)
-	var nr *noRunner
-	if !errors.As(err, &nr) || nr.msg != "mise ls: timeout" {
-		t.Fatalf("%v", err)
-	}
-	if time.Since(t0) > 3*time.Second {
-		t.Fatalf("the probe ran %v", time.Since(t0))
-	}
-}
-
-// cancelAfter is t.Context() cancelled 100 ms after the call: a cancel that reaches the binary
-// after the child it ran has exited, as a terminal Ctrl-C's may.
-func cancelAfter(t *testing.T) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		cancel()
-	}()
-	return ctx
-}
-
-// cancelOnMarker cancels once the file at marker has content (the fake child is running), polling
-// for at most 5 s, then cancels anyway so the test cannot hang.
-func cancelOnMarker(marker string, cancel context.CancelFunc) {
-	for range 100 {
-		if data, err := os.ReadFile(marker); err == nil && len(data) > 0 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	cancel()
-}
-
 // TestCredoFailedExitWaitsForCancel: a Credo run that exits with a code before the caller's cancel
 // arrives (a child that handles the interrupt itself) is the cancel: errTimeout.
 func TestCredoFailedExitWaitsForCancel(t *testing.T) {
 	s := newSandbox(t)
 	s.mix("exit 3")
-	_, _, err := runCredo(cancelAfter(t), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
+	_, err := runCredo(proctreetest.CancelAfter(t), s.root, "lib/a.ex", 20*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
 	if !errors.Is(err, errTimeout) {
 		t.Fatalf("runCredo(lib/a.ex) err = %v, want errTimeout", err)
-	}
-}
-
-// TestProbeFailedExitWaitsForCancel: a Mise probe that exits with a code before the caller's
-// cancel arrives is the cancel: context.Canceled.
-func TestProbeFailedExitWaitsForCancel(t *testing.T) {
-	s := newSandbox(t)
-	mise := filepath.Join(s.bin, "fake-mise")
-	script(t, mise, "exit 3")
-	_, _, err := probe(cancelAfter(t), s.root, 20*time.Second, mise, "ls")
-	if !errors.Is(err, context.Canceled) || errkind.Of(err) != errkind.Timeout {
-		t.Fatalf("probe(ls) err = %v (kind %s), want Canceled of kind timeout", err, errkind.Of(err))
-	}
-}
-
-// TestProbeFailedExitNearItsTimeoutIsAFailure: a probe that exits with a code on its own, with less
-// than the grace left on its timeout and no cancel coming, reports its exit code, not a timeout.
-func TestProbeFailedExitNearItsTimeoutIsAFailure(t *testing.T) {
-	s := newSandbox(t)
-	mise := filepath.Join(s.bin, "fake-mise")
-	script(t, mise, "exit 3")
-	_, code, err := probe(t.Context(), s.root, 400*time.Millisecond, mise, "ls")
-	if code != 3 || err != nil {
-		t.Fatalf("probe(ls) = code %d, err %v; want 3, nil", code, err)
 	}
 }
 
@@ -476,10 +345,10 @@ func TestProbeFailedExitNearItsTimeoutIsAFailure(t *testing.T) {
 // less than the grace left of its budget and no cancel coming, is logged as the failed run it is.
 func TestCredoFailedExitNearTheBudgetIsAFailure(t *testing.T) {
 	s := newSandbox(t)
-	s.mix("sleep 0.6\nexit 3")
-	issues, ok, err := runCredo(t.Context(), s.root, "lib/a.ex", time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
-	if issues != nil || ok || err != nil {
-		t.Fatalf("runCredo(lib/a.ex) = %v, %v, %v; want nil, false, nil", issues, ok, err)
+	s.mix("sleep 1.6\nexit 3")
+	issues, err := runCredo(t.Context(), s.root, "lib/a.ex", 2*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
+	if issues != nil || !errors.Is(err, errFailed) {
+		t.Fatalf("runCredo(lib/a.ex) = %v, %v; want nil, errFailed", issues, err)
 	}
 	entries := s.logEntries(t)
 	if len(entries) != 1 || entries[0]["error"] != "no credo json" || entries[0]["exit"] != float64(3) {
@@ -493,12 +362,12 @@ func TestCredoFailedExitWithoutCancelIsAFailure(t *testing.T) {
 	s := newSandbox(t)
 	s.mix("exit 3")
 	t0 := time.Now()
-	issues, ok, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}})
+	issues, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
 	if elapsed := time.Since(t0); elapsed > 1500*time.Millisecond {
 		t.Errorf("runCredo(lib/a.ex) took %v, want at most 1.5 s", elapsed)
 	}
-	if issues != nil || ok || err != nil {
-		t.Fatalf("runCredo(lib/a.ex) = %v, %v, %v; want nil, false, nil", issues, ok, err)
+	if issues != nil || !errors.Is(err, errFailed) {
+		t.Fatalf("runCredo(lib/a.ex) = %v, %v; want nil, errFailed", issues, err)
 	}
 	entries := s.logEntries(t)
 	if len(entries) != 1 || entries[0]["error"] != "no credo json" || entries[0]["exit"] != float64(3) {
@@ -514,7 +383,7 @@ func TestCancelledMiseLookupLogsATimeout(t *testing.T) {
 	script(t, filepath.Join(s.bin, "mise"), "echo up > '"+started+"'\nexec sleep 5")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go cancelOnMarker(started, cancel) // cancel once Mise runs, so the cancel lands in the lookup
+	go proctreetest.CancelOnMarker(started, cancel) // cancel once Mise runs, so the cancel lands in the lookup
 	if _, err := s.hook.handle(ctx, model.Event{Kind: model.PostEdit, Edits: []model.EditedFile{whole(s.target)}}, model.HookEnv{}); err != nil {
 		t.Fatal(err)
 	}
@@ -590,9 +459,9 @@ func TestPostShellBlockStaysABlockForTheAdapterToFold(t *testing.T) {
 	}
 }
 
-// TestFailuresAreHandlerErrors: a bad budget, a _build that cannot be made, a lock file that cannot
-// be opened and an issue that is no JSON object are errors of Handle (the dispatch logs them and
-// the hook fails open), never a partial decision.
+// TestFailuresAreHandlerErrors: a bad budget and an issue that is no JSON object are errors of
+// Handle (the dispatch logs them and the hook fails open), never a partial decision. A _build that
+// cannot be made and a lock file that cannot be opened are logged and told, and no error.
 func TestFailuresAreHandlerErrors(t *testing.T) {
 	s := newSandbox(t)
 	t.Setenv("BUENZLI_CREDO_BUDGET", "abc")
@@ -604,9 +473,10 @@ func TestFailuresAreHandlerErrors(t *testing.T) {
 	if err := os.WriteFile(build, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var pathErr *os.PathError
-	if _, err := s.handleErr("post_edit", whole(s.target)); !errors.As(err, &pathErr) || s.ranMix() {
-		t.Fatalf("_build a file: %v (mix ran %v)", err, s.ranMix())
+	unusable := model.Decision{Context: []string{"Not checked (lock unusable): lib/a.ex"}}
+	d, err := s.handleErr("post_edit", whole(s.target))
+	if diff := cmp.Diff(unusable, d); err != nil || diff != "" || s.ranMix() {
+		t.Fatalf("_build a file: error %v, mix ran %v, decision (-want +got):\n%s", err, s.ranMix(), diff)
 	}
 	if err := os.Remove(build); err != nil {
 		t.Fatal(err)
@@ -615,8 +485,18 @@ func TestFailuresAreHandlerErrors(t *testing.T) {
 	if err := os.MkdirAll(lock, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.handleErr("post_edit", whole(s.target)); !errors.As(err, &pathErr) || s.ranMix() {
-		t.Fatalf("lock a folder: %v (mix ran %v)", err, s.ranMix())
+	d, err = s.handleErr("post_edit", whole(s.target))
+	if diff := cmp.Diff(unusable, d); err != nil || diff != "" || s.ranMix() {
+		t.Fatalf("lock a folder: error %v, mix ran %v, decision (-want +got):\n%s", err, s.ranMix(), diff)
+	}
+	records := s.logEntries(t)
+	if len(records) != 2 {
+		t.Errorf("log = %v, want one record for each of the two failures", records)
+	}
+	for _, e := range records {
+		if e["outcome"] != "error" || e["step"] != "lock" || e["file"] != "lib/a.ex" || e["error"] == nil {
+			t.Errorf("log = %v, want an error record of the lock step", e)
+		}
 	}
 	if err := os.Remove(lock); err != nil {
 		t.Fatal(err)
@@ -660,8 +540,8 @@ func TestTheLogErrorValuesAreKinds(t *testing.T) {
 	})
 	t.Run("credo cannot start", func(t *testing.T) {
 		s := newSandbox(t)
-		stubRun(s, func(context.Context, string, string, time.Duration, mixCommand) ([]credoIssue, bool, error) {
-			return nil, false, &exec.Error{Name: "mix", Err: exec.ErrNotFound}
+		stubRun(s, func(context.Context, string, string, time.Duration, mixrun.Command) ([]credoIssue, error) {
+			return nil, &exec.Error{Name: "mix", Err: exec.ErrNotFound}
 		})
 		s.handle("post_edit", whole(s.target))
 		e := s.logEntries(t)
@@ -724,12 +604,12 @@ func TestTotalBudgetSkipsTheFilesAfterItIsSpent(t *testing.T) {
 	s := newSandbox(t)
 	c := useClock(s)
 	first, second := twoFiles(t, s)
-	stubRun(s, func(_ context.Context, _, _ string, _ time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
+	stubRun(s, func(_ context.Context, _, _ string, _ time.Duration, _ mixrun.Command) ([]credoIssue, error) {
 		c.t = c.t.Add(80 * time.Second)
-		return []credoIssue{{Check: raw(`"X.Other"`), LineNo: raw("1"), Message: raw(`"m"`)}}, true, nil
+		return []credoIssue{{Check: raw(`"X.Other"`), LineNo: raw("1"), Message: raw(`"m"`)}}, nil
 	})
 	d := s.handle("post_edit", first, second)
-	if len(d.Context) != 1 || !strings.Contains(d.Context[0], "a.ex:1:") {
+	if len(d.Context) != 2 || !strings.Contains(d.Context[0], "a.ex:1:") || d.Context[1] != "Not checked (hook time budget): lib/b.ex" {
 		t.Fatalf("%v", d)
 	}
 	entries := s.logEntries(t)
@@ -744,10 +624,10 @@ func TestThePerFileBudgetIsTheSmallerOfWhatIsLeftAndTheEnvBudget(t *testing.T) {
 	c := useClock(s)
 	first, second := twoFiles(t, s)
 	var budgets []time.Duration
-	stubRun(s, func(_ context.Context, _, _ string, budget time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
+	stubRun(s, func(_ context.Context, _, _ string, budget time.Duration, _ mixrun.Command) ([]credoIssue, error) {
 		budgets = append(budgets, budget)
 		c.t = c.t.Add(55 * time.Second)
-		return nil, true, nil
+		return nil, nil
 	})
 	t.Setenv("BUENZLI_CREDO_BUDGET", "30")
 	// the deadline is 75 s, margin 15 s stays free: file one has 60 s left, env 30 -> 30; after 55 s
@@ -770,8 +650,9 @@ func TestSlowMixOnTwoFilesEndsBelowTheHookDeadline(t *testing.T) {
 	t0 := time.Now()
 	d := s.handle("post_edit", first, second)
 	elapsed := time.Since(t0)
-	if len(d.Context)+len(d.Block) != 0 {
-		t.Fatalf("%v", d)
+	want := model.Decision{Context: []string{"Not checked (time): lib/a.ex", "Not checked (hook time budget): lib/b.ex"}}
+	if diff := cmp.Diff(want, d); diff != "" {
+		t.Fatalf("handle (-want +got):\n%s", diff)
 	}
 	// the run stops margin (2 s) before the 6 s deadline, leaving room to kill it
 	if elapsed > 5*time.Second {
@@ -878,9 +759,9 @@ func TestTheChildsStdoutDoesNotReachOurs(t *testing.T) {
 func TestCredoOutputOverTheCapFailsOpen(t *testing.T) {
 	s := newSandbox(t)
 	s.mix(`echo '{"issues":[]} padding padding padding padding padding padding padding padding'`)
-	issues, ok, err := runCredoCapped(t.Context(), s.root, "lib/a.ex", 10*time.Second, mixCommand{runner: "mix", prefix: []string{"mix"}}, 64)
-	if err != nil || ok || issues != nil {
-		t.Fatalf("runCredo = %v, %v, %v", issues, ok, err)
+	issues, err := runCredoCapped(t.Context(), s.root, "lib/a.ex", 10*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}}, 64)
+	if !errors.Is(err, errOverCap) || issues != nil {
+		t.Fatalf("runCredo = %v, %v", issues, err)
 	}
 	log := s.logEntries(t)
 	if len(log) != 1 || log[0]["error"] != "credo output over cap" {
@@ -1060,5 +941,64 @@ func TestAnEditThroughALinkedRootIsChecked(t *testing.T) {
 	}
 	if !s.ranMix() {
 		t.Fatalf("mix did not run; log=%v", s.logEntries(t))
+	}
+}
+
+// The checks whose issues block, listed here again so that a check dropped from the set fails.
+func TestEveryBlockingCheckBlocks(t *testing.T) {
+	for _, tc := range []struct {
+		check string
+		want  bool
+	}{
+		{"NoSystemClock", true}, {"NoRawErrorInLogger", true}, {"CatchAllElse", true},
+		{"UnboundedIdParse", false}, {"NoCatchAllWithElse", false}, {"Other", false},
+	} {
+		t.Run(tc.check, func(t *testing.T) {
+			if _, got := rendered(t, []credoIssue{issue(tc.check, 1, "m")}, "lib/a.ex"); got != tc.want {
+				t.Errorf("render(%s) = blocking %v, want %v", tc.check, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAReportOfAFailedRunIsNotUsed(t *testing.T) {
+	for _, tc := range []struct {
+		name, exit string
+		used       bool
+	}{{"exit 0", "exit 0", true}, {"exit 1", "exit 1", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.mix(report(issue("Other", 1, "m")) + "\n" + tc.exit)
+			issues, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
+			if errors.Is(err, errFailed) == tc.used || (len(issues) == 1) != tc.used {
+				t.Errorf("runCredo(report, %s) = %d issues, err %v; want used %v", tc.exit, len(issues), err, tc.used)
+			}
+			if tc.used {
+				return
+			}
+			if e := s.logEntries(t); len(e) != 1 || e[0]["error"] != "credo exited nonzero" {
+				t.Errorf("runCredo(report, %s) logged %v, want one \"credo exited nonzero\"", tc.exit, e)
+			}
+		})
+	}
+}
+
+// The hook writes nothing into the user's project beside what Mix does: `mise exec` installs no
+// tool, which can rewrite mise.lock, and a BEAM that outlives a killed hook leaves no crash dump.
+func TestCredoRunWritesNothingOfItsOwn(t *testing.T) {
+	s := newSandbox(t)
+	seen := filepath.Join(s.root, "env")
+	s.mix(`echo "auto=$MISE_EXEC_AUTO_INSTALL dump=$ERL_CRASH_DUMP_BYTES" > '` + seen + `'; echo '{"issues":[]}'`)
+	t.Setenv("MISE_EXEC_AUTO_INSTALL", "true")
+	t.Setenv("ERL_CRASH_DUMP_BYTES", "-1")
+	if _, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}}); err != nil {
+		t.Fatalf("runCredo(lib/a.ex) error = %v", err)
+	}
+	got, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "auto=false dump=0\n"; string(got) != want {
+		t.Errorf("mix saw %q, want %q", got, want)
 	}
 }

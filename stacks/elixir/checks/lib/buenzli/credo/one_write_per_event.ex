@@ -20,16 +20,21 @@ defmodule Buenzli.Credo.OneWritePerEvent do
       upload is one user action too), the calls into the domain layer
       (`context_prefix:`) whose function name starts with one of `write_prefixes:`
       followed by `_` (or equals it), following local functions up to `depth:`
-      levels. Mutually exclusive branches (`case`, `if`, `cond`, `with` else) count
-      as the maximum of their branches. Two or more on one path is an issue: move
-      the sequence into one context function.
-      Not a write: a name ending in `_changeset` (a changeset builder), and a call into a
-      schema module of the `mix credo` run: a module with `use Ecto.Schema`, or with `use`
+      levels. Mutually exclusive branches (`case`, `if`, `cond`, `receive`, `with` else, the
+      `rescue`, `catch` and `else` clauses of a `try` or function) count as the maximum of
+      their branches; what a `try` did before its `rescue` is added. A capture
+      (`&Ctx.delete_x/1`, `&Ctx.delete_x(&1)`) counts like the `fn` it stands for. Two or more
+      on one path is an issue: move the sequence into one context function.
+      Not a write: a callee that, over the files of the run, reaches no repo write or
+      transaction, no message to a process, no broadcast and no ETS, file or network write
+      (a function that only builds a changeset or struct), a name ending in `_changeset` (a
+      changeset builder), and a call into a schema module of the `mix credo` run: a module with `use Ecto.Schema`, or with `use`
       of a project module whose `defmacro __using__` brings it in (quotes it outside any
       branch, or, for `use Mod, :which`, selects a function `which` that quotes it). A
       quote outside `__using__` does not count. Hook limit: a one-file run (the Credo hook after an edit)
-      sees no schema module of another file, so it can count a call into one that a full
+      sees no schema module or callee of another file, so it can count a call that a full
       run skips.
+      See "Credo on changed files only" in the package README.
       Marker: `# multi-write-ok: <reason>` on the callback line.
       """,
       params: [
@@ -42,6 +47,7 @@ defmodule Buenzli.Credo.OneWritePerEvent do
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.Reads
   alias Credo.IssueMeta
 
   @impl true
@@ -58,21 +64,12 @@ defmodule Buenzli.Credo.OneWritePerEvent do
   @impl true
   def run_on_all_source_files(exec, source_files, params),
     do:
-      Common.once_per_run(
+      Reads.run_indexed_with_schemas(
         exec,
         source_files,
         params,
         __MODULE__,
-        Common.unconfigured(params, __MODULE__, [:context_prefix]),
-        fn run_params ->
-          Writes.with_schema_index(
-            exec,
-            source_files,
-            run_params,
-            true,
-            &super(exec, source_files, &1)
-          )
-        end
+        &super(exec, source_files, &1)
       )
 
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
@@ -85,7 +82,8 @@ defmodule Buenzli.Credo.OneWritePerEvent do
       funs: Calls.functions(ast),
       prefix: Params.get(params, :context_prefix, __MODULE__),
       writes: Params.get(params, :write_prefixes, __MODULE__),
-      schemas: Writes.schema_index(params)
+      schemas: Writes.schema_index(params),
+      index: Reads.index(params)
     }
 
     depth = Params.get(params, :depth, __MODULE__)

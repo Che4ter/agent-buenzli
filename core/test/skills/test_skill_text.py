@@ -223,6 +223,21 @@ def test_hand_over_names_setup_reset(name):
     assert f"run `buenzli setup reset {ITEMS[name]} --root <git root>`" in text(name)
 
 
+@pytest.mark.parametrize("name", ["docs-migrate", "spec-upgrade", "rules-migrate"])
+def test_every_setup_reset_says_how_a_terminal_reaches_the_plugins_record(name):
+    """Without `--data-dir` a command typed in a terminal leaves the plugin's decline store as it was."""
+    lines = [line for line in text(name).splitlines() if "buenzli setup reset" in line]
+    assert lines, name
+    for line in lines:
+        assert line.count("buenzli setup reset") == line.count(TERMINAL_RESET_NOTE), line
+
+
+TERMINAL_RESET_NOTE = (
+    " (typed in a terminal, add `--data-dir <plugin data folder>`; without it the command says that the "
+    "plugin's record stays)"
+)
+
+
 def test_status_map_wording_uses_the_bare_word():
     assert "`status` through the status map, from the bare word the inventory printed" in text("docs-migrate")
 
@@ -283,7 +298,9 @@ def test_rules_migrate_previews_before_the_question():
         "**Kept ids that also appear upstream:**",
         "**Delivery for one path:**",
         "buenzli explain codex post_edit < <payload file>",
-        "The preview writes nothing; steps 3 and 4 check the real files again.",
+        "The preview changes nothing in the project (in Codex it writes only the payload file, a temporary file outside it);"
+        " steps 3 and 4 check the real files again.",
+        "write the payload of step 4 for that path to a temp file outside the project",
     ]:
         assert needle in step0, needle
     assert step0.index("### Preview before the question") < step0.index("Ask one question for the whole table")
@@ -526,3 +543,12 @@ def test_the_files_of_a_folder_spec_need_a_status_line_and_an_index_needs_links(
     assert "a backticked path does not count" in migrate
     step4 = migrate[migrate.index("## 4. ") : migrate.index("## 5. ")]
     assert "Markdown link" in step4
+
+
+def test_spec_upgrade_names_the_section_of_a_project_without_a_ui():
+    """With `[spec] ui = false` spec-check asks for SPEC-10, so the skill writes that section, not the flow one."""
+    body = text("spec-upgrade")
+    assert "`## Structure and boundaries`" in body
+    assert "`Structure and boundaries: not applicable: <reason>`" in body
+    assert "step 4 writes no `Flow:` lines" in body
+    assert "the pre-commit gate at its end is still offered" in body

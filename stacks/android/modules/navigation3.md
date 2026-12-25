@@ -21,4 +21,4 @@ paths:
 - **ANDUI-67** With Navigation 3, rely on `NavDisplay`'s built-in predictive back; at the root, `onBack` does not consume the event, so the system back-to-home animation plays (ANDUI-59).
 - **ANDUI-68** `(policy)` Keep the navigation bar or rail outside `NavDisplay` (`NavigationSuiteScaffold` around it) so the chrome does not animate with the content.
 - **ANDUI-69** Retired: merged into ANDUI-67; see ANDUI-67.
-- **ANDUI-70** `(policy)` Pass a result back to a previous entry as state: `ResultEventBus.conflateAsState` (Navigation 3 1.2.0+, with `rememberResultEventBusNavEntryDecorator()` on `NavDisplay`), or a shared repository; no `ResultEffect` event handler. See ANDUI-04.
+- **ANDUI-70** `(policy)` Pass a result back to a previous entry as state: `ResultEventBus.conflateAsState` (Navigation 3 1.2.0+, with `rememberResultEventBusNavEntryDecorator()` on `NavDisplay`), or a shared repository; no `ResultEffect` event handler. The bus is in memory: a result that must survive activity recreation or process death is stored with `rememberSaveable`, a `SavedStateHandle` or in the `NavKey`. See ANDUI-04.

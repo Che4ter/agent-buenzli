@@ -21,11 +21,11 @@
     },
     {
       "write": "@PROJECT@/.claude/rules/core-input.md",
-      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; ref=v0.6.0; do not edit -->\n- **INPUT-01** Stub rule.\n"
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; ref=v0.7.0; do not edit -->\n- **INPUT-01** Stub rule.\n"
     },
     {
       "write": "@PROJECT@/.claude/rules/android-testing.md",
-      "text": "---\npaths:\n  - \"**/*.kt\"\n---\n<!-- GENERATED v1 by core/scripts/fetch-rules; ref=v0.6.0; do not edit -->\n- **KTTEST-01** Stub rule.\n"
+      "text": "---\npaths:\n  - \"**/*.kt\"\n---\n<!-- GENERATED v1 by core/scripts/fetch-rules; ref=v0.7.0; do not edit -->\n- **KTTEST-01** Stub rule.\n"
     }
   ],
   "calls": [

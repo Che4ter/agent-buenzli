@@ -15,11 +15,11 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
@@ -159,7 +159,7 @@ func TestConcurrentFetchesOfOneShaBothEndWithAValidCache(t *testing.T) {
 			t.Errorf("run %d: %v", i, err)
 		}
 	}
-	if ok, err := cacheOK(context.Background(), filepath.Join(cacheRoot(), sha), "core"); !ok || err != nil {
+	if ok, err := cacheOK(context.Background(), filepath.Join(testCacheRoot(t), sha), "core"); !ok || err != nil {
 		t.Errorf("cacheOK = %v, %v", ok, err)
 	}
 }
@@ -396,7 +396,7 @@ func TestTarFilterDoesNotFollowAnExistingLink(t *testing.T) {
 	}
 }
 
-// TestTarFilterLinkLoop: a symlink loop in the archive resolves through project.Lenient, the one
+// TestTarFilterLinkLoop: a symlink loop in the archive resolves through fileio.Lenient, the one
 // resolver; a member below the loop
 // stops the run and nothing is written outside the destination.
 func TestTarFilterLinkLoop(t *testing.T) {
@@ -412,7 +412,7 @@ func TestTarFilterLinkLoop(t *testing.T) {
 	if err == nil {
 		t.Fatal("a member below a link loop must stop the run")
 	}
-	if got, want := project.Lenient(filepath.Join(dest, "a", "x")), filepath.Join(project.Lenient(dest), "a", "x"); got != want {
+	if got, want := fileio.Lenient(filepath.Join(dest, "a", "x")), filepath.Join(fileio.Lenient(dest), "a", "x"); got != want {
 		t.Fatalf("the loop resolves to %q, want the cleaned path %q", got, want)
 	}
 	entries, _ := os.ReadDir(filepath.Dir(dest))
@@ -452,7 +452,7 @@ func TestTarFilterSubfolderLinkedOutside(t *testing.T) {
 			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			outside := project.Lenient(t.TempDir())
+			outside := fileio.Lenient(t.TempDir())
 			if err := os.WriteFile(filepath.Join(outside, "keep.md"), []byte("keep\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -482,8 +482,8 @@ func TestExtractMemberRootHoldsWithoutTheChecks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need a privilege on Windows")
 	}
-	outside := project.Lenient(t.TempDir())
-	dest := project.Lenient(t.TempDir())
+	outside := fileio.Lenient(t.TempDir())
+	dest := fileio.Lenient(t.TempDir())
 	if err := os.Symlink(outside, filepath.Join(dest, "rules")); err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +551,7 @@ func TestInside(t *testing.T) {
 	for _, rel := range []string{"link/x.md", "../x", "a/../../x"} {
 		t.Run(rel, func(t *testing.T) {
 			err := inside(base, rel)
-			if err == nil || !strings.Contains(err.Error(), "resolves outside "+project.Lenient(base)) || !strings.HasPrefix(err.Error(), "path "+pyReprStr(rel)) {
+			if err == nil || !strings.Contains(err.Error(), "resolves outside "+fileio.Lenient(base)) || !strings.HasPrefix(err.Error(), "path "+pyReprStr(rel)) {
 				t.Errorf("inside(%q): %v", rel, err)
 			}
 		})
@@ -579,7 +579,7 @@ func asUncaught(err error, target **uncaughtError) bool { return errors.As(err, 
 func TestCacheRootWithoutHOMEIsNotRelative(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", "")
 	t.Setenv("HOME", "")
-	if got := cacheRoot(); strings.HasPrefix(got, "~") || !filepath.IsAbs(got) {
+	if got := testCacheRoot(t); strings.HasPrefix(got, "~") || !filepath.IsAbs(got) {
 		t.Fatalf("cacheRoot = %q, want an absolute path from the account's home", got)
 	}
 }
@@ -595,7 +595,101 @@ func TestFetchLeavesOutAMissingOptionalPath(t *testing.T) {
 	if !fileio.IsDir(filepath.Join(dest, "core")) || fileio.IsDir(filepath.Join(dest, "stacks", "gone")) {
 		t.Fatalf("dest %s", dest)
 	}
-	if _, err := fetch(context.Background(), repo, sha, []string{"stacks/gone"}, nil); err == nil || !strings.Contains(err.Error(), "stacks/gone/ does not exist") {
-		t.Fatalf("a required path stays an error: %v", err)
+	for path, want := range map[string]string{
+		"stacks/gone": "stacks/gone/ does not exist at " + sha + " of " + repo + ": the pinned playbook has no such stack; raise `ref` in buenzli.toml to a release that has it",
+		"gone":        "gone/ does not exist at " + sha + " of " + repo,
+	} {
+		if _, err := fetch(context.Background(), repo, sha, []string{path}, nil); err == nil || err.Error() != want {
+			t.Errorf("fetch of the required path %q = %v, want %q", path, err, want)
+		}
+	}
+}
+
+// A git status that fails prints nothing; that is not a clean checkout, and no rule file is written
+// under the commit sha.
+func TestLocalCheckoutStatusFails(t *testing.T) {
+	gitEnvForTest(t)
+	pb, sha := playbook(t)
+	putFile(t, filepath.Join(pb, "core", "rules", "core-input.md"), "# edited\n")
+	putFile(t, filepath.Join(pb, ".git", "index"), "damaged")
+	root := t.TempDir()
+	putFile(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"android\"]\nrepo = \""+filepath.ToSlash(pb)+"\"\nref = \""+sha+"\"\n")
+	t.Setenv("BUENZLI_CHECKOUT", pb)
+	var stdout, stderr bytes.Buffer
+	code := Options{}.Main(t.Context(), []string{"--root", root}, &stdout, &stderr)
+	want := "git status of BUENZLI_CHECKOUT=" + pb + " failed: "
+	if code != 2 || !strings.Contains(stderr.String(), want) {
+		t.Errorf("fetch-rules = %d, stderr %q, want 2 and %q", code, stderr.String(), want)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".claude")); !os.IsNotExist(err) {
+		t.Errorf("Stat(.claude) = %v, want nothing written", err)
+	}
+}
+
+// Checking a local checkout does not write its index, which would take index.lock in a repository
+// the user works in.
+func TestLocalCheckoutLeavesIndexUntouched(t *testing.T) {
+	gitEnvForTest(t)
+	pb, sha := playbook(t)
+	past := time.Now().Add(-time.Hour) // TIME-01: a file time, so that the index holds another one
+	if err := os.Chtimes(filepath.Join(pb, "core", "rules", "core-input.md"), past, past); err != nil {
+		t.Fatal(err)
+	}
+	index := func() string {
+		data, err := os.ReadFile(filepath.Join(pb, ".git", "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	before := index()
+	got, err := localCheckout(t.Context(), pb, sha, []string{"core"}, "BUENZLI_CHECKOUT", "")
+	if err != nil || got != sha {
+		t.Fatalf("localCheckout() = %q, %v, want %q", got, err, sha)
+	}
+	if index() != before {
+		t.Errorf("localCheckout() wrote the index of the checkout")
+	}
+}
+
+// A stamp that cannot be renamed into place (a folder has its name) leaves no temp file behind.
+func TestAFailedStampWriteLeavesNoTempFile(t *testing.T) {
+	dest := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(stampPath(dest, "core"), "taken"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStamp(dest, "core", strings.Repeat("0", 40)); err == nil {
+		t.Fatal("writeStamp over a folder: no error")
+	}
+	entries, err := os.ReadDir(filepath.Dir(stampPath(dest, "core")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("stamp folder holds %v, want only the folder in the way", entries)
+	}
+}
+
+func testCacheRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := cacheRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// A relative HOME stands for "no home known": the cache never lands below the working folder.
+func TestNoHome(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HOME", "rel")
+	_, err := fetch(t.Context(), "unused", strings.Repeat("0", 40), []string{"core"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "XDG_CACHE_HOME") {
+		t.Errorf("fetch = %v, want an error naming XDG_CACHE_HOME", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("working folder = %v, %v, want empty", entries, err)
 	}
 }

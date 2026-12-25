@@ -25,8 +25,9 @@
 // (and, for post_edit, the folder of every edited file), and the entries then run in file order
 // (stack.toml order, core first) inside the one output budget. A file without a "stacks" list
 // means core only, and its handlers get HookEnv.Stacks nil. An entry naming an undeclared stack is
-// refused at load; a malformed stack is skipped (logged). Shell events detect from the start folder
-// only: the files a shell call changed are not known before the snapshot is taken.
+// refused at load; a malformed stack is skipped (logged). Shell events detect from the start folder:
+// the files a shell call changed are not known before the snapshot is taken. Only the pre_shell
+// entries of a stack are also looked for in the folder of each `git commit` of the command.
 //
 // The file is decoded with json.Number, so an option keeps its exact digits; a handler reads its
 // options through model.Options, whose accessors coerce them.
@@ -43,14 +44,17 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitcmd"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/oldplugins"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/shell"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
@@ -516,9 +520,9 @@ func (o Options) run(ctx context.Context, ev model.Event, loaded *Loaded, dataDi
 	doc := loaded.Doc(ctx, o.Handlers)
 	det := detect(ctx, o.StackDetectors, ev, doc)
 	if rep.Enabled() {
-		explainStacks(rep, doc, det.ran, det.findings, startFolders(ev))
+		explainStacks(rep, doc, det.ran, det.findings, startFolders(ev), det.commitDirs)
 	}
-	entries, shellEntries, notRun := selectEntries(ev, doc, det.present, rep)
+	entries, shellEntries, notRun := selectEntries(ev, doc, det, rep)
 	rep.Section("hooks (in the order they run)")
 	rep.Line(1, "declared in %s", filepath.Join(hooksDir, File))
 	var changed []string
@@ -550,6 +554,9 @@ type detection struct {
 	present  []string          // the present stacks; nil when the detection did not run
 	roots    map[string]string // stack name -> its root, for the present stacks that have one
 	findings []stacks.Finding
+
+	commitDirs map[string][]string // stack name -> the folders of the command's commits it was looked for in
+	byCommit   []string            // the present stacks found only in one of them
 }
 
 // detect runs the stack detection only when an entry of this harness and event needs it (a stack's
@@ -568,6 +575,9 @@ func detect(ctx context.Context, detectors map[string]stacks.Detector, ev model.
 	}
 	out := detection{ran: true, present: []string{}, roots: map[string]string{}}
 	out.findings = stacks.Detect(ctx, detectors, startFolders(ev), ev.Root, doc.Stacks)
+	if ev.Kind == model.PreShell {
+		out.detectCommits(ctx, detectors, ev, doc)
+	}
 	for _, f := range out.findings {
 		if f.Present {
 			out.present = append(out.present, f.Name)
@@ -579,23 +589,64 @@ func detect(ctx context.Context, detectors map[string]stacks.Detector, ev model.
 	return out
 }
 
+// commitRootTimeout bounds the lookup of the Git root of a commit's folder (unit: time.Duration).
+const commitRootTimeout = 3 * time.Second
+
+// detectCommits looks for the absent stacks that have a pre_shell entry in the folder of each `git
+// commit` of the event's command: `cd <repo> && git commit` concerns the project in <repo>, wherever
+// the session is. The bound is the root of the commit's own repository, which can lie in the
+// session's; Git is asked for it only when the command commits in another folder than the session's.
+func (d *detection) detectCommits(ctx context.Context, detectors map[string]stacks.Detector, ev model.Event, doc Doc) {
+	starts := startFolders(ev)
+	d.commitDirs = map[string][]string{}
+	for _, dir := range gitcmd.CommitDirs(ev.Command, ev.Cwd) {
+		if slices.Contains(starts, dir) {
+			continue
+		}
+		var missing []stacks.Def
+		for i, f := range d.findings { // a finding for each def, in the same order
+			if !f.Present && slices.ContainsFunc(doc.Entries, func(e Entry) bool {
+				return e.Stack == f.Name && slices.Contains(e.Harnesses, ev.Harness) && slices.Contains(e.Events, model.PreShell)
+			}) {
+				missing = append(missing, doc.Stacks[i])
+				d.commitDirs[f.Name] = append(d.commitDirs[f.Name], dir)
+			}
+		}
+		if len(missing) == 0 {
+			return
+		}
+		top := project.GitRoot(ctx, dir, commitRootTimeout)
+		if top == "" && project.Inside(ev.Root, dir) {
+			top = ev.Root // a folder that is not there yet, or a git that did not answer
+		}
+		for _, found := range stacks.Detect(ctx, detectors, []string{dir}, top, missing) {
+			if !found.Present {
+				continue
+			}
+			d.byCommit = append(d.byCommit, found.Name)
+			d.findings[slices.IndexFunc(d.findings, func(f stacks.Finding) bool { return f.Name == found.Name })] = found
+		}
+	}
+}
+
 // selectEntries is the entries of the event's harness whose stack is present, guidance entries
 // first and the file order inside each group (a stable sort, so the order is the same on every
-// run), and the shell entries among them. For explain, notRun lists the entries of the event left
-// out for their stack.
-func selectEntries(ev model.Event, doc Doc, present []string, rep *explain.Report) (entries, shellEntries []Entry, notRun []string) {
+// run), and the shell entries among them: not those of a stack found only by a commit's folder,
+// since post_shell would not find it and leave the snapshot unused. For explain, notRun lists the
+// entries of the event left out for their stack.
+func selectEntries(ev model.Event, doc Doc, det detection, rep *explain.Report) (entries, shellEntries []Entry, notRun []string) {
 	for _, e := range doc.Entries {
 		if !slices.Contains(e.Harnesses, ev.Harness) {
 			continue
 		}
-		if e.Stack != Core && !slices.Contains(present, e.Stack) {
+		if e.Stack != Core && !slices.Contains(det.present, e.Stack) {
 			if rep.Enabled() && e.RunsOn(ev) {
 				notRun = append(notRun, fmt.Sprintf("%s (%s): stack %s is not present", e.Name, e.Call, e.Stack))
 			}
 			continue
 		}
 		entries = append(entries, e)
-		if e.Shell && slices.Contains(e.Events, model.PostShell) {
+		if e.Shell && slices.Contains(e.Events, model.PostShell) && !slices.Contains(det.byCommit, e.Stack) {
 			shellEntries = append(shellEntries, e)
 		}
 	}
@@ -708,7 +759,9 @@ func explainedLen(rep *explain.Report) int {
 	return total
 }
 
-func explainStacks(rep *explain.Report, doc Doc, detected bool, findings []stacks.Finding, starts []string) {
+// explainStacks reports the detection: starts are the folders every stack was looked for in, more
+// those of one stack by its name.
+func explainStacks(rep *explain.Report, doc Doc, detected bool, findings []stacks.Finding, starts []string, more map[string][]string) {
 	rep.Section("stacks")
 	switch {
 	case !doc.Declared:
@@ -731,7 +784,7 @@ func explainStacks(rep *explain.Report, doc Doc, detected bool, findings []stack
 			case f.Err != nil:
 				rep.Line(1, "%s: absent (detector %s could not tell: %s)", f.Name, f.Detect, errkind.Of(f.Err))
 			default:
-				rep.Line(1, "%s: absent (detector %s found nothing from %s)", f.Name, f.Detect, strings.Join(from, ", "))
+				rep.Line(1, "%s: absent (detector %s found nothing from %s)", f.Name, f.Detect, strings.Join(slices.Concat(from, more[f.Name]), ", "))
 			}
 		}
 	}

@@ -1,6 +1,7 @@
 package versions
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"strings"
@@ -42,8 +43,8 @@ func TestParse(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	cases := map[string]Verdict{
-		"0.5.9": ProjectOlder, "0.6.0": InRange, "0.7.0-rc.1": InRange, "0.7.9": InRange,
-		"0.8.0": ProjectNewer, "1.0.0": ProjectNewer,
+		"0.6.9": ProjectOlder, "0.7.0": InRange, "0.8.0-rc.1": InRange, "0.8.9": InRange,
+		"0.9.0": ProjectNewer, "1.0.0": ProjectNewer,
 	}
 	for in, want := range cases {
 		t.Run(in, func(t *testing.T) {
@@ -111,6 +112,96 @@ func TestHeadersIsV1(t *testing.T) {
 		t.Run(fmt.Sprint(c.n), func(t *testing.T) {
 			if got := ReadsHeader(c.n); got != c.want {
 				t.Errorf("got ReadsHeader(%d) %v, want %v", c.n, got, c.want)
+			}
+		})
+	}
+}
+
+// TestCompare: the precedence chain of SemVer 2.0.0 section 11 (https://semver.org), then the
+// numeric parts, which compare as numbers and not as text.
+func TestCompare(t *testing.T) {
+	chain := []string{"1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2",
+		"1.0.0-beta.11", "1.0.0-rc.1", "1.0.0-rc.9999999999", "1.0.0-rc.10000000000", "1.0.0",
+		"1.0.2", "1.0.10", "1.2.0", "1.10.0", "2.0.0", "10.0.0"}
+	for i, a := range chain {
+		for j, b := range chain {
+			t.Run(a+" "+b, func(t *testing.T) {
+				va, errA := Parse(a)
+				vb, errB := Parse(b)
+				if errA != nil || errB != nil {
+					t.Fatal(errA, errB)
+				}
+				if got, want := va.Compare(vb), cmp.Compare(i, j); got != want {
+					t.Errorf("Compare(%s, %s) = %d, want %d", a, b, got, want)
+				}
+			})
+		}
+	}
+}
+
+// TestCompareNumberBelowHyphen: a number is below a non-numeric identifier also where ASCII
+// sorts the other way round (a leading hyphen), SemVer 2.0.0 section 11.
+func TestCompareNumberBelowHyphen(t *testing.T) {
+	number, hyphen := V{Major: 1, Pre: "1"}, V{Major: 1, Pre: "-x"}
+	if got := number.Compare(hyphen); got != -1 {
+		t.Errorf("Compare(1.0.0-1, 1.0.0--x) = %d, want -1", got)
+	}
+	if got := hyphen.Compare(number); got != 1 {
+		t.Errorf("Compare(1.0.0--x, 1.0.0-1) = %d, want 1", got)
+	}
+}
+
+func TestAtLeastMinor(t *testing.T) {
+	cases := []struct {
+		pin  string
+		want bool
+	}{
+		{"v0.8.0", true}, {"0.8.0", true}, {"v0.8.0-rc.1", true}, {"v0.8.3", true}, {"v0.9.0", true},
+		{"v1.0.0", true}, {"v0.7.9", false}, {"v0.0.0-dev", false}, {"", false}, {"main", false},
+		{"0123456789abcdef0123456789abcdef01234567", false},
+	}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("%q", c.pin), func(t *testing.T) {
+			if got := AtLeastMinor(c.pin, 0, 8); got != c.want {
+				t.Errorf("AtLeastMinor(%q, 0, 8) = %v, want %v", c.pin, got, c.want)
+			}
+		})
+	}
+	t.Run("a lower major", func(t *testing.T) {
+		if AtLeastMinor("0.9.0", 1, 0) {
+			t.Error(`AtLeastMinor("0.9.0", 1, 0) = true, want false`)
+		}
+	})
+}
+
+func TestRelease(t *testing.T) {
+	for _, tc := range []struct {
+		in, tag string
+		v       V
+		ok      bool
+	}{
+		{"0.8.0", "v0.8.0", V{Minor: 8}, true},
+		{"v1.2.3+build", "v1.2.3", V{Major: 1, Minor: 2, Patch: 3}, true},
+		{"0.8.0-rc.1", "", V{}, false},
+		{"dev", "", V{}, false},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			v, tag, ok := Release(tc.in)
+			if v != tc.v || tag != tc.tag || ok != tc.ok {
+				t.Errorf("Release(%q) = %+v, %q, %v, want %+v, %q, %v", tc.in, v, tag, ok, tc.v, tc.tag, tc.ok)
+			}
+		})
+	}
+}
+
+func TestIsMinorTag(t *testing.T) {
+	for s, want := range map[string]bool{
+		"v0.8": true, "v12.0": true, (V{Major: 1, Minor: 2, Patch: 3, Pre: "rc.1"}).MinorTag(): true,
+		"": false, "0.8": false, "v0": false, "v0.8.0": false, "v0.08": false, "v0.8-rc": false, "v0.8+b": false, " v0.8": false,
+	} {
+		t.Run(s, func(t *testing.T) {
+			if got := IsMinorTag(s); got != want {
+				t.Errorf("IsMinorTag(%q) = %v, want %v", s, got, want)
 			}
 		})
 	}

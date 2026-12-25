@@ -1,0 +1,7 @@
+# Pins that may stay behind for a while. Read by scripts/freshness.py; one line per pin, in this form:
+#   <name> <version> until <YYYY-MM-DD> question <n>: <reason>
+# <name> and <version> are the ones of the pin (a runner image `ubuntu-24.04` is `ubuntu 24.04`), <n> is the number of
+# the maintainers' question that decides it. The last day still counts. An expired line, a line without a matching
+# pin, a second line for the same pin and any other form are errors.
+# A line covers a known security problem only when its reason names every advisory id that is reported for the pin
+# (`... question 7: GHSA-xxxx-xxxx-xxxx, the fix needs a new major version`); an advisory it does not name is red.

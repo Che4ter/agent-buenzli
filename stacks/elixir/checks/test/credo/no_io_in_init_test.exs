@@ -56,6 +56,30 @@ defmodule Buenzli.Credo.NoIoInInitTest do
     |> refute_issues()
   end
 
+  test "`use` is matched by the full module name: an alias of GenServer, not a namesake" do
+    """
+    defmodule Sample do
+      alias GenServer, as: GS
+      use GS
+
+      def init(path), do: {:ok, File.read!(path)}
+    end
+    """
+    |> check()
+    |> assert_issue(fn issue -> assert issue.line_no == 5 end)
+
+    """
+    defmodule Sample do
+      alias MyApp.GenServer
+      use GenServer
+
+      def init(path), do: {:ok, File.read!(path)}
+    end
+    """
+    |> check()
+    |> refute_issues()
+  end
+
   test "a capture stored as data is not a call; an invoked one is" do
     """
     defmodule Sample do
@@ -110,5 +134,52 @@ defmodule Buenzli.Credo.NoIoInInitTest do
     |> to_source_file()
     |> run_check(NoIoInInit, placeholders: :allow, forbidden: ["Outer.Store.*"])
     |> assert_issue(fn issue -> assert issue.line_no == 6 end)
+  end
+
+  test "a repo's config/0 reads the application env, it is no IO" do
+    """
+    defmodule Sample do
+      use GenServer
+      alias MyApp.Repo
+
+      def init(opts) do
+        connect = Keyword.get_lazy(opts, :connect, &Repo.config/0)
+        {:ok, {connect, Repo.config()[:database]}}
+      end
+    end
+    """
+    |> check()
+    |> refute_issues()
+  end
+
+  test "another function of the repo, config/1 and a config/0 outside a repo are still reported" do
+    """
+    defmodule Sample do
+      use GenServer
+      alias MyApp.Repo
+      alias MyApp.Notes
+
+      def init(opts) do
+        one = Keyword.get_lazy(opts, :one, &Repo.all_rows/0)
+        {:ok, {one, Repo.config(:pool), Notes.config()}}
+      end
+    end
+    """
+    |> check()
+    |> assert_issues(fn issues -> assert length(issues) == 3 end)
+  end
+
+  test "a marked repo call next to config/0 honours init-io-ok" do
+    """
+    defmodule Sample do
+      use GenServer
+      alias MyApp.Repo
+
+      # init-io-ok: the server must not start without the row
+      def init(_opts), do: {:ok, {Repo.config(), Repo.one(Row)}}
+    end
+    """
+    |> check()
+    |> refute_issues()
   end
 end

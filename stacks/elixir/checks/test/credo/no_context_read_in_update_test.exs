@@ -237,4 +237,174 @@ defmodule Buenzli.Credo.NoContextReadInUpdateTest do
     |> check()
     |> assert_issue()
   end
+
+  describe "a callee that only computes" do
+    @catalog """
+    defmodule MyApp.Catalog do
+      use Ecto.Schema
+      import Ecto.Changeset
+
+      def form_changeset(item), do: item |> cast(%{}, [:name]) |> validate_required([:name])
+      def label(item), do: String.upcase(item.name)
+      def load(id), do: MyApp.Repo.get(__MODULE__, id)
+      def checked(item), do: unsafe_validate_unique(item, :name, MyApp.Repo)
+    end
+    """
+
+    defp check_run(body) do
+      component = """
+      defmodule SampleSection do
+        use MyAppWeb, :live_component
+        alias MyApp.Catalog
+
+        def update(assigns, socket) do
+          {:ok, assign(socket, :value, #{body})}
+        end
+      end
+      """
+
+      [component, @catalog]
+      |> to_source_files()
+      |> run_check(NoContextReadInUpdate, placeholders: :allow)
+    end
+
+    test "a changeset builder and a pure helper are not flagged" do
+      "{Catalog.form_changeset(assigns.item), Catalog.label(assigns.item)}"
+      |> check_run()
+      |> refute_issues()
+    end
+
+    test "a read and a changeset builder that asks the repo are flagged" do
+      for body <- ["Catalog.load(assigns.id)", "Catalog.checked(assigns.item)"] do
+        body |> check_run() |> assert_issue()
+      end
+    end
+  end
+
+  # `body` of an `update/2` in which `load(socket)` reads.
+  defp check_branch(body) do
+    """
+    defmodule SampleSection do
+      use MyAppWeb, :live_component
+      alias MyApp.Catalog
+
+      def update(assigns, socket) do
+        #{body}
+      end
+
+      defp load(socket), do: assign(socket, :pages, Catalog.list_notes_pages())
+    end
+    """
+    |> check()
+  end
+
+  describe "a read behind a condition on what changed" do
+    for {what, body} <- [
+          {"changed?/2",
+           "if changed?(socket, :id), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"Phoenix.Component.changed?/2",
+           "if Phoenix.Component.changed?(socket, :id), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"the new assign against the socket",
+           "if socket.assigns[:id] != assigns.id, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"the socket against a bound new assign",
+           "id = assigns.id\n    if id == socket.assigns[:id], do: {:ok, socket}, else: {:ok, load(socket)}"},
+          {"a value not yet on the socket",
+           "if socket.assigns[:pages] == nil, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"is_map_key/2 on the assigns",
+           "if is_map_key(socket.assigns, :pages), do: {:ok, socket}, else: {:ok, load(socket)}"},
+          {"not Map.has_key?/2 on the assigns",
+           "if not Map.has_key?(socket.assigns, :pages), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a cond that leaves the socket when the key is there",
+           "cond do\n      is_map_key(socket.assigns, :pages) -> {:ok, socket}\n      assigns.show? -> {:ok, load(socket)}\n      true -> {:ok, load(socket)}\n    end"},
+          {"a change and something else",
+           "if changed?(socket, :id) and assigns.show?, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"something else and a change",
+           "if assigns.show? && changed?(socket, :id), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"changed?/2 of the socket's assigns",
+           "if changed?(socket.assigns, :id), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a call that only looks like a sigil",
+           "if socket.assigns[:key] == derive(<<\"v\">>, []), do: {:ok, socket}, else: {:ok, load(socket)}"},
+          {"a remote call with the arguments of a sigil",
+           "if socket.assigns[:key] == Keys.derive(<<\"v\">>, []), do: {:ok, socket}, else: {:ok, load(socket)}"},
+          {"a list built with a new assign",
+           "if socket.assigns[:ids] == [assigns.id], do: {:ok, socket}, else: {:ok, load(socket)}"},
+          {"a negated new assign",
+           "if socket.assigns[:offset] == -assigns.offset, do: {:ok, socket}, else: {:ok, load(socket)}"},
+          {"a sigil built with a new assign",
+           "if socket.assigns[:tabs] == ~w(\#{assigns.tab}), do: {:ok, socket}, else: {:ok, load(socket)}"},
+          {"either of two changes",
+           "if changed?(socket, :id) or changed?(socket, :rev), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"assign_new/3 with a capture",
+           "{:ok, assign_new(socket, :pages, &Catalog.list_notes_pages/0)}"}
+        ] do
+      test what do
+        unquote(body) |> check_branch() |> refute_issues()
+      end
+    end
+  end
+
+  describe "a condition about anything else" do
+    for {what, body} <- [
+          {"a new assign", "if assigns.show?, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a mode on the socket",
+           "if socket.assigns[:mode] == :edit, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a flag on the socket compared with a literal",
+           "if true != socket.assigns[:dirty], do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a cond that leaves the socket on another condition",
+           "cond do\n      assigns.skip? -> {:ok, socket}\n      true -> {:ok, load(socket)}\n    end"},
+          {"a cond clause before the one that leaves the socket",
+           "cond do\n      assigns.show? -> {:ok, load(socket)}\n      is_map_key(socket.assigns, :pages) -> {:ok, socket}\n      true -> {:ok, socket}\n    end"},
+          {"a number on the socket",
+           "if socket.assigns[:page] == 1, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a text on the socket",
+           "if socket.assigns[:tab] != \"all\", do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"Map.has_key?/2 on the new assigns",
+           "if Map.has_key?(assigns, :show), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a cond whose guard clause gives something else back",
+           "cond do\n      is_map_key(socket.assigns, :pages) -> :noop\n      true -> {:ok, load(socket)}\n    end"},
+          {"a change or anything else",
+           "if changed?(socket, :id) or assigns.show?, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"is_map_key/2 on the new assigns",
+           "if is_map_key(assigns, :show), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"changed?/2 of something else",
+           "if changed?(assigns.form, :id), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"Phoenix.Component.changed?/2 of something else",
+           "if Phoenix.Component.changed?(assigns.form, :id), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"an empty list",
+           "if socket.assigns.rows == [], do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"an empty map",
+           "if socket.assigns.filter == %{}, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a tuple",
+           "if socket.assigns.state == {:a, 1}, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a longer tuple",
+           "if {:a, 1, nil} != socket.assigns.state, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a negative number",
+           "if socket.assigns.offset == -1, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a word list",
+           "if socket.assigns.tabs == ~w(a b), do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a struct",
+           "if socket.assigns.range == %Range{first: 1, last: 2, step: 1}, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a module name",
+           "if socket.assigns.adapter == Catalog.Local, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"the own module",
+           "if socket.assigns.owner == __MODULE__, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a module attribute",
+           "if socket.assigns[:mode] == @edit, do: {:ok, load(socket)}, else: {:ok, socket}"},
+          {"a list of a module attribute",
+           "if socket.assigns.modes == [@edit, :new], do: {:ok, load(socket)}, else: {:ok, socket}"}
+        ] do
+      test what do
+        unquote(body) |> check_branch() |> assert_issue()
+      end
+    end
+
+    test "takes the marker" do
+      """
+      # update-load-ok: the parent renders this once
+          if assigns.show?, do: {:ok, load(socket)}, else: {:ok, socket}
+      """
+      |> check_branch()
+      |> refute_issues()
+    end
+  end
 end

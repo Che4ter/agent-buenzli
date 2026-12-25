@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
 func write(t *testing.T, path, text string) {
@@ -284,5 +286,52 @@ func TestCodexCacheThatIsAFileLogged(t *testing.T) {
 	}
 	if l := logLines(t, logPath); len(l) != 1 || !strings.Contains(l[0], "cache") {
 		t.Errorf("Read(codex) with a file as the cache logged %v, want one line naming the cache", l)
+	}
+}
+
+// A relative HOME stands for "no home known": the project's own .claude/ and .codex/ are never read
+// as the user's plugin state.
+func TestNoHome(t *testing.T) {
+	root := t.TempDir()
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("HOME", "rel")
+	write(t, filepath.Join(dir, "rel", ".claude", "plugins", "installed_plugins.json"),
+		`{"version":2,"plugins":{"superpowers@m":[{"scope":"user"}],`+selfEntry(root)+`}}`)
+	write(t, filepath.Join(dir, "rel", ".codex", "config.toml"), "[plugins.\"superpowers@m\"]\n")
+	// the same files in the working folder: an empty folder name must not reach them
+	write(t, filepath.Join(dir, "plugins", "installed_plugins.json"),
+		`{"version":2,"plugins":{"superpowers@m":[{"scope":"user"}],`+selfEntry(root)+`}}`)
+	write(t, filepath.Join(dir, "settings.json"), "{}\n")
+	write(t, filepath.Join(dir, "config.toml"), "[plugins.\"superpowers@m\"]\n")
+	for _, h := range []model.Harness{model.Claude, model.Codex} {
+		t.Run(string(h), func(t *testing.T) {
+			s := ReadWith(t.Context(), Options{CodexByConfig: true}, h, dir, root, names)
+			if s.Known || len(s.Found) != 0 {
+				t.Errorf("state = %+v, want unknown and empty", s)
+			}
+		})
+	}
+}
+
+// TestCodexConfigTooDeep: a config.toml with a key of 33 parts is not decoded; the state is unknown
+// and one log line names the file.
+func TestCodexConfigTooDeep(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	logPath := filepath.Join(t.TempDir(), "hooks.log")
+	t.Setenv("BUENZLI_CREDO_LOG", logPath)
+	self := filepath.Join(home, "plugins", "cache", "local", "agent-buenzli", "0.5.0")
+	if err := os.MkdirAll(self, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, "config.toml"), strings.Repeat("a.", 32)+"a = 1\n")
+	if s := Read(t.Context(), "codex", "/tmp/p", self, names); s.Known || len(s.Found) != 0 {
+		t.Errorf("Read(codex, a key of 33 parts) = %+v, want nothing known", s)
+	}
+	if l := logLines(t, logPath); len(l) != 1 || !strings.Contains(l[0], `"error":"refused"`) || !strings.Contains(l[0], "config.toml") {
+		t.Errorf("log = %q, want one line naming config.toml", l)
 	}
 }

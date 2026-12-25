@@ -155,6 +155,21 @@ func TestDiffHunksSinceHeadStagedAndUnstaged(t *testing.T) {
 	wantLines(t, got, all, err, set(3, 8, 9))
 }
 
+// A pathspec setting of the caller's environment that git refuses beside --literal-pathspecs must
+// not turn every line of the file into a changed one.
+func TestLinesSinceHeadPathspecEnv(t *testing.T) {
+	for _, name := range []string{"GIT_GLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"} {
+		t.Run(name, func(t *testing.T) {
+			root := repo(t, map[string]string{"lib/a.ex": numbered(6)})
+			path := filepath.Join(root, "lib/a.ex")
+			write(t, path, numbered(7))
+			t.Setenv(name, "1")
+			got, all, err := LinesSinceHead(context.Background(), root, path, 5*time.Second)
+			wantLines(t, got, all, err, set(7))
+		})
+	}
+}
+
 func TestDeletedLinesAddNothing(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(6)})
 	path := filepath.Join(root, "lib/a.ex")

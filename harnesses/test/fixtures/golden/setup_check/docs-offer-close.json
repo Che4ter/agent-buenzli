@@ -16,7 +16,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.6.0\"\nstacks = []\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0\"\nstacks = []\n"
     },
     {
       "write": "@PROJECT@/.claude/rules/core-writes.md",
@@ -41,8 +41,8 @@
           "event": "SessionStart",
           "contains": [
             "1 missing",
-            "This project's docs are close to the agent-buenzli docs format",
-            "apply the changes of docs format version 1",
+            "This project's docs already follow the agent-buenzli docs format",
+            "only the answer is missing",
             "agent-buenzli:docs-migrate",
             "No: write a [docs] table with choice = \"own\" and format = 1 into the buenzli.toml at @PROJECT_Q@",
             "@LAUNCHER_Q@ setup decline core.docs --root @PROJECT_Q@ --data-dir @DATA_Q@"

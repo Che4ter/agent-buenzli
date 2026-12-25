@@ -188,11 +188,12 @@ INSTALL_SOURCE = "harnesses/install-source.json"  # where the public install sou
 PLACEHOLDER_SHA = "0" * 40  # install-source.json before the first publish
 CATALOGUE_DESCRIPTION = (
     "agent-buenzli: the stickler for your coding agents. One plugin, a "
-    "language-free core plus a hook set per detected stack."
+    "language-free core, rules for Elixir, Android, Go and Rust, and the hooks of each detected stack."
 )
 PLUGIN_DESCRIPTION = (
     "Language-free rule delivery and the hooks of each detected stack (Elixir: "
-    "Credo on changed lines, setup check, skills)."
+    "Credo on changed lines, setup check, skills; Go: gofmt, go vet and staticcheck; "
+    "Rust: rustfmt and Clippy; Android: rules only, no hooks)."
 )
 
 
@@ -1128,7 +1129,7 @@ def claude_catalogue(source, renames=None) -> dict:
 
 
 def public_source(install: dict) -> dict:
-    """The pinned `git-subdir` source of the install source (p2-install-source.md, Decision)."""
+    """The pinned `git-subdir` source of the install source (ADR 0007, its own repository)."""
     return {
         "source": "git-subdir",
         "url": install["repo"],

@@ -17,6 +17,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -33,10 +34,10 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
@@ -80,12 +81,6 @@ func snapshotPath(ev model.Event, env model.HookEnv) (string, error) {
 	return filepath.Join(env.DataDir, State, StateName(ev.Root, ev.SessionID, ev.ToolUseID)), nil
 }
 
-// under reports whether path is root or below it.
-func under(path, root string) bool {
-	root = strings.TrimRight(root, string(filepath.Separator))
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
-}
-
 // dirty returns the fingerprints of the dirty and untracked files with one of suffixes, by
 // root-relative name, git status bounded by timeout. It returns a skip when git fails, times out or
 // ctx is cancelled.
@@ -98,7 +93,7 @@ func dirty(ctx context.Context, root string, suffixes []string, timeout time.Dur
 		args = append(args, "*"+s)
 	}
 	// glob pathspecs on purpose: "*.ex" names every file with that suffix
-	out, _, code, err := project.RunGit(ctx, root, args, timeout, false)
+	out, _, code, err := gitrun.Run(ctx, root, args, timeout, false)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return nil, skip("git status timed out")
 	}
@@ -113,7 +108,7 @@ func dirty(ctx context.Context, root string, suffixes []string, timeout time.Dur
 		name := entry[3:]
 		path := filepath.Join(root, name)
 		linfo, err := os.Lstat(path)
-		if err != nil || linfo.Mode()&fs.ModeSymlink != 0 || !under(project.Lenient(path), root) {
+		if err != nil || linfo.Mode()&fs.ModeSymlink != 0 || !fileio.Within(root, fileio.Lenient(path)) {
 			continue
 		}
 		info, err := os.Stat(path)
@@ -136,31 +131,10 @@ func normName(name string) string {
 	return out
 }
 
-func prune(folder string) error {
-	entries, err := os.ReadDir(folder)
-	if err != nil {
-		return err
-	}
-	cutoff := time.Now().Add(-StaleAfter) // TIME-01: file mtimes are wall-clock, so is their age
-	for _, e := range entries {
-		if info, err := os.Stat(filepath.Join(folder, e.Name())); err == nil && info.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join(folder, e.Name())) // a snapshot that stays is pruned next time
-		}
-	}
-	return nil
-}
-
-func write(target string, files map[string][4]string) (err error) {
+func write(target string, files map[string][4]string) error {
 	folder := filepath.Dir(target)
-	if err := os.MkdirAll(filepath.Dir(folder), 0o777); err != nil {
-		return err
-	}
-	if err := os.Mkdir(folder, 0o700); err != nil {
-		if info, statErr := os.Stat(folder); statErr != nil || !info.IsDir() {
-			return err
-		}
-	}
-	if err := prune(folder); err != nil {
+	// the first snapshot has no folder to prune
+	if err := replace.Prune(folder, StaleAfter, nil); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	doc := make(map[string][]json.Number, len(files))
@@ -171,23 +145,7 @@ func write(target string, files map[string][4]string) (err error) {
 	if err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(folder, ".tmp-*.part") // mode 0600
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(temp.Name()) // cleanup of a temp file after a failure; the original error is what is returned
-		}
-	}()
-	if _, err = temp.Write(data); err != nil {
-		_ = temp.Close() // the write error is what is returned; a close error adds nothing
-		return err
-	}
-	if err = temp.Close(); err != nil {
-		return err
-	}
-	return replace.File(temp.Name(), target)
+	return replace.Write(folder, filepath.Base(target), data, 0o777)
 }
 
 // Snapshot is the pre_shell step: record the dirty files with suffixes for this (root, session, call).
@@ -206,15 +164,8 @@ func Snapshot(ctx context.Context, ev model.Event, env model.HookEnv, suffixes [
 		return
 	}
 	if errors.As(err, &s) {
-		logRecord(ctx, map[string]any{"outcome": "skipped", "reason": string(s), "cwd": firstNonEmpty(ev.Root, ev.Cwd)})
+		logRecord(ctx, map[string]any{"outcome": "skipped", "reason": string(s), "cwd": cmp.Or(ev.Root, ev.Cwd)})
 	}
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // maxSnapshotBytes caps a snapshot file take reads (rule INPUT-03); a larger one is unusable, like a
@@ -287,7 +238,7 @@ func changed(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []
 	}
 	var s skip
 	if errors.As(err, &s) {
-		logRecord(ctx, map[string]any{"outcome": "skipped", "reason": string(s), "cwd": firstNonEmpty(ev.Root, ev.Cwd)})
+		logRecord(ctx, map[string]any{"outcome": "skipped", "reason": string(s), "cwd": cmp.Or(ev.Root, ev.Cwd)})
 		return nil
 	}
 	names := make([]string, 0, len(current))

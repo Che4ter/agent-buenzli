@@ -6,7 +6,9 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelperTest do
   alias Buenzli.Credo.HandleInfoCatchAllViaHelper
 
   defp run(source, params \\ []) do
-    source |> to_source_file() |> run_check(HandleInfoCatchAllViaHelper, params)
+    source
+    |> to_source_file()
+    |> run_check(HandleInfoCatchAllViaHelper, Keyword.merge([placeholders: :allow], params))
   end
 
   test "a catch-all that returns noreply without the helper reports, citing OTP-17" do
@@ -382,7 +384,9 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelperTest do
       source = "defmodule X do\n  def handle_info(_m, s), do: {:noreply, s}\nend\n"
 
       assert [issue] =
-               source |> to_source_file("lib/x.ex") |> run_check(HandleInfoCatchAllViaHelper)
+               source
+               |> to_source_file("lib/x.ex")
+               |> run_check(HandleInfoCatchAllViaHelper, placeholders: :allow)
 
       assert issue.message =~ "baseline"
     after
@@ -397,5 +401,52 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelperTest do
     file = Path.join(dir, "baseline.exs")
     File.write!(file, inspect(map))
     {file, dir}
+  end
+
+  test "an Erlang module as helper works, and one that is not called is reported" do
+    code = fn body ->
+      "defmodule MyApp.Server do\n  def handle_info(msg, s), do: #{body}\nend\n"
+    end
+
+    assert [] = run(code.(":my_mod.ignore(msg, s)"), helper: {:my_mod, :ignore})
+
+    assert [issue] = run(code.("{:noreply, s}"), helper: {:my_mod, :ignore})
+    assert issue.message =~ ":my_mod.ignore(message, state)"
+  end
+
+  describe "a helper still at the MyApp placeholder" do
+    @two_drops """
+    defmodule Acme.Server do
+      def handle_info(_msg, state), do: {:noreply, state}
+      defp handle_info(_other, state), do: {:noreply, state}
+    end
+    """
+
+    test "is one issue on line 1 instead of a hit per clause" do
+      for params <- [[], [helper: [{Acme.Messages, :ignore}, {MyApp.Messages, :ignore}]]] do
+        assert [%{line_no: 1, message: message}] =
+                 @two_drops
+                 |> to_source_file()
+                 |> run_check(HandleInfoCatchAllViaHelper, params)
+
+        assert message =~ ":helper"
+        assert message =~ "placeholder"
+      end
+    end
+
+    test "reports once per run, not once per file" do
+      files = to_source_files([@two_drops, String.replace(@two_drops, "Server", "Other")])
+      assert [_] = run_check(files, HandleInfoCatchAllViaHelper)
+    end
+
+    test "a named helper reports each clause, placeholders: :allow too" do
+      assert [_, _] = run(@two_drops, helper: {Acme.Messages, :ignore})
+      assert [_, _] = run(@two_drops)
+    end
+
+    test "a one-file run/2 (the hook) says the same" do
+      file = to_source_file(@two_drops)
+      assert [%{line_no: 1}] = HandleInfoCatchAllViaHelper.run(file, [])
+    end
   end
 end

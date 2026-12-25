@@ -38,8 +38,10 @@ defmodule Buenzli.Credo.InfinityNeedsReason do
       bounded stream with back-pressure.
 
       Opt-in (`timeout_keyword: true`, off by default): a `timeout: :infinity` keyword in the
-      last argument of any other call (`Repo.transaction(fun, timeout: :infinity)`) is
-      flagged too; `Task.async_stream` and `Task.Supervisor.async_stream*` stay exempt.
+      last argument of any other call with a module name (`Repo.transaction(fun, timeout:
+      :infinity)`, `__MODULE__.run(fun, timeout: :infinity)`) is flagged too;
+      `Task.async_stream` and `Task.Supervisor.async_stream*` stay exempt. A bare call is not
+      read: `@tag timeout: :infinity`, a function head and a macro option look the same.
 
       Params: `calls`, each a pattern of `Calls.call_matches?/3`, or `{pattern, index}`
       (zero-based position of the timeout argument; negative counts from the end), or
@@ -49,7 +51,8 @@ defmodule Buenzli.Credo.InfinityNeedsReason do
       """,
       params: [
         calls: "Calls whose `:infinity` timeout argument needs a reason, see above.",
-        timeout_keyword: "Also flag a `timeout: :infinity` keyword of any call (default false)."
+        timeout_keyword:
+          "Also flag a `timeout: :infinity` keyword of any call with a module name (default false)."
       ]
     ]
 
@@ -109,7 +112,7 @@ defmodule Buenzli.Credo.InfinityNeedsReason do
   end
 
   defp infinity_call({_, _, args} = node, calls, aliases) when is_list(args) do
-    with {:remote, mod, fun, _arity, line} when is_binary(mod) <- Calls.call_of(node, aliases),
+    with {:remote, mod, fun, _arity, line} when is_binary(mod) <- Calls.named_call(node, aliases),
          spec when not is_nil(spec) <- spec(mod, fun, calls),
          arg when not is_nil(arg) <- timeout_arg(args, spec),
          true <- infinity_arg?(arg) do
@@ -123,13 +126,12 @@ defmodule Buenzli.Credo.InfinityNeedsReason do
 
   @stream_calls ["Task.async_stream", "Task.Supervisor.async_stream*"]
 
-  # Any call whose last argument is a keyword list with `timeout: :infinity`.
+  # Any `Mod.fun` call whose last argument is a keyword list with `timeout: :infinity`.
   defp keyword_call({_, _, [_ | _] = args} = node, aliases) do
     with true <- infinity_arg?(List.last(args)),
-         {kind, mod, fun, _arity, line} when kind in [:remote, :local] <-
-           Calls.call_of(node, aliases),
-         false <- is_binary(mod) and Calls.call_matches?(mod, fun, @stream_calls) do
-      {line, if(is_binary(mod), do: "#{mod}.#{fun}", else: "#{fun}")}
+         {:remote, mod, fun, _arity, line} <- Calls.named_call(node, aliases),
+         false <- Calls.call_matches?(mod, fun, @stream_calls) do
+      {line, "#{mod}.#{fun}"}
     else
       _ -> nil
     end

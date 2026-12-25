@@ -4,6 +4,7 @@ defmodule Buenzli.Credo.Common do
   # functions over quoted code; no project modules are loaded.
 
   alias Buenzli.Credo.Baseline
+  alias Buenzli.Credo.Common.Calls
   alias Credo.Check.ConfigComment
   alias Credo.Check.Params
 
@@ -21,6 +22,16 @@ defmodule Buenzli.Credo.Common do
     |> Enum.sort_by(& &1.line_no)
     |> Baseline.apply(check, source_file, &issue(issue_meta, check, &1, 1))
   end
+
+  @doc "The `else` clauses of a `with`, from its last argument (the option list); `[]` without one."
+  def else_clauses(opts) when is_list(opts) do
+    case Keyword.fetch(opts, :else) do
+      {:ok, clauses} when is_list(clauses) -> clauses
+      _ -> []
+    end
+  end
+
+  def else_clauses(_), do: []
 
   # Word-bounded, so an app named `MyAppointments` or `my_application` is not a placeholder.
   @placeholder ~r/\bMyApp(Web)?\b|\bmy_app(_web)?\b/
@@ -130,6 +141,51 @@ defmodule Buenzli.Credo.Common do
   end
 
   @doc """
+  `value` of a regex param as a regex: a `~r` value, or a string that compiles to one; else
+  `:error`.
+  """
+  def to_regex(%Regex{} = regex), do: {:ok, regex}
+
+  def to_regex(source) when is_binary(source),
+    do: with({:error, _} <- Regex.compile(source), do: :error)
+
+  def to_regex(_value), do: :error
+
+  @doc "The regexes of the list param `key` (see `to_regex/1`), or `:error`."
+  def regex_list(params, check, key) do
+    case Params.get(params, key, check) do
+      values when is_list(values) ->
+        results = Enum.map(values, &to_regex/1)
+
+        if :error in results,
+          do: :error,
+          else: {:ok, Enum.map(results, fn {:ok, regex} -> regex end)}
+
+      _other ->
+        :error
+    end
+  end
+
+  @doc "The config notice for a regex param that `to_regex/1` or `regex_list/3` cannot read."
+  def bad_regex_message(check, key, kind) do
+    what =
+      case kind do
+        :one -> "a regex (~r/.../) or a string that compiles to one"
+        :list -> "a list of regexes (~r/.../) or strings that compile to them"
+      end
+
+    "#{inspect(check)}: param #{inspect(key)} must be #{what}; fix it in config/.credo.exs " <>
+      "(see config.credo.exs.example)."
+  end
+
+  @doc "`bad_regex_message/3` for the first list param of `keys` that is no list of regexes, else `nil`."
+  def regex_list_problem(params, check, keys) do
+    Enum.find_value(keys, fn key ->
+      if regex_list(params, check, key) == :error, do: bad_regex_message(check, key, :list)
+    end)
+  end
+
+  @doc """
   Runs `fun.(source_file, params)` when the app-specific `keys` are configured. Otherwise
   returns one issue on line 1 of the file, so the run fails with a readable message
   instead of a crash per file (a raise inside a check prints "Error while running ..."
@@ -150,41 +206,42 @@ defmodule Buenzli.Credo.Common do
   templates this one-file check cannot see: `embed_templates`, `use Phoenix.View`, `use X, :view`,
   or a LiveView or LiveComponent (`use X, :live_view` or `:live_component`, `use Phoenix.LiveView`
   or `Phoenix.LiveComponent`) without a `render/1` definition in the same module, which renders
-  its colocated `.html.heex`.
+  its colocated `.html.heex`. `aliases` is the alias table of the file that holds `ast`.
   """
-  def external_templates?(ast) do
-    colocated_template?(statements(ast)) or
-      elem(Macro.prewalk(ast, false, &external_template_node/2), 1)
+  def external_templates?(ast, aliases) do
+    colocated_template?(statements(ast), aliases) or
+      elem(Macro.prewalk(ast, false, &external_template_node(&1, &2, aliases)), 1)
   end
 
-  defp external_template_node(node, true), do: {node, true}
-  defp external_template_node({:embed_templates, _, _} = node, _), do: {node, true}
+  defp external_template_node(node, true, _aliases), do: {node, true}
+  defp external_template_node({:embed_templates, _, _} = node, _, _), do: {node, true}
+  defp external_template_node({:use, _, [_module, :view]} = node, _, _), do: {node, true}
 
-  defp external_template_node({:use, _, [{:__aliases__, _, [:Phoenix, :View]} | _]} = node, _),
-    do: {node, true}
+  defp external_template_node({:use, _, [mod | _]} = node, _, aliases),
+    do: {node, Calls.module_name(mod, aliases) == "Phoenix.View"}
 
-  defp external_template_node({:use, _, [_module, :view]} = node, _), do: {node, true}
+  defp external_template_node({:defmodule, _, [_name, [do: body]]} = node, _, aliases),
+    do: {node, colocated_template?(statements(body), aliases)}
 
-  defp external_template_node({:defmodule, _, [_name, [do: body]]} = node, _),
-    do: {node, colocated_template?(statements(body))}
-
-  defp external_template_node(node, acc), do: {node, acc}
+  defp external_template_node(node, acc, _aliases), do: {node, acc}
 
   defp statements({:__block__, _, statements}), do: statements
   defp statements(statements) when is_list(statements), do: statements
   defp statements(statement), do: [statement]
 
-  defp colocated_template?(statements),
-    do: Enum.any?(statements, &live_use?/1) and not Enum.any?(statements, &render_def?/1)
+  defp colocated_template?(statements, aliases),
+    do:
+      Enum.any?(statements, &live_use?(&1, aliases)) and
+        not Enum.any?(statements, &render_def?/1)
 
-  defp live_use?({:use, _, [_module, kind | _]}) when kind in [:live_view, :live_component],
-    do: true
-
-  defp live_use?({:use, _, [{:__aliases__, _, [:Phoenix, kind]} | _]})
-       when kind in [:LiveView, :LiveComponent],
+  defp live_use?({:use, _, [_module, kind | _]}, _aliases)
+       when kind in [:live_view, :live_component],
        do: true
 
-  defp live_use?(_), do: false
+  defp live_use?({:use, _, [mod | _]}, aliases),
+    do: Calls.module_name(mod, aliases) in ["Phoenix.LiveView", "Phoenix.LiveComponent"]
+
+  defp live_use?(_node, _aliases), do: false
 
   defp render_def?({:def, _, [{:when, _, [{:render, _, [_]} | _]} | _]}), do: true
   defp render_def?({:def, _, [{:render, _, [_]} | _]}), do: true

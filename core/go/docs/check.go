@@ -359,12 +359,11 @@ func (c *checker) statusLines() {
 // linkLines are the relative link targets of a Markdown file with the line of their first use.
 func linkLines(rel string, data []byte) (targets []string, line map[string]int) {
 	line = map[string]int{}
-	for i, l := range strings.Split(string(data), "\n") {
-		for t := range linkTargets(rel, []byte(l)) {
-			if _, seen := line[t]; !seen {
-				line[t] = i + 1
-				targets = append(targets, t)
-			}
+	for _, l := range mdscan.Links(string(data)) {
+		t, ok := resolveLink(rel, l.Target)
+		if _, seen := line[t]; ok && !seen {
+			line[t] = l.Line
+			targets = append(targets, t)
 		}
 	}
 	slices.Sort(targets)
@@ -436,7 +435,7 @@ func (c *checker) decisionIndex() {
 		return
 	}
 	c.deadLinks(decisionIndexPath, data)
-	lines := strings.Split(string(data), "\n")
+	lines := unfenced(string(data))
 	legend := legendText(lines)
 	for _, r := range c.recs {
 		row := c.recordRow(lines, r)
@@ -452,6 +451,19 @@ func (c *checker) decisionIndex() {
 			c.add(r.rel, cat.line, "index_missing", "category %q is not in the legend of %s", cat.value, decisionIndexPath)
 		}
 	}
+}
+
+// unfenced is the lines of a Markdown file with those of fenced code blocks emptied: they are no
+// row, legend or list item.
+func unfenced(text string) []string {
+	var fence mdscan.Fence
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if fence.Step(l) {
+			lines[i] = ""
+		}
+	}
+	return lines
 }
 
 // statusKey is the word of a status an index row shows: the first word ("accepted" also for a
@@ -502,7 +514,7 @@ var orderedItem = regexp.MustCompile(`^\d+\. `)
 // without a Status column falls back to the word anywhere in the row.
 func (c *checker) rowHasStatus(lines []string, row int, status string) bool {
 	if col := statusColumn(lines, row); col >= 0 {
-		cells := tableCells(lines[row])
+		cells := mdscan.Row(lines[row])
 		return col < len(cells) && statusKey(strings.Trim(cells[col], "*`_ ")) == status
 	}
 	return c.re(`(^|[^\w-])` + regexp.QuoteMeta(status) + `([^\w-]|$)`).MatchString(lines[row])
@@ -521,7 +533,7 @@ func statusColumn(lines []string, row int) int {
 		if _, ok := firstCell(lines[i-1]); !ok {
 			return -1
 		}
-		for j, h := range tableCells(lines[i-1]) {
+		for j, h := range mdscan.Row(lines[i-1]) {
 			if strings.EqualFold(strings.Trim(h, "*`_ "), "status") {
 				return j
 			}
@@ -534,37 +546,13 @@ func statusColumn(lines []string, row int) int {
 // delimiterRow is the row under a table's header: cells of dashes with optional alignment colons.
 var delimiterRow = regexp.MustCompile(`^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$`)
 
-// tableCells are the trimmed cells of a table row (an escaped \| does not split).
-func tableCells(line string) []string {
-	l := strings.TrimSpace(line)
-	l = strings.TrimPrefix(l, "|")
-	l = strings.TrimSuffix(l, "|")
-	var cells []string
-	var b strings.Builder
-	for i := 0; i < len(l); i++ {
-		switch {
-		case l[i] == '\\' && i+1 < len(l) && l[i+1] == '|':
-			b.WriteByte('|')
-			i++
-		case l[i] == '|':
-			cells = append(cells, strings.TrimSpace(b.String()))
-			b.Reset()
-		default:
-			b.WriteByte(l[i])
-		}
-	}
-	return append(cells, strings.TrimSpace(b.String()))
-}
-
-// firstCell is the first cell of a Markdown table row, trimmed; ok is false for a line that is
-// not a table row.
+// firstCell is the first cell of a Markdown table row, trimmed; ok is false for a line that does
+// not start with a pipe.
 func firstCell(line string) (string, bool) {
-	l := strings.TrimSpace(line)
-	if !strings.HasPrefix(l, "|") {
+	if !strings.HasPrefix(strings.TrimSpace(line), "|") {
 		return "", false
 	}
-	cell, _, _ := strings.Cut(l[1:], "|")
-	return strings.TrimSpace(cell), true
+	return mdscan.Row(line)[0], true
 }
 
 // legendText is every paragraph of the index that names a legend.
@@ -613,7 +601,7 @@ func (c *checker) citations() {
 			if fence.Step(line) {
 				continue // a fenced block cites nothing
 			}
-			for _, m := range adrCite.FindAllStringSubmatch(dropCodeSpans(line), -1) {
+			for _, m := range adrCite.FindAllStringSubmatch(mdscan.DropCodeSpans(line), -1) {
 				if !c.numbers[m[1]] {
 					c.add(rel, i+1, "cited_id_missing", "ADR-%s does not exist in %s", m[1], decisionsDir)
 				}
@@ -635,7 +623,7 @@ func (c *checker) citations() {
 // comes before it and the end of the line, a space or tab, or one of .,;:)] comes after it with no letter or
 // digit right after that punctuation (so a file name like D<n>.js, ID<n> and D<n>x are not citations).
 func productCites(line string) []string {
-	line = dropCodeSpans(strings.TrimRight(line, "\r"))
+	line = mdscan.DropCodeSpans(strings.TrimRight(line, "\r"))
 	var out []string
 	for _, m := range productCite.FindAllStringSubmatchIndex(line, -1) {
 		start, end := m[0], m[1]
@@ -656,47 +644,6 @@ func productCites(line string) []string {
 		out = append(out, line[m[2]:m[3]])
 	}
 	return out
-}
-
-// dropCodeSpans replaces every code span (a backtick run, the text, a run of the same length)
-// with NUL bytes, which are no citation boundary; an unclosed run stays as written.
-func dropCodeSpans(line string) string {
-	b := []byte(line)
-	run := func(i int) int { // the length of the backtick run at i
-		n := 0
-		for i+n < len(b) && b[i+n] == '`' {
-			n++
-		}
-		return n
-	}
-	for i := 0; i < len(b); {
-		if b[i] != '`' {
-			i++
-			continue
-		}
-		n, end := run(i), -1
-		for k := i + n; k < len(b); {
-			if b[k] != '`' {
-				k++
-				continue
-			}
-			m := run(k)
-			if m == n {
-				end = k + m
-				break
-			}
-			k += m
-		}
-		if end < 0 {
-			i += n
-			continue
-		}
-		for k := i; k < end; k++ {
-			b[k] = 0
-		}
-		i = end
-	}
-	return string(b)
 }
 
 // fenceState is mdscan.Fence, the one fenced-code tracker.

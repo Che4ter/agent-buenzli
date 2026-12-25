@@ -1,0 +1,106 @@
+{
+  "name": "rust-no-cargo-silent",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@",
+    "BUENZLI_RUST_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "path_only": [
+        "git",
+        "cat"
+      ]
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = [\"rust\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/rust-errors.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{\"rust-errors.md\": [\"/*.rs\", \"**/src/**/*.rs\"]}\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: buenzli fetch-rules --check\n"
+    },
+    {
+      "write": "@PROJECT@/Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "@PROJECT@/src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "project_unchanged": true,
+        "log": [
+          {
+            "hook": "setup_check",
+            "event": "setup_check",
+            "item": "rust.lints_table",
+            "outcome": "skipped",
+            "workspace": "@PROJECT@",
+            "reason": "cargo metadata: cargo_missing "
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "project_unchanged": true,
+        "log": [
+          {
+            "hook": "setup_check",
+            "event": "setup_check",
+            "item": "rust.min_publish_age",
+            "outcome": "skipped",
+            "workspace": "@PROJECT@",
+            "reason": "cargo --version: exec: \"cargo\": executable file not found in $PATH"
+          }
+        ]
+      }
+    }
+  ]
+}

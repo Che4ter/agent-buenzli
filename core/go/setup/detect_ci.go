@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
@@ -32,11 +33,12 @@ var notRunning = map[string]bool{"echo": true, "printf": true, "cat": true, "gre
 	"which": true, "type": true, "test": true, "[": true}
 
 // commandPresent is the one matcher of "this file runs that command" (the CI items and the spec
-// gate). A line whose first non-space character is # is skipped. Every other line is cut into
-// command segments at &&, ||, ; and |; in one segment the words (quotes, brackets, parentheses and
-// commas trimmed) must hold tokens as whole words in order, so `--check` is not `--checksum`
-// and `spec-check` is not `spec-checker`; other words may stand between them (flags). The segment's
-// command word, the first word that is not a YAML `-` or `key:`, an env assignment or one of
+// gate). A line whose first non-space character is # is skipped, every other line ends at a # that
+// follows a blank outside quotes, and the value of a `name:` key (a step's title, also as a block
+// scalar) is skipped. What is left is cut into command segments at &&, ||, ; and |; in one segment
+// the words (quotes, brackets, parentheses and commas trimmed) must hold tokens as whole words in
+// order, so `--check` is not `--checksum` and `spec-check` is not `spec-checker`; other words may
+// stand between them (flags). The segment's command word, the first word that is not a YAML `-` or `key:`, an env assignment or one of
 // wrappers, must not be one of notRunning (`echo spec-check`). Mix aliases and YAML put the
 // command inside a list or after `run:`, so no stricter command-position rule is used.
 func commandPresent(text string, tokens []string) bool {
@@ -44,17 +46,58 @@ func commandPresent(text string, tokens []string) bool {
 		return false
 	}
 	text = strings.NewReplacer("\\\r\n", " ", "\\\n", " ").Replace(text) // a continued line is one line
+	title := -1                                                          // the column of a `name:` key whose block scalar is being skipped
 	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(strings.TrimLeft(line, " \t"), "#") {
+		trimmed := strings.TrimLeft(line, " \t")
+		if title >= 0 && (strings.TrimSpace(line) == "" || len(line)-len(trimmed) > title) {
 			continue
 		}
-		for _, seg := range splitSegments(unquoteScalar(line)) {
+		title = -1
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if m := nameKey.FindStringSubmatch(line); m != nil {
+			if blockHeader.MatchString(m[2]) {
+				title = len(m[1])
+			}
+			continue
+		}
+		// cut twice: a quoted YAML scalar holds a shell line with comments of its own
+		for _, seg := range splitSegments(CutComment(unquoteScalar(CutComment(line)))) {
 			if segmentHas(seg, tokens) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+var (
+	// nameKey is a line `name: value` or `- name: value`: the text before the key, and the value.
+	nameKey = regexp.MustCompile(`^(\s*(?:-\s+)?)name:(?:\s+(.*))?$`)
+	// blockHeader is a value that opens a YAML block scalar (`|`, `>-`, `|2`).
+	blockHeader = regexp.MustCompile(`^[|>][0-9+-]*\s*(?:#.*)?$`)
+)
+
+// CutComment is line up to the first # that follows a blank outside single and double quotes (a
+// backslash escapes the next character outside single quotes).
+func CutComment(line string) string {
+	quote := byte(0)
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == '\\' && quote != '\'':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '#' && i > 0 && (line[i-1] == ' ' || line[i-1] == '\t'):
+			return line[:i]
+		}
+	}
+	return line
 }
 
 // yamlScalar is a line `key: "value"`, `- 'value'` or `- key: "value"` whose whole value is quoted.
@@ -147,8 +190,8 @@ func readCIOptions(o model.Options) ciOptions {
 
 // detectCICommand: workflows exist at the Git root (the item root without Git) and none of them,
 // nor options.extra_files (relative to the item root), has options.pattern on a non-comment line.
-// Options: pattern (required), extra_files, config_gate (true: only for the non-Elixir
-// buenzli.toml projects, as core.rules), stack (the item root is that stack's root, as found by
+// Options: pattern (required), extra_files, config_gate (true: only where
+// buenzli.toml passes the gate of core.rules), stack (the item root is that stack's root, as found by
 // its detector, instead of the Git root). A file over MaxFileBytes or beyond MaxFiles is logged
 // and not read; with no match and something unread the answer is "not missing", never a guess.
 func detectCICommand(_ context.Context, p Probe) (Result, error) {
@@ -176,19 +219,9 @@ func detectCICommand(_ context.Context, p Probe) (Result, error) {
 	if p.Top != "" {
 		base = p.Top
 	}
-	workflows := filepath.Join(base, ".github", "workflows")
-	files, err := fileio.List(workflows, ".yml", ".yaml")
-	unread := false
-	if err != nil && !fileio.IsNotExist(err, workflows) {
-		skipFile(p, workflows, err)
-		unread = true
-	}
+	files, unread := Workflows(base, func(path string, err error) { skipFile(p, path, err) })
 	if len(files) == 0 && !unread {
 		return Result{}, nil
-	}
-	if len(files) > MaxFiles {
-		skipFile(p, filepath.Join(base, ".github", "workflows"), fmt.Errorf("more than %d workflow files, the rest is not read", MaxFiles))
-		files, unread = files[:MaxFiles], true
 	}
 	for _, rel := range opts.extraFiles {
 		if rel != "" {
@@ -212,6 +245,22 @@ func detectCICommand(_ context.Context, p Probe) (Result, error) {
 	return Result{Missing: !unread, Root: root}, nil
 }
 
+// Workflows lists the GitHub Actions workflow files below base, at most MaxFiles of them. skip is
+// told each thing that is left out, and unread says that something was.
+func Workflows(base string, skip func(path string, err error)) (files []string, unread bool) {
+	dir := filepath.Join(base, ".github", "workflows")
+	files, err := fileio.List(dir, ".yml", ".yaml")
+	if err != nil && !fileio.IsNotExist(err, dir) {
+		skip(dir, err)
+		unread = true
+	}
+	if len(files) > MaxFiles {
+		skip(dir, fmt.Errorf("more than %d workflow files, the rest is not read", MaxFiles))
+		files, unread = files[:MaxFiles], true
+	}
+	return files, unread
+}
+
 // specGateTimeout bounds the Git calls of core.spec_gate (the shared deadline bounds them all).
 const specGateTimeout = 4 * time.Second
 
@@ -227,17 +276,16 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		return Result{}, nil
 	}
 	sh := newShell(p.targetOS(), p.Harness)
-	gateRoot, command := top, ""
+	gateRoot, command, note := top, "", mixGateNote
 	if slices.Contains(p.Stacks, "elixir") {
 		command = mixSpecGate("", "")
-		if r := p.StackRoots["elixir"]; r != "" && filepath.Clean(r) != filepath.Clean(top) {
-			rel, err := filepath.Rel(top, r)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if r := p.StackRoots["elixir"]; r != "" && !project.SameDir(top)(r) {
+			rel, ok := project.Rel(top, r)
+			if !ok {
 				return Result{}, fmt.Errorf("the Elixir root %s is not below the Git root", r)
 			}
 			gateRoot = r
-			slashed := filepath.ToSlash(rel)
-			command = mixSpecGate(escapeBraces(posixQuote(slashed)), escapeBraces(posixQuote(slashed+"/mix.lock")))
+			command = mixSpecGate(escapeBraces(posixQuote(rel)), escapeBraces(posixQuote(rel+"/mix.lock")))
 		}
 	}
 	gateCfg, err := readConfig(p, gateRoot)
@@ -245,7 +293,7 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		return Result{}, err
 	}
 	if command == "" {
-		command = escapeBraces(binarySpecGate(gateCfg.ref))
+		command, note = escapeBraces(binarySpecGate(gateCfg.ref)), binaryGateNote
 	}
 	g, err := gateCfg.globs()
 	if err != nil {
@@ -253,14 +301,13 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 	}
 	prefix := "."
 	if gateRoot != top {
-		rel, _ := filepath.Rel(top, gateRoot)
-		prefix = filepath.ToSlash(rel)
+		prefix, _ = project.Rel(top, gateRoot) // checked above
 	}
 	found, err := anySpecTracked(ctx, top, g, prefix, specGateTimeout)
 	if err != nil || !found {
 		return Result{}, err
 	}
-	out, _, code, err := project.RunGit(ctx, top, []string{"rev-parse", "--git-path", "hooks"}, specGateTimeout, false)
+	out, _, code, err := gitrun.Run(ctx, top, []string{"rev-parse", "--git-path", "hooks"}, specGateTimeout, false)
 	if err != nil {
 		return Result{}, err
 	}
@@ -281,8 +328,18 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		commandPresent(string(data), []string{"buenzli.spec_check", "--staged"}):
 		return Result{Root: top}, nil
 	}
-	return Result{Missing: true, Root: top, Vars: map[string]string{"command": command, "hook": escapeBraces(sh.quote(hook))}}, nil
+	return Result{Missing: true, Root: top, Vars: map[string]string{"command": command, "hook": escapeBraces(sh.quote(hook)), "note": note}}, nil
 }
+
+// The two notes on the offered line, one per form: a project without Elixir reads nothing about Mix.
+const (
+	mixGateNote = "`.git/hooks` is shared by the main checkout and every linked worktree; the guard skips the gate in a checkout " +
+		"whose `mix.lock` has no `buenzli_elixir` yet. A fresh linked worktree runs `mix deps.get` before its first commit: its lock " +
+		"has the dependency, so the gate runs and needs it fetched. BUENZLI_BIN names the binary for the Mix form."
+	binaryGateNote = "The line runs buenzli from PATH, else from `.tools/buenzli/buenzli` " +
+		"(https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin). Without a binary the hook stops the commit " +
+		"with one line naming the install command."
+)
 
 // releaseRef matches a ref that names a release (v0.6.0, 0.6.0-rc.1): the install script takes
 // the version without the v.
@@ -299,7 +356,7 @@ func binarySpecGate(ref string) string {
 		version = m[1]
 	}
 	return `b=$(command -v buenzli || echo .tools/buenzli/buenzli); [ -x "$b" ] || { echo "buenzli not found: run ` +
-		`setup/install.sh --version ` + version + ` --dir .tools/buenzli (see the agent-buenzli README)" >&2; exit 1; }; ` +
+		`setup/install.sh --version ` + version + ` --dir .tools/buenzli (see https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin)" >&2; exit 1; }; ` +
 		`"$b" spec-check --staged || exit 1`
 }
 
@@ -321,13 +378,13 @@ func mixSpecGate(dir, lock string) string {
 		"else echo 'spec gate skipped: buenzli_elixir is not in the Elixir root mix.lock in this checkout' >&2; fi"
 }
 
-// anySpecTracked lists `git ls-files -z` (run at the toplevel through project.RunGit: the
+// anySpecTracked lists `git ls-files -z` (run at the toplevel through gitrun.Run: the
 // linked-worktree GIT_DIR handling, literal pathspecs, the time bound and the kill of git on a timeout)
 // and reports whether any path matches the spec globs. On a timeout the paths that arrived are
 // still scanned: a match answers true, otherwise the timeout is the error. A ctx cancelled by the
 // caller takes the same branch.
 func anySpecTracked(ctx context.Context, top string, g speccheck.Globs, prefix string, timeout time.Duration) (bool, error) {
-	out, _, code, err := project.RunGit(ctx, top, []string{"ls-files", "-z"}, timeout, true)
+	out, _, code, err := gitrun.Run(ctx, top, []string{"ls-files", "-z"}, timeout, true)
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 		return false, err
 	}

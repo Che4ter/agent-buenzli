@@ -12,15 +12,9 @@ import (
 )
 
 var (
-	specHeader = regexp.MustCompile(`^\*\*Spec:\*\*\s*(.*)$`)
-	// The link text may hold escaped brackets; a bare target holds balanced parentheses as in
-	// CommonMark (one level here); a space is also accepted before a paren group, and a group that
-	// ends the target is then read as a (title), see linkTitleParen.
-	mdLink = regexp.MustCompile(`\[(?:\\.|[^\]\\])*\]\(\s*(<[^>]*>|(?:[^()\s]|\([^()]*\)|\s+\([^()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`)
-	// linkTitleParen is the CommonMark title form `(title)` the target pattern also matched.
-	linkTitleParen = regexp.MustCompile(`\s+\([^()]*\)$`)
-	backtickRef    = regexp.MustCompile("`([^`]+)`")
-	taskHeading    = regexp.MustCompile(`^###\s+Task\s+(\d+)\b`)
+	specHeader  = regexp.MustCompile(`^\*\*Spec:\*\*\s*(.*)$`)
+	backtickRef = regexp.MustCompile("`([^`]+)`")
+	taskHeading = regexp.MustCompile(`^###\s+Task\s+(\d+)\b`)
 	// specNone is the value `none` or `none: <reason>` of a plan that has no spec.
 	specNone = regexp.MustCompile(`^none(?::(.*))?$`)
 	// specNoneNear is a near-miss of that form (`None: x`, `none - x`, `NONE`): it gets the form
@@ -34,8 +28,8 @@ const flowSyntax = "`Flow: <flow name> (trace: <test name>; query-count: <test n
 // and returns the SPEC-08 findings. Without a `**Spec:**` line, with a spec that is missing,
 // unreadable or without the flow section, or with `**Spec:** none` without a reason, SPEC-08 is
 // not checked: one note, never a finding. `**Spec:** none: <reason>` (a plan without a spec) is
-// silent. The error is for a cancelled context.
-func CheckPlan(ctx context.Context, root, rel string) ([]Finding, []Note, error) {
+// silent, and so is, with g.NoUI, a spec without a flow table. The error is for a cancelled context.
+func CheckPlan(ctx context.Context, root, rel string, g Globs) ([]Finding, []Note, error) {
 	data, small, err := ReadCapped(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
 		LogSkipped(ctx, rel, err)
@@ -44,7 +38,7 @@ func CheckPlan(ctx context.Context, root, rel string) ([]Finding, []Note, error)
 	readSpec := func(p string) ([]byte, bool, error) {
 		return ReadCapped(filepath.Join(root, filepath.FromSlash(p)))
 	}
-	return checkPlanData(ctx, rel, path.Dir(rel), data, small, readSpec)
+	return checkPlanData(ctx, rel, path.Dir(rel), data, small, g, readSpec)
 }
 
 type owner struct {
@@ -54,7 +48,7 @@ type owner struct {
 
 // checkPlanData is CheckPlan on a plan already read (planDir: the plan's folder relative to the root); readSpec reads the spec path the plan names
 // (relative to the root, with "/" separators).
-func checkPlanData(ctx context.Context, rel, planDir string, data []byte, small bool, readSpec func(string) ([]byte, bool, error)) ([]Finding, []Note, error) {
+func checkPlanData(ctx context.Context, rel, planDir string, data []byte, small bool, g Globs, readSpec func(string) ([]byte, bool, error)) ([]Finding, []Note, error) {
 	if !small {
 		return []Finding{{rel, 1, "SPEC-08", "too large to check"}}, nil, nil
 	}
@@ -91,6 +85,9 @@ func checkPlanData(ctx context.Context, rel, planDir string, data []byte, small 
 	}
 	spec, _ := ParseSpec(specRel, specData)
 	if len(spec.Rows) == 0 {
+		if g.NoUI { // a project without a UI has no flows to own
+			return nil, nil, nil
+		}
 		return skip(fmt.Sprintf("the spec %s has no flow table", specRel))
 	}
 	want := map[string]bool{}
@@ -289,22 +286,13 @@ func isHeading(trimmed string, max int) bool {
 	return n >= 1 && n <= max && len(trimmed) > n && trimmed[n] == ' '
 }
 
-// parseSpecRef reads the value of the `**Spec:**` line: a Markdown link `[text](target)` gives the
-// target (without a #fragment or <> brackets; relative to the plan's folder, isLink), else the first
-// backtick span, else the first word (both relative to the root).
+// parseSpecRef reads the value of the `**Spec:**` line: a Markdown link gives its target (as
+// mdscan.Links reads it; relative to the plan's folder, isLink), else the first backtick span,
+// else the first word (both relative to the root).
 func parseSpecRef(rest string) (target string, isLink bool) {
 	rest = strings.TrimSpace(rest)
-	if m := mdLink.FindStringSubmatch(rest); m != nil {
-		t := m[1]
-		if strings.HasPrefix(t, "<") {
-			t = strings.TrimSuffix(strings.TrimPrefix(t, "<"), ">")
-		} else {
-			t = linkTitleParen.ReplaceAllString(t, "")
-		}
-		if i := strings.IndexByte(t, '#'); i >= 0 {
-			t = t[:i]
-		}
-		return strings.TrimSpace(t), true
+	if links := mdscan.Links(rest); len(links) > 0 {
+		return links[0].Target, true
 	}
 	if m := backtickRef.FindStringSubmatch(rest); m != nil {
 		return strings.TrimSpace(m[1]), false

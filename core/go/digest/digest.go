@@ -28,18 +28,19 @@ package digest
 import (
 	"cmp"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/instlog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 )
 
 // The texts sent to the agent; kept byte-identical with 0.4.0 output, tests pin them.
@@ -67,15 +68,40 @@ func isDigestName(name string) bool {
 	return !strings.HasPrefix(name, ".") && (name == "digest.md" || strings.HasSuffix(name, "-digest.md"))
 }
 
-// digestsIn lists the digests of a rules folder, sorted by name bytewise.
-func digestsIn(rules string) []string {
+// logSkipped is the hook log line of a digest file or rules folder that cannot be read.
+func logSkipped(ctx context.Context, path string, err error) {
+	hooklog.Event(ctx, map[string]any{"event": "digest", "outcome": "skipped", "file": path, "error": string(errkind.Of(err))}, "digest")
+}
+
+// stat is os.Stat with the log line of a path that is there and cannot be looked at. One that is
+// not there, or lies below a file, is no error.
+func stat(ctx context.Context, path string) (os.FileInfo, bool) {
+	info, err := os.Stat(path)
+	if err == nil {
+		return info, true
+	}
+	if !fileio.IsNotExist(err, path) && !fileio.IsNotDir(err, path) {
+		logSkipped(ctx, path, err)
+	}
+	return nil, false
+}
+
+// digestsIn lists the digests of a rules folder, sorted by name bytewise. A folder that is there
+// and cannot be listed has none, with one log line.
+func digestsIn(ctx context.Context, rules string) []string {
 	entries, err := os.ReadDir(rules)
 	if err != nil {
+		if !fileio.IsNotExist(err, rules) {
+			logSkipped(ctx, rules, err)
+		}
 		return nil
 	}
 	var names []string
 	for _, e := range entries {
-		if isDigestName(e.Name()) && fileio.IsFile(filepath.Join(rules, e.Name())) {
+		if !isDigestName(e.Name()) {
+			continue
+		}
+		if info, ok := stat(ctx, filepath.Join(rules, e.Name())); ok && info.Mode().IsRegular() {
 			names = append(names, e.Name())
 		}
 	}
@@ -107,11 +133,15 @@ func walk(start, root string) []string {
 	return out
 }
 
-func worktreeRules(start string) []string {
+// worktreeRules are the rules folders the worktrees below start would have.
+func worktreeRules(ctx context.Context, start string) []string {
 	var found []string
 	for _, base := range []string{filepath.Join(start, ".worktrees"), filepath.Join(start, ".claude", "worktrees")} {
 		entries, err := os.ReadDir(base)
 		if err != nil {
+			if !fileio.IsNotExist(err, base) {
+				logSkipped(ctx, base, err)
+			}
 			continue
 		}
 		for _, e := range entries {
@@ -124,14 +154,14 @@ func worktreeRules(start string) []string {
 }
 
 // newestFirst keeps the folders that exist, newest folder mtime first, ties by path bytewise.
-func newestFirst(folders []string) []string {
+func newestFirst(ctx context.Context, folders []string) []string {
 	type stamped struct {
 		mtime int64
 		path  string
 	}
 	var list []stamped
 	for _, f := range folders {
-		if !fileio.IsDir(f) {
+		if info, ok := stat(ctx, f); !ok || !info.IsDir() {
 			continue
 		}
 		st, err := os.Lstat(f)
@@ -154,21 +184,21 @@ func newestFirst(folders []string) []string {
 }
 
 // Select is the digest files for start (root "" = no Git root).
-func Select(start, root string) []string {
+func Select(ctx context.Context, start, root string) []string {
 	if override := os.Getenv("BUENZLI_DIGEST"); override != "" {
-		path := pycompat.Path(project.ExpandUser(override))
+		path := pycompat.Path(userdirs.Expand(override))
 		if fileio.IsFile(path) {
 			return []string{path}
 		}
 		return nil
 	}
 	for _, dir := range walk(start, root) {
-		if files := digestsIn(filepath.Join(dir, ".claude", "rules")); len(files) > 0 {
+		if files := digestsIn(ctx, filepath.Join(dir, ".claude", "rules")); len(files) > 0 {
 			return files
 		}
 	}
-	for _, rules := range newestFirst(worktreeRules(start)) {
-		if files := digestsIn(rules); len(files) > 0 {
+	for _, rules := range newestFirst(ctx, worktreeRules(ctx, start)) {
+		if files := digestsIn(ctx, rules); len(files) > 0 {
 			return files
 		}
 	}
@@ -202,8 +232,8 @@ func markerFound(start, root string, markers []string) bool {
 
 // Bundled is [file] when there is no $BUENZLI_DIGEST, Select finds nothing and marker exists from
 // start up to root; else nil.
-func Bundled(start, root, marker, file string) []string {
-	if !noProjectDigest(start, root) {
+func Bundled(ctx context.Context, start, root, marker, file string) []string {
+	if !noProjectDigest(ctx, start, root) {
 		return nil
 	}
 	if markerFound(start, root, []string{marker}) {
@@ -214,8 +244,8 @@ func Bundled(start, root, marker, file string) []string {
 
 // noProjectDigest: no $BUENZLI_DIGEST and Select finds no project digest, the condition for a
 // stack's bundled digest.
-func noProjectDigest(start, root string) bool {
-	return os.Getenv("BUENZLI_DIGEST") == "" && len(Select(start, root)) == 0
+func noProjectDigest(ctx context.Context, start, root string) bool {
+	return os.Getenv("BUENZLI_DIGEST") == "" && len(Select(ctx, start, root)) == 0
 }
 
 // MaxDigestBytes caps one digest file (rule INPUT-03); a larger one is skipped with a log line. Only
@@ -229,10 +259,7 @@ func load(ctx context.Context, paths []string) []loadedDigest {
 	for _, p := range paths {
 		data, err := fileio.Read(p, MaxDigestBytes)
 		if err != nil {
-			var big *fileio.TooLargeError
-			if errors.As(err, &big) || errors.Is(err, fileio.ErrNotRegular) {
-				hooklog.Event(ctx, map[string]any{"event": "digest", "outcome": "skipped", "file": p, "error": err.Error()}, "digest")
-			}
+			logSkipped(ctx, p, err)
 			continue
 		}
 		out = append(out, loadedDigest{p, pycompat.UniversalNewlines(pycompat.DecodeReplace(data))})
@@ -286,7 +313,7 @@ func paths(loaded []loadedDigest) []string {
 
 // Handle is the core hook "digest" (options {"bundle_markers": [...]}).
 func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
-	selected := Select(ev.Start, ev.Root)
+	selected := Select(ctx, ev.Start, ev.Root)
 	loaded := load(ctx, selected)
 	if len(loaded) > 0 {
 		d := model.Decision{Context: []string{render(loaded)}}
@@ -380,11 +407,11 @@ func HandleBundled(ctx context.Context, ev model.Event, env model.HookEnv) (mode
 	var selected []string
 	if env.Stacks != nil {
 		// dispatch ran this hook because its stack is present: no second marker walk
-		if noProjectDigest(ev.Start, ev.Root) {
+		if noProjectDigest(ctx, ev.Start, ev.Root) {
 			selected = []string{pycompat.Path(joinPath(env.PluginRoot, file))}
 		}
 	} else {
-		selected = Bundled(ev.Start, ev.Root, marker, pycompat.Path(joinPath(env.PluginRoot, file)))
+		selected = Bundled(ctx, ev.Start, ev.Root, marker, pycompat.Path(joinPath(env.PluginRoot, file)))
 	}
 	if len(selected) == 0 {
 		if env.Explain.Enabled() {

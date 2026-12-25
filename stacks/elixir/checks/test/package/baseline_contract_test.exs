@@ -12,6 +12,7 @@ defmodule Buenzli.Package.BaselineContractTest do
   use Credo.Test.Case, async: false
 
   alias Buenzli.Credo.Baseline
+  alias Credo.CLI.Output.Shell
 
   # {check, file, source, params}
   @fixtures [
@@ -119,12 +120,20 @@ defmodule Buenzli.Package.BaselineContractTest do
        def ask(pid), do: GenServer.call(pid, :ask)
      end
      ''', []},
+    {Buenzli.Credo.HandleAsyncWithoutExit, "lib/sample.ex",
+     ~S'''
+     defmodule SampleLive do
+       use SampleWeb, :live_view
+
+       def handle_async(:load, {:ok, x}, socket), do: {:noreply, assign(socket, x: x)}
+     end
+     ''', []},
     {Buenzli.Credo.HandleInfoCatchAllViaHelper, "lib/sample.ex",
      ~S'''
      defmodule MyAppWeb.Hooks do
        defp handle_info(_msg, socket), do: {:cont, socket}
      end
-     ''', [exempt_on_mount: false]},
+     ''', [exempt_on_mount: false, placeholders: :allow]},
     {Buenzli.Credo.HelperWriteRecheck, "lib/sample.ex",
      ~S'''
      defmodule SampleDelegateLive do
@@ -260,6 +269,24 @@ defmodule Buenzli.Package.BaselineContractTest do
      defmodule SampleTest do
        defp eventually(fun, n \\ 50), do: fun.() || eventually(fun, n - 1)
        defp wait_for_state(pid), do: pid
+     end
+     ''', []},
+    {Buenzli.Credo.NoAliveAssert, "test/sample_test.exs",
+     ~S'''
+     defmodule SampleTest do
+       test "x", %{pid: pid} do
+         assert Process.alive?(pid)
+       end
+     end
+     ''', []},
+    {Buenzli.Credo.GenericLogRefuteInAsync, "test/sample_test.exs",
+     ~S'''
+     defmodule SampleTest do
+       use ExUnit.Case, async: true
+
+       test "x" do
+         refute capture_log(fn -> :ok end) =~ "error"
+       end
      end
      ''', []},
     {Buenzli.Credo.NoProcessSleep, "lib/sample.ex",
@@ -479,8 +506,12 @@ defmodule Buenzli.Package.BaselineContractTest do
      """, [placeholders: :allow, allowlist: [], max_function: 2]}
   ]
 
-  # Checks that export run/2 but have no baselinable issue, with the reason.
-  @exempt %{}
+  # Checks that export run/2 but have no baselinable issue, with the reason. The test "one check
+  # is exempt" names them again, so another exemption is an edit of that line too.
+  @exempt %{
+    Buenzli.Credo.UnreadSourceFile =>
+      "reports on the run, not on code; a baseline entry would hide unread files"
+  }
 
   setup do
     key = {Baseline, File.cwd!(), Baseline.path()}
@@ -540,9 +571,40 @@ defmodule Buenzli.Package.BaselineContractTest do
     assert Enum.filter(covered, &(&1 in Map.keys(@exempt))) == []
   end
 
+  test "one check is exempt" do
+    assert Map.keys(@exempt) == [Buenzli.Credo.UnreadSourceFile]
+  end
+
+  @tag :tmp_dir
+  test "a baseline entry for UnreadSourceFile silences nothing", %{key: key, tmp_dir: dir} do
+    file = Path.join(dir, "broken.ex")
+    File.write!(file, "defmodule Broken do\n")
+    config = Path.join(dir, "credo_config.exs")
+
+    File.write!(config, """
+    %{configs: [%{
+      name: "default",
+      files: %{included: [#{inspect(file)}], excluded: []},
+      checks: %{enabled: [{Buenzli.Credo.UnreadSourceFile, []}]}
+    }]}
+    """)
+
+    entry = %{"UnreadSourceFile" => %{Baseline.relative(file) => 1}}
+    :persistent_term.put(key, {Baseline.stamp(), entry})
+    assert Baseline.allowed(Buenzli.Credo.UnreadSourceFile, file) == 1
+
+    # Credo prints through its own Shell server, which only suppress_output/1 silences.
+    Shell.suppress_output(fn ->
+      send(self(), {:exec, Credo.run(["--strict", "--config-file", config])})
+    end)
+
+    assert_received {:exec, exec}
+    assert [%{check: Buenzli.Credo.UnreadSourceFile}] = Credo.Execution.get_issues(exec)
+  end
+
   test "every check source calls Common.finish/4 or Baseline.apply/4 (an AST call, not a comment)" do
     missing =
-      for mod <- check_modules(),
+      for mod <- check_modules() -- Map.keys(@exempt),
           {:ok, ast} =
             mod.module_info(:compile)[:source]
             |> to_string()

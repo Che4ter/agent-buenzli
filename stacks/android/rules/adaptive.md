@@ -11,7 +11,7 @@ paths:
 
 `(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision.
 
-- **ANDUI-32** No orientation lock and no `resizeableActivity="false"`; on target SDK 37 it is ignored at 600 dp and wider anyway. *(check: lint LockedOrientationActivity, SourceLockedOrientationActivity)*
+- **ANDUI-32** No orientation lock and no `resizeableActivity="false"`; from target SDK 36 both are ignored at 600 dp and wider anyway (the opt-out ends at target SDK 37). *(check: lint LockedOrientationActivity, SourceLockedOrientationActivity, NonResizeableActivity)*
 - **ANDUI-33** Navigation chrome adapts to the window size class (`NavigationSuiteScaffold`); layouts branch on window size, never on device type. *(check: lint ConfigurationScreenWidthHeight)*
 - **ANDUI-34** State survives rotation, fold and resize: scroll, text input and selection (`rememberSaveable`, ViewModel, saveable back stack).
 - **ANDUI-35** `(policy)` Screens with input get a `StateRestorationTester` test. *(planned check: StateRestorationTestForInputScreens)*

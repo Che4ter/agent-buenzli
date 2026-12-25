@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "workspace_root": "/w",
+  "target_directory": "/w/target",
+  "workspace_members": ["path+file:///w/crates/core#0.1.0", "path+file:///w/crates/app#0.2.0"],
+  "resolve": null,
+  "packages": [
+    {
+      "name": "core",
+      "version": "0.1.0",
+      "id": "path+file:///w/crates/core#0.1.0",
+      "manifest_path": "/w/crates/core/Cargo.toml",
+      "edition": "2021",
+      "features": {},
+      "targets": [
+        {"kind": ["rlib", "cdylib"], "crate_types": ["rlib", "cdylib"], "name": "core", "src_path": "/w/crates/core/src/lib.rs", "edition": "2021", "test": true},
+        {"kind": ["custom-build"], "crate_types": ["bin"], "name": "build-script-build", "src_path": "/w/crates/core/build.rs", "edition": "2021", "test": false}
+      ]
+    },
+    {
+      "name": "app",
+      "version": "0.2.0",
+      "id": "path+file:///w/crates/app#0.2.0",
+      "manifest_path": "/w/crates/app/Cargo.toml",
+      "edition": "2024",
+      "targets": [
+        {"kind": ["bin"], "crate_types": ["bin"], "name": "app", "src_path": "/w/crates/app/src/main.rs", "edition": "2024", "required-features": ["x"], "test": true},
+        {"kind": ["example"], "crate_types": ["lib"], "name": "e", "src_path": "/w/crates/app/examples/e.rs", "edition": "2024", "required-features": [], "test": false}
+      ]
+    }
+  ]
+}

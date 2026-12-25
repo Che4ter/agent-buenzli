@@ -1,0 +1,91 @@
+{
+  "name": "no-rustfmt-told-once",
+  "dispatch": "rust-fmt.json",
+  "env": {
+    "BUENZLI_RUST_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "write": "Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n\npub fn two(v: Option<u32>) -> u32 {\n    let   x=v.unwrap();\n    x\n}\n"
+    },
+    {
+      "path_only": [
+        "git"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/src/lib.rs",
+        "tool_response.filePath": "@PROJECT@/src/lib.rs"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Rust check skipped in the project root: rustfmt is not installed. Run rustup component add rustfmt, or install the system's rustfmt package (a custom toolchain needs its own), then the checks resume."
+        },
+        "log": [
+          {
+            "hook": "rust.fmt_changed",
+            "outcome": "not_checked",
+            "reason": "rustfmt_missing"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/src/lib.rs",
+        "tool_response.filePath": "@PROJECT@/src/lib.rs"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "hook": "rust.fmt_changed",
+            "outcome": "not_checked",
+            "reason": "rustfmt_missing"
+          }
+        ]
+      }
+    }
+  ]
+}

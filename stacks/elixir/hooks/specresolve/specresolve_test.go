@@ -123,8 +123,8 @@ func TestElixirResolverFunctionArity(t *testing.T) {
 		t.Fatalf("%s", texts(fs))
 	}
 	// a bare fun/arity resolves inside the row's one existing Screen module
-	fs, ns := check(t, root, specWith([4]string{"`LendingDeskWeb.GuestLive.Show`", "`mount/3`, `handle_event/3`, `mount/9`", "-", "-"}))
-	if len(fs) != 1 || !strings.Contains(fs[0].Text, "mount/9") || len(ns) != 0 {
+	fs, ns := check(t, root, specWith([4]string{"`LendingDesk.Loans`", "`lend/2`, `count/1`, `lend/9`", "-", "-"}))
+	if len(fs) != 1 || !strings.Contains(fs[0].Text, "lend/9") || len(ns) != 0 {
 		t.Fatalf("%s %v", texts(fs), ns)
 	}
 	// no unique existing Screen module: a note, never a finding
@@ -370,5 +370,254 @@ func TestUnreadableDepsIsCouldNotTell(t *testing.T) {
 	data, _ := os.ReadFile(log)
 	if n := strings.Count(string(data), `"file":"deps"`); n != 1 {
 		t.Fatalf("%d log lines for deps/, want 1: %q", n, data)
+	}
+}
+
+const forms = `defprotocol P.Proto do
+  def run(data)
+  def size data
+  def other(data)
+end
+
+defmodule P.Out do
+  defmodule __MODULE__.In do
+    def inner(a), do: a
+  end
+
+  defmodule __MODULE__.Short, do: (def brief(a), do: a)
+
+  defmacro m(a), do: a
+  defguard is_a(x) when is_integer(x)
+  defguardp is_hidden(x) when is_integer(x)
+  defmacrop hidden(x), do: x
+
+  def np x, y do
+    {x, y}
+  end
+
+  def multi x,
+          {y, z},
+          w \\ nil do
+    {x, y, z, w}
+  end
+
+  def guarded x when x > 0 do
+    x
+  end
+
+  def short x, do: x
+  def none do
+    :ok
+  end
+
+  def left <> right, do: {left, right}
+
+  defmodule Line do def on_line(a), do: a end
+
+  def after_line(a), do: a
+end
+
+defmodule P.OneLine do def first a, b do {a, b} end end
+
+defprotocol P.Small, do: (def go(x))
+
+defmodule P.Str do
+  def greet "hi", name do
+    name
+  end
+
+  def lit "a" do
+    :ok
+  end
+
+  def paren("a"), do: 1
+  def chr(?a), do: 1
+  def sig ~r/a/, x do
+    x
+  end
+
+  def noted # "not an argument"
+  def note2 # "x", y
+end
+
+defmodule P.Heads do
+  def only_head
+
+  def long,
+    do: :ok
+
+  def flag when true, do: 1
+  def tup {a, b} do {a, b} end
+  def lst [h | t] do {h, t} end
+  def map %{a: a} do a end
+  def atom :ok do 1 end
+  def pin ^x do x end
+  def bin <<a, b>> do {a, b} end
+  def bins <<
+    a, b >>, c do
+    {a, b, c}
+  end
+  def inside {a, :do}, b do {a, b} end
+  def open %{
+    a: a
+  }, b do
+    {a, b}
+  end
+  def mem x when x in [1, 2], do: x
+  def words do_x, undo, when_x, anywhen do
+    {do_x, undo, when_x, anywhen}
+  end
+end
+`
+
+func TestResolveDefinitionForms(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "lib/p/forms.ex", forms)
+	found := []string{
+		"P.Proto", "P.Proto.run/1", "P.Proto.size/1", "P.Proto.other/1",
+		"P.Out.In", "P.Out.In.inner/1", "P.Out.Short", "P.Out.Short.brief/1",
+		"P.Out.m/1", "P.Out.is_a/1", "P.Out.np/2", "P.Out.multi/2", "P.Out.multi/3",
+		"P.Out.guarded/1", "P.Out.short/1", "P.Out.none/0",
+		"P.Out.Line.on_line/1", "P.Out.after_line/1", "P.OneLine.first/2",
+		"P.Small", "P.Small.go/1",
+		"P.Str.greet/2", "P.Str.lit/1", "P.Str.paren/1", "P.Str.chr/1", "P.Str.sig/2",
+		"P.Str.noted/0", "P.Str.note2/0",
+		"P.Heads.only_head/0", "P.Heads.long/0", "P.Heads.flag/0", "P.Heads.tup/1", "P.Heads.lst/1",
+		"P.Heads.map/1", "P.Heads.atom/1", "P.Heads.pin/1", "P.Heads.bin/1", "P.Heads.bins/2",
+		"P.Heads.inside/2", "P.Heads.open/2", "P.Heads.mem/1", "P.Heads.words/4",
+	}
+	for _, name := range found {
+		t.Run(name, func(t *testing.T) {
+			fs, ns := check(t, root, specWith([4]string{"-", "`" + name + "`", "-", "-"}))
+			if len(fs) != 0 || len(ns) != 0 {
+				t.Errorf("findings %q, notes %v, want none", texts(fs), ns)
+			}
+		})
+	}
+	// private, absent, and a name a nested or one-line module defines stay findings
+	missing := []string{
+		"P.Out.is_hidden/1", "P.Out.hidden/1", "P.Out.gone/0", "P.Out.np/1", "P.Out.inner/1",
+		"P.Out.on_line/1", "P.Out.Line.after_line/1", "P.Out.left/1", "P.Out.left/2",
+		"P.Str.greet/0",
+	}
+	for _, name := range missing {
+		t.Run("missing "+name, func(t *testing.T) {
+			fs, _ := check(t, root, specWith([4]string{"-", "`" + name + "`", "-", "-"}))
+			if len(fs) != 1 {
+				t.Errorf("findings %q, want one", texts(fs))
+			}
+		})
+	}
+}
+
+func TestResolveUseIsANote(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "lib/p/repo.ex", `defmodule P.Repo do
+  use Ecto.Repo, otp_app: :p
+
+  def mine(a), do: a
+  defp secret(a), do: a
+end
+
+defmodule P.Line do use(Ecto.Repo) end
+
+defmodule P.Outer do
+  defmodule Inner do
+    use Ecto.Repo, otp_app: :p
+  end
+
+  def used(a), do: a
+end
+
+defmodule P.Atom do
+  use :gen_statem
+end
+
+defmodule P.Base do
+  use __MODULE__.Helpers
+end
+
+defmodule P.Web do
+  def html_helpers do
+    quote do
+      use Gettext, backend: P.Gettext
+    end
+  end
+
+  defmacro opts do
+    quote location: :keep do
+      use GenServer
+    end
+  end
+end
+
+defmodule P.After do
+  def helpers do
+    quote do
+      import P.X
+    end
+  end
+
+  use Ecto.Repo
+end
+
+defmodule P.Var do
+  use = 1
+end
+
+defmodule P.OwnDo do
+  defmacro opts do
+    quote location: :keep,
+          generated: true
+    do
+      use GenServer
+    end
+  end
+end
+
+defmodule P.LastDo do
+  defmacro opts(x) do
+    quote bind_quoted: [
+            x: x
+          ] do
+      use GenServer
+    end
+  end
+end
+
+defmodule P.Paren do
+  defmacro opts do
+    quote(
+      location: :keep
+    ) do
+      use GenServer
+    end
+  end
+end
+
+defmodule P.OneLine do
+  def helpers do
+    quote location: :keep, do: 1
+  end
+
+  use Ecto.Repo
+end
+`)
+	for _, name := range []string{"P.Repo.get/2", "P.Repo.mine/2", "P.Repo.secret/1", "P.Line.all/1", "P.Outer.Inner.get/2", "P.Atom.gone/0", "P.Base.gone/0", "P.After.get/2", "P.OneLine.get/2"} {
+		t.Run(name, func(t *testing.T) {
+			fs, ns := check(t, root, specWith([4]string{"-", "`" + name + "`", "-", "-"}))
+			if len(fs) != 0 || len(ns) != 1 || !strings.Contains(ns[0].Text, "may be generated by `use`") || ns[0].Transient {
+				t.Errorf("findings %q, notes %v, want one lasting `use` note", texts(fs), ns)
+			}
+		})
+	}
+	// the use of a nested module, of a quote block and a variable named use excuse nothing
+	for _, name := range []string{"P.Outer.get/2", "P.Web.gone/0", "P.Var.gone/0", "P.OwnDo.gone/0", "P.LastDo.gone/0", "P.Paren.gone/0"} {
+		t.Run("missing "+name, func(t *testing.T) {
+			fs, ns := check(t, root, specWith([4]string{"-", "`" + name + "`", "-", "-"}))
+			if len(fs) != 1 || len(ns) != 0 {
+				t.Errorf("findings %q, notes %v, want one finding", texts(fs), ns)
+			}
+		})
 	}
 }

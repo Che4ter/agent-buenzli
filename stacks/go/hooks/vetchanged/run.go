@@ -1,26 +1,28 @@
 package vetchanged
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/proctree"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gowork"
 )
 
 // tools runs the Go toolchain for the hook; the unit tests stub it.
 type tools interface {
 	// goroot is `go env GOROOT` in the module root: the toolchain the module resolves.
 	goroot(ctx context.Context, modRoot string) (string, error)
+	// forModule is the tools for the module: outside every workspace when the go.work in effect
+	// does not list it. With an error, which says that this is not known, they are unchanged.
+	forModule(ctx context.Context, modRoot string) (tools, error)
 	// gofmt reports whether `gofmt -l file` lists file (not gofmt-formatted).
 	gofmt(ctx context.Context, goroot, file string) (bool, error)
-	// importPath is `go list -f {{.ImportPath}} dir` in the module root.
+	// importPath is `go list -f {{.ImportPath}}` of the folder dir, run in the module root.
 	importPath(ctx context.Context, modRoot, dir string) (string, error)
 	// vet is the run of `go vet -json` on the package.
 	vet(ctx context.Context, modRoot, importPath string) (vetRun, error)
@@ -28,86 +30,85 @@ type tools interface {
 
 // The failures of a tool run.
 var (
-	errNoGo      = errors.New("no go binary on PATH")
-	errToolchain = errors.New("the module's Go toolchain is not available")
-	errTimeout   = errors.New("timed out")
-	errFailed    = errors.New("failed")
+	errNoGo    = errors.New("no go binary on PATH")
+	errTimeout = errors.New("timed out")
+	errFailed  = errors.New("failed")
+	errCut     = errors.New("output over the cap")
 )
 
 const (
-	// outputCap bounds what one child's stdout and stderr keep each (unit: bytes).
+	// outputCap bounds what one child's stdout and stderr keep each (unit: bytes). Output over it is
+	// not read at all: cut JSON does not decode, and part of it does not tell what was checked.
 	outputCap = 1 << 20
-	// waitDelay is how long a killed child is waited for before its pipes are closed (unit: time.Duration).
-	waitDelay = 2 * time.Second
 )
 
-// goTools is the real toolchain: `go` from PATH, never downloading (GOPROXY=off, GOTOOLCHAIN=local).
-type goTools struct{}
+// goTools is the real toolchain: `go` from PATH, never downloading (GOPROXY=off, GOTOOLCHAIN=local),
+// and with GOWORK=off when noWork is set.
+type goTools struct{ noWork bool }
 
-// capped keeps the first outputCap bytes written to it and drops the rest.
-type capped struct{ bytes.Buffer }
-
-func (c *capped) Write(p []byte) (int, error) {
-	if room := outputCap - c.Len(); room > 0 {
-		c.Buffer.Write(p[:min(len(p), room)])
+// env is the environment of the tools.
+func (t goTools) env() []string {
+	env := gotool.Env()
+	if t.noWork {
+		env = append(env, gowork.Off)
 	}
-	return len(p), nil
+	return env
 }
 
+// loadError is a go list that failed; stderr is its whole output, which names the cause.
+type loadError struct{ stderr string }
+
+func (e *loadError) Error() string {
+	return fmt.Sprintf("%v: go list: %s", errFailed, gotool.FirstLine(e.stderr))
+}
+
+func (e *loadError) Unwrap() error { return errFailed }
+
 // run runs name with args in dir under ctx. err is errNoGo (name not found), errTimeout (ctx
-// ended), errToolchain (the module asks for a toolchain that is not installed) or errFailed (it
-// could not start); a non-zero exit is no error, its code is returned.
-func run(ctx context.Context, dir, name string, args ...string) (stdout, stderr string, code int, err error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOTOOLCHAIN=local")
-	var out, errOut capped
-	cmd.Stdout, cmd.Stderr = &out, &errOut
-	proctree.Confine(cmd)
-	cmd.WaitDelay = waitDelay
-	runErr := cmd.Run()
-	stdout, stderr = out.String(), errOut.String()
+// ended), gotool.ErrToolchain (the module asks for a toolchain that is not installed), errCut (an
+// output over outputCap) or errFailed (it could not start); a non-zero exit is no error, its code is returned.
+func (t goTools) run(ctx context.Context, dir, name string, args ...string) (stdout, stderr string, code int, err error) {
+	res, runErr := gotool.Run(ctx, gotool.Child{Dir: dir, Env: t.env(), Argv: append([]string{name}, args...), OutputCap: outputCap})
 	var exit *exec.ExitError
 	switch {
 	case errors.Is(runErr, exec.ErrNotFound):
 		return "", "", 0, errNoGo
 	case ctx.Err() != nil:
 		return "", "", 0, errTimeout
-	case isToolchainError(stderr):
-		return "", "", 0, fmt.Errorf("%w: %s", errToolchain, firstLine(stderr))
+	case res.Toolchain != nil:
+		return "", "", 0, res.Toolchain
+	case res.Cut:
+		return "", "", 0, errCut
 	case errors.As(runErr, &exit):
-		return stdout, stderr, exit.ExitCode(), nil
+		return res.Stdout, res.Stderr, exit.ExitCode(), nil
 	case runErr != nil:
 		return "", "", 0, fmt.Errorf("%w: %v", errFailed, runErr)
 	}
-	return stdout, stderr, 0, nil
+	return res.Stdout, res.Stderr, 0, nil
 }
 
-// isToolchainError reports whether stderr is the go command refusing for want of the module's
-// toolchain ("go.mod requires go >= 1.99 (running go 1.27; GOTOOLCHAIN=local)").
-func isToolchainError(stderr string) bool {
-	return strings.Contains(stderr, "requires go >=") || strings.Contains(stderr, "toolchain not available")
+func (t goTools) forModule(ctx context.Context, modRoot string) (tools, error) {
+	excluded, err := gowork.Excludes(ctx, modRoot, t.env())
+	if err != nil {
+		return t, err
+	}
+	return goTools{noWork: t.noWork || excluded}, nil
 }
 
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	return line
-}
-
-func (goTools) goroot(ctx context.Context, modRoot string) (string, error) {
-	out, stderr, code, err := run(ctx, modRoot, "go", "env", "GOROOT")
+func (t goTools) goroot(ctx context.Context, modRoot string) (string, error) {
+	out, stderr, code, err := t.run(ctx, modRoot, "go", "env", "GOROOT")
 	if err != nil {
 		return "", err
 	}
 	root := strings.TrimSpace(out)
 	if code != 0 || root == "" {
-		return "", fmt.Errorf("%w: go env GOROOT: %s", errFailed, firstLine(stderr))
+		return "", fmt.Errorf("%w: go env GOROOT: %s", errFailed, gotool.FirstLine(stderr))
 	}
 	return root, nil
 }
 
-func (goTools) gofmt(ctx context.Context, goroot, file string) (bool, error) {
-	out, stderr, code, err := run(ctx, filepath.Dir(file), filepath.Join(goroot, "bin", "gofmt"), "-l", file)
+func (t goTools) gofmt(ctx context.Context, goroot, file string) (bool, error) {
+	out, stderr, code, err := t.run(ctx, filepath.Dir(file), filepath.Join(goroot, "bin", "gofmt"), "-l", file)
 	if errors.Is(err, errNoGo) {
 		return false, fmt.Errorf("%w: no gofmt in %s", errFailed, goroot)
 	}
@@ -115,25 +116,35 @@ func (goTools) gofmt(ctx context.Context, goroot, file string) (bool, error) {
 		return false, err
 	}
 	if code != 0 { // a file that does not parse: vet says so, or the agent is mid-edit
-		return false, fmt.Errorf("%w: gofmt: %s", errFailed, firstLine(stderr))
+		return false, fmt.Errorf("%w: gofmt: %s", errFailed, gotool.FirstLine(stderr))
 	}
 	return strings.TrimSpace(out) != "", nil
 }
 
-func (goTools) importPath(ctx context.Context, modRoot, dir string) (string, error) {
-	out, stderr, code, err := run(ctx, modRoot, "go", "list", "-f", "{{.ImportPath}}", dir)
+// importPath names dir to go list relative to the module root: below a linked module folder an
+// absolute path is outside the module for a go that does not have that link in $PWD.
+func (t goTools) importPath(ctx context.Context, modRoot, dir string) (string, error) {
+	rel, ok := project.Rel(modRoot, dir)
+	if !ok {
+		return "", fmt.Errorf("%w: package folder outside the module", errFailed)
+	}
+	arg := "."
+	if rel != "." {
+		arg = "./" + rel
+	}
+	out, stderr, code, err := t.run(ctx, modRoot, "go", "list", "-f", "{{.ImportPath}}", arg)
 	if err != nil {
 		return "", err
 	}
 	path := strings.TrimSpace(out)
 	if code != 0 || path == "" || strings.Contains(path, "\n") {
-		return "", fmt.Errorf("%w: go list: %s", errFailed, firstLine(stderr))
+		return "", &loadError{stderr: stderr}
 	}
 	return path, nil
 }
 
-func (goTools) vet(ctx context.Context, modRoot, importPath string) (vetRun, error) {
-	out, stderr, code, err := run(ctx, modRoot, "go", "vet", "-json", importPath)
+func (t goTools) vet(ctx context.Context, modRoot, importPath string) (vetRun, error) {
+	out, stderr, code, err := t.run(ctx, modRoot, "go", "vet", "-json", importPath)
 	if err != nil {
 		return vetRun{}, err
 	}

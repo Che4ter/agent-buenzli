@@ -15,6 +15,13 @@
         "go.mod",
         "go.work"
       ]
+    },
+    {
+      "name": "rust",
+      "detect": "rust.package_root",
+      "markers": [
+        "Cargo.toml"
+      ]
     }
   ],
   "hooks": [
@@ -73,7 +80,7 @@
             "optional": false,
             "requires": [],
             "message": "A generated rule file under .claude/rules has a header version this plugin does not read (it reads version 1), so it cannot check or refresh that file.",
-            "fix": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
+            "fix": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code. The update changes one install: a project- or local-scope install belongs to one project, so repeat it in each project that has one.",
             "options": {}
           },
           {
@@ -90,8 +97,24 @@
                 "problem",
                 "fix"
               ],
-              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
+              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code. The update changes one install: a project- or local-scope install belongs to one project, so repeat it in each project that has one.",
               "update_codex": "Update the plugin: run codex plugin marketplace upgrade, then restart Codex."
+            }
+          },
+          {
+            "id": "core.rules_refresh",
+            "stack": "core",
+            "detect": "core.rules_refresh",
+            "scope": "project",
+            "optional": true,
+            "requires": [],
+            "message": "{problem}",
+            "fix": "{fix}",
+            "options": {
+              "vars": [
+                "problem",
+                "fix"
+              ]
             }
           },
           {
@@ -117,8 +140,24 @@
             "optional": false,
             "requires": [],
             "message": "This project has no buenzli.toml at its Git root: the one agent-buenzli config of a project (the core rules, its stacks, and the answers of the docs and spec format offers).",
-            "fix": "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml.",
+            "fix": "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml. Nothing detects Android: for an Android app, now or later, the user adds android to `stacks`.",
             "options": {}
+          },
+          {
+            "id": "core.stacks",
+            "stack": "core",
+            "detect": "core.stacks",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "{problem}",
+            "fix": "{fix}",
+            "options": {
+              "vars": [
+                "problem",
+                "fix"
+              ]
+            }
           },
           {
             "id": "core.docs",
@@ -182,7 +221,7 @@
               "core.rules"
             ],
             "message": "No CI workflow runs buenzli fetch-rules --check, so the generated rule files can drift without a failing build.",
-            "fix": "Add the setup action and a step running buenzli fetch-rules --check to the workflow; the README section CI and machines without the plugin (https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin) gives the action form uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>, and for other CI the install script line.",
+            "fix": "Add the setup action and a step running buenzli fetch-rules --check to the workflow; the section CI and machines without the plugin (https://github.com/Che4ter/agent-buenzli#ci-and-machines-without-the-plugin) gives the action form uses: Che4ter/agent-buenzli/setup@<40-hex commit sha of the release tag> # v<version>, and for other CI the install script line.",
             "options": {
               "pattern": "fetch-rules --check",
               "config_gate": true
@@ -196,11 +235,12 @@
             "optional": true,
             "requires": [],
             "message": "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional.",
-            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. `.git/hooks` is shared by the main checkout and every linked worktree; the guard skips the gate in a checkout whose `mix.lock` has no `buenzli_elixir` yet. A fresh linked worktree runs `mix deps.get` before its first commit: its lock has the dependency, so the gate runs and needs it fetched. The || exit 1 is what stops the commit, so keep it. Outside Elixir the line runs buenzli from PATH, else from `.tools/buenzli/buenzli` (README section CI and machines without the plugin). Without a binary the hook stops the commit with one line naming the install command; BUENZLI_BIN names the binary for the Mix form.",
+            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. {note} The || exit 1 is what stops the commit, so keep it.",
             "options": {
               "vars": [
                 "command",
-                "hook"
+                "hook",
+                "note"
               ]
             }
           },
@@ -225,7 +265,7 @@
               "elixir.package"
             ],
             "message": "This project has no buenzli.toml, so no modules are chosen for its generated rules.",
-            "fix": "Run {buenzli} fetch-rules --init --root {root}, then pick the modules with the adopt skill (agent-buenzli:adopt), step 4.",
+            "fix": "Run {buenzli} fetch-rules --init --root {root}. It writes every rule file with the app's name in the globs; pick the opt-in modules with the adopt skill (agent-buenzli:adopt), step 4.",
             "options": {}
           },
           {
@@ -289,8 +329,26 @@
                 "problem",
                 "fix"
               ],
-              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code.",
+              "update_claude": "Update the plugin: run claude plugin marketplace update agent-buenzli, then claude plugin update agent-buenzli@agent-buenzli, then restart Claude Code. The update changes one install: a project- or local-scope install belongs to one project, so repeat it in each project that has one.",
               "update_codex": "Update the plugin: run codex plugin marketplace upgrade, then restart Codex."
+            }
+          },
+          {
+            "id": "elixir.rules_refresh",
+            "stack": "elixir",
+            "detect": "elixir.rules_refresh",
+            "scope": "project",
+            "optional": true,
+            "requires": [
+              "elixir.package"
+            ],
+            "message": "{problem}",
+            "fix": "{fix}",
+            "options": {
+              "vars": [
+                "problem",
+                "fix"
+              ]
             }
           },
           {
@@ -301,7 +359,7 @@
             "optional": false,
             "requires": [],
             "message": "Go package folders that load none of go-errors.md, go-concurrency.md, go-security.md, go-api.md, core-writes.md, core-time.md, core-input.md, core-fs.md, core-structure.md: {count} ({folders}).",
-            "fix": "Ask the user; on a yes add {globs} to [code] go in buenzli.toml (ref v0.5.0-rc.8 or newer; also the plugin and the CI setup version); if buenzli.toml has [overrides.\"go-…md\"] paths for these folders, move the folders to [code] go and drop those overrides; run {buenzli} fetch-rules --root {root}, then propose the commit.",
+            "fix": "Ask the user; on a yes add {globs} to [code] go in buenzli.toml; if buenzli.toml has [overrides.\"go-…md\"] paths for these folders, move the folders to [code] go and drop those overrides; run {buenzli} fetch-rules --root {root}, then propose the commit.",
             "options": {
               "vars": [
                 "count",
@@ -317,8 +375,8 @@
             "scope": "project",
             "optional": false,
             "requires": [],
-            "message": "No staticcheck.conf enables the checks the Go rules cite (ST1000, ST1003, ST1016, ST1020, ST1021, ST1022) for the module at {module}.",
-            "fix": "Ask the user; on a yes write staticcheck.conf at {module} with checks = [\"inherit\", \"ST1000\", \"ST1003\", \"ST1016\", \"ST1020\", \"ST1021\", \"ST1022\"] and initialisms = [\"inherit\"], then run staticcheck once and show the count of findings.",
+            "message": "The staticcheck configuration of the module at {module} does not enable all the checks the Go rules cite (ST1000, ST1003, ST1016, ST1020, ST1021, ST1022).",
+            "fix": "Ask the user; on a yes add the missing checks to the staticcheck.conf at {module}, keeping its other entries, or create it there with checks = [\"inherit\", \"ST1000\", \"ST1003\", \"ST1016\", \"ST1020\", \"ST1021\", \"ST1022\"] and initialisms = [\"inherit\"]; then run staticcheck once and show the count of findings.",
             "options": {
               "vars": [
                 "module"
@@ -354,6 +412,41 @@
             "message": "The gopls-lsp plugin is not enabled: Claude would get Go compiler diagnostics after each edit at no wait.",
             "fix": "Ask the user; on a yes enable gopls-lsp@claude-plugins-official (it needs gopls on PATH: go install golang.org/x/tools/gopls@latest).",
             "options": {}
+          },
+          {
+            "id": "rust.lints_table",
+            "stack": "rust",
+            "detect": "rust.lints_table",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "The Cargo workspace at {workspace} has no lint table, or members do not inherit it (not inheriting: {members}).",
+            "fix": "Ask the user; the state is {state}. When it is not_inherited, on a yes only write [lints] workspace = true into {members} and never touch the project's table. When it is missing, offer the {table} table and clippy.toml from https://github.com/Che4ter/agent-buenzli/blob/main/stacks/rust/README.md#lint-profile; on a yes copy both into the workspace at {workspace}, leave avoid-breaking-exported-api out where a crate has callers outside the workspace, repeat the keys of a member's own clippy.toml, add the library line to the libraries beside a binary (here {libraries}). Only when the table is binary, ask whether each binary prints its result or is a service, and for a service add the service line to its crate root. Then add the test lines to crate roots with tests and to crate roots below tests/ and benches/ and, with the library table, the expect of a printing example, run cargo fmt, run Clippy once, move each lint with findings into the dated block and show the count per lint. A list that ends in \"and <n> more\" is not complete: find the rest with cargo metadata.",
+            "options": {
+              "vars": [
+                "workspace",
+                "state",
+                "table",
+                "libraries",
+                "members"
+              ]
+            }
+          },
+          {
+            "id": "rust.min_publish_age",
+            "stack": "rust",
+            "detect": "rust.min_publish_age",
+            "scope": "project",
+            "optional": false,
+            "requires": [],
+            "message": "Cargo at {workspace} takes dependency versions of any age: registry.global-min-publish-age is not set.",
+            "fix": "Ask the user; on a yes first run cargo update --dry-run --config 'registry.global-min-publish-age=\"3 days\"' in the folder of each Cargo workspace of the repository (here {workspaces}, relative to {workspace}; a list that ends in \"and <n> more\" is not complete). It needs the network and writes nothing but a missing Cargo.lock. If cargo says that a version \"is too new\", name the crate and write nothing; if it fails for another reason, report that error and write nothing. Else write global-min-publish-age = \"3 days\" under [registry], with the unit, in .cargo/config.toml of {workspace}, or in .cargo/config where that file exists, because cargo then ignores the other one. Say that a cargo before 1.100 on another machine gets no protection from the key (1.98 and 1.99 only warn, older ones ignore it).",
+            "options": {
+              "vars": [
+                "workspace",
+                "workspaces"
+              ]
+            }
           }
         ]
       }

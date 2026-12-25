@@ -4,16 +4,17 @@
 // two or more LiveView modules have changed in the branch with no spec among the changed files
 // (the spec globs of buenzli.toml [spec], else the defaults), Handle answers a short text: a
 // five-column mini table and a pointer to SPEC-01 for a full spec. It goes out once per session
-// (the state file of core/go/pathrules, keyed by session; no data dir or no session id: every
+// (the state file of core/go/sentstate, keyed by session; no data dir or no session id: every
 // time) and is recorded only when it fits what is left of the harness budget.
 //
 // "Changed in the branch" is read with read-only Git calls: the diff against the merge base with
 // origin/HEAD, else main, else master, plus untracked files; none found: the working tree against
-// HEAD. No Git, a failing Git or an unusable buenzli.toml is silent, with one log line (rule INPUT-01).
+// HEAD. No Git or a failing Git is silent, with one log line (rule INPUT-01). An unusable
+// buenzli.toml is logged and the default spec globs are used.
 package flowreminder
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"path/filepath"
 	"slices"
@@ -22,10 +23,12 @@ import (
 	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/globs"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/pathrules"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/sentstate"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
 
@@ -55,7 +58,7 @@ func handle(ctx context.Context, ev model.Event, env model.HookEnv, budget time.
 	}
 	root := env.StackRoots["elixir"]
 	if root == "" {
-		root = firstNonEmpty(ev.Root, ev.Start, ev.Cwd)
+		root = cmp.Or(ev.Root, ev.Start, ev.Cwd)
 	}
 	if root == "" {
 		return model.Decision{}, nil
@@ -63,7 +66,7 @@ func handle(ctx context.Context, ev model.Event, env model.HookEnv, budget time.
 	rep := env.Explain
 	edited := false
 	for _, e := range ev.Edits {
-		if rel, ok := relUnder(root, e.Path); ok && isLive(rel) {
+		if rel, ok := project.Rel(root, e.Path); ok && isLive(rel) {
 			edited = true
 		}
 	}
@@ -72,7 +75,7 @@ func handle(ctx context.Context, ev model.Event, env model.HookEnv, budget time.
 		return model.Decision{}, nil
 	}
 	// the once-per-session state first: a sent reminder costs no git call
-	st := pathrules.NewState(env.DataDir, "flow-reminder", "flow_reminder", root, ev.SessionID)
+	st := sentstate.Open(env.DataDir, sentstate.FlowReminder, "flow_reminder", root, ev.SessionID)
 	if st.Sent()[stateKey] != "" {
 		rep.Line(2, "decision: nothing (already sent this session)")
 		return model.Decision{}, nil
@@ -159,7 +162,7 @@ func under(p, prefix string) (string, bool) {
 
 // toplevel is the Git toplevel of root and the root's path below it ("." when equal).
 func toplevel(ctx context.Context, root string) (top, prefix string, err error) {
-	out, _, code, err := project.RunGit(ctx, root, []string{"rev-parse", "--show-toplevel"}, gitTimeout, false)
+	out, _, code, err := gitrun.Run(ctx, root, []string{"rev-parse", "--show-toplevel"}, gitTimeout, false)
 	if err != nil {
 		return "", "", err
 	}
@@ -170,15 +173,11 @@ func toplevel(ctx context.Context, root string) (top, prefix string, err error) 
 	if r, err := filepath.EvalSymlinks(top); err == nil {
 		top = r
 	}
-	r := root
-	if rr, err := filepath.EvalSymlinks(root); err == nil {
-		r = rr
-	}
-	rel, err := filepath.Rel(top, r)
-	if err != nil || rel == ".." || strings.HasPrefix(filepath.ToSlash(rel), "../") {
+	rel, ok := project.Rel(top, fileio.Lenient(root)) // Rel keeps a link given as the last element
+	if !ok {
 		return "", "", errNoRepo
 	}
-	return top, filepath.ToSlash(rel), nil
+	return top, rel, nil
 }
 
 // changedFiles are the files changed in the branch and not deleted, relative to the Git toplevel
@@ -186,31 +185,36 @@ func toplevel(ctx context.Context, root string) (top, prefix string, err error) 
 func changedFiles(ctx context.Context, top string) ([]string, error) {
 	root := top
 	set := map[string]bool{}
-	add := func(args ...string) error {
-		out, _, code, err := project.RunGit(ctx, root, args, gitTimeout, false)
+	add := func(read func([]byte) []string, args ...string) error {
+		out, _, code, err := gitrun.Run(ctx, root, args, gitTimeout, false)
 		if err != nil {
 			return err
 		}
 		if code != 0 {
 			return errGit
 		}
-		for _, p := range bytes.Split(out, []byte{0}) {
-			if len(p) > 0 {
-				set[filepath.ToSlash(string(p))] = true
-			}
+		for _, p := range read(out) {
+			set[filepath.ToSlash(p)] = true
 		}
 		return nil
 	}
+	// --numstat, not --name-only: see gitrun.ReadOnly
+	diffed := func(against string) error {
+		return add(gitrun.NumstatPaths, "diff", "--numstat", "--no-renames", "--diff-filter=d", "-z", against)
+	}
 	if base := mergeBase(ctx, root); base != "" {
-		if err := add("diff", "--name-only", "--diff-filter=d", "-z", base); err != nil {
+		if err := diffed(base); err != nil {
 			return nil, err
 		}
 	}
-	if err := add("ls-files", "--others", "--exclude-standard", "-z"); err != nil {
+	untracked := func(out []byte) []string {
+		return strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 })
+	}
+	if err := add(untracked, "ls-files", "--others", "--exclude-standard", "-z"); err != nil {
 		return nil, err
 	}
 	if len(set) == 0 {
-		if err := add("diff", "--name-only", "--diff-filter=d", "-z", "HEAD"); err != nil {
+		if err := diffed("HEAD"); err != nil {
 			return nil, err
 		}
 	}
@@ -225,17 +229,17 @@ func changedFiles(ctx context.Context, top string) ([]string, error) {
 // mergeBase is the merge base of HEAD and the first of origin/HEAD, main, master that exists, or "".
 func mergeBase(ctx context.Context, root string) string {
 	var bases []string
-	if out, _, code, err := project.RunGit(ctx, root, []string{"symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"}, gitTimeout, false); err == nil && code == 0 {
+	if out, _, code, err := gitrun.Run(ctx, root, []string{"symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"}, gitTimeout, false); err == nil && code == 0 {
 		if ref := strings.TrimSpace(string(out)); ref != "" {
 			bases = append(bases, ref)
 		}
 	}
 	bases = append(bases, "main", "master")
 	for _, b := range bases {
-		if _, _, code, err := project.RunGit(ctx, root, []string{"rev-parse", "--verify", "-q", b + "^{commit}"}, gitTimeout, false); err != nil || code != 0 {
+		if _, _, code, err := gitrun.Run(ctx, root, []string{"rev-parse", "--verify", "-q", b + "^{commit}"}, gitTimeout, false); err != nil || code != 0 {
 			continue
 		}
-		out, _, code, err := project.RunGit(ctx, root, []string{"merge-base", b, "HEAD"}, gitTimeout, false)
+		out, _, code, err := gitrun.Run(ctx, root, []string{"merge-base", b, "HEAD"}, gitTimeout, false)
 		if err == nil && code == 0 {
 			if sha := strings.TrimSpace(string(out)); sha != "" {
 				return sha
@@ -253,28 +257,3 @@ const (
 	errNoRepo = flowError("not a Git work tree")
 	errGit    = flowError("git exited non-zero")
 )
-
-// relUnder is path relative to root as a "/"-separated string, false when it is outside.
-func relUnder(root, path string) (string, bool) {
-	for _, r := range []string{root, project.Lenient(root)} {
-		rel, err := filepath.Rel(r, path)
-		if err != nil {
-			continue
-		}
-		rel = filepath.ToSlash(rel)
-		if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
-			continue
-		}
-		return rel, true
-	}
-	return "", false
-}
-
-func firstNonEmpty(list ...string) string {
-	for _, s := range list {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
-}

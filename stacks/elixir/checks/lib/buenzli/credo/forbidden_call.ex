@@ -242,7 +242,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
   # The root's module, resolved like a call (an alias a `use` injects included: `Multi.new()`
   # with the `use` aliasing `Ecto.Multi`).
   defp pipe_root_in?(expr, {aliases, taken}, modules) do
-    case Calls.call_of(expr, aliases) do
+    case Calls.named_call(expr, aliases) do
       {:remote, mod, _fun, _arity, _line} when is_binary(mod) ->
         mod in modules or injected_root?(written_segment(expr), mod, modules, taken)
 
@@ -272,11 +272,11 @@ defmodule Buenzli.Credo.ForbiddenCall do
     if skip_pipe?(node, rule, ctx.piped) do
       []
     else
-      call = Calls.call_of(node, ctx.aliases)
-
-      if arity_ok?(call, node, rule, ctx.arity_nodes),
-        do: call_hit(call, node, Map.get(rule, :calls, []), rule, {stack, ctx.taken}),
-        else: []
+      node
+      |> Calls.readings(ctx.aliases)
+      |> Enum.filter(&arity_ok?(&1, node, rule, ctx.arity_nodes))
+      |> Enum.flat_map(&call_hit(&1, node, Map.get(rule, :calls, []), rule, {stack, ctx.taken}))
+      |> Enum.take(1)
     end
   end
 
@@ -289,7 +289,6 @@ defmodule Buenzli.Credo.ForbiddenCall do
       _ when is_map_key(captured, node) -> false
       {:remote, _mod, _fun, arity, _line} -> arity + piped(node, steps) == want
       {:local, _name, arity, _line} -> arity + piped(node, steps) == want
-      _ -> false
     end
   end
 
@@ -337,8 +336,6 @@ defmodule Buenzli.Credo.ForbiddenCall do
       do: [{line, "#{name}"}],
       else: []
   end
-
-  defp call_hit(_call, _node, _calls, _rule, _ctx), do: []
 
   ## An alias a `use` injects
 

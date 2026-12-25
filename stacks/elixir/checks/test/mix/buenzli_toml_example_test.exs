@@ -62,6 +62,39 @@ defmodule Buenzli.BuenzliTomlExampleTest do
     end
   end
 
+  # `{file name, globs}` of the "Loads on" column of a README table: the code spans outside
+  # parentheses, up to the first ";". "always loaded" is no glob.
+  defp readme_globs(readme) do
+    for [_, name, cell] <-
+          Regex.scan(~r/^\| `([\w-]+\.md)` \| (.*?) \|/m, File.read!(readme)),
+        do: {name, cell_globs(cell)}
+  end
+
+  defp cell_globs("always loaded" <> _), do: []
+
+  defp cell_globs(cell) do
+    spans = cell |> String.replace(~r/\([^()]*\)/, "") |> String.split(";") |> hd()
+
+    for [_, glob] <- Regex.scan(~r/`([^`]+)`/, spans), do: glob
+  end
+
+  test "the README tables name the globs of each source frontmatter" do
+    listed =
+      Enum.flat_map(["rules", "modules"], fn kind ->
+        readme_globs(Path.join([@stack_dir, kind, "README.md"]))
+      end)
+
+    expected = for {name, _source, globs} <- playbook_files(), do: {name, Enum.sort(globs)}
+
+    assert Enum.sort(for {name, globs} <- listed, do: {name, Enum.sort(globs)}) ==
+             Enum.sort(expected)
+  end
+
+  # JS-15 is about `@source` paths, so its file has to load on the stylesheet it governs.
+  test "the file with the stylesheet rule loads on the stylesheets" do
+    assert "assets/css/**" in frontmatter_paths(Path.join(@stack_dir, "rules/assets-js.md"))
+  end
+
   test "the example builds with the documented dependency layout (subdir only, full checkout)", %{
     tmp_dir: root
   } do

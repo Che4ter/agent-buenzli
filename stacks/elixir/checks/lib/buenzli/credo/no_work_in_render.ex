@@ -23,6 +23,13 @@ defmodule Buenzli.Credo.NoWorkInRender do
       `allow:` or named like a formatter or constant (`pure_names:`, globs such as
       `*_label`, `max_*`, `*_options`), a `forbidden:` call, and `Enum.*`/`Stream.*`
       over an `@...events` assign. Both the Elixir body and the `{...}` expressions inside `~H` are scanned.
+
+      A call whose function only computes from its arguments is not flagged: the check follows
+      it through the files of the run. One that reaches a repo, query, process, clock, file,
+      network, ETS or application environment call is flagged, and so is one the check cannot
+      follow (a macro, a dependency, a protocol, `apply/3`, a dynamic module, a file outside
+      the run). A run on one file knows no other module, so it flags every domain call.
+      See "Credo on changed files only" in the package README.
       Marker: `# render-ok: <reason>` (or `<%!-- render-ok: <reason> --%>` in HEEx)
       on the line or the line above.
       """,
@@ -37,6 +44,7 @@ defmodule Buenzli.Credo.NoWorkInRender do
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.Reads
   alias Buenzli.Credo.Common.Render
   alias Credo.IssueMeta
 
@@ -54,12 +62,11 @@ defmodule Buenzli.Credo.NoWorkInRender do
   @impl true
   def run_on_all_source_files(exec, source_files, params),
     do:
-      Common.once_per_run(
+      Reads.run_indexed(
         exec,
         source_files,
         params,
         __MODULE__,
-        Common.unconfigured(params, __MODULE__, [:context_prefix]),
         &super(exec, source_files, &1)
       )
 
@@ -71,6 +78,7 @@ defmodule Buenzli.Credo.NoWorkInRender do
       |> Params.get(__MODULE__)
       |> Map.new()
       |> Map.take([:allow, :pure_names, :context_prefix, :forbidden])
+      |> Map.put(:index, Reads.index(params))
 
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)

@@ -226,7 +226,7 @@ def problems_of_public_catalogue(doc, pin, root):
 
 
 def test_public_catalogue_pins_the_install_source():
-    """The pinned git-subdir form of p2-install-source.md ("Decision"), from install-source.json, or while the pin is
+    """The pinned git-subdir form of ADR 0007, from install-source.json, or while the pin is
     the placeholder the held-back 0.4 catalogue of the public export (both states pass; see the function)."""
     doc = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
     pin = json.loads((ROOT / "harnesses/install-source.json").read_text())

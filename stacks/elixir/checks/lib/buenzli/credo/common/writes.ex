@@ -5,6 +5,7 @@ defmodule Buenzli.Credo.Common.Writes do
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ProjectIndex
+  alias Buenzli.Credo.Common.Reads
 
   @default_write_prefixes ~w(create update delete put set insert save reorder leave mark copy duplicate move add remove replace attach apply reply reopen close start end fire send schedule register deliver request join submit approve reject revoke rename merge issue ask accept dismiss find_or_create get_or_create)
 
@@ -66,16 +67,26 @@ defmodule Buenzli.Credo.Common.Writes do
 
   defp assign_write(_), do: []
 
-  @doc "`\"Mod.fun\"` when `ast` is a domain write call (see `OneWritePerEvent`), else nil."
+  @doc """
+  `"Mod.fun"` when `ast` is a domain write call (see `OneWritePerEvent`), else nil. With
+  `ctx.index` (a `ProjectIndex` of the run), a callee that `Reads.write_effect/4` shows to
+  write nothing is none, whatever its name.
+  """
   def write_call(ast, ctx) do
-    case Calls.call_of(ast, ctx.aliases) do
-      {:remote, mod, fun, _arity, _line} ->
-        if domain_write?(mod, fun, ctx), do: "#{mod}.#{fun}", else: nil
+    case Calls.named_call(ast, ctx.aliases) do
+      {:remote, mod, fun, arity, _line} ->
+        if domain_write?(mod, fun, ctx) and not writes_nothing?(ctx, mod, fun, arity),
+          do: "#{mod}.#{fun}"
 
       _ ->
         nil
     end
   end
+
+  defp writes_nothing?(%{index: index}, mod, fun, arity),
+    do: Reads.write_effect(index, mod, fun, arity) == :none
+
+  defp writes_nothing?(_ctx, _mod, _fun, _arity), do: false
 
   @doc """
   True when `mod.fun` is in the domain layer (`ctx.prefix`), named like a write (`ctx.writes`,
@@ -136,11 +147,12 @@ defmodule Buenzli.Credo.Common.Writes do
   def configured?(params, check), do: Common.unconfigured(params, check, [:context_prefix]) == nil
 
   @doc """
-  The largest number of domain writes on one execution path of `ast`:
-  `{count, [names]}`. Branches count as their maximum; local functions are
-  followed up to `depth` levels.
+  The largest number of domain writes on one execution path of a function clause's `body`
+  (its `[do: ..., rescue: ...]` list): `{count, [names]}`. Branches count as their maximum, a
+  `rescue`, `catch` or `else` on top of the `do` part before it; local functions are followed
+  up to `depth` levels, a capture of one included.
   """
-  def max_writes(ast, ctx, depth, seen), do: ast |> Calls.unpipe() |> mw(ctx, depth, seen)
+  def max_writes(body, ctx, depth, seen), do: body |> Calls.unpipe() |> parts(ctx, depth, seen)
 
   defp mw({:case, _, [subject, [do: clauses]]}, c, d, s),
     do: add(mw(subject, c, d, s), branches(clauses, c, d, s))
@@ -165,46 +177,27 @@ defmodule Buenzli.Credo.Common.Writes do
     end
   end
 
+  # One message is received, or the `after` clause runs.
+  defp mw({:receive, _, [kw]}, c, d, s) when is_list(kw),
+    do: best([branches(kw[:do], c, d, s), branches(kw[:after], c, d, s)])
+
+  defp mw({:try, _, [kw]}, c, d, s) when is_list(kw), do: parts(kw, c, d, s)
+
   defp mw({:fn, _, clauses}, c, d, s), do: branches(clauses, c, d, s)
 
-  # A capture of a write is one write (where it is invoked), not two: do not descend
-  # into its `Mod.fun` node, which would count again.
-  defp mw({:&, _, _} = node, c, _d, _s) do
-    case write_call(node, c) do
-      name when is_binary(name) -> {1, [name]}
-      nil -> {0, []}
-    end
+  # `&Mod.fun/1` is one call of the function it names: do not descend into its `Mod.fun`
+  # node, which would count again. Any other capture is the body of an `fn`.
+  defp mw({:&, _, [inner]} = node, c, d, s) do
+    if Calls.call_of(node, c.aliases), do: called(node, c, d, s), else: mw(inner, c, d, s)
   end
 
   defp mw({:->, _, [_args, body]}, c, d, s), do: mw(body, c, d, s)
 
   defp mw({_, _, args} = node, c, d, s) when is_list(args) do
-    inner = args |> Enum.map(&mw(&1, c, d, s)) |> Enum.reduce({0, []}, &add/2)
-
-    case {write_call(node, c), Calls.call_of(node, c.aliases)} do
-      {name, _} when is_binary(name) ->
-        add({1, [name]}, inner)
-
-      {nil, {:local, fname, arity, _}} ->
-        key = {fname, arity}
-
-        if d > 0 and Map.has_key?(c.funs, key) and not MapSet.member?(s, key) do
-          s2 = MapSet.put(s, key)
-
-          callee =
-            c.funs
-            |> Map.fetch!(key)
-            |> Enum.map(&mw(Calls.unpipe(&1.body), c, d - 1, s2))
-            |> best()
-
-          add(inner, callee)
-        else
-          inner
-        end
-
-      _ ->
-        inner
-    end
+    args
+    |> Enum.map(&mw(&1, c, d, s))
+    |> Enum.reduce({0, []}, &add/2)
+    |> then(&add(called(node, c, d, s), &1))
   end
 
   defp mw(list, c, d, s) when is_list(list),
@@ -212,6 +205,51 @@ defmodule Buenzli.Credo.Common.Writes do
 
   defp mw({a, b}, c, d, s), do: add(mw(a, c, d, s), mw(b, c, d, s))
   defp mw(_other, _c, _d, _s), do: {0, []}
+
+  # The writes a call makes: those of the module's own function it reaches (the clause with the
+  # most), else one when its name is a domain write.
+  defp called(node, c, d, s) do
+    case own_functions(node, c) do
+      [] ->
+        case write_call(node, c) do
+          nil -> {0, []}
+          name -> {1, [name]}
+        end
+
+      keys when d > 0 ->
+        keys = Enum.reject(keys, &MapSet.member?(s, &1))
+        s = MapSet.union(s, MapSet.new(keys))
+
+        best(
+          for key <- keys,
+              clause <- Map.fetch!(c.funs, key),
+              do: max_writes(clause.body, c, d - 1, s)
+        )
+
+      _keys ->
+        {0, []}
+    end
+  end
+
+  defp own_functions(node, c) do
+    case Calls.call_of(node, c.aliases) do
+      {:local, name, arity, _line} -> Calls.reachable(c.funs, name, arity)
+      _ -> []
+    end
+  end
+
+  # The parts of a `try` or of a function body: one clause of `rescue`, `catch` or `else` runs
+  # after the `do` part, then `after`.
+  defp parts(kw, c, d, s) when is_list(kw) do
+    handlers = for part <- [:rescue, :catch, :else], do: branches(kw[part], c, d, s)
+
+    mw(kw[:do], c, d, s)
+    |> add(best(handlers))
+    |> add(mw(kw[:after], c, d, s))
+  end
+
+  # A body a macro fills in (`def run(x), unquote(body)`).
+  defp parts(body, c, d, s), do: mw(body, c, d, s)
 
   defp branches(clauses, c, d, s) when is_list(clauses),
     do: clauses |> Enum.map(&mw(&1, c, d, s)) |> best()

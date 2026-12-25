@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/ruleids"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
@@ -95,22 +96,7 @@ func TestEveryPlaybookFileCountsAsHandCopy(t *testing.T) {
 	}
 }
 
-// The patterns are Unicode-aware: the Go patterns spell the class out.
-func TestPatternsMatchUnicodeSpace(t *testing.T) {
-	for _, s := range []string{"{:buenzli_elixir", "{ :buenzli_elixir, 1", "{\u3000:buenzli_elixir}", "{\u00a0\u2003:buenzli_elixir}", "{\x1c:buenzli_elixir}", "{\u0085:buenzli_elixir}", "{\v\f:buenzli_elixir}", "{:buenzli_elixir\u00e4}"} {
-		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
-			if !dependencyRe.MatchString(s) {
-				t.Errorf("dependencyRe should match %q", s)
-			}
-		})
-	}
-	for _, s := range []string{"{:buenzli_elixir_x}", "{:buenzli_elixir9", "{:buenzli_elixir?x", "{:buenzli_elixir!", "[:buenzli_elixir]", "{\u200b:buenzli_elixir}"} {
-		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
-			if dependencyRe.MatchString(s) {
-				t.Errorf("dependencyRe should not match %q", s)
-			}
-		})
-	}
+func TestGeneratedHeaderPattern(t *testing.T) {
 	if !generatedAnyRe.MatchString("<!-- GENERATED v12 by mix") || generatedAnyRe.MatchString(" <!-- GENERATED v1 by") || generatedAnyRe.MatchString("<!-- GENERATED vx by ") {
 		t.Error("generatedAnyRe")
 	}
@@ -383,11 +369,11 @@ func TestVersionFromLockTag(t *testing.T) {
 		missing bool
 		contain string
 	}{
-		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.6 to 0.7"},
-		{"v0.5.0", true, "buenzli_elixir is pinned to v0.5.0; this plugin supports 0.6 to 0.7"},
-		{"v0.6.0", false, ""},
-		{"v0.7.0-rc.2", false, ""},
-		{"v0.8.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.7 to 0.8"},
+		{"v0.6.0", true, "buenzli_elixir is pinned to v0.6.0; this plugin supports 0.7 to 0.8"},
+		{"v0.7.0", false, ""},
+		{"v0.8.0-rc.2", false, ""},
+		{"v0.9.0", true, "newer than this plugin supports"},
 		{"nightly", false, ""},
 	}
 	for _, c := range cases {
@@ -407,7 +393,7 @@ func TestVersionFromLockTag(t *testing.T) {
 	if !strings.Contains(older.Vars["fix"], "adopt skill, step 1") || !strings.Contains(older.Vars["fix"], "mix deps.get") || !strings.Contains(older.Vars["fix"], "mix buenzli.rules_sync") {
 		t.Errorf("older fix: %q", older.Vars["fix"])
 	}
-	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.8.0"))
+	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.9.0"))
 	if got := detect(t, detectVersion, probeAt(p, versionOptions())).Vars["fix"]; got != "Update the plugin (claude)." {
 		t.Errorf("newer fix: %q", got)
 	}
@@ -427,9 +413,9 @@ func TestVersionShaPinFromCheckout(t *testing.T) {
 	if !res.Missing || res.Root != p || !strings.Contains(res.Vars["problem"], "0.3.2") {
 		t.Fatalf("sha pin with checkout 0.3.2: got %+v, want older", res)
 	}
-	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.6.1\"\nend\n")
+	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.7.1\"\nend\n")
 	if detect(t, detectVersion, probeAt(p, versionOptions())).Missing {
-		t.Fatal("0.6.1 is in range")
+		t.Fatal("0.7.1 is in range")
 	}
 	// MIX_DEPS_PATH moves the deps folder
 	moved := filepath.Join(p, "elsewhere")
@@ -526,6 +512,64 @@ func TestRuleHeaderReadsFrontMatterAsMdscan(t *testing.T) {
 			got := ruleHeader(context.Background(), path)
 			if (want == "" && got != "") || (want != "" && !strings.HasPrefix(got, want)) {
 				t.Errorf("%q: header %q, want prefix %q", text, got, want)
+			}
+		})
+	}
+}
+
+// An app of the apps folder lists the dependency; a dot folder there is no app.
+func TestDependencyInTheAppsFolder(t *testing.T) {
+	for _, tc := range []struct {
+		app     string
+		missing bool
+	}{{"web", false}, {".cache", true}} {
+		t.Run(tc.app, func(t *testing.T) {
+			_, p := home(t)
+			write(t, filepath.Join(p, "mix.exs"), "defmodule U.MixProject do\n  def project, do: [apps_path: \"apps\"]\nend\n")
+			write(t, filepath.Join(p, "apps", tc.app, "mix.exs"), dep)
+			if got := detect(t, detectPackage, probeAt(p, nil)).Missing; got != tc.missing {
+				t.Errorf("detectPackage(dependency in apps/%s) missing = %v, want %v", tc.app, got, tc.missing)
+			}
+		})
+	}
+}
+
+func TestReviewFileDeepConfigIsAnError(t *testing.T) {
+	_, p := home(t)
+	write(t, filepath.Join(p, "mix.exs"), dep)
+	write(t, filepath.Join(p, "buenzli.toml"), strings.Repeat("a.", 32)+"a = 1\n")
+	const want = "read buenzli.toml: line 1: keys nested deeper than 32 levels; shorten the dotted key"
+	if _, err := detectReviewFile(t.Context(), probeAt(p, nil)); err == nil || err.Error() != want || errkind.Of(err) != errkind.Refused {
+		t.Errorf("detectReviewFile(a key of 33 parts) = %v, want %s", err, want)
+	}
+}
+
+func TestReadPin(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	lock := func(opts string) string {
+		return "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"" + sha + "\", [" + opts + "depth: 1]},\n}\n"
+	}
+	const checkout = "defmodule Buenzli.MixProject do\n  @version \"0.7.1\"\nend\n"
+	tests := []struct {
+		name, lock, checkout string
+		want                 pinned
+	}{
+		{"a tag", lock("tag: \"v0.7.0\", "), checkout, pinned{Version: "v0.7.0", FromTag: true}},
+		{"a sha with a checkout", lock(""), checkout, pinned{Version: "0.7.1"}},
+		{"a branch with a checkout", lock("branch: \"main\", "), checkout, pinned{Version: "0.7.1"}},
+		{"neither", lock(""), "", pinned{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MIX_DEPS_PATH", "")
+			root := t.TempDir()
+			write(t, filepath.Join(root, "mix.lock"), tt.lock)
+			if tt.checkout != "" {
+				write(t, filepath.Join(root, "deps", checkoutRel), tt.checkout)
+			}
+			got, err := readPin(root)
+			if err != nil || got != tt.want {
+				t.Errorf("readPin = %+v, %v, want %+v", got, err, tt.want)
 			}
 		})
 	}

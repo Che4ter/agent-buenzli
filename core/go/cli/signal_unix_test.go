@@ -341,6 +341,9 @@ func TestHookSignalExitsZero(t *testing.T) {
 
 	pidFile := filepath.Join(root, "mix.pid")
 	writeExec(t, filepath.Join(fake, "mix"), hangScript(pidFile))
+	// a session of its own: the reference run's session was already told "Not checked (time)" for
+	// this project, and a session is told that once
+	payload = strings.Replace(payload, `"session_id":"s1"`, `"session_id":"s2"`, 1)
 	run := start(t, bin, project, env, payload, "hook", "claude", "post_edit")
 	mixPID := waitForFile(t, pidFile)
 	run.signal(t, syscall.SIGTERM)

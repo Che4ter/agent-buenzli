@@ -3,7 +3,8 @@
 # release flags, six targets, SHA256SUMS). Needs go (GOTOOLCHAIN=local) and git. Run from anywhere:
 #   bash scripts/test/build-binaries-test.sh
 # FAIL lines name a case; exit 0 = all cases passed.
-# Cases: two builds give one SHA256SUMS; build-binary refuses a missing go and a wrong go version (exit 2);
+# Cases: two builds give one SHA256SUMS; build-binary refuses a missing go, a go that does not run and a wrong
+# go version, also behind a shim that warns on stderr (exit 2);
 # verify-binaries passes on a fresh build, on a copy with `*` markers and CRLF, and ignores a README; it
 # fails (exit 1, naming file and check) on a changed byte, a changed sums line, a removed binary (an extra
 # buenzli-* file that is not one of the six asset names, such as a .sig, is not compared);
@@ -45,6 +46,10 @@ grep -Eq '^[0-9a-f]{64}  buenzli-' "$tmp/a/SHA256SUMS" || note "SHA256SUMS is no
 mkdir "$tmp/fakebin"
 printf '#!/bin/sh\necho "go version go0.0.1 linux/amd64"\n' >"$tmp/fakebin/go"; chmod +x "$tmp/fakebin/go"
 expect "build-binary wrong go" 2 'go0.0.1.*go[0-9]' -- env PATH="$tmp/fakebin:$PATH" "$root/scripts/build-binary" "$tmp/x"
+printf '#!/bin/sh\necho "shim: warning" >&2\necho "go version go0.0.1 linux/amd64"\n' >"$tmp/fakebin/go"
+expect "build-binary wrong go behind a warning shim" 2 'go version is go0\.0\.1, \.tool-versions pins' -- env PATH="$tmp/fakebin:$PATH" "$root/scripts/build-binary" "$tmp/x"
+printf '#!/bin/sh\necho "no go version is set" >&2\nexit 126\n' >"$tmp/fakebin/go"
+expect "build-binary go does not run" 2 'go did not run: no go version is set' -- env PATH="$tmp/fakebin:$PATH" "$root/scripts/build-binary" "$tmp/x"
 mkdir "$tmp/nogo"; for t in bash env cat awk sed dirname; do ln -s "$(command -v $t)" "$tmp/nogo/$t"; done
 expect "build-binary without go" 2 'go' -- env PATH="$tmp/nogo" "$tmp/nogo/bash" "$root/scripts/build-binary" "$tmp/x"
 

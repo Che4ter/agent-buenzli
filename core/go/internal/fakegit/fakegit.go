@@ -27,7 +27,9 @@ type Rule struct {
 	Exit  int           // when not 0: exit with this code, without running git
 	Print string        // when set: write this to stdout first (output of a git that then hangs)
 	Sleep time.Duration // sleep this long first (a hanging git), then continue
-	Log   string        // when set: append the arguments, one line per call, to this file
+	// SleepAfter: sleep this long after the real git is done (a git killed when its work is done)
+	SleepAfter time.Duration
+	Log        string // when set: append the arguments, one line per call, to this file
 	// ChildPID, when set: start `sleep 47` as a child (POSIX tests only), write its PID to this file, then go on
 	ChildPID string
 	// ChildKeepsStdout: the ChildPID child inherits the fake git's stdout (it holds the pipe the caller
@@ -65,6 +67,7 @@ func run(raw string, args []string) int {
 		fmt.Fprintln(os.Stderr, "fakegit:", err)
 		return 99
 	}
+	var after time.Duration
 	for _, r := range s.Rules {
 		if r.Sub != "*" && !slices.Contains(args, r.Sub) {
 			continue
@@ -93,7 +96,13 @@ func run(raw string, args []string) int {
 		if r.Exit != 0 {
 			return r.Exit
 		}
+		after = max(after, r.SleepAfter)
 	}
+	defer func() {
+		if after > 0 {
+			sleepAway(after)
+		}
+	}()
 	cmd := exec.Command(s.Real, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {

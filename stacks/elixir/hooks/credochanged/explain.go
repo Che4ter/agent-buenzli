@@ -12,6 +12,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
 )
 
 // explainFile reports what Handle would do for one Elixir file of the event, without taking the
@@ -35,7 +36,7 @@ func explainFile(ctx context.Context, rep *explain.Report, root string, edited m
 		if errors.As(err, &le) {
 			detail = le.Detail
 		}
-		rep.Line(2, "decision: skip, the changed lines cannot be read (%s)", detail)
+		rep.Line(2, "decision: not checked, told once per agent of a session: the changed lines cannot be read (%s)", detail)
 		return
 	}
 	source := "the diff against HEAD"
@@ -61,12 +62,12 @@ func explainFile(ctx context.Context, rep *explain.Report, root string, edited m
 		}
 		rep.Line(2, "changed lines: %s (of %s)", strings.Join(text, ", "), source)
 	}
-	mix, err := mixRunner(ctx, root, probeTimeout)
+	mix, err := mixrun.Resolve(ctx, root, nil, probeTimeout)
 	if err != nil {
-		rep.Line(2, "decision: skip, mise cannot resolve mix (%s)", err.Error())
+		rep.Line(2, "decision: not checked, told once per agent of a session: mise cannot resolve mix (%s)", err.Error())
 		return
 	}
 	rep.Line(2, "would run: %s credo --strict --format json --mute-exit-status %s (runner %s; not run by explain)",
-		strings.Join(mix.prefix, " "), rel, mix.runner)
-	rep.Line(2, "decision: report the Credo issues on those lines; blocking checks stop the edit (the size of the report is not estimated)")
+		strings.Join(mix.Args, " "), rel, mix.Runner)
+	rep.Line(2, "decision: report the Credo issues on those lines; blocking checks stop the edit (the size of the report is not estimated); a file Credo does not check is told as Not checked")
 }

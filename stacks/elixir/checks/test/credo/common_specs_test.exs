@@ -143,6 +143,20 @@ defmodule Buenzli.Credo.CommonSpecsTest do
     end
   end
 
+  test "delegate_definitions/1 keeps the defaults each arity leaves out, filled from the left" do
+    assert """
+           defmodule MyApp.Projects do
+             defdelegate update(a, b \\\\ 1, c \\\\ 2), to: MyApp.Links
+           end
+           """
+           |> Code.string_to_quoted!()
+           |> Specs.delegate_definitions() == %{
+             {"MyApp.Projects", :update, 1} => {{"MyApp.Links", :update, 3}, [1, 2]},
+             {"MyApp.Projects", :update, 2} => {{"MyApp.Links", :update, 3}, [2]},
+             {"MyApp.Projects", :update, 3} => {{"MyApp.Links", :update, 3}, []}
+           }
+  end
+
   describe "delegates/1" do
     defp delegates(code), do: code |> Code.string_to_quoted!() |> Specs.delegates()
 
@@ -212,6 +226,24 @@ defmodule Buenzli.Credo.CommonSpecsTest do
                defdelegate bad_as(x), to: MyApp.Links, as: "string"
              end
              """) == %{}
+    end
+  end
+
+  test "a nested module with an Erlang or unknown name keeps its specs to itself" do
+    for name <- [":erl", "unquote(name)"] do
+      specs =
+        collect("""
+        defmodule M do
+          defmodule #{name} do
+            @spec a() :: :ok
+          end
+
+          @spec b() :: :ok
+        end
+        """)
+
+      refute Map.has_key?(specs, {"M", :a, 0})
+      assert Map.has_key?(specs, {"M", :b, 0})
     end
   end
 end

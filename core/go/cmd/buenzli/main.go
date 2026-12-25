@@ -13,18 +13,24 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/instlog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/pathrules"
-	"github.com/Che4ter/agent-buenzli/core/go/reported"
+	"github.com/Che4ter/agent-buenzli/core/go/refresh"
+	"github.com/Che4ter/agent-buenzli/core/go/sessionreset"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/credochanged"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/flowreminder"
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrefresh"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/setupcheck"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/specresolve"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/golayout"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/staticcheckcommit"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/vetchanged"
+	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
+	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/clippycommit"
+	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/fmtchanged"
+	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/lintsetup"
 )
 
 // main is the one root context of the binary: Ctrl-C or SIGTERM cancels it, which ends a running
@@ -45,7 +51,7 @@ func main() {
 
 // wire plugs the binary together, before the first command runs. Core imports no stack, so every
 // stack package reaches core through the Wiring built here: every handler dispatch.json may name,
-// the stack detectors, the stacks' setup detectors, pinned-version reader, init part, umbrella
+// the stack detectors, the stacks' setup detectors, pinned-version reader, pin mover, init part, umbrella
 // reader and spec resolver. The goldentest build adds the golden cases' test.* handlers and
 // detectors and a shorter setup deadline (main_goldentest.go); the release build adds nothing
 // (main_release.go).
@@ -56,21 +62,26 @@ func wire() cli.Wiring {
 			"core.digest":           digest.Handle,
 			"core.digest_bundled":   digest.HandleBundled,
 			"core.instlog":          instlog.Handle,
-			"core.reported_reset":   reported.HandleReset,
+			"core.reported_reset":   sessionreset.Handle,
 			"elixir.credo_changed":  credochanged.Handle,
 			"elixir.flow_reminder":  flowreminder.Handle,
 			"go.vet_changed":        vetchanged.Handle,
 			"go.staticcheck_commit": staticcheckcommit.Handle,
+			"rust.fmt_changed":      fmtchanged.Handler(),
+			"rust.clippy_commit":    clippycommit.Handler(),
 		},
 		// Stack detectors (stack.toml `detect`): a stack's hooks run only where its detector finds a root.
 		StackDetectors: map[string]stacks.Detector{
-			"elixir.mix_root": setupcheck.MixRoot,
-			"go.module_root":  golayout.ModuleRoot,
+			"elixir.mix_root":   setupcheck.MixRoot,
+			"go.module_root":    golayout.ModuleRoot,
+			"rust.package_root": cargoproj.PackageRoot,
 		},
 		// Setup detectors of the stacks' items (the core items' detectors are built into package setup).
-		SetupDetectors: setupDetectors(setupcheck.Detectors(), golayout.Detectors(), staticcheckcommit.Detectors()),
+		SetupDetectors: setupDetectors(setupcheck.Detectors(), golayout.Detectors(), staticcheckcommit.Detectors(), lintsetup.Detectors()),
 		PinnedVersions: map[string]func(root string) (string, error){"elixir": setupcheck.PinnedVersion},
-		Inits:          map[string]fetchrules.InitFunc{"elixir": setupcheck.InitPart, "go": golayout.InitPart},
+		PinRefreshes:   map[string]func(context.Context, setup.Probe, string) (setup.Refresh, bool){"elixir": setupcheck.PinRefresh},
+		Movers:         map[string]refresh.Mover{"elixir": mixrefresh.Mover{}},
+		Inits:          map[string]fetchrules.InitFunc{"elixir": setupcheck.InitPart, "go": golayout.InitPart, "rust": lintsetup.Init},
 		// fetch-rules' umbrella warning reads mix.exs through the Elixir stack's one reader.
 		UmbrellaReader: mixscan.UmbrellaFile,
 		// a stack's resolver with its stack's detector name (pinned to stacks/elixir/stack.toml by a
@@ -80,7 +91,7 @@ func wire() cli.Wiring {
 	wireTestHooks(&w)
 	// The two handlers built from tables take them after the goldentest additions.
 	o := setupOptions()
-	o.Detectors, o.PinnedVersions = w.SetupDetectors, w.PinnedVersions
+	o.Detectors, o.PinnedVersions, o.PinRefreshes = w.SetupDetectors, w.PinnedVersions, w.PinRefreshes
 	w.Handlers["core.setup_check"] = setup.Handler(o)
 	w.Handlers["core.spec_phase"] = speccheck.NewHandler(w.StackDetectors, w.Resolvers)
 	return w

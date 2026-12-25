@@ -1,6 +1,6 @@
 // Package hooklog writes the hook log: one JSON line per event to $BUENZLI_CREDO_LOG when it is
 // set (the log the Elixir Credo hook and the adapters write), or to the file another variable names
-// (EventTo: the Go hooks' $BUENZLI_GO_LOG).
+// (EventTo: the Go hooks' $BUENZLI_GO_LOG, the Rust hooks' $BUENZLI_RUST_LOG).
 //
 // The Logger of a run travels in its context (NewContext, FromContext): `buenzli explain`
 // constructs a muted one, so a report writes no record, while a hook run's context carries none

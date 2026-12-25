@@ -48,7 +48,11 @@
             "error": "ChangeLookupError",
             "detail": "git timed out"
           }
-        ]
+        ],
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Not checked (change lookup failed): lib/demo_app/a.ex"
+        }
       }
     }
   ]

@@ -3,26 +3,36 @@
 package proctree
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"syscall"
 )
 
-// Confine starts cmd in its own process group and sets cmd.Cancel to kill that group, so a
-// grandchild (the compiler a `go vet` started, the staticcheck a `go tool` started) ends with the
-// child when the context is done. Call it before cmd.Start or Run; set cmd.WaitDelay yourself.
-// A cancel after the group is gone returns os.ErrProcessDone, as exec.Cmd.Cancel expects.
-func Confine(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		switch {
-		case errors.Is(err, syscall.ESRCH):
-			return os.ErrProcessDone
-		case err != nil:
-			return cmd.Process.Kill()
-		}
-		return nil
+// start starts cmd with the kill of scope as its cmd.Cancel; there is nothing to release on Unix.
+func start(_ context.Context, cmd *exec.Cmd, scope Scope) (release func(), err error) {
+	cmd.Cancel = func() error { return cmd.Process.Kill() }
+	if scope == Group || scope == Session {
+		// the first process of a session leads its group, too (man 2 setsid)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: scope == Group, Setsid: scope == Session}
+		cmd.Cancel = func() error { return killGroup(cmd.Process) }
 	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return func() {}, nil
+}
+
+// killGroup kills the process group p leads. A group that is gone is os.ErrProcessDone, as
+// exec.Cmd.Cancel expects.
+func killGroup(p *os.Process) error {
+	err := syscall.Kill(-p.Pid, syscall.SIGKILL)
+	switch {
+	case errors.Is(err, syscall.ESRCH):
+		return os.ErrProcessDone
+	case err != nil:
+		return p.Kill()
+	}
+	return nil
 }

@@ -8,7 +8,7 @@ defmodule Mix.Tasks.Buenzli.DocsCheckTest do
 
   @moduletag :tmp_dir
 
-  @env ["BUENZLI_BIN", "BUENZLI_BIN_UNVERIFIED"]
+  @env ["BUENZLI_BIN", "BUENZLI_BIN_UNVERIFIED", "PATH"]
 
   setup do
     saved = for name <- @env, do: {name, System.get_env(name)}
@@ -122,5 +122,14 @@ defmodule Mix.Tasks.Buenzli.DocsCheckTest do
     after
       for {k, v} <- saved, do: if(v, do: System.put_env(k, v), else: System.delete_env(k))
     end
+  end
+
+  test "without git on the PATH the task stops with one line, exit 2", %{tmp_dir: dir} do
+    fake_binary!(dir, 0)
+    System.put_env("PATH", Path.join(dir, "empty"))
+
+    error = assert_raise Mix.Error, fn -> Task.run([]) end
+    assert error.message =~ "git is not on the PATH"
+    assert error.mix == 2
   end
 end

@@ -55,4 +55,11 @@ GODEP    go
 GOSEC    go
 GODESIGN go
 
-# rust: same grammar; the rows are added with the stack folder.
+# rust (2026-12-25)
+RS       rust
+RSERR    rust
+RSASYNC  rust
+RSTEST   rust
+RSDEP    rust
+RSSEC    rust
+RSDESIGN rust

@@ -13,6 +13,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/ruleids"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
@@ -282,68 +283,167 @@ func updateCommand(p Probe) (string, error) {
 	return text, nil
 }
 
-// detectRulesRef: the ref of buenzli.toml is a version tag outside the supported range. A ref
-// that is not a version (a sha, a branch) is unknown and silent.
-func detectRulesRef(_ context.Context, p Probe) (Result, error) {
+// refAt is an item's answer for the `ref` of the buenzli.toml at one root, and whether all it waits
+// for is the merge of a refresh branch.
+type refAt func(ctx context.Context, p Probe, root string) (res Result, waits bool, err error)
+
+// detectRulesRef: the ref of buenzli.toml is a version tag outside the supported range. Where
+// `buenzli refresh` can move it, that is the fix.
+func detectRulesRef(ctx context.Context, p Probe) (Result, error) {
+	return detectRef(ctx, p, rulesRefAt)
+}
+
+// detectRulesRefresh: the ref of buenzli.toml is inside the supported range and `buenzli refresh`
+// is offered for it (Probe.Refresh).
+func detectRulesRefresh(ctx context.Context, p Probe) (Result, error) {
+	return detectRef(ctx, p, rulesRefreshAt)
+}
+
+// detectRef is the first finding of at that is not declined, over the project's roots. A root that
+// needs something comes before one whose refresh branch waits.
+func detectRef(ctx context.Context, p Probe, at refAt) (Result, error) {
 	var firstErr error
-	var found []Result
+	var found, waiting []Result
 	for _, root := range projectRoots(p) {
-		res, err := rulesRefAt(p, root)
+		res, waits, err := at(ctx, p, root)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
-		if res.Missing {
+		switch {
+		case waits:
+			waiting = append(waiting, res)
+		case res.Missing:
 			found = append(found, res)
 		}
 	}
-	if res, ok := firstUndeclined(p, found); ok {
+	if res, ok := firstUndeclined(p, append(found, waiting...)); ok {
 		return res, nil
 	}
 	return Result{}, firstErr
 }
 
-func rulesRefAt(p Probe, root string) (Result, error) {
-	cfg, err := readConfig(p, root)
-	if err != nil {
-		return Result{}, err
-	}
-	if !cfg.ok || cfg.ref == "" {
-		return Result{}, nil
+// readRef is the config at root and where its `ref` lies against the supported range; ok is false
+// without a `ref` and for one that is not a version (a sha, a branch): unknown, so silent.
+func readRef(p Probe, root string) (cfg configState, check versions.Verdict, ok bool, err error) {
+	cfg, err = readConfig(p, root)
+	if err != nil || !cfg.ok || cfg.ref == "" {
+		return cfg, 0, false, err
 	}
 	v, err := versions.Parse(cfg.ref)
 	if err != nil {
-		return Result{}, nil
+		return cfg, 0, false, nil
 	}
-	switch versions.Check(v) {
-	case versions.ProjectOlder:
-		return Result{Missing: true, Root: root, Vars: map[string]string{
-			"problem": fmt.Sprintf("buenzli.toml pins %s; this plugin supports %s.", cfg.ref, versions.RangeText()),
-			"fix":     "Bump ref in buenzli.toml to the newest release tag (not a -rc one) and run {buenzli} fetch-rules --root {root}.",
-		}}, nil
-	case versions.ProjectNewer:
-		update, err := updateCommand(p)
-		if err != nil {
-			return Result{}, err
-		}
-		return Result{Missing: true, Root: root, Vars: map[string]string{
-			"problem": fmt.Sprintf("buenzli.toml pins %s, which is newer than this plugin supports (%s).", cfg.ref, versions.RangeText()),
-			"fix":     update,
-		}}, nil
-	}
-	return Result{Root: root}, nil
+	return cfg, versions.Check(v), true, nil
 }
 
-// nonElixirConfig is the gate of core.rules and core.ci: a parsed buenzli.toml whose stacks do not
-// list elixir (the Mix package delivers an Elixir project's rules and CI line).
+// rulesRefreshAt is the refAt of core.rules_refresh.
+func rulesRefreshAt(ctx context.Context, p Probe, root string) (Result, bool, error) {
+	cfg, check, ok, err := readRef(p, root)
+	if err != nil || !ok || check != versions.InRange {
+		return Result{}, false, err
+	}
+	refresh, ok := p.Refresh(ctx, root, cfg.ref, cfg.ref)
+	if !ok {
+		return Result{Root: root}, false, nil
+	}
+	return Result{Missing: true, Root: root, DeclineFor: refresh.Minor, Vars: map[string]string{
+		"problem": fmt.Sprintf("buenzli.toml pins %s; this plugin is %s.", cfg.ref, refresh.To),
+		"fix":     refresh.Fix,
+	}}, refresh.Waiting, nil
+}
+
+// rulesRefAt is the refAt of core.rules_ref.
+func rulesRefAt(ctx context.Context, p Probe, root string) (Result, bool, error) {
+	cfg, check, ok, err := readRef(p, root)
+	if err != nil || !ok {
+		return Result{}, false, err
+	}
+	if check == versions.InRange {
+		return Result{Root: root}, false, nil
+	}
+	refresh, refreshes := p.Refresh(ctx, root, cfg.ref, cfg.ref)
+	// Where the config lists elixir, or will have to (no `stacks` and Elixir code at its root),
+	// fetch-rules refuses `ref`: there is nothing to bump or to update the plugin for.
+	listed := slices.Contains(cfg.stacks, "elixir")
+	elixir := listed || !cfg.stacksSet && elixirAt(p, root)
+	problem := fmt.Sprintf("buenzli.toml pins %s; this plugin supports %s.", cfg.ref, versions.RangeText())
+	if check == versions.ProjectNewer {
+		problem = fmt.Sprintf("buenzli.toml pins %s, which is newer than this plugin supports (%s).", cfg.ref, versions.RangeText())
+	}
+	var fix string
+	switch {
+	case refreshes:
+		fix = refresh.Fix
+	case elixir && !listed && !project.SameDir(root)(p.Top):
+		// core.stacks speaks only of the Git root, so the whole way to a valid file is said here.
+		fix = missingStacks(cfg, []string{"elixir"})["fix"]
+	case elixir:
+		fix = "Remove " + repoAndRef(cfg) + " from buenzli.toml, keeping every other line: mix.lock pins the playbook where `stacks` lists elixir."
+		if listed {
+			fix += " Then run mix buenzli.rules_sync in {root}."
+		}
+	case check == versions.ProjectNewer:
+		if fix, err = updateCommand(p); err != nil {
+			return Result{}, false, err
+		}
+	case !cfg.stacksSet && !(project.SameDir(root)(p.Top) && (cfg.hasRepo || len(stacksAt(p, root)) > 0)):
+		// core.stacks is silent here and the bumped file would still be refused without `stacks`,
+		// so the whole way to a valid file is said here.
+		fix = bumpWithStacks(cfg, stacksAt(p, root))
+	default:
+		fix = "Bump ref in buenzli.toml to the newest release tag (not a -rc one)"
+		if cfg.rulesProject() {
+			fix += " and run {buenzli} fetch-rules --root {root}"
+		}
+		fix += "."
+	}
+	return Result{Missing: true, Root: root, Vars: map[string]string{"problem": problem, "fix": fix}}, refresh.Waiting, nil
+}
+
+// bumpWithStacks is the fix for an old `ref` in a file without `stacks` and without Elixir code:
+// `stacks` lists the stacks found at its root, none meaning the core rules.
+func bumpWithStacks(cfg configState, stacks []string) string {
+	add := "add `stacks = [" + quotedList(stacks) + "]`"
+	if len(stacks) == 0 {
+		add += " (the core rules)"
+	}
+	edits := append([]string{"set `ref` to the newest release tag (not a -rc one)", add}, elixirOnly(cfg)...)
+	if !cfg.hasRepo {
+		edits = append(edits, "add `repo = \""+fetchrules.DefaultRepo+"\"`")
+	}
+	return stacksFix(edits, "{buenzli} fetch-rules --root {root}")
+}
+
+// repoAndRef names the keys of `repo` and `ref` that the config holds, for a sentence that
+// removes them.
+func repoAndRef(cfg configState) string {
+	switch {
+	case cfg.hasRepo && cfg.hasRef:
+		return "`repo` and `ref`"
+	case cfg.hasRepo:
+		return "`repo`"
+	}
+	return "`ref`"
+}
+
+// rulesProject reports whether fetch-rules delivers the rules of this config: it parsed and writes
+// `stacks` as a list of strings (empty means the core rules) and does not list elixir (the Mix
+// package delivers an Elixir project's rules and CI line). Without `stacks` the file only records
+// answers or other tables, and fetch-rules refuses it.
+func (c configState) rulesProject() bool {
+	return c.stacksSet && c.stacksErr == nil && !slices.Contains(c.stacks, "elixir")
+}
+
+// nonElixirConfig is the gate of core.rules and core.ci: the config at root is a rulesProject.
 func nonElixirConfig(p Probe, root string) (bool, error) {
 	cfg, err := readConfig(p, root)
-	if err != nil || !cfg.ok {
+	if err != nil {
 		return false, err
 	}
-	return !slices.Contains(cfg.stacks, "elixir"), nil
+	return cfg.rulesProject(), nil
 }
 
 // rulesMissingText and rulesMissingFix are the texts of core.rules when the generated files are
@@ -369,7 +469,7 @@ func ignoredRules(ctx context.Context, p Probe, root string) []string {
 	return fetchrules.IgnoredPaths(ctx, root, rels)
 }
 
-// detectRules: a buenzli.toml project (not Elixir) without generated rule files or glob table, or
+// detectRules: a rulesProject without generated rule files or glob table, or
 // whose generated files git ignores (colleagues would not get them). It looks at the Git root only
 // (a non-Elixir project has its config there; an Elixir project is the Mix package's). The vars
 // problem and fix carry the text of the verdict.

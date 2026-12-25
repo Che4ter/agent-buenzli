@@ -1,0 +1,10 @@
+[
+  {"name": "generic call in a span", "line": "call `Name[T](arg)` here", "targets": []},
+  {"name": "double backticks", "line": "``a ` Name[T](arg)`` here", "targets": []},
+  {"name": "dead link beside a span", "line": "`Name[T](arg)` and [gone](missing.md)", "targets": ["missing.md"]},
+  {"name": "span as link text", "line": "[`code`](missing.md)", "targets": ["missing.md"]},
+  {"name": "unclosed run", "line": "a ` b [gone](missing.md)", "targets": ["missing.md"]},
+  {"name": "runs of other length", "line": "a ` b [gone](missing.md) ``", "targets": ["missing.md"]},
+  {"name": "escaped backticks", "line": "a \\` b [gone](missing.md) \\`", "targets": ["missing.md"]},
+  {"name": "two spans, link between", "line": "`a` [gone](missing.md) `b`", "targets": ["missing.md"]}
+]

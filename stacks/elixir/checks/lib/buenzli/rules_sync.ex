@@ -21,7 +21,7 @@ defmodule Buenzli.RulesSync do
       stacks  = ["elixir"]
       otp_app = "my_app"
 
-      [elixir]
+      [elixir]                                  # optional; write a key only when its target exists
       house_dir  = "rules/house"                # default; overlays, one file per output file
       edits_file = "rules/upstream_edits.exs"   # default; see "Upstream edits"
 
@@ -36,7 +36,8 @@ defmodule Buenzli.RulesSync do
       paths   = [":oban_workers"]
 
   It decodes to the keyword list `build/1` takes:
-  `[house_dir:, edits_file:, files: [{name, [sources:, paths:] ++ [house:]}]]`. The `rules:`
+  `[house_dir:, edits_file:, files: [{name, [sources:, paths:] ++ [house:]}]]` (`house_dir:`
+  and `edits_file:` only when the project wrote them). The `rules:`
   key of `mix.exs` (before 0.4.0) is refused; the 0.4.0 entry of the playbook's
   `CHANGELOG.md` describes the conversion.
 
@@ -54,11 +55,16 @@ defmodule Buenzli.RulesSync do
   come from the config, so the playbook's `my_app` placeholders never reach the output).
 
   A file's output is its sources in that order, then `<house_dir>/<file>` when it
-  exists (`house:` names another overlay file). `paths` may hold `:oban_workers`,
-  which expands to every `lib/**/*.ex` containing `use Oban.Worker`. The header names
+  exists. `house:` names another overlay file, which must exist; a house file that
+  cannot be read is `{:house_unreadable, path, reason}`. `paths` may hold
+  `:oban_workers`, which expands to every `lib/**/*.ex` and `apps/*/lib/**/*.ex`
+  containing `use Oban.Worker` or `use Oban.Pro.Worker`; `paths` that expand to nothing are
+  a config error.
+  `check/1` ignores CRLF line ends. The header names
   the playbook as `buenzli_elixir`, which must be a git dependency in `mix.lock` (the
   header carries its commit). The output folder is always `.claude/rules`. `:house_dir`
-  is normalised (`./x/` becomes `x`). A malformed config (unknown key, unknown per-file
+  is normalised (`./x/` becomes `x`); a folder that `buenzli.toml` names must exist, the
+  default one may be missing (no overlays). A malformed config (unknown key, unknown per-file
   key, missing `:files` or `:sources`, wrong type, a `:house_dir` outside the project or
   holding `.claude/rules`, an invalid or duplicate output name, a bad `:paths` element or
   upstream edit) returns `{:error, {:bad_config, message}}`.
@@ -106,7 +112,8 @@ defmodule Buenzli.RulesSync do
 
   `edits_file` evaluates to a list of `%{source:, action: :replace | :drop, match:, with:,
   reason:}`; each match must occur exactly once in its source, else the build fails
-  with `{:stale_edit, ...}`, as does an edit whose source no file uses.
+  with `{:stale_edit, ...}`, as does an edit whose source no file uses. A file that `buenzli.toml`
+  names must exist; the default one may be missing (no edits).
   """
 
   alias Buenzli.RulesSync.Options
@@ -134,6 +141,7 @@ defmodule Buenzli.RulesSync do
              | {:whitespace, String.t()}
              | {:bad_config, String.t()}
              | {:unknown_version, Path.t(), integer()}
+             | {:house_unreadable, Path.t(), File.posix()}
              | {:hand_written, Path.t()}
              | {:older_generator, Path.t()}}
   def build(opts) do
@@ -177,6 +185,19 @@ defmodule Buenzli.RulesSync do
       {:error, reason} ->
         {:error,
          [%{path: nil, kind: :build_error, reason: reason, message: format_error(reason)}]}
+    end
+  end
+
+  @doc false
+  # One text per configured file whose `:oban_workers` token finds nothing beside its globs.
+  # Call it only with options that `build/1` or `check/1` has accepted.
+  @spec empty_tokens(keyword() | map()) :: [String.t()]
+  def empty_tokens(opts) do
+    {:ok, opts} = Options.normalize(opts)
+
+    for name <- Render.empty_tokens(opts) do
+      "#{Path.join(opts.out_dir, name)}: \":oban_workers\" #{Render.no_worker()}; " <>
+        "only its globs apply"
     end
   end
 
@@ -240,6 +261,12 @@ defmodule Buenzli.RulesSync do
     "buenzli.rules_sync: missing source #{path}. The playbook is the :buenzli_elixir git " <>
       "dependency and the upstream usage rules live in the dependency they are named after: " <>
       "run `mix deps.get` to fetch them (see the package README, \"Install\"). Nothing was written."
+  end
+
+  def format_error({:house_unreadable, path, reason}) do
+    "buenzli.rules_sync: cannot read the house file #{path} " <>
+      "(#{:file.format_error(reason)}). Fix the file or `house` in buenzli.toml. " <>
+      "Nothing was written."
   end
 
   def format_error({:stale_edit, %{source: source, match: match} = edit}) do

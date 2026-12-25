@@ -12,6 +12,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/sentstate"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -178,8 +179,8 @@ func TestStateFileIsPrivateAndAtomic(t *testing.T) {
 	if err != nil || len(files) != 1 || filepath.Ext(files[0].Name()) != ".json" {
 		t.Fatalf("state folder: %v %v", files, err)
 	}
-	if files[0].Name() != StateName(root, "s1") {
-		t.Errorf("state name %s, want %s", files[0].Name(), StateName(root, "s1"))
+	if files[0].Name() != sentstate.StateName(root, "s1") {
+		t.Errorf("state name %s, want %s", files[0].Name(), sentstate.StateName(root, "s1"))
 	}
 	if runtime.GOOS != "windows" { // Windows has no POSIX modes (the state sits under the user's profile ACL)
 		if info, _ := files[0].Info(); info.Mode().Perm() != 0o600 {
@@ -208,7 +209,7 @@ func TestCorruptStateResendsAndRepairs(t *testing.T) {
 	root, _ := newProject(t, map[string]any{"a.md": []string{"lib/**"}}, map[string]string{"a.md": "RULE A"})
 	data := t.TempDir()
 	handle(t, event(root, "s1", "lib/x.ex"), env(data, nil))
-	write(t, filepath.Join(data, "path-rules", StateName(root, "s1")), "{broken")
+	write(t, filepath.Join(data, "path-rules", sentstate.StateName(root, "s1")), "{broken")
 	if got := handle(t, event(root, "s1", "lib/x.ex"), env(data, nil)); len(got) != 1 || !strings.Contains(got[0], "RULE A") {
 		t.Errorf("after corruption: %v", got)
 	}
@@ -218,27 +219,11 @@ func TestCorruptStateResendsAndRepairs(t *testing.T) {
 	// a state that is valid JSON of the wrong shape counts as empty too
 	for _, shape := range []string{`[]`, `"x"`, `{"sent": []}`, `{"sent": {"a.md": 5}}`} {
 		t.Run(shape, func(t *testing.T) {
-			write(t, filepath.Join(data, "path-rules", StateName(root, "s1")), shape)
+			write(t, filepath.Join(data, "path-rules", sentstate.StateName(root, "s1")), shape)
 			if got := handle(t, event(root, "s1", "lib/x.ex"), env(data, nil)); len(got) != 1 {
 				t.Errorf("state %s: %v", shape, got)
 			}
 		})
-	}
-}
-
-func TestTwoWritersInterleavedKeepAValidState(t *testing.T) {
-	root := t.TempDir()
-	data := t.TempDir()
-	first, second := newState(data, root, "s1"), newState(data, root, "s1")
-	if len(first.sent()) != 0 || len(second.sent()) != 0 {
-		t.Fatal("fresh state is not empty")
-	}
-	first.add(context.Background(), map[string]string{"a.md": strings.Repeat("1", 64)})
-	second.add(context.Background(), map[string]string{"b.md": strings.Repeat("2", 64)})
-	want := map[string]string{"a.md": strings.Repeat("1", 64), "b.md": strings.Repeat("2", 64)}
-	got := first.sent()
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("sent() after two writers mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -251,23 +236,6 @@ func TestStateNeedsADataDirAndASession(t *testing.T) {
 		if got := handle(t, event(root, "", "lib/x.ex"), env(t.TempDir(), nil)); len(got) != 1 {
 			t.Errorf("no session, call %d: %v", i, got)
 		}
-	}
-}
-
-func TestStateNameIsTheHashOfTheJSONArray(t *testing.T) {
-	// the file name of 0.4.0 (sha256 of the JSON array [root, session_id])
-	for _, c := range []struct{ root, session, want string }{
-		{"/tmp/demo_app", "abc123", "81b0c4fcdb22ea16f6ee159f72bc0d447ce1fbaf6a9915550227f0727683dcb1"},
-		{"/tmp/démo ä/ö app", "s\"1\\x\n", "a6c64a1462b326e228b7255c53f545db0b645610082d86aad7626f3f7a13bdc3"},
-		{"/tmp/\U0001F600/x", "thr_123", "88e2632577f5128d472f1625112cad48068e18878bc3b2dbc7bf9135744a51ca"},
-		{"/tmp/a\x7fb\x01", "é", "c5c390c0619f5fe7714c6a46941e3ec26f84789524a08ca8da13ecb5d92e3c70"},
-		{"/tmp//demo_app/", "abc123", "81b0c4fcdb22ea16f6ee159f72bc0d447ce1fbaf6a9915550227f0727683dcb1"}, // str(Path) normalises
-	} {
-		t.Run(c.root+" "+c.session, func(t *testing.T) {
-			if got := StateName(c.root, c.session); got != c.want+".json" {
-				t.Errorf("StateName(%q, %q) = %s, want %s.json", c.root, c.session, got, c.want)
-			}
-		})
 	}
 }
 
@@ -413,23 +381,6 @@ func TestPyPathAndRelative(t *testing.T) {
 		t.Run(in, func(t *testing.T) {
 			if got := pycompat.Path(in); got != want {
 				t.Errorf("pycompat.Path(%q) = %q, want %q", in, got, want)
-			}
-		})
-	}
-	for _, c := range []struct {
-		path, base, want string
-		ok               bool
-	}{
-		{"/p/lib/a.ex", "/p", "lib/a.ex", true},
-		{"/p", "/p", ".", true},
-		{"/px/lib", "/p", "", false},
-		{"/q/lib", "/p", "", false},
-		{"/p//lib/./a.ex", "/p/", "lib/a.ex", true},
-	} {
-		t.Run(c.path+" "+c.base, func(t *testing.T) {
-			got, ok := relative(c.path, c.base)
-			if got != c.want || ok != c.ok {
-				t.Errorf("relative(%q, %q) = %q, %v", c.path, c.base, got, ok)
 			}
 		})
 	}

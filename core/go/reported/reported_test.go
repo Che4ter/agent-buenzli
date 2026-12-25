@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 )
 
@@ -141,26 +140,6 @@ func TestCorruptStateIsEmpty(t *testing.T) {
 	}
 	if got := tell(t, s, []Key{ka}); len(got) != 0 {
 		t.Errorf("second tell = %v, want none (state rewritten)", got)
-	}
-}
-
-func TestHandleReset(t *testing.T) {
-	for _, c := range []struct {
-		source string
-		reset  bool
-	}{{"clear", true}, {"compact", true}, {"startup", false}, {"resume", false}} {
-		t.Run(c.source, func(t *testing.T) {
-			dir := t.TempDir()
-			tell(t, Open(dir, "s1", ""), []Key{ka})
-			d, err := HandleReset(t.Context(), model.Event{SessionID: "s1", Source: c.source}, model.HookEnv{DataDir: dir})
-			if err != nil || len(d.Context)+len(d.Block) != 0 {
-				t.Fatalf("HandleReset = %v, %v, want an empty decision", d, err)
-			}
-			got := tell(t, Open(dir, "s1", ""), []Key{ka})
-			if (len(got) == 1) != c.reset {
-				t.Errorf("after source %q tell([a]) = %v, reset want %v", c.source, got, c.reset)
-			}
-		})
 	}
 }
 

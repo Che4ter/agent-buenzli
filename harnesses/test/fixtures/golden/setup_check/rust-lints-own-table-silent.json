@@ -1,0 +1,88 @@
+{
+  "name": "rust-lints-own-table-silent",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "bin": "cargo",
+      "script": "#!/bin/sh\ncase \"$1\" in\n--version)\necho ran >>@HOME@/cargo-version\necho 'cargo 1.100.1 (0000000 2026-11-05)'\n;;\nmetadata)\necho \"$PWD\" >>@HOME@/cargo-metadata\ncase \"$PWD\" in\n*)\ncat <<'EOF'\n{\"packages\": [{\"name\": \"app\", \"version\": \"0.1.0\", \"id\": \"path+file://@PROJECT@#app@0.1.0\", \"manifest_path\": \"@PROJECT@/Cargo.toml\", \"edition\": \"2024\", \"dependencies\": [], \"features\": {}, \"targets\": [{\"kind\": [\"lib\"], \"name\": \"app\", \"src_path\": \"@PROJECT@/src/lib.rs\", \"test\": true}, {\"kind\": [\"bin\"], \"name\": \"app\", \"src_path\": \"@PROJECT@/src/main.rs\", \"test\": true}]}], \"workspace_root\": \"@PROJECT@\", \"version\": 1}\nEOF\n;;\nesac\n;;\n*)\nexit 1\n;;\nesac\n"
+    },
+    {
+      "path_only": [
+        "git",
+        "cat"
+      ]
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = [\"rust\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/rust-errors.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{\"rust-errors.md\": [\"/*.rs\", \"**/src/**/*.rs\"]}\n"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: buenzli fetch-rules --check\n"
+    },
+    {
+      "write": "@PROJECT@/Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lints.clippy]\nunwrap_used = \"warn\"\n"
+    },
+    {
+      "write": "@PROJECT@/src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "write": "@PROJECT@/src/main.rs",
+      "text": "fn main() {}\n"
+    },
+    {
+      "write": "@PROJECT@/.cargo/config.toml",
+      "text": "[registry]\nglobal-min-publish-age = \"3 days\"\n"
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "project_unchanged": true,
+        "files": {
+          "@HOME@/cargo-metadata": "@PROJECT@\n"
+        }
+      }
+    }
+  ]
+}

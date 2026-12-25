@@ -5,7 +5,7 @@
 # public clone.
 #
 # Usage:
-#   scripts/public-release [--dry-run] [--no-fetch]
+#   scripts/public-release [--dry-run] [--no-fetch] [--confirm-exemption NAME]...
 #                          [--commit REV] [--message TEXT] PUBLIC_CLONE
 #
 # Steps, each checked; the first failure names its step and stops:
@@ -16,8 +16,13 @@
 #      leaves a changed file the run exits 1 naming the files ("commit the
 #      stamp, then rerun"), before anything is staged or logged (it never
 #      commits here). --dry-run runs the check without --stamp and reports what
-#      the stamp would change (exit 1), writing nothing. The stamp also holds the
-#      root SHA256SUMS: scripts/build-binaries builds the six binaries into a temp
+#      the stamp would change (exit 1), writing nothing. Then
+#      scripts/check-freshness --release, also in a dry run and with --no-fetch
+#      (it needs the network): an outdated or vulnerable pin, a failed lookup or
+#      an exemption without its --confirm-exemption NAME stops the run (exit 1)
+#      before anything is staged.
+#      After that the second half of the stamp, the root SHA256SUMS:
+#      scripts/build-binaries builds the six binaries into a temp
 #      folder; when SHA256SUMS differs from that build (or is missing) the run
 #      writes it and exits 1 ("commit the stamp, then rerun"); --dry-run reports
 #      the difference and writes nothing; untracked Go files (*.go anywhere,
@@ -42,6 +47,8 @@
 #      Unless BUENZLI_EXPORT_LOG overrides it, the export log is this
 #      checkout's own export/exports.log: it must have no change (else exit 2),
 #      and the rows of the old per-machine log are merged into it first.
+#      When the release tag is still to be made (step 6), a tag v<VERSION> of
+#      this checkout on anything but the exported commit is refused (exit 2).
 #   2. scripts/export-stage into the emptied clone (it scans the copy with
 #      scripts/denylist-scan --export before copying, and logs the tree)
 #      Then, with the log at its default path: one commit of export/exports.log
@@ -59,13 +66,16 @@
 #      is reported: on the remote, the remote lacks it, or not checked (a tag
 #      that differs from the remote's is refused). Old <plugin>--v* tags are
 #      neither required nor deleted.
-#   7. scripts/denylist-scan --public-repo again (it also scans tags)
+#   7. scripts/denylist-scan --public-repo again (it also scans tags). Then,
+#      when step 6 made the release tag, the source tag: v<VERSION> in this
+#      checkout, annotated, unsigned, without hooks, on the exported commit (not
+#      on the export-log commit); one already there is kept. It is never pushed.
 #   8. print the upstream it compared against, the review command and the push
 #      commands (branch when ahead, the release tag when the remote lacks it),
 #      and stop. It never pushes.
 #
 # A failure after the fetch puts the clone back where it started (reset to its
-# old HEAD, unpushed commits kept; tags of this run deleted); the export log
+# old HEAD, unpushed commits kept; tags of this run deleted, the source tag too); the export log
 # keeps its row (and its commit), which is harmless (core/process/public-release.md section 4).
 # A run with nothing new (same tree, the version tagged and on the remote,
 # branch not ahead) makes no commit and no tag and exits 0. A clone with no
@@ -84,18 +94,26 @@
 # Exit 0 done or nothing to do, 1 hits, a version mismatch or a stamp to commit
 # (the failing tool's status), 2 refusal or setup error.
 set -eu
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_COMMON_DIR
+# the variables a git hook sets for the repository it runs in (GIT_NAMESPACE is not among them); the two that only
+# carry `-c` settings stay, as in scripts/git_env.py
+# shellcheck disable=SC2046 # reason: the output is a list of variable names, split on purpose
+unset $(git rev-parse --local-env-vars | grep -v -x -e GIT_CONFIG_PARAMETERS -e GIT_CONFIG_COUNT) GIT_NAMESPACE
 GIT_TERMINAL_PROMPT=0
 export GIT_TERMINAL_PROMPT
 
 prog=public-release
-usage() { echo "usage: scripts/public-release [--dry-run] [--no-fetch] [--commit REV] [--message TEXT] PUBLIC_CLONE" >&2; exit 2; }
+usage() { echo "usage: scripts/public-release [--dry-run] [--no-fetch] [--confirm-exemption NAME]... [--commit REV] [--message TEXT] PUBLIC_CLONE" >&2; exit 2; }
 
+# q WORD: WORD quoted for a shell command line
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+confirm="" # the options for check-freshness, quoted
 dry=0 fetch=1 want_rev="" msg="export $(date -u +%F)" pub_arg=""
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run) dry=1 ;;
     --no-fetch) fetch=0 ;;
+    --confirm-exemption) [ $# -ge 2 ] || usage; confirm="$confirm $(q "--confirm-exemption=$2")"; shift ;;
     --commit) [ $# -ge 2 ] || usage; want_rev=$2; shift ;;
     --message) [ $# -ge 2 ] || usage; msg=$2; shift ;;
     --*) usage ;;
@@ -106,7 +124,7 @@ done
 [ -n "$pub_arg" ] || usage
 [ -n "$msg" ] || usage
 
-touched=0 old_head="" branch="" created_tags="" work="" pub="" logsnap="" log_was_there=0
+touched=0 old_head="" branch="" created_tags="" src_tag="" work="" pub="" logsnap="" log_was_there=0
 
 # The repo log back to its bytes before this run touched it (merge or row),
 # until the log commit is made.
@@ -123,6 +141,7 @@ restore() {
   restore_log
   [ "$touched" = 1 ] || return 0
   touched=0
+  [ -z "$src_tag" ] || git -C "$root" -c core.hooksPath=/dev/null tag -d "$src_tag" >/dev/null 2>&1 || true
   for t in $created_tags; do git -C "$pub" tag -d "$t" >/dev/null 2>&1 || true; done
   if [ -n "$old_head" ]; then
     git -C "$pub" reset -q --hard "$old_head" >/dev/null 2>&1 || true
@@ -149,9 +168,6 @@ run() {
   "$@" || rc=$?
   [ "$rc" = 0 ] || fail "$rc" "$step" "exit $rc; stopped"
 }
-
-# q WORD: WORD quoted for a shell command line
-q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 # shellcheck disable=SC2329 # reason: called by the EXIT trap below, which shellcheck does not follow
 cleanup() { [ -z "$work" ] || rm -rf "$work"; }
@@ -208,6 +224,10 @@ else
   fi
   [ "$rc" = 0 ] || fail "$rc" "check-plugin-version --stamp" "exit $rc; stopped"
 fi
+
+# The pins (scripts/freshness.py): before the build, whose bytes a raised Go pin changes.
+eval "set -- $confirm"
+run "check-freshness --release" "$here/check-freshness" --release "$@" "$root"
 
 # The binaries the tag will build (ADR 0007): SHA256SUMS at the repo root is part of the stamp. The release
 # workflow rebuilds the six binaries and compares them with this committed file.
@@ -355,6 +375,24 @@ if [ -n "$bad" ]; then
   fail 2 history "$(printf '%s\n' "$bad" | wc -l | tr -d ' ') commit(s) hold a tree no export produced, e.g. $(printf %.12s "$c"). Reached from:$advice"
 fi
 
+# valid_version TEXT: TEXT is X.Y.Z[-pre]
+valid_version() { printf '%s\n' "$1" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'; }
+# remote_tag TAG: the object of TAG on the remote; empty when it has none or was not asked
+remote_tag() { printf '%s\n' "$remote_tags" | awk -v t="$1" '$1 == t { print $2 }'; }
+
+# The source tag goes on the exported commit when this run makes the release tag. A release tag the clone or the
+# remote has is not made by this run (the pin export after publishing comes from a later commit); a VERSION that is
+# missing or malformed is refused in step 6.
+src_version=""
+[ ! -r "$root/VERSION" ] || IFS= read -r src_version < "$root/VERSION" || true
+src_kept=0
+if valid_version "$src_version" && git -C "$root" rev-parse -q --verify "refs/tags/v$src_version" >/dev/null \
+    && ! git -C "$pub" rev-parse -q --verify "refs/tags/v$src_version" >/dev/null && [ -z "$(remote_tag "v$src_version")" ]; then
+  at=$(git -C "$root" rev-parse -q --verify "refs/tags/v$src_version^{commit}") || at="no commit"
+  [ "$at" = "$src_sha" ] || fail 2 source-tag "the tag v$src_version of this checkout is not on the exported commit $src_sha but on $at. If v$src_version was never published, delete it (git tag -d v$src_version) and rerun; else raise VERSION"
+  src_kept=1
+fi
+
 # The branch's upstream must be in HEAD's history (other remote branches only
 # have to pass the history check above).
 if [ -n "$upstream" ]; then
@@ -419,11 +457,10 @@ run "check-plugin-version" "$here/check-plugin-version" --release "$pub"
 [ -n "$old_head" ] || [ "$committed" = 1 ] || fail 2 tags "nothing to tag: the clone has no commit"
 version=""
 IFS= read -r version < "$pub/VERSION" || [ -n "$version" ] || fail 2 tags "cannot read VERSION in the clone"
-printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' || fail 2 tags "VERSION in the clone is not X.Y.Z[-pre]"
+valid_version "$version" || fail 2 tags "VERSION in the clone is not X.Y.Z[-pre]"
 tag="v$version"
 tag_report="" push_tags=""
-remote_sha=""
-[ "$tags_known" = 0 ] || remote_sha=$(printf '%s\n' "$remote_tags" | awk -v t="$tag" '$1 == t { print $2 }')
+remote_sha=$(remote_tag "$tag")
 if local_sha=$(git -C "$pub" rev-parse -q --verify "refs/tags/$tag"); then
   if [ "$tags_known" = 0 ]; then
     tag_report="release tag $tag has a local tag; on the remote: not checked"
@@ -437,14 +474,29 @@ if local_sha=$(git -C "$pub" rev-parse -q --verify "refs/tags/$tag"); then
   fi
 else
   [ -z "$remote_sha" ] || fail 2 tags "the remote has release tag $tag but the clone does not: git fetch --tags $remote first"
+  created_tags=$tag  # before the tag exists: a signal while git runs must remove it
   run "tag $tag" pubgit tag -a $nosign "$tag" -m "release $tag"
-  created_tags=$tag
   push_tags=$tag
   tag_report="release tag $tag created now"
 fi
 
 # --- 7. history scan again, with the tags -------------------------------------
 [ -z "$created_tags" ] || run "denylist-scan --public-repo (tags)" "$here/denylist-scan" --public-repo "$pub"
+
+# The source tag, last: nothing after it can fail.
+src_report=""
+if [ -n "$created_tags" ]; then
+  if [ "$src_kept" = 1 ]; then
+    src_report="source tag $tag is already on the exported commit $src_sha; kept"
+  elif [ "$dry" = 1 ]; then
+    src_report="dry run: would tag the source commit $src_sha"
+  else
+    src_tag=$tag  # before the tag exists, as above
+    git -C "$root" -c core.hooksPath=/dev/null -c tag.gpgSign=false -c tag.forceSignAnnotated=false \
+      tag -a $nosign "$tag" -m "source of release $tag" "$src_sha" || { rc=$?; src_tag=""; fail "$rc" source-tag "git tag: exit $rc; stopped"; }
+    src_report="source tag $tag created on the exported commit $src_sha of this checkout; it stays local, never push it"
+  fi
+fi
 
 # --- 8. report -----------------------------------------------------------------
 touched=0
@@ -463,6 +515,7 @@ else
   echo "$prog: $remote has no branch $branch yet ($fetch_note)"
 fi
 echo "$prog: $tag_report"
+[ -z "$src_report" ] || echo "$prog: $src_report"
 
 review="git -C $qp show --stat HEAD"
 [ -z "$upstream" ] || review="git -C $qp diff --stat $remote/$branch HEAD"

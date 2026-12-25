@@ -5,7 +5,7 @@ defmodule Buenzli.AppEnvKeysTest do
   alias Buenzli.QueryBudget
   alias Buenzli.Ratchets
 
-  # The pre-0.4.0 app key, built from parts so the I6 acceptance grep stays empty (OWNER-QUESTIONS 27).
+  # The pre-0.4.0 app key, built from parts so a search for the old name finds no shipped file (test_names_grep.py allows none).
   @old_app String.to_atom("phoenix" <> "_guardrails")
 
   # Sets `app`/`key` for the test and restores the previous value (or its absence) on exit.

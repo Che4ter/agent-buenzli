@@ -182,4 +182,166 @@ defmodule Buenzli.Credo.ForBlockWithoutKeyTest do
       assert issue.message =~ "<%!-- for-ok: <reason> --%>"
     end)
   end
+
+  describe "a template only a controller renders is never diffed" do
+    @controller """
+    defmodule MyAppWeb.PageController do
+      use Phoenix.Controller, formats: [:html]
+      alias MyAppWeb.PageHTML
+
+      def show(conn, _), do: conn |> put_view(PageHTML) |> render(:show)
+    end
+    """
+
+    @html """
+    defmodule MyAppWeb.PageHTML do
+      use MyAppWeb, :html
+
+      embed_templates "page_html/*"
+
+      def rows(assigns) do
+        ~H\"\"\"
+        <%= for x <- @xs do %>
+          {x}
+        <% end %>
+        \"\"\"
+      end
+    end
+    """
+
+    @template """
+    <% for x <- @xs do %>
+      {x}
+    <% end %>
+    """
+
+    @dir "lib/my_app_web/controllers/"
+
+    defp run_app(files) do
+      files
+      |> Enum.map(fn
+        {name, code} ->
+          if String.ends_with?(name, ".heex"),
+            do: Credo.SourceFile.parse(code, @dir <> name),
+            else: to_source_file(code, @dir <> name)
+      end)
+      |> run_check(ForBlockWithoutKey)
+    end
+
+    defp app(extra \\ []) do
+      [
+        {"page_controller.ex", @controller},
+        {"page_html.ex", @html},
+        {"page_html/show.html.heex", @template}
+      ] ++ extra
+    end
+
+    test "the embedded templates and the ~H of the HTML module are accepted" do
+      assert [] == run_app(app())
+    end
+
+    test "a live view or a layout that renders the module too keeps both hits" do
+      for caller <- [
+            ~s|defmodule MyAppWeb.PageLive do\n  def render(a), do: MyAppWeb.PageHTML.rows(a)\nend\n|,
+            ~s|defmodule MyAppWeb.Layouts do\n  import MyAppWeb.PageHTML\nend\n|,
+            ~s|defmodule MyAppWeb.Layouts do\n  alias MyAppWeb.{PageHTML}\nend\n|
+          ] do
+        assert [_, _] = run_app(app([{"caller.ex", caller}])), caller
+      end
+    end
+
+    test "another controller may render it" do
+      other = """
+      defmodule MyAppWeb.OtherController do
+        def show(conn, _), do: put_view(conn, MyAppWeb.PageHTML)
+      end
+      """
+
+      assert [] == run_app(app([{"other_controller.ex", other}]))
+    end
+
+    test "without its controller in the run the module is not known to be controller-only" do
+      assert [_, _] = run_app(tl(app()))
+    end
+
+    test "a module that is not *HTML, or embeds nothing, is no controller view" do
+      for html <- [
+            String.replace(@html, "PageHTML", "Layouts"),
+            String.replace(@html, ~s|embed_templates "page_html/*"|, "")
+          ] do
+        files = [
+          {"page_controller.ex", String.replace(@controller, "PageHTML", "Layouts")},
+          {"page_html.ex", html}
+        ]
+
+        assert [_] = run_app(files), html
+      end
+    end
+
+    test "a template outside the embedded pattern stays a hit" do
+      assert [_] = run_app(app([{"other_html/show.html.heex", @template}]))
+      assert [_] = run_app(app([{"page_html/sub/show.html.heex", @template}]))
+    end
+
+    test "root: moves the pattern, a root that is no literal exempts no template" do
+      moved = String.replace(@html, ~s|"page_html/*"|, ~s|"*", root: "page_html"|)
+      dynamic = String.replace(@html, ~s|"page_html/*"|, ~s|"*", root: @root|)
+
+      files = fn html ->
+        [
+          {"page_controller.ex", @controller},
+          {"page_html.ex", html},
+          {"page_html/show.html.heex", @template}
+        ]
+      end
+
+      assert [] == run_app(files.(moved))
+      assert [_] = run_app(files.(dynamic))
+    end
+
+    test "a pattern that is no literal embeds nothing the check knows" do
+      html = String.replace(@html, ~s|"page_html/*"|, "@pattern")
+
+      files = [
+        {"page_controller.ex", @controller},
+        {"page_html.ex", html},
+        {"page_html/show.html.heex", @template}
+      ]
+
+      assert [_, _] = run_app(files)
+    end
+
+    test "the pattern is the whole path" do
+      nested = "vendor" <> Path.expand(@dir) <> "/page_html/show.html.heex"
+      below = "page_html/old.heex/show.html.heex"
+
+      for name <- [below, "../../../" <> nested] do
+        assert [_] = run_app(app([{name, @template}])), name
+      end
+    end
+
+    test "the module may name itself" do
+      html = String.replace(@html, "def rows", "def other, do: MyAppWeb.PageHTML\n\n  def rows")
+      assert [] == run_app([{"page_controller.ex", @controller}, {"page_html.ex", html}])
+    end
+
+    test "a name after a nested controller module counts for the module around it" do
+      caller = """
+      defmodule MyAppWeb.Layouts do
+        defmodule DemoController do
+        end
+
+        def nav(a), do: MyAppWeb.PageHTML.rows(a)
+      end
+      """
+
+      assert [_, _] = run_app(app([{"layouts.ex", caller}]))
+    end
+
+    test "a file that also holds another module keeps its ~H hits" do
+      extra = @html <> "\ndefmodule MyAppWeb.Other do\nend\n"
+      files = [{"page_controller.ex", @controller}, {"page_html.ex", extra}]
+      assert [_] = run_app(files)
+    end
+  end
 end

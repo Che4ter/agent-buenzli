@@ -35,7 +35,7 @@ paths:
 
 - **ANDSEC-10** Keep private data in internal storage, encrypt sensitive data at rest with a Keystore key, and put nothing sensitive on external storage. *(check: lint WorldReadableFiles)*
 - **ANDSEC-21** Do not use `androidx.security:security-crypto` (`EncryptedSharedPreferences`, `EncryptedFile`, `MasterKey`; all deprecated since 1.1.0): generate the key with `KeyGenerator` on the `AndroidKeyStore` provider and encrypt the DataStore or file contents with it. *(planned check: NoSecurityCrypto)*
-- **ANDSEC-11** Backup rules: `dataExtractionRules` (Android 12+) exclude tokens and keys, and `allowBackup` is an explicit decision. *(check: lint DataExtractionRules, AllowBackup)*
+- **ANDSEC-11** Backup rules exclude tokens and keys, and `allowBackup` is an explicit decision: `dataExtractionRules` (Android 12+) with both `<cloud-backup>` and `<device-transfer>`, and `fullBackupContent` too when minSdk is below 31. *(check: lint DataExtractionRules, FullBackupContent)*
 - **ANDSEC-12** No secrets in source, resources or `BuildConfig`; signing keys never enter the repository. *(planned check: SecretScan)*
 
 ## Web and identity

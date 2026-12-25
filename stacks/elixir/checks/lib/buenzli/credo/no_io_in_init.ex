@@ -25,7 +25,8 @@ defmodule Buenzli.Credo.NoIoInInit do
       `init/1`, following local functions up to `depth:` levels. A capture stored as
       data (a map, struct or keyword value, or the default of `Keyword.get/3` /
       `Map.get/3`: `sweep_fun: Keyword.get(opts, :sweep_fun, &sweep/1)`) is not a call
-      and is not followed.
+      and is not followed. `config/0` of a repo (a module named `…Repo`) reads the application
+      env and is no IO.
       Marker: `# init-io-ok: <reason>`.
       """,
       params: [
@@ -65,12 +66,15 @@ defmodule Buenzli.Credo.NoIoInInit do
 
     issues =
       for body <- Calls.module_bodies(ast),
-          Calls.uses?(body, [:GenServer]),
+          Calls.uses?(body, [:GenServer], aliases),
           funs = Calls.functions(body),
           clause <- Map.get(funs, {:init, 1}, []),
-          {:remote, mod, fun, _arity, line} <-
-            Calls.reached_calls(clause.body, funs, aliases, depth, prune: &data_captures/1),
+          {:remote, mod, fun, arity, line} <-
+            Calls.reached_calls(clause.body, funs, aliases, depth,
+              prune: &data_captures(&1, aliases)
+            ),
           Calls.call_matches?(mod, fun, forbidden),
+          not repo_config?(mod, fun, arity),
           not Common.marked?(lines, line, ["init-io"]) do
         Common.issue(
           issue_meta,
@@ -84,16 +88,24 @@ defmodule Buenzli.Credo.NoIoInInit do
     Common.finish(issues, __MODULE__, source_file, issue_meta)
   end
 
+  # `Ecto.Repo`'s `config/0` returns the repo's configuration; it queries nothing.
+  defp repo_config?(mod, :config, 0), do: String.ends_with?(mod, "Repo")
+  defp repo_config?(_mod, _fun, _arity), do: false
+
   # Captures that are stored, not invoked, are dropped from the walk.
-  defp data_captures({:%{}, meta, pairs}) when is_list(pairs),
+  defp data_captures({:%{}, meta, pairs}, _aliases) when is_list(pairs),
     do: {:%{}, meta, Enum.map(pairs, &drop_value_capture/1)}
 
-  defp data_captures({{:., _, [{:__aliases__, _, [mod]}, :get]} = call, meta, [a, b, {:&, _, _}]})
-       when mod in [:Keyword, :Map],
-       do: {call, meta, [a, b, nil]}
+  defp data_captures({call, meta, [a, b, {:&, _, _}]} = node, aliases) do
+    if match?({mod, :get} when mod in ["Keyword", "Map"], Calls.target(node, aliases)),
+      do: {call, meta, [a, b, nil]},
+      else: node
+  end
 
-  defp data_captures(list) when is_list(list), do: Enum.map(list, &drop_value_capture/1)
-  defp data_captures(node), do: node
+  defp data_captures(list, _aliases) when is_list(list),
+    do: Enum.map(list, &drop_value_capture/1)
+
+  defp data_captures(node, _aliases), do: node
 
   defp drop_value_capture({key, {:&, _, _}}) when is_atom(key), do: {key, nil}
   defp drop_value_capture(other), do: other

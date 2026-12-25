@@ -18,6 +18,7 @@ defmodule Buenzli.Credo.ExitCatchAll do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Credo.IssueMeta
 
@@ -26,11 +27,12 @@ defmodule Buenzli.Credo.ExitCatchAll do
     issue_meta = IssueMeta.for(source_file, params)
     lines = Credo.SourceFile.lines(source_file)
     ast = Credo.SourceFile.ast(source_file)
+    aliases = Aliases.aliases(ast)
 
     found =
-      for body <- Calls.module_bodies(ast), owner?(body), reduce: [] do
+      for body <- Calls.module_bodies(ast), owner?(body, aliases), reduce: [] do
         acc ->
-          {_ast, {_protected, lines}} = Macro.prewalk(body, {0, []}, &walk(&1, &2))
+          {_ast, {_protected, lines}} = Macro.prewalk(body, {0, []}, &walk(&1, &2, aliases))
           lines ++ acc
       end
 
@@ -50,22 +52,26 @@ defmodule Buenzli.Credo.ExitCatchAll do
   end
 
   # A protected body is replaced by a marker node so its calls are not seen.
-  defp walk({kind, meta, [head, body]}, acc) when kind in [:def, :defp] and is_list(body) do
+  defp walk({kind, meta, [head, body]}, acc, _aliases)
+       when kind in [:def, :defp] and is_list(body) do
     if catches_all_exits?(Keyword.get(body, :catch)),
       do: {{kind, meta, [head, Keyword.delete(body, :do)]}, acc},
       else: {{kind, meta, [head, body]}, acc}
   end
 
-  defp walk({:try, meta, [opts]}, acc) when is_list(opts) do
+  defp walk({:try, meta, [opts]}, acc, _aliases) when is_list(opts) do
     if catches_all_exits?(Keyword.get(opts, :catch)),
       do: {{:try, meta, [Keyword.delete(opts, :do)]}, acc},
       else: {{:try, meta, [opts]}, acc}
   end
 
-  defp walk({{:., _, [{:__aliases__, _, [:GenServer]}, :call]}, meta, _args} = node, {p, found}),
-    do: {node, {p, [meta[:line] | found]}}
+  defp walk({_, meta, _} = node, {p, found} = acc, aliases) do
+    if Calls.target(node, aliases) == {"GenServer", :call},
+      do: {node, {p, [meta[:line] | found]}},
+      else: {node, acc}
+  end
 
-  defp walk(node, acc), do: {node, acc}
+  defp walk(node, acc, _aliases), do: {node, acc}
 
   defp catches_all_exits?(clauses) when is_list(clauses) do
     Enum.any?(clauses, fn
@@ -80,13 +86,20 @@ defmodule Buenzli.Credo.ExitCatchAll do
   defp var?({name, _, ctx}) when is_atom(name) and is_atom(ctx), do: true
   defp var?(_), do: false
 
-  defp owner?(ast) do
+  defp owner?(ast, aliases) do
     {_ast, found} =
       Macro.prewalk(ast, false, fn
-        {:defmodule, _, _}, acc -> {nil, acc}
-        {:use, _, [{:__aliases__, _, [:GenServer]} | _]} = node, _acc -> {node, true}
-        {:@, _, [{:behaviour, _, [{:__aliases__, _, [:GenServer]}]}]} = node, _acc -> {node, true}
-        node, acc -> {node, acc}
+        {:defmodule, _, _}, acc ->
+          {nil, acc}
+
+        {:use, _, [mod | _]} = node, acc ->
+          {node, acc or Calls.module_name(mod, aliases) == "GenServer"}
+
+        {:@, _, [{:behaviour, _, [mod]}]} = node, acc ->
+          {node, acc or Calls.module_name(mod, aliases) == "GenServer"}
+
+        node, acc ->
+          {node, acc}
       end)
 
     found

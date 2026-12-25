@@ -1,0 +1,55 @@
+{
+  "name": "stacks-missing-elixir-and-go",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/go.mod",
+      "text": "module example.invalid/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule Demo.MixProject do\n  def project, do: [app: :demo, deps: [{:buenzli_elixir, git: \"x\"}]]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.8.0\"\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "does not list (\"elixir\", \"go\")",
+            "add `stacks = [\"elixir\", \"go\"]`; add `otp_app = \"<app>\"` (the `app:` of mix.exs); remove `repo` and `ref`; add the [[elixir.files]] rule entries of https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/buenzli.toml.example (not its modules), with the app's name for demo_app. Then run mix buenzli.rules_sync in @PROJECT_Q@ and propose the commit."
+          ]
+        }
+      }
+    }
+  ]
+}

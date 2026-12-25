@@ -61,7 +61,7 @@ detect = "elixir.config"
 scope = "project"
 requires = ["package"]
 message = "This project has no buenzli.toml, so no modules are chosen for its generated rules."
-fix = "Run {buenzli} fetch-rules --init --root {root}, then pick the modules with the adopt skill (agent-buenzli:adopt), step 4."
+fix = "Run {buenzli} fetch-rules --init --root {root}. It writes every rule file with the app's name in the globs; pick the opt-in modules with the adopt skill (agent-buenzli:adopt), step 4."
 
 [[setup]]
 id = "rules"
@@ -97,4 +97,16 @@ requires = ["package"]
 message = "{problem}"
 fix = "{fix}"
 # the builder adds options.update_claude and update_codex from the fixes of core.rule_header
+options = { vars = ["problem", "fix"] }
+
+# A lock tag inside the supported range works, so this is an item of its own beside version: a no to it does not
+# silence version once the pin is outside the range. The detector fills problem and fix.
+[[setup]]
+id = "rules_refresh"
+detect = "elixir.rules_refresh"
+scope = "project"
+optional = true
+requires = ["package"]
+message = "{problem}"
+fix = "{fix}"
 options = { vars = ["problem", "fix"] }

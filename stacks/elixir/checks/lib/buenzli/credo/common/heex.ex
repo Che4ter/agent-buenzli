@@ -20,8 +20,11 @@ defmodule Buenzli.Credo.Common.Heex do
   # AST is parsed here, and a source that does not parse has no `~H` text.
   def heex_texts(filename, source) when is_binary(filename) and is_binary(source) do
     parse = fn _ ->
-      case Code.string_to_quoted(source, columns: false) do
-        {:ok, ast} -> ast
+      # `string_to_quoted` raises on text that is not UTF-8.
+      with true <- String.valid?(source),
+           {:ok, ast} <- Code.string_to_quoted(source, columns: false) do
+        ast
+      else
         _ -> nil
       end
     end
@@ -34,14 +37,23 @@ defmodule Buenzli.Credo.Common.Heex do
       if String.ends_with?(filename, ".heex") do
         [{1, source}]
       else
-        {_ast, acc} = ast_fun.(ast_arg) |> Macro.prewalk([], &collect_sigil/2)
-        Enum.reverse(acc)
+        ast_arg |> ast_fun.() |> sigil_texts()
       end
 
     Enum.map(texts, fn {first, text} ->
-      {first, text |> blank_heex_comments() |> blank_html_comments()}
+      {first, blank_comments(text)}
     end)
   end
+
+  @doc false
+  # `{first_line, text}` per `~H` sigil of an AST, comments kept.
+  def sigil_texts(ast) do
+    {_ast, acc} = Macro.prewalk(ast, [], &collect_sigil/2)
+    Enum.reverse(acc)
+  end
+
+  @doc "`blank_heex_comments/1`, then `blank_html_comments/1`."
+  def blank_comments(text), do: text |> blank_heex_comments() |> blank_html_comments()
 
   @doc """
   `<%!-- … --%>` is not rendered: its text is blanked (byte offsets and newlines kept), so a
@@ -121,6 +133,44 @@ defmodule Buenzli.Credo.Common.Heex do
     do: mask_attrs(rest, q, depth, [<<c>> | acc])
 
   defp join_masked(acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+  @doc """
+  `{start, stop}`, the byte offsets of the body of the `name` element whose name ends at
+  `from`: after its opening tag, up to its closing tag (same-named elements inside are
+  counted). `nil` for a self-closing or unclosed tag.
+  """
+  @spec element_body(String.t(), String.t(), non_neg_integer()) ::
+          {non_neg_integer(), non_neg_integer()} | nil
+  def element_body(text, name, from) do
+    masked = heex_masked_attrs(text, from)
+    start = from + byte_size(masked) + 1
+
+    if start <= byte_size(text) and not String.ends_with?(masked, "/") do
+      name = Regex.escape(name)
+
+      ~r/<#{name}(?![\w.:-])|<\/#{name}\s*>/
+      |> Regex.scan(text, return: :index, offset: start)
+      |> Enum.reduce_while(1, &depth_step(text, start, &1, &2))
+      |> case do
+        {_, _} = body -> body
+        _unclosed -> nil
+      end
+    end
+  end
+
+  defp depth_step(text, start, [{at, len}], depth) do
+    cond do
+      binary_part(text, at + 1, 1) != "/" ->
+        self_closing? = String.ends_with?(heex_masked_attrs(text, at + len), "/")
+        {:cont, if(self_closing?, do: depth, else: depth + 1)}
+
+      depth == 1 ->
+        {:halt, {start, at}}
+
+      true ->
+        {:cont, depth - 1}
+    end
+  end
 
   @doc """
   The Elixir expressions of a HEEx `text` (comments already blanked by `heex_texts/1`):

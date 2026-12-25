@@ -43,7 +43,11 @@
             "error": "no credo json",
             "stderr": "** (Mix) boom\n"
           }
-        ]
+        ],
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Not checked (credo failed): lib/demo_app/a.ex"
+        }
       }
     }
   ]

@@ -31,6 +31,7 @@ defmodule Buenzli.Credo.NoStatePeek do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Credo.IssueMeta
 
@@ -42,13 +43,15 @@ defmodule Buenzli.Credo.NoStatePeek do
 
     ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
 
+    aliases = Aliases.aliases(ast)
+
     ast =
       if Params.get(params, :follow_helpers, __MODULE__),
-        do: follow(ast, lines, marker_aliases),
+        do: follow(ast, lines, {marker_aliases, aliases}),
         else: ast
 
-    direct = for line <- peek_lines(ast, &peek/1), do: line
-    tracked = tracked_peek_lines(ast, lines)
+    direct = for line <- peek_lines(ast, &peek(&1, aliases)), do: line
+    tracked = tracked_peek_lines(ast, lines, {marker_aliases, aliases})
 
     (direct ++ tracked)
     |> Enum.reject(&Common.marked?(lines, &1, ["state-peek"], aliases: marker_aliases))
@@ -64,18 +67,24 @@ defmodule Buenzli.Credo.NoStatePeek do
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
-  defp follow(ast, lines, aliases),
-    do: inline_state_helpers(ast, state_helpers(ast, lines, aliases))
+  defp follow(ast, lines, {_, aliases} = names) do
+    helpers = state_helpers(ast, lines, names)
+
+    if Enum.empty?(helpers),
+      do: ast,
+      else: inline_state_helpers(ast, helpers, Calls.functions(ast), aliases)
+  end
 
   # {name, arity} of the module's functions whose last expression is a bare
   # :sys.get_state call; a marked helper is left out (its marker covers its callers).
-  defp state_helpers(ast, lines, aliases) do
+  defp state_helpers(ast, lines, {marker_aliases, aliases}) do
     {_ast, acc} =
       Macro.prewalk(ast, MapSet.new(), fn
         {form, meta, [head, [{:do, body} | _]]} = node, acc when form in [:def, :defp] ->
           with {name, args} <- head_name(head),
-               true <- get_state?(last_expression(body)),
-               false <- Common.marked?(lines, meta[:line], ["state-peek"], aliases: aliases) do
+               true <- get_state?(last_expression(body), aliases),
+               false <-
+                 Common.marked?(lines, meta[:line], ["state-peek"], aliases: marker_aliases) do
             {node, MapSet.put(acc, {name, length(args)})}
           else
             _ -> {node, acc}
@@ -97,17 +106,20 @@ defmodule Buenzli.Credo.NoStatePeek do
 
   # Calls of a state-returning helper are rewritten to the :sys.get_state call they
   # return, so every read pattern below sees them.
-  defp inline_state_helpers(ast, helpers) do
-    if Enum.empty?(helpers), do: ast, else: Macro.postwalk(ast, &inline_call(&1, helpers))
-  end
+  defp inline_state_helpers(ast, helpers, funs, aliases) do
+    Macro.postwalk(ast, fn
+      {call, meta, args} = node when call != :& and is_list(args) ->
+        with {:local, name, arity, _line} <- Calls.call_of(node, aliases),
+             true <- Enum.any?(Calls.reachable(funs, name, arity), &MapSet.member?(helpers, &1)) do
+          {{:., meta, [:sys, :get_state]}, meta, args}
+        else
+          _ -> node
+        end
 
-  defp inline_call({name, meta, args} = node, helpers) when is_atom(name) and is_list(args) do
-    if MapSet.member?(helpers, {name, length(args)}),
-      do: {{:., meta, [:sys, :get_state]}, meta, args},
-      else: node
+      node ->
+        node
+    end)
   end
-
-  defp inline_call(node, _helpers), do: node
 
   defp peek_lines(ast, fun) do
     {_ast, acc} =
@@ -123,14 +135,16 @@ defmodule Buenzli.Credo.NoStatePeek do
 
   # Variables bound to the state in one function body, and the lines that read them.
   # A marked binding line exempts every use of that variable.
-  defp tracked_peek_lines(ast, lines) do
+  defp tracked_peek_lines(ast, lines, {marker_aliases, aliases}) do
     ast
     |> function_bodies()
     |> Enum.flat_map(fn body ->
       body
-      |> bindings()
-      |> Enum.reject(fn {_name, line} -> Common.marked?(lines, line, ["state-peek"]) end)
-      |> Enum.flat_map(fn {name, _line} -> peek_lines(body, &var_peek(&1, name)) end)
+      |> bindings(aliases)
+      |> Enum.reject(fn {_name, line} ->
+        Common.marked?(lines, line, ["state-peek"], aliases: marker_aliases)
+      end)
+      |> Enum.flat_map(fn {name, _line} -> peek_lines(body, &var_peek(&1, name, aliases)) end)
     end)
   end
 
@@ -149,11 +163,13 @@ defmodule Buenzli.Credo.NoStatePeek do
     acc
   end
 
-  defp bindings(body) do
+  defp bindings(body, aliases) do
     {_ast, acc} =
       Macro.prewalk(body, [], fn
         {:=, meta, [{name, _, ctx}, rhs]} = node, acc when is_atom(name) and is_atom(ctx) ->
-          if state_value?(rhs), do: {node, [{name, meta[:line]} | acc]}, else: {node, acc}
+          if state_value?(rhs, aliases),
+            do: {node, [{name, meta[:line]} | acc]},
+            else: {node, acc}
 
         node, acc ->
           {node, acc}
@@ -162,54 +178,55 @@ defmodule Buenzli.Credo.NoStatePeek do
     acc
   end
 
-  defp state_value?({:then, _, [first | _]}), do: get_state?(first)
-  defp state_value?(node), do: get_state?(node)
+  defp state_value?({:then, _, [first | _]}, aliases), do: get_state?(first, aliases)
+  defp state_value?(node, aliases), do: get_state?(node, aliases)
 
   defp var?({name, _, ctx}, name) when is_atom(ctx), do: true
   defp var?(_node, _name), do: false
 
-  defp var_peek({{:., meta, [var, field]}, _, []}, name) when is_atom(field) do
+  defp var_peek({{:., meta, [var, field]}, _, []}, name, _aliases) when is_atom(field) do
     if var?(var, name), do: meta[:line]
   end
 
-  defp var_peek({{:., _, [Access, :get]}, meta, [var, _key]}, name) do
+  defp var_peek({{:., _, [Access, :get]}, meta, [var, _key]}, name, _aliases) do
     if var?(var, name), do: meta[:line]
   end
 
-  defp var_peek({:=, meta, [{pattern, _, _}, var]}, name) when pattern in [:%{}, :%] do
+  defp var_peek({:=, meta, [{pattern, _, _}, var]}, name, _aliases) when pattern in [:%{}, :%] do
     if var?(var, name), do: meta[:line]
   end
 
-  defp var_peek({{:., meta, [{:__aliases__, _, [:Map]}, fun]}, _, [first | _]}, name)
-       when fun in [:get, :fetch!, :fetch, :take] do
+  defp var_peek({:get_in, meta, [first | _]}, name, _aliases) do
     if var?(first, name), do: meta[:line]
   end
 
-  defp var_peek({:get_in, meta, [first | _]}, name) do
-    if var?(first, name), do: meta[:line]
+  defp var_peek({{:., meta, _}, _, [first | _]} = node, name, aliases) do
+    if var?(first, name) and map_read?(node, aliases), do: meta[:line]
   end
 
-  defp var_peek(_node, _name), do: nil
+  defp var_peek(_node, _name, _aliases), do: nil
 
-  defp peek({{:., meta, [get_state, field]}, _, []}) when is_atom(field) do
-    if get_state?(get_state), do: meta[:line]
+  defp peek({{:., meta, [get_state, field]}, _, []}, aliases) when is_atom(field) do
+    if get_state?(get_state, aliases), do: meta[:line]
   end
 
-  defp peek({:=, meta, [{:%{}, _, _}, right]}) do
-    if get_state?(right), do: meta[:line]
+  defp peek({:=, meta, [{:%{}, _, _}, right]}, aliases) do
+    if get_state?(right, aliases), do: meta[:line]
   end
 
-  defp peek({{:., meta, [{:__aliases__, _, [:Map]}, fun]}, _, [first | _]})
-       when fun in [:get, :fetch!, :fetch, :take] do
-    if get_state?(first), do: meta[:line]
+  defp peek({:get_in, meta, [first | _]}, aliases) do
+    if get_state?(first, aliases), do: meta[:line]
   end
 
-  defp peek({:get_in, meta, [first | _]}) do
-    if get_state?(first), do: meta[:line]
+  defp peek({{:., meta, _}, _, [first | _]} = node, aliases) do
+    if get_state?(first, aliases) and map_read?(node, aliases), do: meta[:line]
   end
 
-  defp peek(_), do: nil
+  defp peek(_node, _aliases), do: nil
 
-  defp get_state?({{:., _, [:sys, :get_state]}, _, _}), do: true
-  defp get_state?(_), do: false
+  defp map_read?(node, aliases),
+    do:
+      match?({"Map", fun} when fun in [:get, :fetch!, :fetch, :take], Calls.target(node, aliases))
+
+  defp get_state?(node, aliases), do: Calls.target(node, aliases) == {":sys", :get_state}
 end

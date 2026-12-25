@@ -87,4 +87,4 @@ _S = "stick" + "ler"
 def test_no_stickler_paths():
     # the artwork is `buenzli-*` in `docs/assets/buenzli/`; the tagline and the README sentence keep the word
     # scripts/denylist-scan keeps the old paths allowed: public history holds them (the rc.8 export)
-    assert grep("-E", _S + "-|assets/" + _S, [":(exclude)scripts/denylist-scan"]) == ""
+    assert grep("-IE", _S + "-|assets/" + _S, [":(exclude)scripts/denylist-scan"]) == ""

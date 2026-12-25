@@ -1,0 +1,71 @@
+{
+  "name": "go-sum-entry-missing",
+  "dispatch": "go-vet.json",
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@",
+    "GOCACHE": "@GOCACHE@"
+  },
+  "steps": [
+    {
+      "symlink": "@BIN@/go",
+      "to": "@GOROOT@/bin/go"
+    },
+    {
+      "write": "go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n\nrequire example.com/dep v1.0.0\n"
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\n// Greet does nothing.\nfunc Greet() {}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\nimport \"example.com/dep\"\n\n// Greet calls the dependency.\nfunc Greet() { dep.Do() }\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/a.go",
+        "tool_response.filePath": "@PROJECT@/a.go"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Go checks skipped in the module at the project root: go.sum or go.mod is missing entries for its dependencies. Run go mod tidy there, then the checks resume."
+        },
+        "log": [
+          {
+            "tool": "vet",
+            "outcome": "skipped",
+            "reason": "go_sum_missing"
+          }
+        ]
+      }
+    }
+  ]
+}

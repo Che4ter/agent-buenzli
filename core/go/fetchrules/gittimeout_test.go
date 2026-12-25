@@ -41,17 +41,3 @@ func TestGitCallCancelTakesTheTimeoutBranch(t *testing.T) {
 		t.Fatalf("took %v", d)
 	}
 }
-
-func TestGitStep(t *testing.T) {
-	for want, args := range map[string][]string{
-		"fetch":     {"-C", "/x", "fetch", "-q"},
-		"add":       {"-c", "core.autocrlf=false", "add", "-A"},
-		"rev-parse": {"rev-parse", "HEAD"},
-	} {
-		t.Run(want, func(t *testing.T) {
-			if got := gitStep(args); got != want {
-				t.Errorf("gitStep(%v) = %q, want %q", args, got, want)
-			}
-		})
-	}
-}

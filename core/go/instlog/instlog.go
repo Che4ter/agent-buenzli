@@ -2,7 +2,8 @@
 // (sub)agent.
 //
 // Append writes one JSON line per record to $BUENZLI_INSTRUCTIONS_LOG, default
-// ${XDG_STATE_HOME:-~/.local/state}/agent-buenzli/instructions.log. Folders the log creates are
+// ${XDG_STATE_HOME:-~/.local/state}/agent-buenzli/instructions.log (userdirs.State; no home
+// known: no log). Folders the log creates are
 // mode 0700 and a file it creates is 0600 (on Windows the mode arguments carry no permissions; the
 // per-user profile folder is the protection there). An existing folder keeps its mode. Above
 // RotateBytes the log is rotated once to <log>.1 (two hooks at once may both rotate; the log is
@@ -23,20 +24,20 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 )
 
 // RotateBytes is the size above which the log is rotated (unit: bytes).
 const RotateBytes = 5 * 1024 * 1024
 
-// LogPath is where the log is written.
+// LogPath is where the log is written; "" when no home is known and neither variable names it.
 func LogPath() string {
 	if configured := os.Getenv("BUENZLI_INSTRUCTIONS_LOG"); configured != "" {
 		return configured
 	}
-	state := os.Getenv("XDG_STATE_HOME")
-	if state == "" {
-		state = filepath.Join(project.HomeDir(), ".local", "state")
+	state, ok := userdirs.State()
+	if !ok {
+		return ""
 	}
 	return filepath.Join(state, "agent-buenzli", "instructions.log")
 }
@@ -71,7 +72,7 @@ func Append(ctx context.Context, record map[string]any) {
 		return
 	}
 	path := LogPath()
-	if privateDirs(filepath.Dir(path)) != nil {
+	if path == "" || privateDirs(filepath.Dir(path)) != nil {
 		return
 	}
 	if st, err := os.Stat(path); err == nil {
@@ -106,7 +107,11 @@ func Append(ctx context.Context, record map[string]any) {
 // Handle is the core hook "instlog" (instructions_loaded): it logs the payload record the entry kept.
 func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
 	if env.Explain.Enabled() {
-		env.Explain.Line(2, "decision: append one record to %s (not written by explain)", LogPath())
+		if path := LogPath(); path != "" {
+			env.Explain.Line(2, "decision: append one record to %s (not written by explain)", path)
+		} else {
+			env.Explain.Line(2, "decision: nothing (no home folder for the log)")
+		}
 		return model.Decision{}, nil
 	}
 	Append(ctx, ev.Record)

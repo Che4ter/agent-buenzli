@@ -1,0 +1,51 @@
+{
+  "name": "stack-not-listed-no-repo",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/go.mod",
+      "text": "module example.invalid/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "[docs]\nchoice = \"own\"\nformat = 1\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "add `stacks = [\"go\"]`",
+            "add `repo = \"https://github.com/Che4ter/agent-buenzli.git\"`; add `ref = \"<tag>\"` (<tag>: the newest release tag, not a -rc one). Then run @LAUNCHER_Q@ fetch-rules --root @PROJECT_Q@ and propose the commit."
+          ]
+        }
+      }
+    }
+  ]
+}

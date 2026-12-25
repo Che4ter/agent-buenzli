@@ -19,6 +19,8 @@ defmodule Buenzli.Credo.NoProcessSleep do
     ]
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Calls
   alias Credo.Check.Params
 
   @impl true
@@ -31,8 +33,10 @@ defmodule Buenzli.Credo.NoProcessSleep do
       issue_meta = Credo.IssueMeta.for(source_file, params)
       test? = Regex.match?(~r{(^|/)test/}, source_file.filename)
 
+      aliases = Aliases.aliases(Credo.SourceFile.ast(source_file))
+
       source_file
-      |> Credo.Code.prewalk(&walk(&1, &2, issue_meta, test?))
+      |> Credo.Code.prewalk(&walk(&1, &2, issue_meta, {test?, aliases}))
       |> Common.finish(__MODULE__, source_file, issue_meta)
     end
   end
@@ -42,28 +46,26 @@ defmodule Buenzli.Credo.NoProcessSleep do
     do: filename == suffix or String.ends_with?(filename, "/" <> suffix)
 
   # `sleep(:infinity)` parks a process (a placeholder child, a CLI after boot): no wait.
-  defp walk({:|>, _, [:infinity, {{:., _, [_mod, :sleep]}, _, []} = call]}, issues, _m, _t),
-    do: if(sleep?(call), do: {:parked, issues}, else: {call, issues})
+  defp walk({:|>, _, [:infinity, {_, _, []} = call]} = ast, issues, _issue_meta, {_, aliases}),
+    do: if(sleep(call, aliases), do: {:parked, issues}, else: {ast, issues})
 
-  defp walk({{:., _, [_mod, :sleep]}, _, [:infinity]} = ast, issues, _issue_meta, _test?),
-    do: if(sleep?(ast), do: {:parked, issues}, else: {ast, issues})
+  defp walk({_, meta, args} = ast, issues, issue_meta, {test?, aliases}) do
+    case sleep(ast, aliases) do
+      nil -> {ast, issues}
+      _ when args == [:infinity] -> {:parked, issues}
+      trigger -> {ast, [issue(issue_meta, meta, trigger, test?) | issues]}
+    end
+  end
 
-  defp walk(
-         {{:., _, [{:__aliases__, _, [:Process]}, :sleep]}, meta, _args} = ast,
-         issues,
-         issue_meta,
-         test?
-       ),
-       do: {ast, [issue(issue_meta, meta, "Process.sleep", test?) | issues]}
+  defp walk(ast, issues, _issue_meta, _ctx), do: {ast, issues}
 
-  defp walk({{:., _, [:timer, :sleep]}, meta, _args} = ast, issues, issue_meta, test?),
-    do: {ast, [issue(issue_meta, meta, ":timer.sleep", test?) | issues]}
-
-  defp walk(ast, issues, _issue_meta, _test?), do: {ast, issues}
-
-  defp sleep?({{:., _, [{:__aliases__, _, [:Process]}, :sleep]}, _, _}), do: true
-  defp sleep?({{:., _, [:timer, :sleep]}, _, _}), do: true
-  defp sleep?(_ast), do: false
+  # The name of the sleep a node calls, or nil.
+  defp sleep(node, aliases) do
+    case Calls.target(node, aliases) do
+      {mod, :sleep} when mod in ["Process", ":timer"] -> "#{mod}.sleep"
+      _ -> nil
+    end
+  end
 
   defp issue(issue_meta, meta, trigger, true),
     do:

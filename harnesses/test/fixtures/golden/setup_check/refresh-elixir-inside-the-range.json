@@ -1,0 +1,300 @@
+{
+  "name": "refresh-elixir-inside-the-range",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.7.0\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "stacks  = [\"elixir\"]\notp_app = \"demo_app\"\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.7.0\", depth: 1]},\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "- buenzli_elixir is pinned to v0.7.0; this plugin is v0.8.0. Fix: Ask the user one question: move the rules to v0.8.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v0.8.0 and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.8. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made. Decline: @LAUNCHER_Q@ setup decline elixir.rules_refresh --root @PROJECT_Q@ --for v0.8 --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "elixir.version",
+            "core.rules_ref"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.8.0\"}]\nend\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "mix.exs pins v0.8.0 already, mix.lock does not: run mix deps.update buenzli_elixir and mix buenzli.rules_sync.",
+            "setup decline elixir.rules_refresh"
+          ],
+          "not_contains": [
+            " refresh --root"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.7.0\"}]\nend\n"
+        },
+        {
+          "git": [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "x"
+          ]
+        },
+        {
+          "git": [
+            "branch",
+            "buenzli/refresh-v0.8.0"
+          ]
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "not_contains": [
+            " refresh --root",
+            "rules_refresh",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "elixir.rules_refresh",
+        "--root",
+        "@PROJECT@",
+        "--for",
+        "v0.8",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined elixir.rules_refresh for @PROJECT@, while the plugin is v0.8\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "git": [
+            "branch",
+            "-D",
+            "buenzli/refresh-v0.8.0"
+          ]
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "not_contains": [
+            " refresh --root",
+            "rules_refresh",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.6.0\"}]\nend\n"
+        },
+        {
+          "write": "@PROJECT@/mix.lock",
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.6.0\", depth: 1]},\n}\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "buenzli_elixir is pinned to v0.6.0; this plugin supports 0.7 to 0.8. Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves",
+            "setup decline elixir.version"
+          ],
+          "not_contains": [
+            "elixir.rules_refresh"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "reset",
+        "elixir.rules_refresh",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "forgot 1 declined record of elixir.rules_refresh"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "elixir.version",
+        "--root",
+        "@PROJECT@",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined elixir.version for @PROJECT@\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "not_contains": [
+            " refresh --root",
+            "rules_refresh",
+            "elixir.version"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "- buenzli_elixir is pinned to v0.7.0; this plugin is v0.8.0. Fix: Ask the user one question: move the rules to v0.8.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v0.8.0 and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.8. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made. Decline: @LAUNCHER_Q@ setup decline elixir.rules_refresh --root @PROJECT_Q@ --for v0.8 --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "elixir.version",
+            "core.rules_ref"
+          ]
+        }
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/mix.exs",
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.7.0\"}]\nend\n"
+        },
+        {
+          "write": "@PROJECT@/mix.lock",
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.7.0\", depth: 1]},\n}\n"
+        }
+      ]
+    }
+  ]
+}

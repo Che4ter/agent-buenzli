@@ -200,6 +200,42 @@ defmodule Buenzli.RulesSyncTest do
     assert out =~ "  buenzli_elixir #{@sha} stacks/elixir/rules/liveview.md"
   end
 
+  test "a configured edits_file that does not exist is a config error", %{tmp_dir: root} do
+    opts = fixture(root)
+    config = Keyword.put(opts.config, :edits_file, "rules/upstream_edit.exs")
+
+    assert {:error, {:bad_config, message}} =
+             RulesSync.build(Map.delete(%{opts | config: config}, :edits))
+
+    assert message =~ ~s(:edits_file "rules/upstream_edit.exs" does not exist)
+  end
+
+  test "an edits_file that is a folder is the same config error", %{tmp_dir: root} do
+    opts = fixture(root)
+    File.mkdir_p!(Path.join(root, "rules/edits"))
+    config = Keyword.put(opts.config, :edits_file, "rules/edits")
+
+    assert {:error, {:bad_config, message}} =
+             RulesSync.build(Map.delete(%{opts | config: config}, :edits))
+
+    assert message =~ ~s(:edits_file "rules/edits" does not exist or is not a file)
+  end
+
+  test "a configured house_dir that does not exist is a config error", %{tmp_dir: root} do
+    opts = fixture(root)
+    config = Keyword.put(opts.config, :house_dir, "rules/hous")
+
+    assert {:error, {:bad_config, message}} = RulesSync.build(%{opts | config: config})
+    assert message =~ ~s(:house_dir "rules/hous" is not a folder)
+  end
+
+  test "the default house_dir may be missing", %{tmp_dir: root} do
+    opts = fixture(root)
+    File.rm_rf!(Path.join(root, "rules/house"))
+
+    assert {:ok, _} = RulesSync.build(%{opts | config: Keyword.delete(opts.config, :house_dir)})
+  end
+
   test "build/1 applies a replace entry and fails on a stale one", %{tmp_dir: root} do
     opts = fixture(root)
 
@@ -634,6 +670,7 @@ defmodule Buenzli.RulesSyncTest do
 
       assert RulesSync.format_error(reason) =~ "whitespace"
 
+      File.mkdir_p!(Path.join(root, "my house"))
       bad_house = Keyword.put(opts.config, :house_dir, "my house")
       assert {:error, {:whitespace, "my house"}} = RulesSync.build(%{opts | config: bad_house})
     end

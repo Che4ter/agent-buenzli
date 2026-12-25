@@ -12,7 +12,7 @@ paths:
 
 # Dependency injection, manual
 
-**Use when:** the project chose to wire its graph by hand (constructor injection plus hand-written containers) and recorded that choice; the choice and its criteria are in the stack README, "Choosing dependency injection". Skip it when the project uses Hilt, Metro or Koin; ANDARCH-13, ANDARCH-14 and ANDARCH-15 (now in `android-architecture.md`) still hold there, the container rules do not.
+**Use when:** the project chose to wire its graph by hand (constructor injection plus hand-written containers) and recorded that choice; the choice and its criteria are in [Choosing dependency injection](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/android/README.md#choosing-dependency-injection). Skip it when the project uses Hilt, Metro or Koin; ANDARCH-13, ANDARCH-14 and ANDARCH-15 (now in `android-architecture.md`) still hold there, the container rules do not.
 
 `(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision. Where ViewModels live: ANDUI-09. App scope: KTCORO-03.
 

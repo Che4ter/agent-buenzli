@@ -1,0 +1,74 @@
+{
+  "name": "target-folder-silent",
+  "dispatch": "rust-fmt.json",
+  "env": {
+    "BUENZLI_RUST_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "rustfmt",
+      "script": "#!/bin/sh\ncat >/dev/null\necho ran >>@HOME@/rustfmt-ran\ncat <<'EOF'\nDiff in <stdin>:3:\n }\n \n pub fn two(v: Option<u32>) -> u32 {\n-    let   x=v.unwrap();\n+    let x = v.unwrap();\n     x\n }\n \nEOF\n"
+    },
+    {
+      "write": "Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n\npub fn two(v: Option<u32>) -> u32 {\n    let   x=v.unwrap();\n    x\n}\n"
+    },
+    {
+      "write": "target/debug/build/app/out/gen.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n\npub fn two(v: Option<u32>) -> u32 {\n    let   x=v.unwrap();\n    x\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/target/debug/build/app/out/gen.rs",
+        "tool_response.filePath": "@PROJECT@/target/debug/build/app/out/gen.rs"
+      },
+      "expect": {
+        "exit": 0,
+        "files": {
+          "@HOME@/rustfmt-ran": "absent"
+        },
+        "stdout": "",
+        "log": [
+          {
+            "hook": "rust.fmt_changed",
+            "outcome": "skipped",
+            "reason": "build_folder"
+          }
+        ]
+      }
+    }
+  ]
+}

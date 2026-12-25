@@ -19,7 +19,7 @@ paths:
 - **CFG-05** No CORS by default; if needed, exact origins, never `*` with credentials or a regex.
 - **CFG-06** `:filter_parameters` matches every secret param name, and each new secret field is added to it. *(config test against `redact: true` fields and password inputs)*
 - **CFG-07** Prod has `debug_errors: false`; `show_sensitive_data_on_connection_error` is dev-only; dashboards, mailbox previews, dev MCP servers and component galleries compile only under dev flags. *(config test)*
-- **CFG-08** Set `Plug.Parsers` `:length` explicitly, and `max_frame_size` on every socket, `/live` included (the default is unlimited). *(config test)*
+- **CFG-08** Set `Plug.Parsers` `:length` explicitly and, for multipart from Plug 1.21, also `:file_length` (`:length` then limits only the parts kept in memory and `:file_length` the uploaded files; `:length` alone warns, which fails a prod compile with `--warnings-as-errors`; before 1.21 `:length` limits both), and `max_frame_size` on every socket, `/live` included (the default is unlimited). *(config test)*
 
 ## Secrets and release
 
@@ -32,7 +32,7 @@ paths:
 
 ## Supply chain
 
-- **CFG-15** `(policy)` No new dependency (cache, scheduler or otherwise) without a recorded decision; review every new or bumped dependency's diff with `mix hex.diff`; keep `mix.lock` committed.
+- **CFG-15** `(policy)` No new dependency (cache, scheduler or otherwise) without a recorded decision; review every new or bumped dependency's diff with `mix hex.package diff <package> <old>..<new>`; keep `mix.lock` committed.
 - **CFG-16** The static checks run `mix deps.audit`, `mix hex.audit`, Sobelow and an `npm audit --omit=dev` for the assets.
 - **CFG-17** Pin downloaded tool binaries by checksum.
 - **CFG-18** Expose `:erlang.system_info(:atom_count)` against `:atom_limit` as a telemetry metric.

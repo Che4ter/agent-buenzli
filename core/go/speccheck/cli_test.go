@@ -93,8 +93,12 @@ func TestCLINoUIFromConfig(t *testing.T) {
 		t.Errorf("spec-check --root %s docs/specs/s.md (ui absent) = %d, %q; want 1 and a SPEC-01 finding", root, code, out)
 	}
 	put(t, root, "buenzli.toml", "[spec]\nui = false\n")
-	if code, out, errs := run(t, o, "--root", root, "docs/specs/s.md"); code != 0 || out != "" || errs != "" {
-		t.Errorf("spec-check (ui = false) = %d, %q, %q; want 0, no output", code, out, errs)
+	if code, out, _ := run(t, o, "--root", root, "docs/specs/s.md"); code != 1 || !strings.Contains(out, "SPEC-10") || strings.Contains(out, "SPEC-01") {
+		t.Errorf("spec-check (ui = false) = %d, %q; want 1 and a SPEC-10 finding only", code, out)
+	}
+	put(t, root, "docs/specs/ok.md", structureNA)
+	if code, out, errs := run(t, o, "--root", root, "docs/specs/ok.md"); code != 0 || out != "" || errs != "" {
+		t.Errorf("spec-check (ui = false, SPEC-10 line) = %d, %q, %q; want 0, no output", code, out, errs)
 	}
 	put(t, root, "buenzli.toml", "[spec]\nui = true\n")
 	if code, _, _ := run(t, o, "--root", root, "docs/specs/s.md"); code != 1 {
@@ -106,14 +110,14 @@ func TestCLINoUIFromConfig(t *testing.T) {
 	}
 }
 
-// TestCLINoUIKeepsSPEC02: `ui = false` lifts only the flow-table requirement; a table that is
-// there is still checked against the code.
+// TestCLINoUIKeepsSPEC02: with `ui = false` a flow table that is there is still checked against
+// the code.
 func TestCLINoUIKeepsSPEC02(t *testing.T) {
 	o := setup(t)
 	root := t.TempDir()
 	put(t, root, "buenzli.toml", "[spec]\nui = false\n")
 	put(t, root, "docs/specs/s.md", "## Screens, actors and data flow\n\n"+header+sep+
-		"| Reserve | `Mod.Real` | r | a | `Mod.Gone` | y | z | none |\n")
+		"| Reserve | `Mod.Real` | r | a | `Mod.Gone` | y | z | none |\n"+structureNA)
 	code, out, _ := run(t, o, "--root", root, "docs/specs/s.md")
 	want := "docs/specs/s.md:5: SPEC-02: `Mod.Gone` (flow \"Reserve\") is not found in the code; mark a new name `(new)`\n"
 	if code != 1 || out != want {
@@ -225,6 +229,20 @@ func TestRepeatedPlanRefusedInEveryForm(t *testing.T) {
 				t.Fatalf("%v: %d %q", args, code, errs)
 			}
 		})
+	}
+}
+
+// TestHelpNamesStructure: the help text says which rule and section a project without a UI gets.
+func TestHelpNamesStructure(t *testing.T) {
+	code, out, errs := run(t, setup(t), "--help")
+	if code != 0 {
+		t.Fatalf("spec-check --help = %d, %q; want 0", code, errs)
+	}
+	text := strings.Join(strings.Fields(out), " ") // the help is wrapped
+	for _, want := range []string{"SPEC-10 applies", `"## Structure and boundaries"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("spec-check --help = %q, want %q", text, want)
+		}
 	}
 }
 
@@ -414,5 +432,65 @@ func TestDetectStacksStartWinsOverChildren(t *testing.T) {
 	got := o.detectStacks(context.Background(), []string{top}, top)
 	if len(got) != 1 || got[0].Root != top {
 		t.Fatalf("a start that finds a stack skips the child pass: %v", got)
+	}
+}
+
+func TestCLIPlanNoUI(t *testing.T) {
+	o := setup(t)
+	root := t.TempDir()
+	put(t, root, "docs/specs/a.md", noUISpec)
+	put(t, root, "docs/plans/p.md", planDoc("### Task 1: x\n"))
+	put(t, root, "buenzli.toml", "[spec]\nui = false\n")
+	if code, out, errs := run(t, o, "--root", root, "--plan", "docs/plans/p.md"); code != 0 || out != "" || errs != "" {
+		t.Errorf("spec-check --plan (ui = false) = %d, %q, %q; want 0, no output", code, out, errs)
+	}
+	put(t, root, "buenzli.toml", "[spec]\nui = \"no\"\n")
+	if code, _, errs := run(t, o, "--root", root, "--plan", "docs/plans/p.md"); code != 2 || !strings.Contains(errs, "ui must be true or false") {
+		t.Errorf("spec-check --plan (ui = \"no\") = %d, %q; want 2", code, errs)
+	}
+}
+
+// A root given under another spelling than the plan's still holds the plan.
+func TestPlanBelowRootOfOtherSpelling(t *testing.T) {
+	root := t.TempDir()
+	plan := filepath.Join(root, "docs", "plans", "a.md")
+	if err := os.MkdirAll(filepath.Dir(plan), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plan, []byte("# a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	if code, _, errs := run(t, &Options{}, "--root", link, "--plan", plan); strings.Contains(errs, "outside the root") {
+		t.Errorf("exit %d: %s", code, errs)
+	}
+}
+
+// The finding names the spec from the root, however the root is spelled; a spec outside the root
+// is named relative to it.
+func TestSpecRelFromRoot(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "root")
+	put(t, root, "docs/specs/bad.md", "# no section\n")
+	put(t, base, "out/bad.md", "# no section\n")
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	for _, c := range []struct{ name, root, spec, want string }{
+		{"root through a link", link, filepath.Join(root, "docs", "specs", "bad.md"), "docs/specs/bad.md:"},
+		{"outside the root", root, filepath.Join(base, "out", "bad.md"), "../out/bad.md:"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if code, out, _ := run(t, setup(t), "--root", c.root, c.spec); code != 1 || !strings.HasPrefix(out, c.want) {
+				t.Errorf("spec-check --root %s %s = %d, %q, want 1 and a finding at %q", c.root, c.spec, code, out, c.want)
+			}
+		})
 	}
 }

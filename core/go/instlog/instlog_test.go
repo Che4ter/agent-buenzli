@@ -242,3 +242,19 @@ func handled(t *testing.T) func(model.Decision, error) model.Decision {
 		return d
 	}
 }
+
+// A relative HOME stands for "no home known": nothing may be written below the working folder.
+func TestNoHome(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("BUENZLI_INSTRUCTIONS_LOG", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("HOME", "rel")
+	Append(context.Background(), map[string]any{"file": "a"})
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("working folder = %v, %v, want empty", entries, err)
+	}
+	if got := LogPath(); got != "" {
+		t.Errorf("LogPath = %q, want none", got)
+	}
+}

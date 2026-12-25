@@ -185,19 +185,20 @@ func TestProjectFilesReadThroughFileio(t *testing.T) {
 	root := repoRoot(t)
 	got := hits(t, root, goFiles(t, root, false, shipped...), regexp.MustCompile(`os\.(ReadFile|Open|OpenFile)\(|fs\.ReadFile\(|ioutil\.`))
 	only(t, "file open", got, map[string]string{
-		"core/go/fileio/fileio.go":            "the helper itself",
-		"core/go/docs/scan.go":                "opens a folder to list it",
-		"core/go/docs/cli.go":                 "fs.ReadFile of the embedded templates, not a project file",
-		"core/go/fetchrules/fetch.go":         "opens the archive git just wrote into a private temp folder; creates a stamp exclusively",
-		"core/go/fetchrules/write.go":         "creates the temp file of an atomic write (O_EXCL)",
-		"core/go/fetchrules/init.go":          "creates buenzli.toml exclusively (O_EXCL), never reads",
-		"core/go/hooklog/hooklog.go":          "appends to the hook log (0600), never reads",
-		"core/go/instlog/instlog.go":          "appends to the instruction log (0600), never reads",
-		"core/go/internal/fakegit/fakegit.go": "test helper (the fake git's log and the copied binary)",
-		"core/go/testhooks/testhooks.go":      "goldentest-only hook of the golden cases (its own log)",
-		"core/go/projlock/lock_unix.go":       "creates a lock file (the Credo hook's in _build, the Go hook's and the reported set's in the data folder), never reads",
-		"core/go/projlock/lock_windows.go":    "creates a lock file exclusively (the Credo hook's in _build, the Go hook's and the reported set's in the data folder), never reads",
-		"core/go/projlock/projlock.go":        "appends to and drains the pending queue under its guard (append, truncate in place)",
+		"core/go/fileio/fileio.go":                               "the helper itself",
+		"core/go/docs/scan.go":                                   "opens a folder to list it",
+		"core/go/docs/cli.go":                                    "fs.ReadFile of the embedded templates, not a project file",
+		"core/go/fetchrules/fetch.go":                            "opens the archive git just wrote into a private temp folder; creates a stamp exclusively",
+		"core/go/fetchrules/write.go":                            "creates the temp file of an atomic write (O_EXCL)",
+		"core/go/fetchrules/init.go":                             "creates buenzli.toml exclusively (O_EXCL), never reads",
+		"core/go/hooklog/hooklog.go":                             "appends to the hook log (0600), never reads",
+		"core/go/instlog/instlog.go":                             "appends to the instruction log (0600), never reads",
+		"core/go/internal/fakegit/fakegit.go":                    "test helper (the fake git's log and the copied binary)",
+		"core/go/testhooks/testhooks.go":                         "goldentest-only hook of the golden cases (its own log)",
+		"stacks/rust/hooks/internal/rusttest/tools_rusttools.go": "test helper (reads the pin of harnesses/toolchains.txt)",
+		"core/go/projlock/lock_unix.go":                          "creates a lock file (the Credo hook's in _build, the Go hook's and the reported set's in the data folder), never reads",
+		"core/go/projlock/lock_windows.go":                       "creates a lock file exclusively (the Credo hook's in _build, the Go hook's and the reported set's in the data folder), never reads",
+		"core/go/projlock/projlock.go":                           "appends to and drains the pending queue under its guard (append, truncate in place)",
 	})
 }
 
@@ -337,15 +338,14 @@ func TestCreatedFilesArePrivate(t *testing.T) {
 	// Site entries allow one call (file#function#call), so another call in these files that write
 	// private state is still checked.
 	rest, unused := outsideSites(createModeHits(t, root, goFiles(t, root, false, shipped...)), map[string]string{
-		"core/go/pathrules/pathrules.go#State.write#os.MkdirAll(filepath.Dir(folder), 0o777)":            "the parent of the private state folder: the umask decides",
-		"core/go/shell/shell.go#write#os.MkdirAll(filepath.Dir(folder), 0o777)":                          "the parent of the private state folder: the umask decides",
+		"core/go/internal/replace/write.go#Write#os.MkdirAll(filepath.Dir(dir), parents)":                "the caller's mode for the parents of the private state folder",
 		"stacks/elixir/hooks/credochanged/queue.go#hook.lock#os.MkdirAll(filepath.Dir(lockPath), 0o777)": "the project's _build: the umask decides",
 	})
 	for _, site := range unused {
 		t.Errorf("%s: allowed site %s has no call any more; drop it from the list", class, site)
 	}
 	only(t, class, rest, map[string]string{
-		"core/go/fetchrules/fetch.go":         "the cache stamp (a tree hash, no secret) in the 0o777 cache folder: the umask decides",
+		"core/go/fetchrules/fetch.go":         "cache folders: the umask decides (the stamp itself is written with replace.Write)",
 		"core/go/fetchrules/write.go":         "rule files are project files: the umask decides, as for any file the project commits",
 		"core/go/fetchrules/init.go":          "buenzli.toml is a project file the team commits",
 		"core/go/internal/fakegit/fakegit.go": "test helper (the fake git's log)",
@@ -442,6 +442,16 @@ func TestOneFrontMatterReader(t *testing.T) {
 	})
 }
 
+// TestOneLinkAndRowReader: Markdown links and table rows are read only by core/go/mdscan.
+func TestOneLinkAndRowReader(t *testing.T) {
+	root := repoRoot(t)
+	got := hits(t, root, goFiles(t, root, false, shipped...), regexp.MustCompile(`\\\]\\\(|strings\.(Split|Cut)\(.*"\|"|\] == '\|'`))
+	only(t, "a link pattern or a table row splitter", got, map[string]string{
+		"core/go/mdscan/table.go":     "the reader itself",
+		"core/go/fetchrules/build.go": "a generated table, split as 0.4.0 did: no escaped pipes, bytes kept equal",
+	})
+}
+
 // TestRenameThroughReplace: a state or rule file is replaced with internal/replace.File, which
 // retries a transient Windows lock.
 func TestRenameThroughReplace(t *testing.T) {
@@ -453,27 +463,155 @@ func TestRenameThroughReplace(t *testing.T) {
 	})
 }
 
-// TestEverySubprocessIsBounded: a subprocess runs under a context (a timeout, a kill and WaitDelay:
-// project.RunGitEnv, credochanged's confine, the golden runner's runBounded); exec.Command without
-// one is only for the listed helpers, and exec.CommandContext only in the files that add the kill
-// and WaitDelay.
+// TestAtomicWriteThroughReplace: a state file is written whole with internal/replace.Write, which
+// removes its temp file after a failure; a temp file made or renamed by hand is only for the listed
+// sites.
+func TestAtomicWriteThroughReplace(t *testing.T) {
+	root := repoRoot(t)
+	got := hits(t, root, goFiles(t, root, false, shipped...), regexp.MustCompile(`os\.CreateTemp\(|replace\.File\(`))
+	only(t, "temp file and rename by hand", got, map[string]string{
+		"core/go/internal/replace/write.go": "the helper itself",
+		"core/go/fetchrules/write.go":       "rule files keep their own mode (O_EXCL temp file)",
+		"core/go/instlog/instlog.go":        "rotates the log: renames a file that exists",
+	})
+}
+
+// TestReplaceWriteParentsPerCaller: replace.Write makes a missing parent folder with the mode its
+// caller passes, so every call is listed with that argument: a new caller, a looser mode and a
+// tighter one all fail here.
+func TestReplaceWriteParentsPerCaller(t *testing.T) {
+	root := repoRoot(t)
+	want := map[string]string{
+		"core/go/fetchrules/fetch.go#writeStamp":     "0o777", // cache folders: the umask decides
+		"core/go/reported/reported.go#Set.save":      "0o700",
+		"core/go/sentstate/sentstate.go#State.write": "0o777",
+		"core/go/setup/store.go#write":               "0o700",
+		"core/go/setup/store.go#writeFallback":       "0o700",
+		"core/go/shell/shell.go#write":               "0o777",
+	}
+	found := map[string]bool{}
+	fset := token.NewFileSet()
+	for _, rel := range goFiles(t, root, false, shipped...) {
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			site := rel + "#" + declName(decl)
+			ast.Inspect(decl, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Write" || len(call.Args) != 4 {
+					return true
+				}
+				if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "replace" {
+					return true
+				}
+				found[site] = true
+				arg := call.Args[3]
+				got := string(src[fset.Position(arg.Pos()).Offset:fset.Position(arg.End()).Offset])
+				if got != want[site] {
+					t.Errorf("replace.Write in %s passes parents %s, want %q (list the caller with its mode)", site, got, want[site])
+				}
+				return true
+			})
+		}
+	}
+	for site := range want {
+		if !found[site] {
+			t.Errorf("listed caller %s has no replace.Write call any more; drop it from the list", site)
+		}
+	}
+}
+
+// TestEverySubprocessIsBounded: a subprocess runs under a context, through proctree.Run with a
+// WaitDelay; exec.Command without a context is only for the listed helpers, exec.CommandContext only
+// in the listed files.
 func TestEverySubprocessIsBounded(t *testing.T) {
 	root := repoRoot(t)
 	files := append(goFiles(t, root, false, shipped...), goFiles(t, root, true, "harnesses/golden")...)
 	only(t, "exec.Command", hits(t, root, files, regexp.MustCompile(`exec\.Command\(`)), map[string]string{
-		"core/go/internal/fakegit/fakegit.go":  "test helper: the fake git itself",
-		"core/go/testhooks/testhooks.go":       "goldentest-only hook of the golden cases",
-		"core/go/proctree/proctree_windows.go": "taskkill of a timed-out tree",
+		"core/go/internal/fakegit/fakegit.go":                    "test helper: the fake git itself",
+		"core/go/testhooks/testhooks.go":                         "goldentest-only hook of the golden cases",
+		"stacks/rust/hooks/internal/rusttest/rusttest.go":        "test helper: asks a tool for its version",
+		"stacks/rust/hooks/internal/rusttest/tools_rusttools.go": "test helper: asks cargo for its version",
 	})
 	only(t, "exec.CommandContext", hits(t, root, files, regexp.MustCompile(`exec\.CommandContext\(`)), map[string]string{
-		"core/go/project/project.go":                 "RunGitEnv: the one Git runner (Unix: the git process killed; Windows: the tree; WaitDelay)",
-		"stacks/elixir/hooks/credochanged/runner.go": "the Mise probe and Credo run, both confined (Unix: the process killed; Windows: the tree; WaitDelay)",
-		"stacks/go/hooks/vetchanged/run.go":          "go env, go list, gofmt and go vet under the hook's 30 s deadline (proctree.Confine: the process group killed; WaitDelay)",
-		"stacks/go/hooks/staticcheckcommit/tool.go":  "staticcheck under the hook's 30 s budget (proctree.Confine: the process group killed; WaitDelay)",
+		"core/go/gitrun/gitrun.go":                   "RunEnv: the one Git runner",
+		"stacks/elixir/hooks/credochanged/runner.go": "the Credo run",
+		"stacks/elixir/hooks/mixrefresh/mixenv.go":   "the Mix tasks of a refresh and what it asks Mise, under the deadline of the move",
+		"stacks/elixir/hooks/mixrun/mixrun.go":       "the Mise probe",
+		"stacks/go/hooks/gotool/gotool.go":           "the one Go tool child, under its caller's deadline (gowork 5 s; the hooks 30 s)",
+		"stacks/rust/hooks/cargoproj/run.go":         "the one child of the Rust hooks: output capped, under its caller's deadline, its process group killed",
 		"harnesses/golden/runner_test.go":            "the golden runner's steps, through runBounded (process group, WaitDelay)",
 		"harnesses/golden/golden_test.go":            "the one binary build under a 10-minute context, and one go env under a 1-minute one",
 		"harnesses/golden/proc_unix_test.go":         "the test of runBounded's group kill",
 	})
+}
+
+// TestOneProcessTreeKill: shipped code ends a child process only through proctree.Run, once per
+// exec.CommandContext and with a WaitDelay of the caller's; a kill of its own (a process group, a
+// session, a job object, taskkill, Process.Kill) is only for package proctree. The golden runner has one because it
+// holds a lock around Start alone.
+func TestOneProcessTreeKill(t *testing.T) {
+	root := repoRoot(t)
+	files := goFiles(t, root, false, shipped...)
+	own := append(slices.Clone(files), goFiles(t, root, true, "harnesses/golden")...)
+	only(t, "process kill", hits(t, root, own, regexp.MustCompile(`Setpgid|Setsid|JobObject|taskkill|Process\.Kill\(`)), map[string]string{
+		"core/go/proctree/proctree_unix.go":    "the process group and the session",
+		"core/go/proctree/proctree_windows.go": "the job object",
+		"harnesses/golden/proc_unix_test.go":   "the golden runner's process group",
+	})
+	for _, file := range files {
+		src, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(src)
+		cmds := strings.Count(text, "exec.CommandContext(")
+		runs, delays := strings.Count(text, "proctree.Run("), strings.Count(text, ".WaitDelay = ")
+		if runs != cmds || delays != cmds {
+			t.Errorf("%s has %d exec.CommandContext, %d proctree.Run and %d WaitDelay, want one of each per command", file, cmds, runs, delays)
+		}
+	}
+}
+
+// TestGitEnvironmentIsChosen: a git call in the user's repository goes through gitrun.Run, which
+// sets the environment. Only the listed files give one of their own through RunEnv or Output; for another
+// repository that is gitrun.ForeignEnv, since a hook's GIT_DIR would lead git back to the user's.
+// The files that work only on other repositories read the environment through it alone.
+func TestGitEnvironmentIsChosen(t *testing.T) {
+	root := repoRoot(t)
+	files := goFiles(t, root, false, shipped...)
+	only(t, "RunEnv", hits(t, root, files, regexp.MustCompile(`\bRunEnv\(|gitrun\.Output\(`)), map[string]string{
+		"core/go/gitrun/gitrun.go":                        "the runner itself, and Run with Env",
+		"core/go/fetchrules/fetch.go":                     "the playbook's repositories, with ForeignEnv",
+		"core/go/refresh/git.go":                          "the writing calls of a refresh: ForeignEnv, so a hook's variables never name another repository",
+		"core/go/refresh/refreshtest/snapshot.go":         "the Git of the refresh tests, with ForeignEnv",
+		"core/go/refreshbranch/refreshbranch.go":          "the branch lookup of a refresh, with ForeignEnv",
+		"stacks/rust/hooks/internal/rusttest/rusttest.go": "the Git of the Rust hook tests, with ForeignEnv",
+	})
+	for _, file := range []string{"core/go/fetchrules/fetch.go", "core/go/refresh/git.go", "core/go/refresh/refreshtest/snapshot.go",
+		"core/go/refreshbranch/refreshbranch.go", "scripts/ruleload/playbook.go", "stacks/elixir/hooks/mixrefresh/mixenv.go",
+		"stacks/rust/hooks/internal/rusttest/rusttest.go"} {
+		t.Run(file, func(t *testing.T) {
+			src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			all, foreign := strings.Count(string(src), "os.Environ()"), strings.Count(string(src), "gitrun.ForeignEnv(os.Environ())")
+			if all != foreign || foreign == 0 {
+				t.Errorf("%s reads os.Environ() %d times, %d of them through gitrun.ForeignEnv, want all", file, all, foreign)
+			}
+		})
+	}
 }
 
 // rootContextSites are the calls of context.Background and context.TODO in files, each as
@@ -623,5 +761,100 @@ func TestPrivateIDSitesReadComments(t *testing.T) {
 	want := []string{"x.go:3", "x.go:6", "x.go:7", "x.go:9", "x.go:10"}
 	if !slices.Equal(got, want) {
 		t.Errorf("privateIDSites(x.go) = %q, want %q", got, want)
+	}
+}
+
+// TestPathsByFolderIdentity: whether one path lies below another, when they come from different
+// sources (git, the payload, a flag), is asked with project.Rel, Inside or SameDir, never with
+// filepath.Rel; the listed sites derive both paths from one walk or only display the result. The
+// XDG variables are read in userdirs alone, which ignores a relative value.
+func TestPathsByFolderIdentity(t *testing.T) {
+	root := repoRoot(t)
+	files := goFiles(t, root, false, shipped...)
+	only(t, "paths compared by spelling", hits(t, root, files, regexp.MustCompile(`filepath\.Rel\(`)), map[string]string{
+		"core/go/docs/scan.go":                           "paths of its own walk; the symlink reason text",
+		"core/go/refresh/collect.go":                     "a workflow file listed below the folder it is made relative to",
+		"core/go/setup/detect_rules.go":                  "a file listed below the folder it is made relative to",
+		"core/go/speccheck/cli.go":                       "the name of a spec outside the root, after project.Rel",
+		"core/go/speccheck/staged.go":                    "two slash paths of git",
+		"core/go/testhooks/testhooks.go":                 "goldentest-only log text",
+		"stacks/elixir/hooks/credochanged/explain.go":    "display",
+		"stacks/elixir/hooks/credochanged/queue.go":      "display",
+		"stacks/elixir/hooks/specresolve/specresolve.go": "paths of its own walk",
+		"stacks/go/hooks/golayout/golayout.go":           "paths of its own walk",
+		"stacks/go/hooks/gotool/gotool.go":               "display, and mapping the resolved module folder's tool paths back",
+		"stacks/go/hooks/staticcheckcommit/changed.go":   "a folder and its module root, found walking up from it",
+		"stacks/go/hooks/vetchanged/filter.go":           "a file and its module root, found walking up from it",
+	})
+	only(t, "XDG variable read", hits(t, root, files, regexp.MustCompile(`Getenv\("XDG_`)), nil)
+}
+
+// tomlDecodes are "file:line" of every use of a decoding function of the TOML library in files,
+// under any import name, and of a dot import of it.
+func tomlDecodes(t *testing.T, root string, files []string) []string {
+	t.Helper()
+	decoders := []string{"Decode", "DecodeFile", "DecodeFS", "DecodeReader", "NewDecoder", "Unmarshal"}
+	var out []string
+	fset := token.NewFileSet()
+	for _, rel := range files {
+		f, err := parser.ParseFile(fset, filepath.Join(root, filepath.FromSlash(rel)), nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hit := func(n ast.Node) { out = append(out, rel+":"+strconv.Itoa(fset.Position(n.Pos()).Line)) }
+		name := ""
+		for _, imp := range f.Imports {
+			if imp.Path.Value != `"github.com/BurntSushi/toml"` {
+				continue
+			}
+			name = "toml"
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+			if name == "." {
+				hit(imp)
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && slices.Contains(decoders, sel.Sel.Name) {
+				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == name {
+					hit(sel)
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// TestOnlyTomlfileDecodes: TOML text is decoded through core/go/tomlfile, which refuses a text that
+// costs the library too much memory; a test may decode a file of this repository itself.
+func TestOnlyTomlfileDecodes(t *testing.T) {
+	root := repoRoot(t)
+	files := goFiles(t, root, false, "core", "stacks", "harnesses", "scripts")
+	only(t, "TOML decoded without limits", tomlDecodes(t, root, files), map[string]string{"core/go/tomlfile/tomlfile.go": "the helper itself"})
+}
+
+func TestTomlDecodesReadsImports(t *testing.T) {
+	const lib = `"github.com/BurntSushi/toml"`
+	for _, tc := range []struct {
+		name, src string
+		want      []string
+	}{
+		{"plain import", "package x\nimport " + lib + "\nvar _, _ = toml.Decode(``, nil)\n", []string{"x.go:3"}},
+		{"renamed import, function value", "package x\nimport t " + lib + "\nvar f = t.Unmarshal\n", []string{"x.go:3"}},
+		{"dot import", "package x\nimport . " + lib + "\nvar f = NewDecoder\n", []string{"x.go:2"}},
+		{"other names of the library", "package x\nimport " + lib + "\nvar k toml.Key\n", nil},
+		{"another package", "package x\nimport toml \"example.invalid/toml\"\nvar f = toml.Decode\n", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(tc.src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := tomlDecodes(t, dir, []string{"x.go"}); !slices.Equal(got, tc.want) {
+				t.Errorf("tomlDecodes(%q) = %q, want %q", tc.src, got, tc.want)
+			}
+		})
 	}
 }

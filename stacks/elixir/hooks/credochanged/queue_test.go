@@ -14,6 +14,8 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/changes"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
+
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
 )
 
 // queueOf is the pending queue file of the sandbox's Mix project.
@@ -54,10 +56,10 @@ func fill(t *testing.T, s *sandbox, paths ...string) {
 // on line 1 of it and move the fake clock by step.
 func recordRuns(s *sandbox, c *fakeClock, step time.Duration) *[]string {
 	var ran []string
-	stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
+	stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixrun.Command) ([]credoIssue, error) {
 		ran = append(ran, rel)
 		c.t = c.t.Add(step)
-		return []credoIssue{{Check: raw(`"X.Other"`), LineNo: raw("1"), Message: raw(`"in ` + rel + `"`)}}, true, nil
+		return []credoIssue{{Check: raw(`"X.Other"`), LineNo: raw("1"), Message: raw(`"in ` + rel + `"`)}}, nil
 	})
 	return &ran
 }
@@ -205,10 +207,10 @@ func TestLookupEatsTheBudgetRequeues(t *testing.T) {
 	now, tick := base, time.Duration(0)
 	s.hook.clock = func() time.Time { now = now.Add(tick); return now } // after a.ex every read costs tick
 	var ran []string
-	stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
+	stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixrun.Command) ([]credoIssue, error) {
 		ran = append(ran, rel)
 		now, tick = base.Add(totalBudget-margin-2500*time.Millisecond), 400*time.Millisecond
-		return nil, true, nil
+		return nil, nil
 	})
 	b := filepath.Join(s.root, "lib", "b.ex")
 	fill(t, s, b)
@@ -328,8 +330,8 @@ func TestRoomSharedAcrossFiles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSandbox(t)
 			first, second := twoFiles(t, s)
-			stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
-				return []credoIssue{{Check: raw(`"X.Other"`), LineNo: raw("1"), Message: raw(`"in ` + rel + `"`)}}, true, nil
+			stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixrun.Command) ([]credoIssue, error) {
+				return []credoIssue{{Check: raw(`"X.Other"`), LineNo: raw("1"), Message: raw(`"in ` + rel + `"`)}}, nil
 			})
 			env := model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: tc.room}
 			ev := model.Event{Kind: "post_edit", SessionID: "s1", Edits: []model.EditedFile{first, second}}
@@ -387,11 +389,11 @@ func TestBlockingKeptBeyondRoom(t *testing.T) {
 func TestDroppedDecisionRecordsNothing(t *testing.T) {
 	s := newSandbox(t)
 	first, second := twoFiles(t, s)
-	stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixCommand) ([]credoIssue, bool, error) {
+	stubRun(s, func(_ context.Context, _, rel string, _ time.Duration, _ mixrun.Command) ([]credoIssue, error) {
 		if rel == "lib/b.ex" {
-			return []credoIssue{{Check: raw("7"), LineNo: raw("1"), Message: raw(`"bad"`)}}, true, nil
+			return []credoIssue{{Check: raw("7"), LineNo: raw("1"), Message: raw(`"bad"`)}}, nil
 		}
-		return []credoIssue{issue("Other", 1, "m")}, true, nil
+		return []credoIssue{issue("Other", 1, "m")}, nil
 	})
 	env := model.HookEnv{DataDir: t.TempDir()}
 	ev := model.Event{Kind: "post_edit", SessionID: "s1", Edits: []model.EditedFile{first, second}}
@@ -426,7 +428,7 @@ func TestRequeueAfterTheDeadlineWaitsForABusyGuard(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // the hook's deadline has passed
 	paths := []string{filepath.Join(dir, "lib", "a.ex"), filepath.Join(dir, "lib", "b.ex")}
-	requeue(ctx, &projlock.PutBack{}, dir, queue, paths, budgetReason)
+	requeue(ctx, callShared{putBack: &projlock.PutBack{}, missed: &missed{}}, dir, queue, paths, budgetReason)
 	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, paths) {
 		t.Errorf("queue = %v, %v; want %v", left, err, paths)
 	}
@@ -450,8 +452,8 @@ func TestLockWaitEndedByCancelQueuesBehindABusyGuard(t *testing.T) {
 	cancel() // the run was cancelled
 	path := filepath.Join(root, "lib", "a.ex")
 	now := time.Now()
-	if _, self, ok, err := (hook{}).lock(ctx, &projlock.PutBack{}, root, "lib/a.ex", path, now.Add(time.Minute), now); ok || self || err != nil {
-		t.Errorf("lock(cancelled, busy) = self %v, ok %v, %v; want false, false, nil", self, ok, err)
+	if _, self, ok := (hook{}).lock(ctx, callShared{putBack: &projlock.PutBack{}, missed: &missed{}}, root, "lib/a.ex", path, now.Add(time.Minute), now); ok || self {
+		t.Errorf("lock(cancelled, busy) = self %v, ok %v; want false, false", self, ok)
 	}
 	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, []string{path}) {
 		t.Errorf("queue = %v, %v; want [%s]", left, err, path)
@@ -474,7 +476,7 @@ func TestRequeueBoundPerRun(t *testing.T) {
 	names := []string{"a.ex", "b.ex", "c.ex"}
 	t0 := time.Now()
 	for _, n := range names {
-		requeue(ctx, &pb, s.root, queue, []string{filepath.Join(s.root, "lib", n)}, budgetReason)
+		requeue(ctx, callShared{putBack: &pb, missed: &missed{}}, s.root, queue, []string{filepath.Join(s.root, "lib", n)}, budgetReason)
 	}
 	if el := time.Since(t0); el > putBackWait+time.Second {
 		t.Errorf("three requeue(held guard) took %v; want under %v", el, putBackWait+time.Second)
@@ -513,11 +515,11 @@ func TestLockAndRequeueShareOnePutBack(t *testing.T) {
 	var pb projlock.PutBack
 	path := filepath.Join(s.root, "lib", "a.ex")
 	now := time.Now()
-	if _, self, ok, err := (hook{}).lock(t.Context(), &pb, s.root, "lib/a.ex", path, now.Add(50*time.Millisecond), now); ok || self || err != nil {
-		t.Fatalf("lock(busy lock, busy guard) = self %v, ok %v, %v; want false, false, nil", self, ok, err)
+	if _, self, ok := (hook{}).lock(t.Context(), callShared{putBack: &pb, missed: &missed{}}, s.root, "lib/a.ex", path, now.Add(50*time.Millisecond), now); ok || self {
+		t.Fatalf("lock(busy lock, busy guard) = self %v, ok %v; want false, false", self, ok)
 	}
 	t0 := time.Now()
-	requeue(t.Context(), &pb, s.root, queue, []string{filepath.Join(s.root, "lib", "b.ex")}, budgetReason)
+	requeue(t.Context(), callShared{putBack: &pb, missed: &missed{}}, s.root, queue, []string{filepath.Join(s.root, "lib", "b.ex")}, budgetReason)
 	if el := time.Since(t0); el > putBackWait/2 {
 		t.Errorf("requeue after a timed-out lock put-back took %v; want it skipped at once", el)
 	}

@@ -1,0 +1,105 @@
+{
+  "name": "refresh-monorepo-second-root",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@/.."
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.3.1\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/svc/go.mod",
+      "text": "module example.invalid/svc\n"
+    },
+    {
+      "write": "@PROJECT@/svc/internal/a/a.go",
+      "text": "package a\n"
+    },
+    {
+      "write": "@PROJECT@/svc/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.3.1\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "x"
+      ]
+    },
+    {
+      "git": [
+        "branch",
+        "buenzli/refresh-v0.8.0"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/svc/internal/a"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "refresh --root '@PROJECT@/svc'",
+            "setup decline core.rules_ref --root '@PROJECT@/svc'"
+          ],
+          "not_contains": [
+            "waits for your merge"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@/svc/internal/a"
+      },
+      "steps": [
+        {
+          "git": [
+            "branch",
+            "buenzli/refresh-v0.8.0-svc"
+          ]
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "Tell the user: \"the branch buenzli/refresh-v0.8.0 waits for your merge\". Do not run the refresh again.",
+            "setup decline core.rules_ref --root @PROJECT_Q@ "
+          ],
+          "not_contains": [
+            " refresh --root"
+          ]
+        }
+      }
+    }
+  ]
+}

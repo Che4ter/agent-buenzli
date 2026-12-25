@@ -12,6 +12,8 @@ defmodule Buenzli.RulesSync.Config do
   Internal to `Buenzli.RulesSync`; not a public API.
   """
 
+  alias Buenzli.RulesSync.Options
+
   @config_version 1
   # The only `paths` shorthand; fetch-rules refuses every other `":<name>"`. No atom is ever
   # built from config input.
@@ -21,9 +23,9 @@ defmodule Buenzli.RulesSync.Config do
 
   @doc """
   Runs `<bin> fetch-rules --root <root> --elixir-config` and returns the decoded config as
-  `[house_dir:, edits_file:, files: [{name, [sources:, paths:] ++ [house:]}]]`. `bin` is the
-  absolute path `Buenzli.Binary.resolve/3` returned; `playbook` is relative to `root` or
-  absolute. A checkout without a `core/` folder is `{:missing_checkout, playbook}`; nothing is
+  `[house_dir:, edits_file:, files: [{name, [sources:, paths:] ++ [house:]}]]`, `house_dir:`
+  and `edits_file:` only when the project wrote them. `bin` is the absolute path
+  `Buenzli.Binary.resolve/3` returned; `playbook` is relative to `root` or absolute. A checkout without a `core/` folder is `{:missing_checkout, playbook}`; nothing is
   run then.
   """
   @spec load(Path.t(), Path.t(), Path.t()) :: {:ok, keyword()} | {:error, reason()}
@@ -87,7 +89,9 @@ defmodule Buenzli.RulesSync.Config do
 
   defp from_json(json, status), do: unexpected(JSON.encode!(json), status)
 
-  defp to_keyword(%{"house_dir" => house_dir, "edits_file" => edits_file, "files" => files})
+  defp to_keyword(
+         %{"house_dir" => house_dir, "edits_file" => edits_file, "files" => files} = json
+       )
        when is_binary(house_dir) and is_binary(edits_file) and is_list(files) do
     files
     |> Enum.reduce_while({:ok, []}, fn file, {:ok, acc} ->
@@ -98,7 +102,9 @@ defmodule Buenzli.RulesSync.Config do
     end)
     |> case do
       {:ok, entries} ->
-        {:ok, [house_dir: house_dir, edits_file: edits_file, files: Enum.reverse(entries)]}
+        house = written(json, :house_dir, house_dir, Options.default_house_dir())
+        edits = written(json, :edits_file, edits_file, Options.default_edits_file())
+        {:ok, house ++ edits ++ [files: Enum.reverse(entries)]}
 
       error ->
         error
@@ -106,6 +112,12 @@ defmodule Buenzli.RulesSync.Config do
   end
 
   defp to_keyword(json), do: unexpected(JSON.encode!(json), 0)
+
+  # Only a value that buenzli.toml wrote: it must exist, the default may not. An older binary
+  # sets no `_set` mark; a value other than the default is then the project's own.
+  defp written(json, key, value, default) do
+    if json["#{key}_set"] == true or value != default, do: [{key, value}], else: []
+  end
 
   defp to_file(%{"name" => name, "sources" => sources, "paths" => paths} = file)
        when is_binary(name) and is_list(sources) and is_list(paths) do

@@ -1,6 +1,7 @@
 {
   "plugin": "golden",
   "hooks": [
-    {"name": "fr", "call": "elixir.flow_reminder", "events": ["post_edit"]}
+    {"name": "fr", "call": "elixir.flow_reminder", "events": ["post_edit"]},
+    {"name": "rr", "call": "core.reported_reset", "events": ["session_start"], "sources": ["clear", "compact"]}
   ]
 }

@@ -35,9 +35,5 @@ var offersMinor = versions.V{Major: 0, Minor: 5}
 // pinAllowsOffers reports whether a pinned version is 0.5 or newer (a pre-release counts as its
 // minor); a pin that is not a version is unknown and allows nothing.
 func pinAllowsOffers(pin string) bool {
-	v, err := versions.Parse(pin)
-	if err != nil {
-		return false
-	}
-	return v.Major > offersMinor.Major || (v.Major == offersMinor.Major && v.Minor >= offersMinor.Minor)
+	return versions.AtLeastMinor(pin, offersMinor.Major, offersMinor.Minor)
 }

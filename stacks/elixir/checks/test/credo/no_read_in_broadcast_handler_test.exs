@@ -666,7 +666,145 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
 
     test "allow: has a params explanation" do
       text = NoReadInBroadcastHandler.explanations()[:params][:allow]
-      assert is_binary(text) and text != ""
+      assert text =~ "forbidden:"
+      assert text =~ "read no database"
+    end
+  end
+
+  describe "a derive module is matched by its full name" do
+    defp derive_source(name) do
+      """
+      defmodule MyAppWeb.NoteLive do
+        defmodule #{name} do
+          def derive(socket), do: Map.put(socket, :e, MyApp.Notes.list_entries(socket.note))
+        end
+      end
+      """
+    end
+
+    test "nested, with a plain and a `__MODULE__`-led name" do
+      for name <- ["ReferenceDerived", "__MODULE__.ReferenceDerived"],
+          do: name |> derive_source() |> check() |> assert_issue()
+    end
+
+    test "a name that cannot be known matches nothing" do
+      "unquote(name)" |> derive_source() |> check() |> refute_issues()
+    end
+  end
+
+  describe "a message the module sends to itself is no broadcast" do
+    defp handlers(body, publisher \\ "") do
+      module =
+        "defmodule Sample do\n  alias MyApp.Notes\n" <>
+          body <>
+          "\n  def handle_info({:entry_events, id}, s), do: {:noreply, assign(s, n: Notes.get_note!(id))}\nend\n"
+
+      [module, publisher]
+      |> Enum.reject(&(&1 == ""))
+      |> to_source_files()
+      |> run_check(NoReadInBroadcastHandler, [placeholders: :allow] ++ @params)
+      |> length()
+    end
+
+    for send <- [
+          "send(self(), {:entry_events, id})",
+          "Kernel.send(self(), {:entry_events, id})",
+          "self() |> send({:entry_events, id})",
+          "Process.send(self(), {:entry_events, id}, [])",
+          "Process.send_after(self(), {:entry_events, id}, 100)",
+          "Process.send_after(self(), {:entry_events, id, :x}, 100, abs: true)"
+        ] do
+      test "exempts #{send}" do
+        assert handlers("  def later(id), do: #{unquote(send)}") == 0
+      end
+    end
+
+    test "a send to another process, or of another tag, exempts nothing" do
+      assert handlers("  def later(pid, id), do: send(pid, {:entry_events, id})") == 1
+
+      assert handlers("  def later(p, id), do: Process.send_after(p, {:entry_events, id}, 1)") ==
+               1
+
+      assert handlers("  def later(id), do: register(self(), {:entry_events, id})") == 1
+      assert handlers("  def later(id), do: send(self(), {:clock_tick, id})") == 1
+      assert handlers("  def later(msg), do: send(self(), msg)") == 1
+    end
+
+    test "a send inside a ~H template counts" do
+      body = ~S'''
+        def render(assigns) do
+          ~H"""
+          <.form on_save={fn id -> send(self(), {:entry_events, id}) end} />
+          """
+        end
+      '''
+
+      assert handlers(body) == 0
+    end
+
+    test "a tag that is also broadcast, here or in another file of the run, stays a hit" do
+      self_send = "  def later(id), do: send(self(), {:entry_events, id})"
+
+      for call <- [
+            "Phoenix.PubSub.broadcast(P, \"t\", {:entry_events, id})",
+            "{:entry_events, id} |> broadcast()",
+            "broadcast_from!(self(), \"t\", {:entry_events, id})"
+          ] do
+        assert handlers(self_send <> "\n  def publish(id), do: #{call}") == 1
+      end
+
+      publisher =
+        "defmodule Publisher do\n  def publish(id), do: PubSub.broadcast(P, \"t\", {:entry_events, id})\nend\n"
+
+      assert handlers(self_send, publisher) == 1
+    end
+
+    test "a publisher outside the check's files: still counts" do
+      live =
+        to_source_file("""
+        defmodule Sample do
+          def later(id), do: send(self(), {:entry_events, id})
+          def handle_info({:entry_events, id}, s), do: {:noreply, MyApp.Notes.get_note!(id)}
+        end
+        """)
+
+      publisher =
+        to_source_file("""
+        defmodule Publisher do
+          def publish(id), do: PubSub.broadcast(P, "t", {:entry_events, id})
+        end
+        """)
+
+      exec = Execution.build() |> Execution.put_source_files([live, publisher])
+      params = [placeholders: :allow] ++ @params
+      :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, [live], params)
+
+      assert [_] = ExecutionIssues.get(exec, live)
+    end
+
+    test "a one-file run/2 (the hook) sees the file's own broadcast" do
+      file =
+        to_source_file("""
+        defmodule Sample do
+          def later(id), do: send(self(), {:entry_events, id})
+          def publish(id), do: PubSub.broadcast(P, "t", {:entry_events, id})
+          def handle_info({:entry_events, id}, s), do: {:noreply, MyApp.Notes.get_note!(id)}
+        end
+        """)
+
+      assert [_] = NoReadInBroadcastHandler.run(file, [placeholders: :allow] ++ @params)
+    end
+
+    test "honours broadcast-read-ok on a tag that stays a hit" do
+      """
+      defmodule Sample do
+        def later, do: send(self(), :clock_tick)
+        # broadcast-read-ok: the tick is shared
+        def handle_info({:entry_events, id}, s), do: {:noreply, MyApp.Notes.get_note!(id)}
+      end
+      """
+      |> check()
+      |> refute_issues()
     end
   end
 end

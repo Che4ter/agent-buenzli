@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
+	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 )
 
 func fakeElixir(present bool, err error) InitFunc {
@@ -237,5 +238,33 @@ func TestInitNotesPrintedAndEmptyBodySkipped(t *testing.T) {
 	}
 	if strings.HasSuffix(readToml(t, root), "\n\n") || strings.Contains(readToml(t, root), "\n\n\n") {
 		t.Errorf("blank block for an empty body: %q", readToml(t, root))
+	}
+}
+
+// TestInitSpecCommentTurnsTheUIOff: the commented [spec] lines, uncommented, are a config of a
+// project without a UI, and the comment names the section that takes the flow table's place.
+func TestInitSpecCommentTurnsTheUIOff(t *testing.T) {
+	cfg := accepted(t, "repo = \"r\"\nref = \"v1\"\nstacks = []\n"+strings.ReplaceAll(InitSpecComment, "\n# ", "\n"))
+	if cfg.Spec.HasUI() {
+		t.Errorf("HasUI() = true after uncommenting %q, want false", InitSpecComment)
+	}
+	if !strings.Contains(InitSpecComment, "Structure and boundaries") {
+		t.Errorf("InitSpecComment = %q, want it to name the section", InitSpecComment)
+	}
+}
+
+// TestDeepKeyExitsTwo: fetch-rules refuses a config with a key of 33 parts before it decodes it,
+// and the second decoding of a parsed text goes through the same limits.
+func TestDeepKeyExitsTwo(t *testing.T) {
+	deep := strings.Repeat("a.", 32) + "a = 1\n"
+	root := t.TempDir()
+	writeCfg(t, root, androidCfg+deep)
+	code, _, stderr := initMain(t, nil, "--root", root)
+	if code != 2 || !strings.Contains(stderr, "buenzli.toml: line 4: keys nested deeper than 32 levels; shorten the dotted key") {
+		t.Errorf("Main(--root) = %d, %q; want 2 and the refusal", code, stderr)
+	}
+	var got *tomlfile.DepthError
+	if _, err := (&ParsedConfig{text: deep}).decode(&configFile{}); !errors.As(err, &got) {
+		t.Errorf("decode(a key of 33 parts) = %v, want a *tomlfile.DepthError", err)
 	}
 }

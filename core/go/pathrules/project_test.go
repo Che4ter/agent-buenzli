@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
+	"github.com/Che4ter/agent-buenzli/core/go/sentstate"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -78,7 +79,7 @@ func TestSubfolderRuleIsSentWithItsRelativeNameAndKeptInState(t *testing.T) {
 	if again := handle(t, event(root, "s1", "lib/a.ex"), env(data, nil)); len(again) != 0 {
 		t.Errorf("sent twice in one session: %q", again)
 	}
-	if _, ok := newState(data, root, "s1").sent()["team/ui.md"]; !ok {
+	if _, ok := sentstate.Open(data, sentstate.PathRules, "path_rules", root, "s1").Sent()["team/ui.md"]; !ok {
 		t.Error("the state does not hold team/ui.md")
 	}
 	writeRule(t, root, "team/ui.md", own("paths:\n  - lib/**", "TEAM UI CHANGED"))

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
 // testOptions are the options the binary passes: the byte cap setup.MaxFileBytes; the file cap is
@@ -36,8 +38,8 @@ func TestSymlinkedIndexNotesOnStderr(t *testing.T) {
 }
 
 func TestUsageNamesConfigErrors(t *testing.T) {
-	if !strings.Contains(strings.Join(strings.Fields(Usage), " "), "any error reading buenzli.toml (check)") {
-		t.Errorf("Usage does not name config errors:\n%s", Usage)
+	if !strings.Contains(strings.Join(strings.Fields(Usage()), " "), "any error reading buenzli.toml (check)") {
+		t.Errorf("Usage does not name config errors:\n%s", Usage())
 	}
 }
 
@@ -159,7 +161,15 @@ func TestInventoryDefaultSpecFolders(t *testing.T) {
 // The usage names the inventory's file cap, the check's.
 func TestUsageNamesTheInventoryCap(t *testing.T) {
 	want := fmt.Sprintf("past the file cap of %d", defaultCheckMaxFiles)
-	if !strings.Contains(strings.Join(strings.Fields(Usage), " "), want) {
-		t.Errorf("Usage lacks %q:\n%s", want, Usage)
+	if !strings.Contains(strings.Join(strings.Fields(Usage()), " "), want) {
+		t.Errorf("Usage lacks %q:\n%s", want, Usage())
+	}
+}
+
+// TestUsageLinksTheFormatOnce: one plain URL, at the binary's tag.
+func TestUsageLinksTheFormatOnce(t *testing.T) {
+	want := "https://github.com/Che4ter/agent-buenzli/blob/v" + version.String() + "/core/docs-approach/README.md"
+	if got := Usage(); strings.Count(got, "https://") != 1 || !strings.Contains(got, " "+want+"\n") || strings.Contains(got, "](") {
+		t.Errorf("Usage() = %q, want the one plain URL %s", got, want)
 	}
 }

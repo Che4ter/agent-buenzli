@@ -1,0 +1,97 @@
+{
+  "name": "refresh-inside-the-range-offered",
+  "dispatch": "setup-core-items.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/go-a.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: buenzli fetch-rules --check\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "0 missing, 1 optional",
+            "- buenzli.toml pins v0.7.0; this plugin is v0.8.0. Fix: Ask the user one question: move the rules to v0.8.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v0.8.0 and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.8. Decline: @LAUNCHER_Q@ setup decline core.rules_refresh --root @PROJECT_Q@ --for v0.8 --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "core.rules_ref ",
+            "auto",
+            "always"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload": {
+        "session_id": "abc123",
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": "@PROJECT@"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/buenzli.toml",
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = false\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "0 missing, 1 optional",
+            "- buenzli.toml pins v0.7.0; this plugin is v0.8.0. Fix: Ask the user one question: move the rules to v0.8.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v0.8.0 and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.8. Decline: @LAUNCHER_Q@ setup decline core.rules_refresh --root @PROJECT_Q@ --for v0.8 --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "core.rules_ref ",
+            "auto",
+            "always"
+          ]
+        }
+      }
+    }
+  ]
+}

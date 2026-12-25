@@ -93,7 +93,16 @@ defmodule Buenzli.Credo.Common.Specs do
   Erlang module, a variable, `unquote`), and a name or `as:` that is not an atom, are left out.
   """
   @spec delegates(Macro.t()) :: %{optional(mfa_key()) => mfa_key()}
-  def delegates(ast) do
+  def delegates(ast),
+    do:
+      Map.new(delegate_definitions(ast), fn {facade, {target, _defaults}} -> {facade, target} end)
+
+  @doc """
+  `delegates/1` with, per facade arity, the default values a call of that arity leaves to the
+  facade, which evaluates them: `%{facade => {target, defaults}}`.
+  """
+  @spec delegate_definitions(Macro.t()) :: %{optional(mfa_key()) => {mfa_key(), [Macro.t()]}}
+  def delegate_definitions(ast) do
     aliases = Aliases.aliases(ast)
 
     {_ast, {_stack, acc}} =
@@ -104,11 +113,9 @@ defmodule Buenzli.Credo.Common.Specs do
 
   defp delegate_pre({:defdelegate, _, [funs, opts]} = node, {[mod | _] = stack, acc}, aliases)
        when is_list(opts) do
-    name = Enum.join(mod, ".")
-
     acc =
       if Keyword.keyword?(opts),
-        do: funs |> List.wrap() |> Enum.reduce(acc, &put_delegate(&2, &1, opts, name, aliases)),
+        do: funs |> List.wrap() |> Enum.reduce(acc, &put_delegate(&2, &1, opts, mod, aliases)),
         else: acc
 
     {node, {stack, acc}}
@@ -122,9 +129,14 @@ defmodule Buenzli.Credo.Common.Specs do
          target when is_binary(target) <- delegate_target(Keyword.get(opts, :to), mod, aliases),
          as when is_atom(as) <- Keyword.get(opts, :as, name) do
       full = length(args)
-      required = Enum.count(args, &(not match?({:\\, _, [_, _]}, &1)))
+      defaults = for {:\\, _, [_arg, value]} <- args, do: value
+      required = full - length(defaults)
 
-      Enum.reduce(required..full//1, acc, &Map.put_new(&2, {mod, name, &1}, {target, as, full}))
+      # Elixir fills the optional arguments from the left.
+      Enum.reduce(required..full//1, acc, fn arity, acc ->
+        left_out = Enum.drop(defaults, arity - required)
+        Map.put_new(acc, {mod, name, arity}, {{target, as, full}, left_out})
+      end)
     else
       _ -> acc
     end
@@ -151,29 +163,21 @@ defmodule Buenzli.Credo.Common.Specs do
 
   # --- collect ---
 
-  defp pre({:defmodule, _, [{:__aliases__, _, parts} | _]} = node, {stack, acc}, _aliases) do
-    parent = List.first(stack)
-
-    full =
-      case parts do
-        [{:__MODULE__, _, c} | tail] when is_atom(c) -> if parent, do: parent ++ tail
-        _ -> (parent || []) ++ parts
-      end
-
-    full = if full && Enum.all?(full, &is_atom/1), do: full, else: [:"?"]
-    {node, {[full | stack], acc}}
+  # Every `defmodule` is pushed, one with an unknown name as "?", which no lookup asks for.
+  defp pre({:defmodule, meta, [_ | _]} = node, {stack, acc}, aliases) do
+    name = Aliases.full_name([{:__MODULE__, meta, nil}], aliases) || "?"
+    {node, {[name | stack], acc}}
   end
 
   defp pre({:@, _, [{kind, _, [type]}]} = node, {[mod | _] = stack, acc}, aliases)
        when kind in [:spec, :type, :typep, :opaque] do
     key = if kind == :spec, do: :spec, else: :type
-    name = Enum.join(mod, ".")
-    {node, {stack, put(acc, key, name, normalize(type, name, aliases))}}
+    {node, {stack, put(acc, key, mod, normalize(type, mod, aliases))}}
   end
 
   defp pre(node, state, _aliases), do: {node, state}
 
-  defp post({:defmodule, _, [{:__aliases__, _, _} | _]} = node, {[_ | stack], acc}),
+  defp post({:defmodule, _, [_ | _]} = node, {[_ | stack], acc}),
     do: {node, {stack, acc}}
 
   defp post(node, state), do: {node, state}

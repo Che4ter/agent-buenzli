@@ -1,13 +1,28 @@
 #!/usr/bin/env bash
-# Runs every "How to test" suite of CLAUDE.md (the public CI jobs plus the local checks) and ends with
+# Runs every "How to test" suite of scripts/README.md (the public CI jobs plus the local checks) and ends with
 # two fixed lines: "CHECK: <N> passed, <F> failed" and "CHECK finished in <S>s". Exit 0 only if F = 0.
-# Every change that adds, moves or removes a test suite updates SUITES here and CLAUDE.md "How to test".
+# Every change that adds, moves or removes a test suite updates SUITES here and scripts/README.md "How to test".
+# Independent suites run at the same time, at most N of them (--jobs N, default 4; --jobs 1: one after the other, in
+# the order of SUITES). SUITE_GROUPS says which: the suites of one group run in order, groups beside each other, and a
+# suite without a group runs alone. Needs bash 5.1 (`wait -n -p`). INT, TERM or HUP ends every suite (exit 128 + signal).
+# Usage: scripts/check [--jobs N]
 # Private-only suites (denylist scan of the tree, export stage scan, export public tests) run only where evidence/ exists.
 set -u
+jobs=4
+if [ $# -gt 0 ]; then
+  if [ $# -ne 2 ] || [ "$1" != --jobs ] || ! [[ $2 =~ ^[1-9][0-9]?$ ]]; then
+    echo "usage: check [--jobs N] (N from 1 to 99)" >&2; exit 2
+  fi
+  jobs=$2
+fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 2
+# in a git hook these name the user's repository; the suites run git in temporary ones. The two that only carry
+# `-c` settings stay, as in scripts/git_env.py
+# shellcheck disable=SC2046 # reason: one word per variable name
+unset $(git rev-parse --local-env-vars | grep -v -x -e GIT_CONFIG_PARAMETERS -e GIT_CONFIG_COUNT)
 start=$(date +%s)
-pass=0; fail=0; failed=()
+pass=0; fail=0
 
 # Python test dependencies live in a repo-local venv (git-ignored), from a pinned requirements file.
 # A failed bootstrap counts as a failed suite (never only a message). The stamp .venv/.requirements.sha256 holds the
@@ -43,6 +58,7 @@ SUITES=(
   "elixir: compile|cd stacks/elixir/checks && mix compile --warnings-as-errors"
   "elixir: credo|cd stacks/elixir/checks && mix credo --strict"
   "plugin: credo_changed fixture|bash stacks/elixir/test/hooks/credo_changed_test.sh"
+  "plugin: refresh end to end|sh stacks/elixir/test/refresh_test.sh"
   "plugin: build-local and launcher|bash scripts/test/build-local-test.sh"
   "plugin: skill names|bash stacks/elixir/test/skills/skill_names_test.sh"
   "scripts: fetch-rules|bash scripts/test/fetch-rules-test.sh"
@@ -62,7 +78,7 @@ SUITES=(
   "setup: install.ps1|if command -v pwsh >/dev/null 2>&1; then pwsh -File scripts/test/install-ps1-test.ps1; else echo 'SKIP: pwsh not installed (CI runs it)'; fi"
   # PSScriptAnalyzer at the pin of harnesses/toolchains.txt (saved into a temp module folder by scripts/lint-powershell.ps1;
   # settings harnesses/PSScriptAnalyzerSettings.psd1) on scripts/lint-files powershell; any record, a failing or an empty
-  # list fails the suite. Without pwsh it is SKIP, like setup: install.ps1 (CI runs it on ubuntu-24.04 and windows-latest).
+  # list fails the suite. Without pwsh it is SKIP, like setup: install.ps1 (CI runs it on ubuntu-26.04 and windows-latest).
   "powershell: PSScriptAnalyzer|if command -v pwsh >/dev/null 2>&1; then files=\$(scripts/lint-files powershell) && [ -n \"\$files\" ] && printf '%s\\n' \"\$files\" | xargs -d '\\n' pwsh -NoProfile -File scripts/lint-powershell.ps1; else echo 'SKIP: pwsh not installed (CI runs it)'; fi"
   "scripts: release zip and workflow|.venv/bin/python -m pytest -q scripts/test/test_build_release_zip.py scripts/test/test_release_workflow.py scripts/test/test_release_notes.py"
   "scripts: publish-install-source|.venv/bin/python -m pytest -q scripts/test/test_publish_install_source.py scripts/test/test_sha256sums_cases.py"
@@ -76,16 +92,29 @@ SUITES=(
   "go: staticcheck|go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."
   # golang.org/x/vuln at the pin of scripts/test/test_toolchain_pins.py (GOVULNCHECK); a reachable vulnerability fails
   # the suite, and so does a missing network (the vulnerability database is online only): intended, never a skip.
-  "go: govulncheck|go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./..."
+  "go: govulncheck|go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./..."
+  # -count=1: the golden cases build the binary in a child process, so the test cache does not see the handler
+  # sources and would answer for the old ones.
   # includes the golden cases (harnesses/golden/); the second run is the goldentest-tagged tests (the hook seams
   # of core/go/testhooks and the binary they are built into), which the untagged run skips
-  "go: test|CGO_ENABLED=1 go test -race ./... && CGO_ENABLED=1 go test -race -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/"
+  "go: test|CGO_ENABLED=1 go test -race -count=1 ./... && CGO_ENABLED=1 go test -race -count=1 -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/"
+  # The Rust hooks, setup items and README blocks on the real cargo, Clippy and rustfmt: the toolchain of the rust row
+  # of harnesses/toolchains.txt, first on PATH. A missing tool or another version fails, never skips (build tag rusttools).
+  "rust: hooks on the real tools|go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/..."
+  # every ban path of stacks/rust/README.md against the real crates; needs the same toolchain and the network
+  "rust: ban paths|go test -count=1 -tags rusttools -run '^TestBanPaths\$' ./stacks/rust/hooks/lintsetup/"
   # the repo's own docs/ in docs format 1 (the binary of the build prelude)
   "docs: check|\"\$BUENZLI_BIN\" docs check --root ."
+  # the repo's own generated .claude/rules/ against the ref of buenzli.toml (the binary of the build prelude; needs
+  # the network once per ref); a copy without buenzli.toml has no generated rules and passes
+  "rules: fetch-rules check|[ ! -f buenzli.toml ] || \"\$BUENZLI_BIN\" fetch-rules --check"
+  # The age and the known security problems of the pinned tools (scripts/freshness.py names the sources). A lookup that
+  # fails is SKIP here and red at the release (needs the network); exemptions: harnesses/toolchain-exemptions.txt
+  "toolchain: freshness|scripts/check-freshness"
   # The pinned shellcheck image (config .shellcheckrc) on scripts/lint-files sh with -s sh and bash with -s bash; a failing
   # or empty list fails the suite. label=disable instead of a :Z mount: the tree keeps its SELinux labels.
   "shell: shellcheck|{ command -v podman >/dev/null || { echo 'podman not on PATH (required for the gate)'; exit 1; }; } && image=\$(awk '\$1 == \"shellcheck\" {print \$2 \"@\" \$3}' harnesses/toolchains.txt) && [ -n \"\$image\" ] && sh_files=\$(scripts/lint-files sh) && [ -n \"\$sh_files\" ] && bash_files=\$(scripts/lint-files bash) && [ -n \"\$bash_files\" ] && printf '%s\\n' \"\$sh_files\" | xargs -d '\\n' podman run --rm --security-opt label=disable -v \"\$PWD:/mnt:ro\" -w /mnt \"\$image\" -s sh && printf '%s\\n' \"\$bash_files\" | xargs -d '\\n' podman run --rm --security-opt label=disable -v \"\$PWD:/mnt:ro\" -w /mnt \"\$image\" -s bash"
-  "ci: actionlint|{ command -v podman >/dev/null || { echo 'podman not on PATH (required for the gate)'; exit 1; }; } && image=\$(awk '\$1 == \"actionlint\" {print \$2 \"@\" \$3}' harnesses/toolchains.txt) && podman run --rm -v \"\$PWD/.github/workflows:/w:ro,Z\" \"\$image\" -color=false /w/ci.yml /w/release.yml"
+  "ci: actionlint|{ command -v podman >/dev/null || { echo 'podman not on PATH (required for the gate)'; exit 1; }; } && image=\$(awk '\$1 == \"actionlint\" {print \$2 \"@\" \$3}' harnesses/toolchains.txt) && podman run --rm -v \"\$PWD/.github:/w:ro,Z\" \"\$image\" -color=false -config-file /w/actionlint.yaml /w/workflows/ci.yml /w/workflows/release.yml"
 )
 [ -d evidence ] && SUITES+=("tree: denylist scan|out=\$(scripts/denylist-scan --tree) && [ -z \"\$out\" ]")
 # Stages the export into a temp folder (its own log file, never the repo's) and needs exit 0. export-stage
@@ -103,6 +132,65 @@ SUITES=(
 [ -f requirements-dev.txt ] && SUITES+=("python: ruff|files=\$(scripts/lint-files python) && [ -n \"\$files\" ] && printf '%s\\n' \"\$files\" | xargs -d '\\n' .venv/bin/ruff check && printf '%s\\n' \"\$files\" | xargs -d '\\n' .venv/bin/ruff format --check")
 [ -f requirements-dev.txt ] && SUITES+=("python: pip-audit|.venv/bin/pip-audit -r requirements-dev.txt --strict")
 
+# "<suite>|<group>": the suites of one group share something they write, or belong together, and run in the order of
+# SUITES; the groups start in the order of this table (the long ones first). A suite that is not named here runs alone:
+# leave out one that depends on timing, and any suite until you know what it writes. `go: test` and
+# `export: public tests` (it runs `go test` too) measure elapsed time.
+SUITE_GROUPS=(
+  # ~/.cache/powershell
+  "setup: install.ps1|powershell"
+  "powershell: PSScriptAnalyzer|powershell"
+  # .pytest_cache
+  "python: pytest|pytest"
+  "scripts: release zip and workflow|pytest"
+  "scripts: publish-install-source|pytest"
+  "scripts: publish-release|pytest"
+  # _build, deps and tmp of stacks/elixir/checks; the go command walks that folder for ./... and fails when a
+  # folder goes away under it
+  "elixir: mix test|elixir"
+  "elixir: format|elixir"
+  "elixir: compile|elixir"
+  "elixir: credo|elixir"
+  "plugin: credo_changed fixture|elixir"
+  "go: vet|elixir"
+  "go: vet other targets|elixir"
+  "go: staticcheck|elixir"
+  "go: govulncheck|elixir"
+  # writes only its own temp folder; its Mix compiles beside the other groups
+  "plugin: refresh end to end|refresh"
+  # the container storage of podman
+  "shell: shellcheck|podman"
+  "ci: actionlint|podman"
+  # each of these writes only its own temp folder and caches that are safe for several processes
+  "scripts: public-release|public-release"
+  "scripts: build and verify binaries|binaries"
+  "export: stage scan|export-scan"
+  "scripts: export-stage|export-stage"
+  "python: pip-audit|pip-audit"
+  "toolchain: freshness|freshness"
+  "tree: denylist scan|denylist-tree"
+  "scripts: denylist-scan tests|denylist-tests"
+  "scripts: check venv bootstrap|venv-bootstrap"
+  "scripts: fetch-rules|fetch-rules"
+  # builds in its own temp folder; the registry cache of Cargo is safe for several processes
+  "rust: ban paths|rust"
+  "setup: install.sh|install-sh"
+  "scripts: workflow template|workflow-template"
+  "plugin: build-local and launcher|plugin"
+  "plugin: skill names|plugin"
+  "claude: plugin validate|plugin"
+  "plugin: install from build-local|plugin"
+  "scripts: check-rule-lines|short"
+  "scripts: next-rule-id|short"
+  "scripts: lint-files|short"
+  "version: consistency|short"
+  "tree: rule lines|short"
+  "go: gofmt|short"
+  "docs: check|short"
+  "rules: fetch-rules check|short"
+  "python: ruff|short"
+)
+
 log=$(mktemp -d)
 # The temp folder (the built binary and every suite's log) is removed when every suite passed; after a failure it
 # stays, since the FAIL lines name logs in it (said once, before the two final CHECK lines). The trap only removes.
@@ -110,24 +198,123 @@ cleanup() {
   if [ "$fail" -eq 0 ]; then rm -rf "$log"; fi
 }
 trap cleanup EXIT
+
+# launch LOG COMMAND...: runs COMMAND in the background in a process group of its own (what `set -m` is for); $! is it.
+# Only here: with it on, a foreground command would own the terminal and Ctrl-C would not reach this script.
+launch() {
+  local out=$1; shift
+  set -m
+  "$@" </dev/null >"$out" 2>&1 &
+  set +m
+}
+
+# The process groups below this script, without its own. A suite's children may lead groups themselves.
+groups_below() {
+  ps -A -o pid=,ppid=,pgid= | awk -v top=$$ '
+    { parent[$1] = $2; group[$1] = $3 }
+    END {
+      for (pid in parent) {
+        for (up = pid; up in parent && up != top; up = parent[up]) {}
+        if (up == top && group[pid] != group[top]) print group[pid]
+      }
+    }' | sort -u
+}
+
+# await_groups TENTHS: waits until no process of the groups of stop() exists, at most about TENTHS/10 s
+await_groups() {
+  local group tries
+  for ((tries = $1; tries > 0; tries--)); do
+    for group in "${groups[@]}"; do
+      if kill -0 -- "-$group" 2>/dev/null; then sleep 0.1; continue 2; fi
+    done
+    return
+  done
+}
+
+# stop CODE: ends what runs (TERM, after 2 s KILL), removes the temp folder and exits with CODE.
+stop() {
+  trap '' INT TERM HUP
+  local group groups
+  mapfile -t groups < <(groups_below)
+  for group in "${groups[@]}"; do kill -TERM -- "-$group"; done 2>/dev/null
+  await_groups 20
+  for group in "${groups[@]}"; do kill -KILL -- "-$group"; done 2>/dev/null
+  # a killed process is not gone at once, and it may still hold a file of $log; `wait` would see only the children of
+  # this script. One that the kernel cannot end does not hold the script for ever.
+  await_groups 100
+  rm -rf "$log"
+  echo "check: interrupted" >&2
+  exit "$1"
+}
+trap 'stop 130' INT
+trap 'stop 143' TERM
+trap 'stop 129' HUP
+
 # Build prelude: the binary is built once with the global build flags (no commit sha) into the
 # check's temp folder; later suites find it in BUENZLI_BIN. A failed build counts as one failed suite.
-if scripts/build-binary "$log/buenzli" >"$log/go_build.log" 2>&1; then
+launch "$log/go_build.log" scripts/build-binary "$log/buenzli"
+if wait $!; then
   export BUENZLI_BIN="$log/buenzli"
   # The Elixir suites run this dev build, which no release SHA256SUMS names: the one local place that says so.
   export BUENZLI_BIN_UNVERIFIED=1
 else
   SUITES+=("go: build|cat \"$log/go_build.log\"; exit 1")
 fi
-for entry in "${SUITES[@]}"; do
-  name=${entry%%|*}; cmd=${entry#*|}
-  f="$log/$(echo "$name" | tr -c 'a-zA-Z0-9' '_').log"
-  if (cd "$root" && bash -c "$cmd") >"$f" 2>&1; then
+
+log_of() { echo "$log/$(echo "$1" | tr -c 'a-zA-Z0-9' '_').log"; }
+
+# report NAME CODE: counts an ended suite and prints its lines in one piece
+report() {
+  local name=$1 f
+  f=$(log_of "$name")
+  if [ "$2" -eq 0 ]; then
     pass=$((pass+1)); echo "ok   $name"
+    # what a passing suite left out or lets through is said, since its log is removed
+    grep -aE '^(SKIP|EXEMPT|NOTE)[: ]' "$f" | sed 's/^/     /'
   else
-    fail=$((fail+1)); failed+=("$name"); echo "FAIL $name (log: $f)"; tail -n 15 "$f" | sed 's/^/     /'
+    fail=$((fail+1)); echo "FAIL $name (log: $f)"; tail -n 15 "$f" | sed 's/^/     /'
   fi
-done
+}
+
+# run_lanes LIMIT LANE...: a lane is a list of indexes of SUITES that run one after the other ("0 1 4"); lanes run
+# beside each other, at most LIMIT at a time.
+run_lanes() {
+  local limit=$1 lane index pid code; shift
+  local -A index_of=() rest_of=() # by the pid of a running suite
+  while :; do
+    while [ $# -gt 0 ] && [ "${#index_of[@]}" -lt "$limit" ]; do
+      read -r index lane <<<"$1"; shift
+      launch "$(log_of "${SUITES[index]%%|*}")" bash -c "${SUITES[index]#*|}"
+      index_of[$!]=$index; rest_of[$!]=$lane
+    done
+    [ "${#index_of[@]}" -gt 0 ] || return 0
+    wait -n -p pid "${!index_of[@]}" 2>/dev/null; code=$?
+    report "${SUITES[index_of[$pid]]%%|*}" "$code"
+    [ -z "${rest_of[$pid]}" ] || set -- "${rest_of[$pid]}" "$@"
+    unset "index_of[$pid]" "rest_of[$pid]"
+  done
+}
+
+if [ "$jobs" -eq 1 ]; then
+  run_lanes 1 "${!SUITES[*]}"
+else
+  declare -A group_of=() lane_of=()
+  order=()
+  for entry in "${SUITE_GROUPS[@]}"; do
+    group=${entry#*|}
+    group_of[${entry%%|*}]=$group
+    [ -n "${lane_of[$group]+x}" ] || { order+=("$group"); lane_of[$group]=; }
+  done
+  alone=
+  for index in "${!SUITES[@]}"; do
+    group=${group_of[${SUITES[index]%%|*}]-}
+    if [ -n "$group" ]; then lane_of[$group]+="$index "; else alone+="$index "; fi
+  done
+  lanes=()
+  for group in "${order[@]}"; do [ -z "${lane_of[$group]}" ] || lanes+=("${lane_of[$group]}"); done
+  run_lanes "$jobs" "${lanes[@]}"
+  [ -z "$alone" ] || run_lanes 1 "$alone"
+fi
 if [ "$fail" -ne 0 ]; then echo "CHECK logs kept in $log"; fi
 echo "CHECK: $pass passed, $fail failed"
 echo "CHECK finished in $(( $(date +%s) - start ))s"

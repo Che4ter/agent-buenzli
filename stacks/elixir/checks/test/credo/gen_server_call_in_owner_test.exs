@@ -136,4 +136,32 @@ defmodule Buenzli.Credo.GenServerCallInOwnerTest do
       |> assert_issue()
     end
   end
+
+  test "an aliased `use` of a wrapper makes the module an owner" do
+    """
+    defmodule Sample.A do
+      alias Sample.Wrapper
+      use Wrapper
+
+      def a(pid), do: GenServer.call(pid, :a)
+    end
+
+    defmodule Sample.B do
+      alias GenServer, as: GS
+      use GS
+
+      def b(pid), do: GenServer.call(pid, :b)
+    end
+
+    defmodule Sample.C do
+      alias GenServer, as: GS
+      @behaviour GS
+
+      def c(pid), do: GenServer.call(pid, :c)
+    end
+    """
+    |> to_source_file()
+    |> run_check(GenServerCallInOwner, server_uses: [GenServer, Sample.Wrapper])
+    |> refute_issues()
+  end
 end

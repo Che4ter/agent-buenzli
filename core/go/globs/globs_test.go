@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 type triple struct {
@@ -145,12 +147,9 @@ func TestDotfilesAndDotFoldersMatch(t *testing.T) {
 
 func TestBraceExpansionBounded(t *testing.T) {
 	glob := strings.Repeat("{a,b}", 11) + "/x" // 2048 expansions > MaxExpansions
-	m := Compile(glob)                         // used unexpanded: literal braces
+	m := Compile(glob)                         // used unexpanded: matches nothing
 	if m.Match("aaaaaaaaaaa/x") {
 		t.Error("an over-limit glob must not expand")
-	}
-	if !m.Match(glob) {
-		t.Error("an over-limit glob matches itself with literal braces")
 	}
 	small := strings.Repeat("{a,b}", 9) + "/x" // 512 expansions, within the limit
 	if !Matches(small, "aaaaaaaaa/x") {
@@ -158,7 +157,7 @@ func TestBraceExpansionBounded(t *testing.T) {
 	}
 }
 
-func TestBraceNestingDepthFallsBackToLiteral(t *testing.T) {
+func TestBraceNestingDepthIsNotExpanded(t *testing.T) {
 	deep := strings.Repeat("{a,", 1000) + "x" + strings.Repeat("}", 1000)
 	if Matches(deep, "a") {
 		t.Error("a glob nested past the depth bound is used unexpanded")
@@ -189,7 +188,13 @@ var cases = []triple{
 	{"**/build.gradle*", "app/build.gradle.kts", true},
 	{"**/build.gradle*", "build.gradle", true},
 	{"**/build.gradle*", "app/settings.gradle", false},
-	{"lib/**", "lib", true},                            // OQ 59: a trailing "/**" also matches the folder itself
+	{"lib/**", "lib", true}, // OQ 59: a trailing "/**" also matches the folder itself
+	{"**/src/**/tests.rs", "crates/a/src/x/tests.rs", true},
+	{"**/src/**/tests.rs", "crates/a/tests/it.rs", false},
+	{"**/src/**/*{client,http,api,fetch,download}*.rs", "src/net/http_client.rs", true},
+	{"**/src/**/*{client,http,api,fetch,download}*.rs", "src/net/server.rs", false},
+	{"**/src/**/{client,http,api}/**/*.rs", "crates/a/src/api/v1/mod.rs", true},
+	{"**/src/**/{client,http,api}/**/*.rs", "crates/a/src/apis/mod.rs", false},
 	{"apps/*/lib/**", "apps/shop/lib/shop/a.ex", true}, // an Elixir umbrella app (core-structure.md)
 	{"apps/*/lib/**", "apps/shop/test/a_test.exs", false},
 	{"apps/*/lib/**", "apps/a/b/lib/c.ex", false}, // * is one segment
@@ -216,6 +221,14 @@ var cases = []triple{
 	{"**/src/{main,*Main}/**/ui/**/*.kt", "feat/src/main/x/Screen.kt", false},
 	{"**/src/main/**/ui/**/*.kt", "a/src/main/b/ui/c/D.kt", true},
 	{"**/src/main/**/ui/**/*.kt", "a/src/main/b/uix/D.kt", false},
+	{"**/src/{main,*Main}/**/{data,domain}/**", "shared/src/androidMain/x/domain/A.kt", true},
+	{"**/src/{main,*Main}/**/{data,domain}/**", "core/data/src/main/res/values/strings.xml", false},
+	{"**/{data,domain,network,database}/src/{main,*Main}/**/*.kt", "core/network/src/main/kotlin/A.kt", true},
+	{"**/{data,domain,network,database}/src/{main,*Main}/**/*.kt", "core/data/src/main/AndroidManifest.xml", false},
+	{"**/feature/**/src/{main,*Main}/**/*.kt", "feature/notes/src/main/kotlin/A.kt", true},
+	{"**/feature/**/src/{main,*Main}/**/*.kt", "feature/notes/src/main/res/values/strings.xml", false},
+	{"**/{model,domain}/src/main/**/*.kt", "core/model/src/main/kotlin/Note.kt", true},
+	{"**/{model,domain}/src/main/**/*.kt", "core/model/src/test/kotlin/NoteTest.kt", false},
 	{"**/src/*Test/**", "app/src/androidTest/A.kt", true},
 	{"**/src/*Test/**", "app/src/main/A.kt", false},
 	{"**/res/values*/**", "app/src/main/res/values-de/strings.xml", true},
@@ -425,24 +438,34 @@ func TestTreeFileLoadsOn(t *testing.T) {
 		rel, path string
 		want      bool
 	}{
-		{"stacks/go/rules/design.md", "docs/specs/x.md", true},                  // go-design.md on a spec
-		{"stacks/go/rules/design.md", "docs/superpowers/plans/x.md", true},      // and on a plan
-		{"stacks/go/rules/design.md", "internal/a/a.go", false},                 // never on code
-		{"stacks/android/rules/design.md", "docs/specs/x.md", true},             // android-design.md on a spec
-		{"stacks/android/rules/design.md", "docs/superpowers/plans/x.md", true}, // and on a plan
-		{"stacks/android/rules/design.md", "app/src/main/java/a/A.kt", false},   // never on code
-		{"stacks/android/rules/design.md", "internal/a/a.go", false},            // nor on Go code
-		{"stacks/go/rules/testing.md", "a_test.go", true},                       // go-testing.md on a root test file
-		{"stacks/go/rules/testing.md", "a.go", false},                           // not on code
-		{"stacks/go/rules/code.md", "main.go", true},                            // flat module: every code file loads
+		{"stacks/go/rules/design.md", "docs/specs/x.md", true},                               // go-design.md on a spec
+		{"stacks/go/rules/design.md", "docs/superpowers/plans/x.md", true},                   // and on a plan
+		{"stacks/go/rules/design.md", "internal/a/a.go", false},                              // never on code
+		{"stacks/android/rules/design.md", "docs/specs/x.md", true},                          // android-design.md on a spec
+		{"stacks/android/rules/design.md", "docs/superpowers/plans/x.md", true},              // and on a plan
+		{"stacks/android/rules/design.md", "app/src/main/java/a/A.kt", false},                // never on code
+		{"stacks/android/rules/design.md", "internal/a/a.go", false},                         // nor on Go code
+		{"stacks/android/modules/kmp.md", "core/model/src/main/kotlin/com/x/Note.kt", true},  // a pure module
+		{"stacks/android/modules/kmp.md", "core/domain/src/main/kotlin/com/x/Note.kt", true}, // another
+		{"stacks/android/modules/kmp.md", "app/src/main/java/com/x/MainActivity.kt", false},  // not the app
+		{"stacks/go/rules/testing.md", "a_test.go", true},                                    // go-testing.md on a root test file
+		{"stacks/go/rules/testing.md", "a.go", false},                                        // not on code
+		{"stacks/go/rules/code.md", "main.go", true},                                         // flat module: every code file loads
 		{"stacks/go/rules/api.md", "main.go", true},
 		{"stacks/go/rules/errors.md", "main.go", true},
 		{"stacks/go/rules/concurrency.md", "main.go", true},
 		{"stacks/go/rules/security.md", "main.go", true},
 		{"stacks/go/rules/commands.md", "main.go", true},
-		{"stacks/go/rules/errors.md", "a/main.go", false},        // /*.go is anchored: a nested non-code package misses
-		{"stacks/go/rules/errors.md", "svc/internal/x.go", true}, // nested module
-		{"stacks/go/rules/modules.md", "main.go", false},         // go.mod only
+		{"stacks/go/rules/errors.md", "a/main.go", false},                    // /*.go is anchored: a nested non-code package misses
+		{"stacks/go/rules/errors.md", "svc/internal/x.go", true},             // nested module
+		{"stacks/go/rules/modules.md", "main.go", false},                     // go.mod only
+		{"stacks/rust/rules/design.md", "docs/specs/x.md", true},             // rust-design.md on a spec
+		{"stacks/rust/rules/design.md", "docs/superpowers/plans/x.md", true}, // and on a plan
+		{"stacks/rust/rules/design.md", "src/lib.rs", false},                 // never on code
+		{"stacks/rust/rules/testing.md", "crates/a/tests/it.rs", true},       // a test target of a member
+		{"stacks/rust/rules/testing.md", "src/x/tests.rs", true},             // unit tests in their own file
+		{"stacks/rust/rules/testing.md", "benches/b.rs", true},
+		{"stacks/rust/rules/testing.md", "src/lib.rs", false}, // not on code
 	} {
 		t.Run(c.rel+" "+c.path, func(t *testing.T) {
 			if got := loadsOn(t, c.rel, c.path); got != c.want {
@@ -554,6 +577,35 @@ func TestCoreGoRowLoadsOn(t *testing.T) {
 	}
 }
 
+func TestCoreRustRowLoadsOn(t *testing.T) {
+	code := []string{"core-writes.md", "core-time.md", "core-input.md", "core-fs.md", "core-structure.md"}
+	for _, c := range []struct {
+		path string
+		want []string // the core files with a Rust column of code globs that load on path
+	}{
+		{"src/lib.rs", code},
+		{"crates/a/src/x/y.rs", code}, // a workspace member
+		{"crates/a/tests/it.rs", []string{"core-time-tests.md", "core-input.md"}},
+		{"src/x/tests.rs", []string{"core-writes.md", "core-time.md", "core-time-tests.md", "core-input.md", "core-fs.md", "core-structure.md"}},
+		{"build.rs", nil},
+		{"benches/b.rs", nil},
+		{"examples/x.rs", nil},
+		{"src/notes.md", nil}, // only Rust files
+	} {
+		t.Run(c.path, func(t *testing.T) {
+			var got []string
+			for _, file := range []string{"core-writes.md", "core-time.md", "core-time-tests.md", "core-input.md", "core-fs.md", "core-structure.md"} {
+				if slices.ContainsFunc(coreRow(t, "Rust", file), func(g string) bool { return Matches(g, c.path) }) {
+					got = append(got, file)
+				}
+			}
+			if diff := cmp.Diff(c.want, got); diff != "" {
+				t.Errorf("core files of the Rust row on %q (-want +got):\n%s", c.path, diff)
+			}
+		})
+	}
+}
+
 // TestCoreStructureElixir: core-structure.md names no app, so an Elixir umbrella loads it on
 // apps/*/lib/** through both the delivered row and the playbook frontmatter, with no override.
 func TestCoreStructureElixir(t *testing.T) {
@@ -596,8 +648,8 @@ func TestCompileRuleSharesTheExpansionBudget(t *testing.T) {
 	if len(ms) != 2 || !ms[0].Match("lib/a5.ex") {
 		t.Fatalf("the first glob is not expanded: %d matchers", len(ms))
 	}
-	if ms[1].Match("test/b5.ex") || !ms[1].Match(g2) {
-		t.Error("the second glob is expanded past the rule's budget, or not matched with literal braces")
+	if ms[1].Match("test/b5.ex") || !ms[1].Never() {
+		t.Error("the second glob is expanded past the rule's budget, or matches something")
 	}
 	if !Compile(g2).Match("test/b5.ex") {
 		t.Error("Compile of the second glob alone is not expanded")
@@ -639,8 +691,8 @@ func TestCompileRuleBoundsTheExpansionWork(t *testing.T) {
 		t.Error("the first glob is not expanded")
 	}
 	for i := 1; i < len(rule); i++ {
-		if !ms[i].Match(rule[i]) || ms[i].Match(fmt.Sprintf("work%02d/123.ex", i)) {
-			t.Errorf("glob %d is not matched with literal braces", i+1)
+		if !ms[i].Never() {
+			t.Errorf("glob %d is over the budget and matches something", i+1)
 		}
 	}
 }
@@ -766,8 +818,8 @@ func TestCompileRuleBuildsNothingThatDoesNotFit(t *testing.T) {
 	if n != 0 {
 		t.Errorf("%d patterns built for globs over the budget", n)
 	}
-	if !ms[7].Match(rule[7]) {
-		t.Error("a glob over the budget is not matched with literal braces")
+	if !ms[7].Never() {
+		t.Error("a glob over the budget matches something")
 	}
 	unclosed := "a" + strings.Repeat("{", 60000)
 	if ms := CompileRule([]string{unclosed}); !ms[0].Match(unclosed) {
@@ -792,13 +844,37 @@ func TestSizeAtItsBounds(t *testing.T) {
 	}
 }
 
-func TestUnexpandedGlobKeepsItsEscapes(t *testing.T) {
-	g := `x\{y\}/` + alternatives("a", MaxExpansions+1)
-	literal := "x{y}/" + alternatives("a", MaxExpansions+1)
-	if !Compile(g).Match(literal) || !CompileRule([]string{g})[0].Match(literal) {
-		t.Errorf("a glob over the budget does not match its literal path")
+// Claude Code bounds only patterns with braces: a glob without a brace group that is over the
+// byte bound by itself still matches as written.
+func TestLongGlobWithoutBracesMatches(t *testing.T) {
+	long := strings.Repeat("a", MaxExpansionBytes+1)
+	if !Compile(long).Match(long) {
+		t.Errorf("Compile of a %d-byte glob without braces does not match its own path", len(long))
 	}
-	if Compile(g).Match(`x\{y\}/` + alternatives("a", MaxExpansions+1)) {
-		t.Errorf("an escaped brace matches a backslash")
+	if !CompileRule([]string{long})[0].Match(long) {
+		t.Errorf("CompileRule of a %d-byte glob without braces does not match its own path", len(long))
+	}
+}
+
+// Claude Code: a pattern over the budget is used unexpanded "and its literal braces match no
+// files", so no path matches it, not even one that holds the braces.
+func TestUnexpandedGlobMatchesNothing(t *testing.T) {
+	over := alternatives("a", MaxExpansions+1)
+	spent := alternatives("b", MaxExpansions)
+	deep := strings.Repeat("{a,", maxExpandDepth+1) + "x" + strings.Repeat("}", maxExpandDepth+1)
+	for _, c := range []struct {
+		name, glob, path string
+		m                func(glob string) Matcher
+	}{
+		{"over the budget", "x/" + over, "x/" + over, Compile},
+		{"over the budget with escaped braces", `x\{y\}/` + over, "x{y}/" + over, Compile},
+		{"nested past the depth bound", deep, deep, Compile},
+		{"over what the rule has left", "x/{c,d}", "x/{c,d}", func(g string) Matcher { return CompileRule([]string{spent, g})[1] }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.m(c.glob).Match(c.path) {
+				t.Errorf("an unexpanded glob matches the path holding its braces")
+			}
+		})
 	}
 }

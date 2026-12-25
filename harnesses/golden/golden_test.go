@@ -82,7 +82,8 @@ func builtBinary(t *testing.T) string {
 		// The release flags live in scripts/build-binary only; the tag is an extra argument.
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute) // a build that hangs fails, never stalls
 		defer cancel()
-		cmd := exec.CommandContext(ctx, filepath.Join(repoRoot, "scripts", "build-binary"), builtPath, "--", "-tags", "goldentest")
+		cmd := exec.CommandContext(ctx, filepath.Join(repoRoot, "scripts", "build-binary"), builtPath, "--", "-tags", "goldentest",
+			"-ldflags", "-X github.com/Che4ter/agent-buenzli/core/go/internal/version.binary="+finalVersion(t))
 		cmd.Dir = repoRoot
 		if out, err := cmd.CombinedOutput(); err != nil {
 			buildErr = fmt.Errorf("go build: %v\n%s", err, out)
@@ -92,6 +93,19 @@ func builtBinary(t *testing.T) string {
 		t.Fatal(buildErr)
 	}
 	return builtPath
+}
+
+// finalVersion is VERSION without its pre-release part: at a -rc stamp the binary under test would
+// refuse and offer no refresh, and the cases would turn red without a code change. Of two -ldflags
+// go build takes the last, so this one replaces the release build's.
+func finalVersion(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repoRoot, "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, _, _ := strings.Cut(strings.TrimSpace(string(data)), "-")
+	return final
 }
 
 // goToolchain is the GOROOT and GOCACHE of the go that runs the tests (`go env`, once): the Go

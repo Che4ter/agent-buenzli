@@ -2,7 +2,11 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelper do
   use Credo.Check,
     base_priority: :high,
     category: :warning,
-    param_defaults: [helper: {MyApp.Messages, :ignore}, exempt_on_mount: true],
+    param_defaults: [
+      placeholders: :error,
+      helper: {MyApp.Messages, :ignore},
+      exempt_on_mount: true
+    ],
     explanations: [
       check: """
       A catch-all `handle_info/2` clause drops a message nobody handles (OTP-17): its body is
@@ -28,6 +32,9 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelper do
 
       There is no marker kind: a site either calls the helper or is not a drop.
 
+      The check is for a project that has such a helper: with `helper:` still at the `MyApp`
+      placeholder it reports one issue per run and no clause.
+
       Params: `helper` (`{module, function}`, or a list of them, of the catch-all body),
       `exempt_on_mount`.
       """,
@@ -47,15 +54,22 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelper do
     issue_meta = IssueMeta.for(source_file, params)
 
     case params |> Params.get(:helper, __MODULE__) |> helper_list() do
-      {:ok, helpers} -> run_with(source_file, params, issue_meta, helpers)
-      :error -> [bad_helper_issue(issue_meta)]
+      {:ok, helpers} ->
+        Common.when_configured(source_file, params, __MODULE__, [:helper], fn file, params ->
+          run_with(file, params, issue_meta, helpers)
+        end)
+
+      :error ->
+        [bad_helper_issue(issue_meta)]
     end
   end
 
   @impl true
   def run_on_all_source_files(exec, source_files, params) do
     bad? = params |> Params.get(:helper, __MODULE__) |> helper_list() == :error
-    problem = if bad?, do: "bad helper"
+
+    problem =
+      if bad?, do: "bad helper", else: Common.unconfigured(params, __MODULE__, [:helper])
 
     Common.once_per_run(
       exec,
@@ -127,8 +141,8 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelper do
     )
   end
 
-  defp helper_name({mod, fun}),
-    do: Enum.join(Module.split(mod), ".") <> "." <> Atom.to_string(fun)
+  # As `Calls.named_call/2` names a module: `MyApp.Messages`, or `:my_mod` for an Erlang one.
+  defp helper_name({mod, fun}), do: inspect(mod) <> "." <> Atom.to_string(fun)
 
   defp catch_all_unhandled?(head, body, ctx) do
     case catch_all_msg(head) do
@@ -169,7 +183,7 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelper do
   defp calls_helper?(forms, ctx) do
     {_, found} =
       Macro.prewalk(forms, false, fn node, acc ->
-        case Calls.call_of(node, ctx.aliases) do
+        case Calls.named_call(node, ctx.aliases) do
           {:remote, mod, fun, _, _} when is_binary(mod) ->
             {node, acc or (mod <> "." <> Atom.to_string(fun)) in ctx.helpers}
 
@@ -189,22 +203,24 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelper do
       false
     else
       {_, found} =
-        Macro.prewalk(forms, false, fn
-          {fun, _, args} = node, acc when is_atom(fun) and is_list(args) ->
-            {node, acc or handed_to?(fun, args, name, ctx, seen)}
-
-          node, acc ->
-            {node, acc}
+        Macro.prewalk(forms, false, fn node, acc ->
+          {node, acc or handed_to?(node, name, ctx, seen)}
         end)
 
       found
     end
   end
 
-  defp handed_to?(fun, args, name, ctx, seen) do
-    pos = Enum.find_index(args, &var?(&1, name))
-    pos != nil and local_call?(fun, args) and delegates?({fun, length(args)}, pos, ctx, seen)
+  defp handed_to?({_call, _meta, args} = node, name, ctx, seen) when is_list(args) do
+    with pos when pos != nil <- Enum.find_index(args, &var?(&1, name)),
+         {:local, fun, arity, _line} <- Calls.call_of(node, ctx.aliases) do
+      local_call?(fun, args) and delegates?({fun, arity}, pos, ctx, seen)
+    else
+      _ -> false
+    end
   end
+
+  defp handed_to?(_node, _name, _ctx, _seen), do: false
 
   # The callee's clauses at the message position: no catch-all there (it dispatches on specific
   # shapes), or every catch-all clause is itself allowed. A catch-all is a bare variable with no
@@ -213,12 +229,9 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelper do
   # the module at all is trusted (an import); a name defined only at arities the call cannot
   # reach is not. A cycle does not delegate.
   defp delegates?({name, arity}, pos, ctx, seen) do
-    case callee_keys(ctx.funs, name, arity) do
-      :undefined ->
-        true
-
+    case Calls.reachable(ctx.funs, name, arity) do
       [] ->
-        false
+        not Enum.any?(ctx.funs, &match?({{^name, _arity}, _clauses}, &1))
 
       keys ->
         Enum.all?(keys, fn key ->
@@ -238,22 +251,6 @@ defmodule Buenzli.Credo.HandleInfoCatchAllViaHelper do
         true
     end
   end
-
-  # The definitions a call `name/arity` can reach: the same arity, or a larger one whose
-  # trailing parameters have defaults.
-  defp callee_keys(funs, name, arity) do
-    named = for {{^name, a} = key, [first | _]} <- funs, do: {key, a, first}
-
-    if named == [] do
-      :undefined
-    else
-      for {key, a, first} <- named,
-          a == arity or (a > arity and defaults(first.args) >= a - arity),
-          do: key
-    end
-  end
-
-  defp defaults(args), do: Enum.count(args, &match?({:\\, _, _}, &1))
 
   defp strip_default({:\\, _, [arg, _default]}), do: arg
   defp strip_default(arg), do: arg

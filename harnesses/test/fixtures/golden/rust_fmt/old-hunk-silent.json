@@ -1,0 +1,68 @@
+{
+  "name": "old-hunk-silent",
+  "dispatch": "rust-fmt.json",
+  "env": {
+    "BUENZLI_RUST_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "rustfmt",
+      "script": "#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\nDiff in <stdin>:1:\n pub fn one() -> u32 {\n-    let   x=1;\n+    let x = 1;\n     x\n }\n \nEOF\n"
+    },
+    {
+      "write": "Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    let   x=1;\n    x\n}\n\npub fn two() -> u32 {\n    2\n}\n\npub fn three() -> u32 {\n    3\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    let   x=1;\n    x\n}\n\npub fn two() -> u32 {\n    2\n}\n\npub fn three() -> u32 {\n    4\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/src/lib.rs",
+        "tool_response.filePath": "@PROJECT@/src/lib.rs"
+      },
+      "expect": {
+        "exit": 0,
+        "project_unchanged": true,
+        "stdout": "",
+        "log": [
+          {
+            "hook": "rust.fmt_changed",
+            "outcome": "checked",
+            "issues": 0
+          }
+        ]
+      }
+    }
+  ]
+}

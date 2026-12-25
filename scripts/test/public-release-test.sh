@@ -31,7 +31,7 @@ ev=evidence
 d="$tmp/base"; repo="$d/repo"
 mkdir -p "$repo/scripts" "$repo/$ev/denylist" "$repo/export" "$repo/docs" "$repo/.claude-plugin" \
   "$repo/pa/.claude-plugin" "$repo/pb/.claude-plugin" "$repo/stacks/elixir/checks"
-cp "$here/denylist-scan" "$here/export-stage" "$here/check-plugin-version" "$here/held_back.py" "$here/public-release" "$repo/scripts/"
+cp "$here/denylist-scan" "$here/export-stage" "$here/git_env.py" "$here/check-plugin-version" "$here/held_back.py" "$here/md_fence.py" "$here/changelog_sections.py" "$here/public-release" "$repo/scripts/"
 # stand-in for scripts/build-binaries (the real one builds six Go targets): its SHA256SUMS is the file
 # binaries-src of the repo, so a case changes "the binaries" by editing that file
 cat > "$repo/scripts/build-binaries" <<'S'
@@ -40,6 +40,21 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$1" && cp "$root/binaries-src" "$1/SHA256SUMS"
 S
 chmod +x "$repo/scripts/build-binaries"
+# stand-in for scripts/check-freshness (the real one asks the network): it logs its arguments, one per line, to
+# freshness.args next to the repo; a file freshness.outdated there is an outdated pin, the lines of freshness.exempt
+# are exempted pins that need their confirmation
+cat > "$repo/scripts/check-freshness" <<'S'
+#!/bin/sh
+state=$(cd "$(dirname "$0")/../.." && pwd)
+printf '%s\n' "$@" > "$state/freshness.args"
+git config --get-regexp '^kept\.' > "$state/freshness.config"
+[ ! -e "$state/freshness.outdated" ] || { echo "RED go 1.0.0: outdated"; exit 1; }
+[ -e "$state/freshness.exempt" ] || exit 0
+while read -r name; do
+  grep -qxF -e "--confirm-exemption=$name" "$state/freshness.args" || { echo "RED $name: the release needs --confirm-exemption $name"; exit 1; }
+done < "$state/freshness.exempt"
+S
+chmod +x "$repo/scripts/check-freshness"
 git -C "$repo" init -q
 git -C "$repo" config user.name "Repo Author"
 git -C "$repo" config user.email "author@example.invalid"
@@ -50,12 +65,12 @@ cat > "$repo/.claude-plugin/marketplace.json" <<'J'
   "plugins": [ { "name": "pa", "source": "./pa" }, { "name": "pb", "source": "./pb" } ] }
 J
 ver() { printf '{ "name": "%s", "version": "%s" }\n' "$1" "$2" > "$repo/$1/.claude-plugin/plugin.json"; }
-# bump X.Y.Z: the one release version in every source (VERSION, both manifests, @version, heading, status line)
+# bump X.Y.Z: the one release version in every source (VERSION, both manifests, @version, heading, README marker)
 bump() {
   printf '%s\n' "$1" > "$repo/VERSION"; ver pa "$1"; ver pb "$1"
   printf '  @version "%s"\n' "$1" > "$repo/stacks/elixir/checks/mix.exs"
   printf '# Changelog\n\n## v%s (2026-12-05)\n' "$1" > "$repo/CHANGELOG.md"
-  printf '> **Status (2026-12-05):** current: release v%s.\n' "$1" > "$repo/README.md"
+  printf '<!-- checked: v%s -->\n' "$1" > "$repo/README.md"
 }
 commit() { git -C "$repo" add -A && git -C "$repo" commit -qm "$1" >/dev/null 2>&1; true; }
 regen() { "$repo/scripts/export-stage" --update-manifest >/dev/null 2>&1; commit "manifest $1"; }
@@ -100,7 +115,7 @@ if echo "$out" | grep -q "push origin refs/tags/v0.4.0$"; then ok "dry run lists
 if [ "$before" = "$(state)" ] && [ ! -e "$BUENZLI_EXPORT_LOG" ]; then ok "changes nothing, writes no log"; else bad "changed"; fi
 )
 ( use mid-fail base
-# README.md is not exported: step 1 passes in the private checkout, step 5 cannot read the clone's status line
+# README.md is not exported: step 1 passes in the private checkout, step 5 cannot read the clone's README marker
 sed -i '/^README.md$/d' "$repo/export/allow-list.txt"; commit noreadme; regen noreadme
 out=$(rel "$pub" 2>&1); rc=$?
 if [ "$rc" = 2 ] && echo "$out" | grep -q 'check-plugin-version: exit 2'; then ok "a failing mid step stops with its status, naming the step"; else bad "$rc $out"; fi
@@ -122,6 +137,13 @@ if [ "$tg" = "tag Public Bot <bot@example.invalid>" ]; then ok "annotated tags, 
 if echo "$out" | grep -q "git -C '$pub' push origin main$" && echo "$out" | grep -q "git -C '$pub' push origin refs/tags/v0.4.0$"; then ok "prints the branch and tag push commands, path quoted"; else bad "push lines: $out"; fi
 if echo "$out" | grep -q 'origin has no branch main yet (as of fetch at '; then ok "names the upstream state and the fetch time"; else bad "upstream line: $out"; fi
 if [ -z "$(git -C "$remote" for-each-ref)" ] && clean; then ok "nothing pushed, clone clean"; else bad "pushed or dirty"; fi
+)
+( use env-config base
+# revert: unsetting the whole --local-env-vars list loses both settings
+GIT_CONFIG_PARAMETERS="'kept.param=one'" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=kept.count GIT_CONFIG_VALUE_0=two \
+  rel --dry-run "$pub" >/dev/null 2>&1; rc=$?
+got=$(sort "$d/freshness.config" 2>/dev/null | tr '\n' ' ')
+if [ "$rc" = 0 ] && [ "$got" = "kept.count two kept.param one " ]; then ok "git settings passed through the environment reach the tools"; else bad "$rc $got"; fi
 )
 ( use identity base
 out=$(BUENZLI_PUBLIC_IDENTITY="$d/none" rel --dry-run "$pub" 2>&1); rc=$?
@@ -217,8 +239,13 @@ printf '# Changelog\n\n## v0.4.0 (unreleased)\n' > "$repo/CHANGELOG.md"; commit 
 out=$(rel "$pub" 2>&1); rc=$?
 if [ "$rc" = 1 ] && echo "$out" | grep -q 'still (unreleased)' && [ "$(ntags)" = 0 ] && [ "$(ncommits)" = 0 ]; then ok "an (unreleased) heading in the clone stops step 5 (exit 1), no tag, no commit"; else bad "$rc $out"; fi
 )
+( use no-upgrading base
+printf '# Changelog\n\n## v0.4.0 (2026-12-05)\n\n- x\n\n## v0.3.0 (2026-12-01)\n' > "$repo/CHANGELOG.md"; commit noupgrading; regen noupgrading
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q "has no '### Upgrading from 0.3.0' section" && [ "$(ntags)" = 0 ] && [ "$(ncommits)" = 0 ]; then ok "a release without its upgrading section stops step 5 (exit 1), no tag, no commit"; else bad "$rc $out"; fi
+)
 ( use unstampable base
-printf '> **Status (2026-12-05):** current: release v0.3.9.\n' > "$repo/README.md"; commit readme; regen readme
+printf '<!-- checked: v0.3.9 -->\n' > "$repo/README.md"; commit readme; regen readme
 before=$(state)
 out=$(rel "$pub" 2>&1); rc=$?
 if [ "$rc" = 1 ] && echo "$out" | grep -q 'README.md: 0.3.9 != 0.4.0' && echo "$out" | grep -q 'check-plugin-version --stamp: exit 1' \
@@ -404,6 +431,137 @@ cp "$d/exports.log" "$HOME/.config/agent-buenzli/exports.log"
 echo stray > "$pub/stray.txt"
 out=$(rel "$pub" 2>&1); rc=$?
 if [ "$rc" = 2 ] && [ ! -e "$rlog" ]; then ok "a refusal before the log commit leaves no merged log behind"; else bad "$rc $out"; fi
+)
+
+# --- the freshness of the pins, right after the version stamp ----------------
+( use freshness-red released
+# revert: without the check the outdated pin is released
+echo 'doc 2' > "$repo/docs/a.md"; commit doc2; : > "$d/freshness.outdated"
+before=$(state); ph=$(git -C "$repo" rev-parse HEAD)
+for mode in "" --dry-run; do
+  out=$(rel ${mode:+"$mode"} "$pub" 2>&1); rc=$?
+  if [ "$rc" = 1 ] && echo "$out" | grep -q '^RED go 1.0.0' && echo "$out" | grep -q 'check-freshness --release: exit 1; stopped' \
+    && [ "$before" = "$(state)" ] && [ "$(git -C "$repo" rev-parse HEAD)" = "$ph" ]; then ok "an outdated pin stops the run before staging${mode:+ ($mode)}"; else bad "$mode $rc $out"; fi
+done
+)
+( use freshness-exempt base
+# revert: a run that does not pass the option on never gets past the exemption
+printf 'ubuntu\nactions/checkout\n' > "$d/freshness.exempt"
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'the release needs --confirm-exemption ubuntu'; then ok "an exemption needs its confirmation"; else bad "$rc $out"; fi
+out=$(rel --dry-run --confirm-exemption ubuntu --confirm-exemption actions/checkout "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ "$(cat "$d/freshness.args")" = "--release
+--confirm-exemption=ubuntu
+--confirm-exemption=actions/checkout
+$repo" ]; then ok "each confirmation is passed on with --release and this checkout"; else bad "$rc $(cat "$d/freshness.args") $out"; fi
+out=$(rel --dry-run --confirm-exemption "a 'b" "$pub" 2>&1); rc=$?
+if grep -qxF -e "--confirm-exemption=a 'b" "$d/freshness.args"; then ok "a name with a space and a quote stays one argument"; else bad "$rc $(cat "$d/freshness.args") $out"; fi
+out=$(rel "$pub" --confirm-exemption 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q '^usage: '; then ok "--confirm-exemption without a name is a usage error"; else bad "$rc $out"; fi
+)
+( use freshness-pin-export released
+# the second run of a release: the pin commit, no new version, and a pin that turned red since the tag
+echo 'pin' > "$repo/docs/a.md"; commit pin; printf 'ubuntu\nmacos\ngo\n' > "$d/freshness.exempt"
+before=$(state)
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && [ "$before" = "$(state)" ]; then ok "the pin export with a pin gone red is refused without the confirmation"; else bad "$rc $out"; fi
+out=$(rel --confirm-exemption go "$pub" 2>&1); rc=$?
+# revert: confirming only the new exemption is not enough while the runner images have theirs
+if [ "$rc" = 1 ] && [ "$before" = "$(state)" ]; then ok "the pin export is refused while another exemption is unconfirmed"; else bad "$rc $out"; fi
+out=$(rel --confirm-exemption ubuntu --confirm-exemption macos --confirm-exemption go "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ "$(ncommits)" = 2 ] && [ "$(ntags)" = 1 ]; then ok "the pin export with a pin gone red passes with a confirmed exemption"; else bad "$rc $out"; fi
+)
+
+# --- the source tag: the exported commit of the private repo -----------------
+stag() { git -C "$repo" rev-parse -q --verify "refs/tags/$1^{commit}"; }
+( use source-tag base; repolog
+src=$(phead); before=$(git -C "$repo" for-each-ref)
+out=$(rel --dry-run "$pub" 2>&1); rc=$?
+# revert: a dry run that tags for real changes the refs
+if [ "$rc" = 0 ] && echo "$out" | grep -qxF "public-release: dry run: would tag the source commit $src" && [ "$before" = "$(git -C "$repo" for-each-ref)" ]; then ok "dry run reports the source tag and makes none"; else bad "$rc $out"; fi
+out=$(rel "$pub" 2>&1); rc=$?
+# revert: tagging HEAD gives the export-log commit, which comes after the exported one
+if [ "$rc" = 0 ] && [ "$(phead)" != "$src" ] && [ "$(stag v0.4.0)" = "$src" ]; then ok "source tag on the exported commit"; else bad "$rc $src $(stag v0.4.0) $out"; fi
+if [ "$(git -C "$repo" for-each-ref refs/tags --format='%(objecttype) %(taggername) %(taggeremail)')" = "tag Repo Author <author@example.invalid>" ]; then ok "annotated, under the checkout's own identity"; else bad "tagger"; fi
+if echo "$out" | grep -q "source tag v0.4.0 created on the exported commit .*never push it"; then ok "the report says the source tag stays local"; else bad "$out"; fi
+)
+( use source-tag-other released
+bump 0.4.1; commit bump; git -C "$repo" tag v0.4.1 HEAD~1
+before=$(state); refs=$(git -C "$repo" for-each-ref)
+for mode in --dry-run ""; do
+  out=$(rel ${mode:+"$mode"} "$pub" 2>&1); rc=$?
+  if [ "$rc" = 2 ] && echo "$out" | grep -q 'source-tag: the tag v0.4.1 of this checkout is not on the exported commit' \
+    && [ "$before" = "$(state)" ] && [ "$refs" = "$(git -C "$repo" for-each-ref)" ]; then ok "a source tag on another commit is refused before staging${mode:+ ($mode)}"; else bad "$mode $rc $out"; fi
+done
+git -C "$repo" tag -f v0.4.1 "$(git -C "$repo" rev-parse 'HEAD^{tree}')" >/dev/null
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'source-tag: ' && [ "$before" = "$(state)" ]; then ok "a source tag on no commit is refused too"; else bad "$rc $out"; fi
+)
+( use source-tag-pin-export released
+# revert: a refusal that does not look at the clone's tag stops every pin export
+old=$(stag v0.4.0); echo pin > "$repo/docs/a.md"; commit pin
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ -n "$old" ] && [ "$(ncommits)" = 2 ] && [ "$(stag v0.4.0)" = "$old" ] && [ "$(phead)" != "$old" ]; then ok "the pin export after the release passes with the tag on the older commit"; else bad "$rc $old $out"; fi
+# without the fetch only the clone's own tag tells that the release was made
+out=$(rel --dry-run --no-fetch "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && ! echo "$out" | grep -q 'source tag'; then ok "so does a run that cannot see the remote's tags"; else bad "$rc $out"; fi
+)
+( use source-tag-remote-only released
+# revert: a refusal that does not look at the remote's tags tells the owner to delete the source tag of a published release
+old=$(stag v0.4.0); echo pin > "$repo/docs/a.md"; commit pin; git -C "$pub" tag -d v0.4.0 >/dev/null
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'the remote has release tag v0.4.0 but the clone does not' && ! echo "$out" | grep -q 'source-tag:' \
+  && [ -n "$old" ] && [ "$(stag v0.4.0)" = "$old" ]; then ok "a release tag only the remote has asks for the fetch, not for deleting the source tag"; else bad "$rc $old $out"; fi
+)
+( use source-tag-signal released
+# a git that ends the run right after the tag is written; revert: the tag stays when it is noted only afterwards.
+# The hook refuses every tag change; revert: a removal that runs hooks leaves the source tag
+bump 0.4.1; commit bump; mkdir "$d/bin"; real=$(command -v git); head=$(git -C "$pub" rev-parse HEAD)
+printf '#!/bin/sh\n! grep -q refs/tags/\n' > "$repo/.git/hooks/reference-transaction"; chmod +x "$repo/.git/hooks/reference-transaction"
+for where in "$repo" "$pub"; do
+  # shellcheck disable=SC2016 # reason: writes a script; its variables must stay literal
+  printf '#!/bin/sh\nrc=0; %s "$@" || rc=$?\ncase "$1 $2 $* " in "-C %s "*" tag -a "*) kill -TERM "$PPID" ;; esac\nexit $rc\n' "$real" "$where" > "$d/bin/git"
+  chmod +x "$d/bin/git"
+  out=$(PATH="$d/bin:$PATH" rel "$pub" 2>&1); rc=$?
+  if [ "$rc" = 2 ] && echo "$out" | grep -q 'interrupted: signal received' && [ -z "$(stag v0.4.1)" ] && [ -n "$(stag v0.4.0)" ] \
+    && [ "$(git -C "$pub" tag --list)" = v0.4.0 ] && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] && clean; then
+    ok "a failure after the $([ "$where" = "$pub" ] && echo release || echo source) tag removes it"; else bad "$where $rc $(git -C "$repo" tag) $(git -C "$pub" tag) $out"; fi
+done
+)
+( use source-tag-raced released
+# a git that finds the tag made by someone else just before the run's own; revert: the restore deletes that foreign tag
+bump 0.4.1; commit bump; mkdir "$d/bin"; real=$(command -v git); head=$(git -C "$pub" rev-parse HEAD); other=$(git -C "$repo" rev-parse HEAD~1)
+# shellcheck disable=SC2016 # reason: writes a script; its variables must stay literal
+printf '#!/bin/sh\ncase "$1 $2 $* " in "-C %s "*" tag -a "*) %s -C "$2" tag v0.4.1 %s ;; esac\nexec %s "$@"\n' "$repo" "$real" "$other" "$real" > "$d/bin/git"
+chmod +x "$d/bin/git"
+out=$(PATH="$d/bin:$PATH" rel "$pub" 2>&1); rc=$?
+if [ "$rc" != 0 ] && echo "$out" | grep -q 'source-tag: git tag: exit' && [ "$(stag v0.4.1)" = "$other" ] \
+  && [ "$(git -C "$pub" tag --list)" = v0.4.0 ] && [ "$(git -C "$pub" rev-parse HEAD)" = "$head" ] && clean; then
+  ok "a source tag that appears during the run fails it, stays, and the clone is restored"; else bad "$rc $(git -C "$repo" tag) $(git -C "$pub" tag) $out"; fi
+)
+( use source-tag-kept released
+# revert: a restore that deletes the tag of the version whoever made it; the scan fails once the clone has its tag
+mv "$repo/scripts/denylist-scan" "$repo/scripts/denylist-scan.real"
+# shellcheck disable=SC2016 # reason: writes a script; its $2 and $0 must stay literal
+printf '#!/bin/sh\n[ -z "$(git -C "$2" tag -l v0.4.1)" ] || exit 1\nexec "$(dirname "$0")/denylist-scan.real" "$@"\n' > "$repo/scripts/denylist-scan"
+chmod +x "$repo/scripts/denylist-scan"; bump 0.4.1; commit bump; git -C "$repo" tag v0.4.1
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q '(tags): exit 1' && [ "$(stag v0.4.1)" = "$(phead)" ]; then ok "a failure keeps a tag that was there before"; else bad "$rc $out"; fi
+)
+( use source-tag-same released
+bump 0.4.1; commit bump; git -C "$repo" tag v0.4.1
+for mode in --dry-run ""; do
+  out=$(rel ${mode:+"$mode"} "$pub" 2>&1); rc=$?
+  if [ "$rc" = 0 ] && echo "$out" | grep -q 'source tag v0.4.1 is already on the exported commit' && ! echo "$out" | grep -q 'would tag the source' \
+    && [ "$(git -C "$repo" cat-file -t v0.4.1)" = commit ]; then ok "a source tag on the same commit is kept and reported${mode:+ ($mode)}"; else bad "$mode $rc $out"; fi
+done
+)
+( use source-tag-unsigned base
+# revert: without the overrides git asks gpg.program for a signature, or the hook refuses the tag
+git -C "$repo" config tag.gpgSign true; git -C "$repo" config tag.forceSignAnnotated true; git -C "$repo" config gpg.program false
+printf '#!/bin/sh\n! grep -q refs/tags/\n' > "$repo/.git/hooks/reference-transaction"; chmod +x "$repo/.git/hooks/reference-transaction"
+out=$(rel "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && [ -n "$(stag v0.4.0)" ] && ! git -C "$repo" cat-file tag v0.4.0 | grep -q 'BEGIN '; then ok "tag.gpgSign=true makes no signed tag, and no hook runs"; else bad "$rc $out"; fi
 )
 
 # --- SHA256SUMS in the stamp, the placeholder refusal (ADR 0007) -------------

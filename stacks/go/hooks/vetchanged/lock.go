@@ -10,6 +10,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
+	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
 )
 
 // statePaths are the lock and queue files of the module at mod: in the plugin data folder, else
@@ -37,18 +38,18 @@ func (h hook) statePaths(dataDir, mod string) (lock, queue string) {
 }
 
 // lock takes the module's lock and returns its queue file ("" without a state folder: then there
-// is no lock and every run checks, logged). ok is false when the run must stop: the lock stayed
+// is no lock and every run checks, logged). release is nil when the run must stop: the lock stayed
 // busy or the deadline ended the wait (both queue files for the next run), or a lock file that
-// cannot be made.
-func (h hook) lock(ctx context.Context, pb *projlock.PutBack, dataDir, mod string, files []string) (release func(), queue string, ok bool) {
+// cannot be made. cause is why the files are then checked by no run, "" when they are queued.
+func (h hook) lock(ctx context.Context, pb *projlock.PutBack, dataDir, mod string, files []string) (release func(), queue string, cause gonotice.Cause) {
 	lockPath, queuePath := h.statePaths(dataDir, mod)
 	if lockPath == "" {
 		logEvent(ctx, map[string]any{"module": mod, "outcome": "unlocked", "reason": "no data or cache folder"})
-		return func() {}, "", true
+		return func() {}, "", ""
 	}
-	fail := func(step string, err error) (func(), string, bool) {
+	fail := func(step string, err error) (func(), string, gonotice.Cause) {
 		logEvent(ctx, map[string]any{"module": mod, "outcome": "error", "step": step, "error": string(errkind.Of(err))})
-		return nil, "", false
+		return nil, "", gonotice.VetLockUnusable
 	}
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
 		return fail("lock folder", err)
@@ -68,16 +69,19 @@ func (h hook) lock(ctx context.Context, pb *projlock.PutBack, dataDir, mod strin
 		return fail("lock", err)
 	case !got:
 		if !enqueue(ctx, pb, mod, queuePath, files) {
-			return nil, "", false
+			if ctx.Err() != nil {
+				return nil, "", gonotice.VetTimeout
+			}
+			return nil, "", gonotice.VetQueueFailed
 		}
 		if ctx.Err() != nil {
 			logEvent(ctx, map[string]any{"module": mod, "outcome": "timeout", "step": "lock", "files": len(files)})
 		} else {
 			logEvent(ctx, map[string]any{"module": mod, "outcome": "skipped", "reason": "lock busy, files queued", "files": len(files)})
 		}
-		return nil, "", false
+		return nil, "", ""
 	}
-	return release, queuePath, true
+	return release, queuePath, ""
 }
 
 // enqueue adds files to the module's queue for the next run; false when that failed (logged, a

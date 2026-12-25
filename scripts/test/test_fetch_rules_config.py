@@ -10,10 +10,12 @@ and file names). Stdlib only plus pytest.
 
 import json
 import os
+import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
-from fetch_rules_program import program
+from fetch_rules_program import REPO, program
 
 ELIXIR = 'stacks = ["elixir"]\notp_app = "demo_app"\n'
 ANDROID = 'repo = "/nowhere"\nref = "v1"\nstacks = ["android"]\n'
@@ -34,6 +36,40 @@ def cli(root, *args):
 
 def tree(root):
     return sorted(os.path.relpath(os.path.join(d, n), str(root)) for d, _, files in os.walk(str(root)) for n in files)
+
+
+def commit_playbook(folder):
+    """A playbook repo holding this repo's rule files, committed; returns its sha."""
+    for pattern in ("core/rules/*.md", "stacks/*/rules/*.md", "stacks/*/modules/*.md"):
+        for source in Path(REPO).glob(pattern):
+            target = folder / source.relative_to(REPO)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    git = ["git", "-C", str(folder), "-c", "user.name=Demo Author", "-c", "user.email=author@example.invalid"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "playbook"]):
+        subprocess.run([*git, *args], check=True, env=env)
+    return subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, env=env, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def test_generated_rust_project(tmp_path):
+    playbook, project = tmp_path / "playbook", tmp_path / "project"
+    playbook.mkdir()
+    project.mkdir()
+    sha = commit_playbook(playbook)
+    r = cli(project, "--init", "--stack", "rust")
+    assert r.returncode == 0, r.stderr
+    assert 'rust = ["library", "cli", "async", "http-client"]' in r.stdout, r.stdout
+    write(project, f'repo = {json.dumps(str(playbook))}\nref = {json.dumps(sha)}\nstacks = ["rust"]\n')
+    r = cli(project)
+    assert r.returncode == 0, r.stderr
+    core = sorted(p.name for p in Path(REPO, "core", "rules").glob("core-*.md"))
+    rust = sorted(f"rust-{p.name}" for p in Path(REPO, "stacks", "rust", "rules").glob("*.md") if p.name != "README.md")
+    assert sorted(os.listdir(project / ".claude" / "rules")) == sorted([*core, *rust, "glob-table.json"])
+    r = cli(project, "--check")
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_old_location_refused(tmp_path):
@@ -63,7 +99,9 @@ def test_elixir_config_json_cli(tmp_path):
         "version": 1,
         "otp_app": "demo_app",
         "house_dir": "priv/house",
+        "house_dir_set": True,
         "edits_file": "priv/edits.exs",
+        "edits_file_set": True,
         "files": [
             {
                 "name": "testing.md",
@@ -133,6 +171,16 @@ def test_spec_table_validated(tmp_path):
     assert r.returncode == 2 and "`plans` must be a non-empty list of strings" in json.loads(r.stdout)["error"], (
         r.stdout
     )
+
+
+def test_refresh_table_accepted_and_validated(tmp_path):
+    write(tmp_path, ELIXIR + "[refresh]\nauto = true\n")
+    r = cli(tmp_path, "--elixir-config")
+    assert (r.returncode, r.stderr) == (0, ""), r.stdout
+    assert "refresh" not in json.loads(r.stdout)  # the machine output keeps its shape
+    write(tmp_path, ELIXIR + "[refresh]\nevery = 1\n")
+    r = cli(tmp_path, "--elixir-config")
+    assert r.returncode == 2 and "[refresh]: unknown key(s) 'every'" in json.loads(r.stdout)["error"], r.stdout
 
 
 @pytest.mark.parametrize("table", ["docs", "spec"])

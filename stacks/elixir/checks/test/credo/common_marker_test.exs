@@ -2,6 +2,7 @@ defmodule Buenzli.Credo.CommonMarkerTest do
   use ExUnit.Case, async: true
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.NoSystemClock
 
   defp lines(text),
     do: text |> String.split("\n") |> Enum.with_index(1) |> Enum.map(fn {t, n} -> {n, t} end)
@@ -269,6 +270,189 @@ defmodule Buenzli.Credo.CommonMarkerTest do
 
     test "source that does not parse anchors nothing" do
       refute Common.marked?(lines("# demo-ok: why\nf(a and\n  b"), 3, ["demo"])
+    end
+  end
+
+  describe "a HEEx comment over several lines" do
+    # The same template as a `.heex` file and inside a `~H` sigil (three lines lower).
+    defp exempt?(template, line, opts \\ []) do
+      sigil = "def r(assigns) do\n  # it's a note\n  ~H\"\"\"\n#{template}\n  \"\"\"\nend"
+      heex = Common.marked?(lines(template), line, ["demo"], opts)
+      assert Common.marked?(lines(sigil), line + 3, ["demo"], opts) == heex, template
+      heex
+    end
+
+    test "is one comment: the marker counts on its first and on a later line" do
+      for {template, line} <- [
+            {"<%!-- demo-ok: the list is\n  replaced as a whole --%>\n<p>x</p>", 3},
+            {"<%!-- the rows are static.\n  demo-ok: why --%>\n<p>x</p>", 3},
+            {"<%!--\n  demo-ok: why\n--%>\n<p>x</p>", 4},
+            {"<%!-- demo-ok: why\n  more\n\n  don't --%>\n<p>x</p>", 5},
+            {"<%!-- demo-ok:\n  why --%>\n<p>x</p>", 3},
+            {"<%!-- demo-ok:\n\n  why --%>\n<p>x</p>", 4},
+            {"<%!-- demo-ok: why\n  more --%>\n<%!-- another --%>\n<p>x</p>", 4},
+            {"<%!-- a\n b --%> <%!-- demo-ok: why\n c --%>\n<p>x</p>", 4},
+            {"<%!-- demo-ok: why\n  more --%> <p>x</p>", 2},
+            {"<p>x</p> <%!-- demo-ok: why\n  more --%>", 1}
+          ] do
+        assert exempt?(template, line, previous_line: false), template
+        assert exempt?(template, line), template
+      end
+    end
+
+    test "that ends above code does not reach over it" do
+      for {template, line} <- [
+            {"<%!-- demo-ok: why\n  more --%>\n<p>x</p>\n<p>y</p>", 4},
+            {"<%!-- demo-ok: why\n  more --%> <p>x</p>\n<p>y</p>", 3},
+            {"<%!-- demo-ok: why\n  a --%> <p>x</p> <%!-- b --%>\n<p>y</p>", 3},
+            {"<%!-- demo-ok: why\n  # a --%> <p>x</p>\n<p>y</p>", 3},
+            {"<%!-- demo-ok: why\n  more --%>\n\n<p>y</p>", 4}
+          ] do
+        refute exempt?(template, line, previous_line: false), template
+        refute exempt?(template, line), template
+      end
+    end
+
+    test "that trails code belongs to that code" do
+      template = "<p>x</p> <%!-- note\n  demo-ok: why --%>\n<p>y</p>"
+      refute exempt?(template, 3, previous_line: false)
+    end
+
+    test "a one-line comment before code on the same line is no comment block" do
+      template = "<%!-- demo-ok: why --%> <p>x</p>\n<p>y</p>"
+      assert exempt?(template, 1, previous_line: false)
+      refute exempt?(template, 2, previous_line: false)
+      assert exempt?(template, 2)
+    end
+
+    test "a marker without a reason does not exempt" do
+      refute exempt?("<%!-- demo-ok:\n--%>\n<p>x</p>", 3)
+      refute exempt?("<%!-- demo-ok:\n  other-ok: why --%>\n<p>x</p>", 3)
+    end
+
+    test "two markers in one comment both count" do
+      src = lines("<%!-- demo-ok: why\n  unsafe-ok: html:\n  escaped --%>\n<p>x</p>")
+      assert Common.marked?(src, 4, ["demo"])
+      assert Common.marked?(src, 4, ["unsafe:html"])
+      refute Common.marked?(src, 4, ["unsafe:sql"])
+    end
+
+    test "marked_between? reads it above the first line" do
+      src = lines("<%!-- demo-ok: why\n  more --%>\n<p\n  id=\"x\">")
+      assert Common.marked_between?(src, 3, 4, ["demo"])
+    end
+
+    test "in a string, or opened in a # comment, is none" do
+      for {src, line} <- [
+            {~s|x = "<%!-- a\n demo-ok: why --%>"\ncall()|, 3},
+            {~s|x = """\n<%!-- a\n demo-ok: why --%>\n\#{call()}\n"""|, 4},
+            {~s|# write <%!-- first\nx = """\ndemo-ok: why --%>\n\#{call()}\n"""|, 4},
+            {~s|y = "<%!-- first"\nx = """\ndemo-ok: why --%>\n\#{call()}\n"""|, 4}
+          ] do
+        # Source that does not parse is read as a `.heex` file, which has no strings.
+        assert {:ok, _ast} = Code.string_to_quoted(src), src
+        refute Common.marked?(lines(src), line, ["demo"]), src
+      end
+    end
+  end
+
+  describe "a .heex file" do
+    test "with an apostrophe above a block of one-line comments keeps the block" do
+      src = "<p>it's</p>\n<%!-- demo-ok: why --%>\n<%!-- b --%>\n<p>x</p>"
+      assert Common.marked?(lines(src), 4, ["demo"], previous_line: false)
+    end
+  end
+
+  test "reading a marker repeats no parser warning" do
+    src = ~s|# demo-ok:\nx = ["a": 1]|
+    assert {_result, [_ | _]} = Code.with_diagnostics(fn -> Code.string_to_quoted(src) end)
+
+    assert {false, []} =
+             Code.with_diagnostics(fn -> Common.marked?(lines(src), 2, ["demo"]) end)
+  end
+
+  describe "one preparation per file" do
+    # The calls that read a whole file: blanking, parsing, the scan for HEEx comments and the
+    # line map.
+    @whole_file [
+      {Credo.Code.Charlists, :replace_with_spaces, 3},
+      {Code, :string_to_quoted, 2},
+      {Regex, :split, 3},
+      {Map, :new, 1}
+    ]
+
+    # `{result, how often fun called each function of mfas}`, run in a process of its own.
+    defp count_calls(mfas, fun) do
+      session = :trace.session_create(:whole_file_calls, self(), [])
+
+      for {module, _name, _arity} = mfa <- mfas do
+        Code.ensure_loaded!(module)
+        assert :trace.function(session, mfa, true, [:local]) == 1
+      end
+
+      task =
+        Task.async(fn ->
+          receive do: (:go -> fun.())
+        end)
+
+      pid = task.pid
+      :trace.process(session, pid, true, [:call])
+      send(pid, :go)
+      result = Task.await(task, :infinity)
+      delivered = :trace.delivered(session, pid)
+      # It always comes, but on a busy machine later than assert_receive waits.
+      receive do: ({:trace_delivered, ^pid, ^delivered} -> :ok)
+      :trace.session_destroy(session)
+      {result, Enum.frequencies(received_calls(pid))}
+    end
+
+    defp received_calls(pid) do
+      receive do
+        {:trace, ^pid, :call, {module, name, args}} ->
+          [{module, name, length(args)} | received_calls(pid)]
+      after
+        0 -> []
+      end
+    end
+
+    test "a file with 200 marked sites is blanked once in a check run" do
+      sites =
+        for n <- 1..200,
+            do: "  # clock-ok: site #{n}\n  def f#{n}, do: DateTime.utc_now()\n"
+
+      source_file =
+        Credo.SourceFile.parse("defmodule Sample do\n#{sites}end\n", "lib/sample_200.ex")
+
+      blank = {Credo.Code.Charlists, :replace_with_spaces, 3}
+
+      assert count_calls([blank], fn -> NoSystemClock.run(source_file, []) end) ==
+               {[], %{blank => 1}}
+    end
+
+    test "200 sites that are not exempt read the whole file as often as one" do
+      # The marker has no reason and stands above the element that holds the site, so each
+      # question goes through the raw text, the prepared text and the anchors.
+      sites =
+        for n <- 1..200,
+            do: "  def f#{n}(a) do\n    # demo-ok:\n    a == 1 and\n      call(a)\n  end\n"
+
+      lines = lines("defmodule Sample do\n#{sites}end")
+      site_lines = for n <- 1..200, do: 5 * n
+      ask = fn asked -> fn -> Enum.any?(asked, &Common.marked?(lines, &1, ["demo"])) end end
+
+      assert {false, once} = count_calls(@whole_file, ask.([hd(site_lines)]))
+      assert once |> Map.keys() |> Enum.sort() == Enum.sort(@whole_file)
+      assert count_calls(@whole_file, ask.(site_lines)) == {false, once}
+    end
+
+    test "two files read in turn in one process do not mix" do
+      marked = lines("# demo-ok: why\ncall()")
+      bare = lines("# demo-ok: \ncall()")
+
+      for _ <- 1..2 do
+        assert Common.marked?(marked, 2, ["demo"])
+        refute Common.marked?(bare, 2, ["demo"])
+      end
     end
   end
 end

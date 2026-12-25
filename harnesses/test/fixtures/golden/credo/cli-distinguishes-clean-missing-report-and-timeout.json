@@ -73,7 +73,11 @@
           {
             "stderr": "private compiler output\n"
           }
-        ]
+        ],
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Not checked (credo failed): lib/demo_app/a.ex"
+        }
       }
     },
     {
@@ -93,7 +97,11 @@
             "outcome": "timeout",
             "runner": "mise"
           }
-        ]
+        ],
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Not checked (time): lib/demo_app/a.ex"
+        }
       }
     },
     {

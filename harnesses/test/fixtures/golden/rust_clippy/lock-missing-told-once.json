@@ -1,0 +1,90 @@
+{
+  "name": "lock-missing-told-once",
+  "dispatch": "rust-clippy.json",
+  "env": {
+    "BUENZLI_RUST_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "cargo",
+      "script": "#!/bin/sh\ncase \"$1\" in\nmetadata)\ncat <<'EOF'\n{\"packages\": [{\"name\": \"app\", \"version\": \"0.1.0\", \"id\": \"path+file://@PROJECT@#app@0.1.0\", \"manifest_path\": \"@PROJECT@/Cargo.toml\", \"edition\": \"2024\", \"dependencies\": [], \"features\": {}, \"targets\": [{\"kind\": [\"lib\"], \"name\": \"app\", \"src_path\": \"@PROJECT@/src/lib.rs\", \"test\": true}]}], \"workspace_root\": \"@PROJECT@\", \"version\": 1}\nEOF\n;;\nclippy)\ncat >&2 <<'EOF'\nerror: cannot create the lock file @PROJECT@/Cargo.lock because --locked was passed to prevent this\nhelp: to generate the lock file without accessing the network, remove the --locked flag and use --offline instead.\nEOF\nexit 101\n;;\nesac\n"
+    },
+    {
+      "write": "Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n\npub fn two(v: Option<u32>) -> u32 {\n    v.unwrap()\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PreToolUse",
+          "equals": "Rust check skipped in the project root: Cargo.lock is missing. Run cargo generate-lockfile, then the checks resume."
+        },
+        "log": [
+          {
+            "hook": "rust.clippy_commit",
+            "outcome": "not_checked",
+            "reason": "lock_missing"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "log": [
+          {
+            "hook": "rust.clippy_commit",
+            "outcome": "not_checked",
+            "reason": "lock_missing"
+          }
+        ]
+      }
+    }
+  ]
+}

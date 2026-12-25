@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -22,9 +20,10 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
-	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 )
 
 const (
@@ -84,7 +83,7 @@ const gitTimeout = 10 * time.Minute
 
 // runGit runs git with an argument list (never a shell), stdout and stderr captured: no child
 // inherits the binary's stdout. At most gitTimeout, git killed on a timeout (Unix: the git process;
-// Windows: the tree; project.RunGitEnv); a timeout, or ctx cancelled by the caller, is an *Error naming the step. A
+// Windows: the tree; gitrun.RunEnv); a timeout, or ctx cancelled by the caller, is an *Error naming the step. A
 // git that cannot start is FileNotFoundError (kept byte-identical with 0.4.0 output; tests pin it).
 func runGit(ctx context.Context, dir string, env []string, args ...string) (stdout, stderr string, code int, err error) {
 	return runGitWithin(ctx, gitTimeout, dir, env, args...)
@@ -92,36 +91,23 @@ func runGit(ctx context.Context, dir string, env []string, args ...string) (stdo
 
 // runGitWithin is runGit bounded by timeout instead of gitTimeout.
 func runGitWithin(ctx context.Context, timeout time.Duration, dir string, env []string, args ...string) (stdout, stderr string, code int, err error) {
-	out, errOut, code, runErr := project.RunGitEnv(ctx, dir, env, args, timeout)
+	out, errOut, code, runErr := gitrun.RunEnv(ctx, dir, env, args, timeout)
 	switch {
 	case runErr == nil:
 		return string(out), string(errOut), code, nil
 	case errors.Is(runErr, context.DeadlineExceeded), errors.Is(runErr, context.Canceled):
-		return "", "", -1, errf("git %s timed out after %s", gitStep(args), timeout)
+		return "", "", -1, errf("git %s timed out after %s", gitrun.Subcommand(args), timeout)
 	case errors.Is(runErr, exec.ErrNotFound) || errors.Is(runErr, syscall.ENOENT):
 		return "", "", -1, osCallFailed("git", "", syscall.ENOENT)
 	}
 	return "", "", -1, osCallFailed("git", "", runErr)
 }
 
-// gitStep is the subcommand of a git argument list (global options such as -C <dir> and -c
-// <key=value> skipped), for the timeout message.
-func gitStep(args []string) string {
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "-C" || a == "-c":
-			i++
-		case !strings.HasPrefix(a, "-"):
-			return a
-		}
-	}
-	return strings.Join(args, " ")
-}
-
 // gitEnv is the environment of git(): GIT_ALLOW_PROTOCOL is set to the allowed transports unless
-// the caller set it (os.environ.setdefault, an empty value counts as set).
+// the caller set it (os.environ.setdefault, an empty value counts as set). Every git call of this
+// file works in another repository than the user's, so each takes gitrun.ForeignEnv.
 func gitEnv() []string {
-	env := os.Environ()
+	env := gitrun.ForeignEnv(os.Environ())
 	if _, set := os.LookupEnv("GIT_ALLOW_PROTOCOL"); !set {
 		env = append(env, "GIT_ALLOW_PROTOCOL=file:git:ssh:http:https")
 	}
@@ -206,12 +192,12 @@ func neededPaths(stacks []string, core bool) []string {
 	return paths
 }
 
-func cacheRoot() string {
-	base := os.Getenv("XDG_CACHE_HOME")
-	if base == "" {
-		base = filepath.Join(project.HomeDir(), ".cache")
+func cacheRoot() (string, error) {
+	base, ok := userdirs.Cache()
+	if !ok {
+		return "", errf("no home folder is known for the cache; set XDG_CACHE_HOME to an absolute path")
 	}
-	return filepath.Join(base, repoName)
+	return filepath.Join(base, repoName), nil
 }
 
 func stampPath(dest, p string) string {
@@ -230,7 +216,7 @@ func treeSHAOf(ctx context.Context, dest, p string) (string, error) {
 	if _, err := git(ctx, "", "init", "--bare", "-q", gd); err != nil {
 		return "", err
 	}
-	env := append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"), "GIT_DIR="+gd,
+	env := append(gitrun.ForeignEnv(os.Environ()), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"), "GIT_DIR="+gd,
 		"GIT_WORK_TREE="+dest, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
 	var tree string
 	for _, args := range [][]string{{"-c", "core.autocrlf=false", "add", "-A", "-f", "--", p}, {"write-tree"}} {
@@ -273,15 +259,12 @@ func cacheOK(ctx context.Context, dest, p string) (bool, error) {
 
 func writeStamp(dest, p, tree string) error {
 	sp := stampPath(dest, p)
+	// made here: a cache folder keeps the umask's mode, replace.Write would make it 0700
 	if err := os.MkdirAll(filepath.Dir(sp), 0o777); err != nil {
 		return osCallFailed(filepath.Dir(sp), "", err)
 	}
-	tmp := fmt.Sprintf("%s.%d.%s.tmp", sp, os.Getpid(), strconv.FormatUint(rand.Uint64(), 36)) // unique per call: two runs may share a pid in tests
-	if err := os.WriteFile(tmp, []byte(tree+"\n"), 0o666); err != nil {
-		return osCallFailed(tmp, "", err)
-	}
-	if err := replace.File(tmp, sp); err != nil {
-		return osCallFailed(tmp, sp, err)
+	if err := replace.Write(filepath.Dir(sp), filepath.Base(sp), []byte(tree+"\n"), 0o777); err != nil {
+		return osCallFailed(sp, "", err)
 	}
 	return nil
 }
@@ -312,7 +295,11 @@ func fetch(ctx context.Context, repo, sha string, paths []string, optional map[s
 }
 
 func (fe fetcher) fetch(ctx context.Context, repo, sha string, paths []string, optional map[string]bool) (string, error) {
-	dest := filepath.Join(cacheRoot(), sha)
+	cache, err := cacheRoot()
+	if err != nil {
+		return "", err
+	}
+	dest := filepath.Join(cache, sha)
 	missing, err := uncached(ctx, dest, paths)
 	if err != nil {
 		return "", err
@@ -323,9 +310,9 @@ func (fe fetcher) fetch(ctx context.Context, repo, sha string, paths []string, o
 	if err := os.MkdirAll(dest, 0o777); err != nil {
 		return "", osCallFailed(dest, "", err)
 	}
-	tmp, err := os.MkdirTemp(cacheRoot(), "tmp")
+	tmp, err := os.MkdirTemp(cache, "tmp")
 	if err != nil {
-		return "", osCallFailed(cacheRoot(), "", err)
+		return "", osCallFailed(cache, "", err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }() // best-effort removal of our own temp folder; the result is already decided
 	bare := filepath.Join(tmp, "repo.git")
@@ -382,8 +369,9 @@ func fetchCommit(ctx context.Context, bare, repo, sha string) error {
 		if !errors.As(err, &e) {
 			return err
 		}
-		// A server that refuses a fetch by sha: fetch every branch and tag, then find it.
-		if _, err := git(ctx, bare, "fetch", "-q", "--", repo, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
+		// A server that refuses a fetch by sha: fetch every branch and tag, then find it. The refs go
+		// under refs/buenzli, a name no branch or tag of a user has.
+		if _, err := git(ctx, bare, "fetch", "-q", "--", repo, "+refs/heads/*:refs/buenzli/heads/*", "+refs/tags/*:refs/buenzli/tags/*"); err != nil {
 			return err
 		}
 	}
@@ -396,6 +384,12 @@ func fetchCommit(ctx context.Context, bare, repo, sha string) error {
 	}
 	return nil
 }
+
+// noSuchStack is the likely cause of a listed stack that the playbook does not know.
+const noSuchStack = "the pinned playbook has no such stack"
+
+// raiseMixTag is the way out of it where mix.exs pins the playbook.
+const raiseMixTag = "raise the tag of `buenzli_elixir` in mix.exs to a release that has it and run `mix deps.update buenzli_elixir`"
 
 // presentFolders is the folders of missing that exist at sha; an absent folder is an error unless
 // optional names it.
@@ -410,7 +404,11 @@ func presentFolders(ctx context.Context, bare, repo, sha string, missing []strin
 			if optional[p] {
 				continue
 			}
-			return nil, errf("%s/ does not exist at %s of %s", p, sha, repo)
+			cause := ""
+			if strings.HasPrefix(p, "stacks/") {
+				cause = ": " + noSuchStack + "; raise `ref` in " + ConfigName + " to a release that has it"
+			}
+			return nil, errf("%s/ does not exist at %s of %s%s", p, sha, repo, cause)
 		}
 		present = append(present, p)
 	}
@@ -477,12 +475,12 @@ func (fe fetcher) placeFolder(ctx context.Context, dest, out, p, sha, want strin
 
 // inside returns an error unless base/rel resolves to a path inside base.
 func inside(base, rel string) error {
-	base = project.Lenient(base)
+	base = fileio.Lenient(base)
 	p := rel
 	if !isAbs(rel) {
 		p = filepath.Join(base, rel)
 	}
-	if !fileio.Within(base, project.Lenient(p)) {
+	if !fileio.Within(base, fileio.Lenient(p)) {
 		return errf("path %s resolves outside %s", pyReprStr(rel), base)
 	}
 	return nil
@@ -505,7 +503,7 @@ func extractTar(r io.Reader, dest string) error {
 	if err := os.MkdirAll(dest, 0o777); err != nil {
 		return osCallFailed(dest, "", err)
 	}
-	destReal := project.Lenient(dest)
+	destReal := fileio.Lenient(dest)
 	root, err := os.OpenRoot(destReal)
 	if err != nil {
 		return osCallFailed(destReal, "", err)
@@ -528,7 +526,7 @@ func extractTar(r io.Reader, dest string) error {
 		if isAbs(name) {
 			return filterError("AbsolutePathError", fmt.Sprintf("member %s has an absolute path", pyReprStr(orig)))
 		}
-		target := project.Lenient(filepath.Join(destReal, filepath.FromSlash(name)))
+		target := fileio.Lenient(filepath.Join(destReal, filepath.FromSlash(name)))
 		if !fileio.Within(destReal, target) {
 			return filterError("OutsideDestinationError", fmt.Sprintf("%s would be extracted to %s, which is outside the destination", pyReprStr(orig), pyReprStr(target)))
 		}
@@ -537,7 +535,7 @@ func extractTar(r io.Reader, dest string) error {
 			if isAbs(hdr.Linkname) {
 				return filterError("AbsoluteLinkError", fmt.Sprintf("%s is a link to an absolute path", pyReprStr(orig)))
 			}
-			linkTarget := project.Lenient(filepath.Join(destReal, filepath.FromSlash(path.Dir(name)), filepath.FromSlash(hdr.Linkname)))
+			linkTarget := fileio.Lenient(filepath.Join(destReal, filepath.FromSlash(path.Dir(name)), filepath.FromSlash(hdr.Linkname)))
 			if !fileio.Within(destReal, linkTarget) {
 				return filterError("LinkOutsideDestinationError", fmt.Sprintf("%s would link to %s, which is outside the destination", pyReprStr(orig), pyReprStr(linkTarget)))
 			}
@@ -545,7 +543,7 @@ func extractTar(r io.Reader, dest string) error {
 			if isAbs(hdr.Linkname) {
 				return filterError("AbsoluteLinkError", fmt.Sprintf("%s is a link to an absolute path", pyReprStr(orig)))
 			}
-			linkTarget := project.Lenient(filepath.Join(destReal, filepath.FromSlash(hdr.Linkname)))
+			linkTarget := fileio.Lenient(filepath.Join(destReal, filepath.FromSlash(hdr.Linkname)))
 			if !fileio.Within(destReal, linkTarget) {
 				return filterError("LinkOutsideDestinationError", fmt.Sprintf("%s would link to %s, which is outside the destination", pyReprStr(orig), pyReprStr(linkTarget)))
 			}
@@ -630,11 +628,11 @@ func localCheckout(ctx context.Context, checkout, ref string, paths []string, la
 	if !fileio.IsDir(checkout) {
 		return "", errf("%s is not a directory%s", named, hint)
 	}
-	g := func(args ...string) (string, int, error) {
-		out, _, code, err := runGit(ctx, "", nil, append([]string{"-C", checkout}, args...)...)
-		return out, code, err
+	env := gitrun.ForeignEnv(os.Environ())
+	g := func(args ...string) (stdout, stderr string, code int, err error) {
+		return runGit(ctx, "", env, gitrun.ReadOnly(append([]string{"-C", checkout}, args...)...)...)
 	}
-	headOut, code, err := g("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	headOut, _, code, err := g("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil {
 		return "", err
 	}
@@ -642,7 +640,7 @@ func localCheckout(ctx context.Context, checkout, ref string, paths []string, la
 		return "", errf("%s is not a git checkout; the header needs its commit sha", named)
 	}
 	head := pyStrip(headOut)
-	wantOut, code, err := g("rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	wantOut, _, code, err := g("rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	if err != nil {
 		return "", err
 	}
@@ -662,9 +660,12 @@ func localCheckout(ctx context.Context, checkout, ref string, paths []string, la
 	}
 	var dirty []string
 	if len(read) > 0 {
-		status, _, err := g(append([]string{"status", "--porcelain", "--ignored", "--"}, read...)...)
+		status, errOut, code, err := g(append([]string{"status", "--porcelain", "--ignored", "--"}, read...)...)
 		if err != nil {
 			return "", err
+		}
+		if code != 0 { // no output is then no sign of a clean work tree
+			return "", errf("git status of %s failed: %s", named, pyStrip(errOut))
 		}
 		for _, l := range pycompat.SplitLines(status) {
 			if len(l) >= 3 && !slices.Contains(strings.Split(l[3:], "/"), "__pycache__") {
@@ -689,7 +690,11 @@ func locate(ctx context.Context, root string, cfg *Config, mode *[2]string, stde
 		}
 		for _, p := range paths {
 			if !fileio.IsDir(filepath.Join(mode[0], p)) {
-				return "", "", errf("%s/ not found in the dependency checkout %s", p, mode[0])
+				cause := ""
+				if strings.HasPrefix(p, "stacks/") {
+					cause = ": " + noSuchStack + "; " + raiseMixTag
+				}
+				return "", "", errf("%s/ not found in the dependency checkout %s%s", p, mode[0], cause)
 			}
 		}
 		return mode[0], sha, nil

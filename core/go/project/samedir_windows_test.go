@@ -5,6 +5,7 @@ package project
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -39,5 +40,12 @@ func TestSameDirShortName(t *testing.T) {
 	}
 	if !SameDir(long)(short) {
 		t.Errorf("SameDir(%s)(%s) = false", long, short)
+	}
+}
+
+func TestRelLetterCase(t *testing.T) {
+	root := t.TempDir()
+	if got, ok := Rel(strings.ToUpper(root), filepath.Join(strings.ToLower(root), "sub", "a.go")); !ok || got != "sub/a.go" {
+		t.Errorf("Rel = %q, %v, want sub/a.go, true", got, ok)
 	}
 }

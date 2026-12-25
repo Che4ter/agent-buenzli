@@ -1,4 +1,4 @@
-> **Status (2026-12-17):** current — release v0.7.0.
+<!-- checked: v0.8.0 -->
 
 <p align="center"><img src="docs/assets/buenzli/buenzli.svg" alt="Agent Bünzli" width="128"></p>
 
@@ -15,12 +15,12 @@ Coding agents write a lot of code quickly, and most of it looks right. agent-bue
 - **A process** from brainstorm to merged plan: specs checked before the plan, reviews, gates and unattended runs.
 - **One plugin** for Claude Code and Codex that sets all of this up in a project after a yes, and runs the hooks.
 
-The Elixir rules and the process came from real runs: unattended plan chains, about 1,300 audited agent transcripts and full codebase reviews. The Android rules come from official guidance and a young project. Most rules hold for any agent harness.
+The Elixir rules and the process came from real runs: unattended plan chains, about 1,300 audited agent transcripts and full codebase reviews. The Android rules come from official guidance and a young project, the Go rules from official sources, the Rust rules from public sources and research. Most rules hold for any agent harness.
 
 What a rule, its check and an exemption look like:
 
 ```text
-- **WEB-22** No inline `style` attributes in templates or components: a browser drops them under a strict CSP (`style-src` without `'unsafe-inline'`), and they break when a CSP that allows them tightens. Two fixes work under a strict CSP: a finite set of classes, or a JS hook that sets the style through the CSSOM (`el.style.width = ...`; `setAttribute("style", ...)` and `style.cssText` are blocked like the attribute). A deliberate site takes `<%!-- inline-style-ok: <reason> --%>`. *(check: NoInlineStyle)*
+- **WEB-22** No inline `style` attributes in templates or components: a strict CSP (`style-src` without `'unsafe-inline'`) drops them. Two fixes work under it: a finite set of classes, or a JS hook that sets the style through the CSSOM (`el.style.width = ...` or `el.style.cssText = ...`; `setAttribute("style", ...)` is blocked like the attribute). A deliberate site takes `<%!-- inline-style-ok: <reason> --%>`. *(check: NoInlineStyle)*
   Credo: CSP: inline style= on <div> will break when the CSP drops 'unsafe-inline'; use a class, a JS hook that sets el.style, or mark it: <%!-- inline-style-ok: <reason> --%>
 DateTime.utc_now()  # clock-ok: token expiry is real time (the marker form of NoSystemClock, rule TIME-01)
 ```
@@ -33,8 +33,9 @@ The first line is a rule as the agent receives it, with its id and the check tha
 |---|---|---|
 | [Elixir / Phoenix / LiveView](stacks/elixir/README.md) | **most mature**: used daily by agents in two actively developed Phoenix apps | rules, opt-in modules, the Credo check package `:buenzli_elixir` (checks, baseline ratchet, generators, test helpers, `mix buenzli.rules_sync`), the Elixir hooks and skills of the plugin |
 | [Android / Kotlin](stacks/android/README.md) | **early**: research-based, from a young project, not yet battle-tested | rules and opt-in modules; checks are stock tools (Android Lint, detekt, ktlint); no stack hooks yet |
-| [Go](stacks/go/README.md) | **early**: research-based, from official sources, not yet battle-tested | rules (code, API, errors, concurrency, security, tests, modules, commands, spec-time design) and opt-in modules (cli, http-service, library); checks are stock tools (`gofmt`, `go vet`, staticcheck, `go test -race`, govulncheck); no stack hooks yet |
-| Rust, PHP | **planned** | each arrives as its own release after 0.5.0 ([roadmap](docs/roadmap.md)) |
+| [Go](stacks/go/README.md) | **early**: research-based, from official sources, not yet battle-tested | rules (code, API, errors, concurrency, security, tests, modules, commands, spec-time design) and opt-in modules (cli, http-service, library); checks are stock tools (`gofmt`, `go vet`, staticcheck, `go test -race`, govulncheck); two hooks of the plugin (`gofmt` and `go vet` on the changed lines after an edit, staticcheck before the agent's `git commit`) |
+| [Rust](stacks/rust/README.md) | **early**: research-based, from public sources, not yet battle-tested | rules (code, API, errors, security, tests, dependencies, spec-time design, review), opt-in modules (library, cli, async, http-client) and a lint profile; checks are stock tools (rustc, Clippy, rustfmt, cargo, cargo-deny); two hooks of the plugin (`rustfmt` on the changed lines after an edit, Clippy before the agent's `git commit`) |
+| PHP | **planned** | arrives as its own release ([roadmap](docs/roadmap.md)) |
 
 ## Install
 
@@ -50,9 +51,17 @@ codex plugin marketplace add https://github.com/Che4ter/agent-buenzli-marketplac
 codex plugin add agent-buenzli@agent-buenzli
 ```
 
-Update: Claude Code `claude plugin marketplace update agent-buenzli`, then `claude plugin update agent-buenzli@agent-buenzli` (auto-update is off by default); Codex `codex plugin marketplace upgrade`. The `Che4ter/agent-buenzli` shorthand for `marketplace add` is not verified; use the full URL.
+Update: Claude Code `claude plugin marketplace update agent-buenzli`, then `claude plugin update agent-buenzli@agent-buenzli` (auto-update is off by default; the update changes one install, so with a project- or local-scope install repeat it in each project that has one); Codex `codex plugin marketplace upgrade`. Both harnesses also take an `owner/repo` shorthand for `marketplace add`; the full URL is the recommended form, because Claude Code clones a shorthand over SSH when your SSH key authenticates to `github.com` and over HTTPS otherwise, while the URL is the same on every machine.
 
-- **Codex hooks stay off until you approve them** in `/hooks`, and again after every update that changes a hook. Codex shows nothing while they are off, so a skipped approval looks like a plugin that does nothing.
+**Move a project's rules.** The hooks update with the plugin; the rules stay at the version the project pins until you move it. `buenzli refresh` does that on a branch of its own, `buenzli/refresh-v<X.Y.Z>`:
+
+1. Update the plugin, then ask the agent to run `buenzli refresh` and say yes. Claude Code puts the plugin's `buenzli` on the agent's `PATH` while the plugin is enabled ([plugins reference](https://code.claude.com/docs/en/plugins-reference#standard-layout), `bin/`, read 2026-12-24); elsewhere (Codex) a setup item that offers a refresh prints the full command. That item appears for a pin of an older minor version, or with `auto = true` for any older release pin, and inside the supported range not in a linked Git worktree; otherwise install the new release's `buenzli` ([`setup/install.sh` or `install.ps1`](#ci-and-machines-without-the-plugin)) or give the agent the path of the plugin's binary.
+2. Read the diff with `git diff HEAD...<branch>`.
+3. Merge the branch (Elixir: then run `mix deps.get` in each checkout).
+
+It never touches your working tree or current branch and never merges or pushes. CI keeps its own version line, so change it before you merge. The report names only the GitHub workflow lines it can judge (a use of the setup action, or an install script with the version written out); check other CI files, and a version that comes from a variable, by hand. With `auto = true` under `[refresh]` in `buenzli.toml` the agent runs it without asking ([contract](core/process/rule-delivery.md#using-the-generators)).
+
+- **Codex hooks stay off until you approve them** in `/hooks`, and again after every update that changes a hook. Until then Codex skips them: at startup the interactive CLI prints a warning that points to `/hooks` (per the Codex docs), `codex exec` skips them without a message, so there a skipped approval looks like a plugin that does nothing.
 - **Windows:** the Claude Code hooks run through a POSIX launcher, so Windows needs Git for Windows (Git Bash); Codex calls the `.exe` directly. 0.5.0 is checked on GitHub Windows runners only, not yet on a real Windows machine, and Codex hooks with a stand-in model, not yet in a real Codex session. Feedback is welcome. Windows has no POSIX file modes, so the private state files (modes 0600 and 0700 elsewhere) rely on the permissions of the user's own folders there.
 - **Upgrading from 0.4** (the two plugins of 0.4): update the marketplace and install `agent-buenzli`; the steps for the plugin, an Elixir pin and other stacks are in [Migration from 0.4](CHANGELOG.md#migration-from-04).
 
@@ -65,7 +74,7 @@ claude plugin marketplace add <out>/claude     # or: codex plugin marketplace ad
 claude plugin install agent-buenzli@agent-buenzli
 ```
 
-The local catalogue is also named `agent-buenzli`: if the public one is already added, remove it first (`claude plugin marketplace remove agent-buenzli`) and add it back after the test.
+The local catalogue is also named `agent-buenzli`: if the public one is already added, remove it first (`claude plugin marketplace remove agent-buenzli`) and add it back after the test. Removing a Claude Code marketplace uninstalls its plugins and deletes the plugin's data folder, with the setup declines you recorded there: the setup check asks again.
 
 A project pins the candidate like any release: `ref = "v<X.Y.Z>-rc.<n>"` in `buenzli.toml`, and for Elixir `tag: "v<X.Y.Z>-rc.<n>"` on the `:buenzli_elixir` dependency. Feedback on a candidate goes into an issue.
 
@@ -73,23 +82,23 @@ A project pins the candidate like any release: `ref = "v<X.Y.Z>-rc.<n>"` in `bue
 
 After the install you do nothing else by hand. Open a session in the project, new or existing. On `startup` and `clear` the setup check lists what is missing for this machine and this project, each item with its exact fix and a decline command, and the agent asks before each fix that changes something (one yes per item, or one yes for all).
 
-- **A new, empty project:** the check first offers `buenzli.toml` (the project's one agent-buenzli config), then the generated rules, the team settings and the docs skeleton (the `docs-migrate` skill). Then brainstorm the first spec with the agent ([core/process/working-with-agents.md](core/process/working-with-agents.md); the superpowers skills the check recommends run this stage). The stack items (for Elixir the package, its Credo config and the CI step) appear once the stack's files exist, for example `mix.exs`; the spec format offer appears with the first spec.
-- **An existing project:** the same check, plus what it finds: the stack's package and checks with a baseline, the CI step, rules copied into `.claude/rules` by hand, an older docs or spec format, a pin outside the supported range.
+- **A new, empty project:** the check first offers `buenzli.toml` (the project's one agent-buenzli config), then the generated rules, the team settings and the docs skeleton (the `docs-migrate` skill). Then brainstorm the first spec with the agent ([core/process/working-with-agents.md](core/process/working-with-agents.md); the superpowers skills the check recommends run this stage). The stack items (for Elixir the package, its Credo config and the CI step) appear once the stack's files exist, for example `mix.exs`; the spec format offer appears with the first spec. A stack other than Elixir whose files appear at the Git root later (Go: a `go.mod`) is offered for `stacks` in `buenzli.toml`. Nothing detects Android: add `android` to `stacks` yourself.
+- **An existing project:** the same check, plus what it finds: the stack's package and checks with a baseline, the CI step, rules copied into `.claude/rules` by hand, an older docs or spec format, a pin outside the supported range or of an older minor version.
 - **Machine items:** superpowers (the process skills the playbook builds on; recommended, never required) and rtk (compresses command output; optional, offered once).
 
-The check itself only reads: it writes no file and runs no installer, `mix` or network call. A no is recorded with `buenzli setup decline <item> [--root <dir>]`; `buenzli setup reset [<item> [--root <dir>]]` forgets it. Without a plugin data folder the no is kept in `.claude/buenzli-setup-declines` in the project: git-ignore that file (it holds local paths, and a committed machine record would silence that item for every clone). Opt-outs: `BUENZLI_SETUP_CHECK=off`, or an empty file `.claude/buenzli-setup-check-off` at the Git root or the stack's root. Details: [core/hooks/README.md](core/hooks/README.md#setup-check).
+The check itself only reads: it writes no file and runs no installer, `mix` or network call. A no is recorded with `buenzli setup decline <item> [--root <dir>] [--for v<X.Y>]` (`--for`: only while the plugin has that minor version); `buenzli setup reset [<item> [--root <dir>]]` forgets it (typed in a terminal, add `--data-dir <plugin data folder>`; without it the command says that the plugin's record stays). Without a plugin data folder the no is kept in `.claude/buenzli-setup-declines` in the project: git-ignore that file (it holds local paths, and a committed machine record would silence that item for every clone). Opt-outs: `BUENZLI_SETUP_CHECK=off`, or an empty file `.claude/buenzli-setup-check-off` at the Git root or the stack's root. Details: [core/hooks/README.md](core/hooks/README.md#setup-check).
 
 - Three skills do the larger changes on a branch of their own, after a yes, and never merge or push: `rules-migrate` (hand-copied rules to generated ones), `docs-migrate` ([docs format](#docs-format)) and `spec-upgrade` ([spec phase](#spec-phase)). A no is recorded in `buenzli.toml` (`choice = "own"`).
 - The decline command writes the plugin's data folder, outside the workspace: a sandboxed shell (Codex workspace-write, Claude Code's sandbox) may refuse it or ask first. Two decline calls at the same moment may lose one record; run the command again.
-- The plugin reads projects pinned within the last two minor releases (0.6 to 0.7) silently; outside that range the item names the fix (bump the pin, or update the plugin) ([ADR 0009](docs/decisions/0009-supported-version-range.md)).
-- The Adopt section of each stack README ([Elixir](stacks/elixir/README.md#adopt), [Android](stacks/android/README.md#adopt)) lists the same steps for doing them by hand.
+- The plugin reads projects pinned within the last two minor releases (0.7 to 0.8); outside that range the item names the fix (`buenzli refresh` for a pin it can move, else bump the pin by hand; or update the plugin) ([ADR 0009](docs/decisions/0009-supported-version-range.md)). Inside it an optional item asks whether to refresh a pin of an older minor version; a no holds for the plugin's current minor version ([ADR 0011](docs/decisions/0011-rule-refresh-on-a-branch.md)). With `[refresh] auto = true` every older final pin is refreshed without a question ([Move a project's rules](#install)).
+- The Adopt section of each stack README ([Elixir](stacks/elixir/README.md#adopt), [Android](stacks/android/README.md#adopt), [Go](stacks/go/README.md#adopt), [Rust](stacks/rust/README.md#adopt)) lists the same steps for doing them by hand.
 
 Steps that stay manual, each with its reason:
 
 - **Install the plugin**: a plugin cannot install itself.
 - **Update the plugin**: auto-update is off by default for third-party marketplaces. For an out-of-range item the setup check prints the update command and the agent runs it after a yes; it is manual only where the harness refuses it.
 - **Team settings**: a plugin enabled in the project's `.claude/settings.json` loads only after it is installed on that machine, project marketplaces load only after the user trusts the folder, and cloud sessions skip `extraKnownMarketplaces`. The setup check offers to add `extraKnownMarketplaces` and `enabledPlugins` so teammates get the install prompt; each teammate still installs once.
-- **Codex hook trust**: approve the hooks in `/hooks` after every install and update. Untrusted hooks are skipped without a message, so the setup check cannot say it; this README and the release notes do.
+- **Codex hook trust**: approve the hooks in `/hooks` after every install and update. Untrusted hooks are skipped (`codex exec` says nothing), and the setup check is one of them, so it cannot say it; this README and the release notes do.
 - **OS prompts**: none expected on macOS (an unsigned binary started by a shell ran in the check on a runner; not tested interactively). Windows SmartScreen is checked on a real machine after 0.5.0.
 
 ## What the plugin does
@@ -98,6 +107,8 @@ Steps that stay manual, each with its reason:
 |---|---|
 | core ([core/hooks](core/hooks/README.md)) | always on: the setup check; a rule digest injected into subagents (Codex: also at session start, and the rules a patched file matches); a rule-delivery log; the spec hook ([spec phase](#spec-phase)); the skills `rules-migrate`, `docs-migrate` and `spec-upgrade` |
 | Elixir ([stacks/elixir/hooks](stacks/elixir/hooks/README.md)) | on only in a project with a `mix.exs`: Credo on the changed lines after each edit (Codex: after `apply_patch` and shell commands); the Elixir setup items; a flow-table reminder; the skills `adopt` and LiveView data flow (Codex: also `agent-buenzli-elixir`) |
+| Go ([stacks/go/hooks](stacks/go/hooks/README.md)) | on only in a Go project (`go.mod` or `go.work`): `gofmt` and `go vet` on the changed lines after an edit or a shell command; staticcheck before the agent's `git commit`; the Go setup items. Advisory only, never blocks |
+| Rust ([stacks/rust/hooks](stacks/rust/hooks/README.md)) | on only in a Rust project (`Cargo.toml`): `rustfmt` on the changed lines after an edit or a shell command; Clippy before the agent's `git commit`; the Rust setup items. Advisory only, never blocks |
 
 A project runs either the plugin hooks or its own copies of them, never both. `buenzli explain <harness> <event> < payload.json` reports what the hooks would do for a hook payload (root, stacks, hooks and their decisions) without doing it.
 
@@ -106,7 +117,7 @@ A project runs either the plugin hooks or its own copies of them, never both. `b
 A rule an agent never sees does not exist. Rules live as path-scoped files in the project's `.claude/rules/`, each with `paths:` globs, so Claude Code loads a rule file when an agent reads or edits a matching file, also in subagents. The files are generated from a pinned release of this repo and never edited by hand:
 
 - Elixir: `mix buenzli.rules_sync` (sources and globs from `buenzli.toml` at the project root; it also writes the core rules; `--check` for CI).
-- Other stacks: `buenzli fetch-rules` (reads `buenzli.toml`; `--init` writes a first one; `--check` for CI).
+- Other stacks: `buenzli fetch-rules` (reads `buenzli.toml`; `--init --stack <name>` writes a first one; `--check` for CI).
 
 Both write the same generated header and a `glob-table.json`, and both refuse to overwrite a hand-written file at a generated name. The why, the how and both formats: [core/process/rule-delivery.md](core/process/rule-delivery.md).
 
@@ -151,9 +162,9 @@ steps:
 
 ## Spec phase
 
-A spec is checked before a plan is written, because a missing flow is cheapest to find there. The rules are in [core/rules/core-spec.md](core/rules/core-spec.md) (SPEC-01 to SPEC-09): every spec carries a flow table (screens, actors, data flow) or says it is not applicable, the names in it resolve in the code, each mechanism names a reference module ([mechanism register](core/templates/mechanism-register.md)), each flow has one plan task with a trace test and a query-count test, and a spec commit carries no code. [core/templates/reference-spec.md](core/templates/reference-spec.md) is a worked example.
+A spec is checked before a plan is written, because a missing flow is cheapest to find there. The rules are in [core/rules/core-spec.md](core/rules/core-spec.md) (SPEC-01 to SPEC-10): every spec carries a flow table (screens, actors, data flow) or says it is not applicable (a project without a UI, `[spec] ui = false`, carries the "Structure and boundaries" table or its not-applicable line in place of the flow table), the names in it resolve in the code, each mechanism names a reference module ([mechanism register](core/templates/mechanism-register.md)), each flow has one plan task with a trace test and a query-count test, and a spec commit carries no code. [core/templates/reference-spec.md](core/templates/reference-spec.md) is a worked example.
 
-- **Checker:** `buenzli spec-check [--root DIR] <spec.md>...` (SPEC-01, SPEC-02), `--plan <plan.md>` (SPEC-08) and `--staged` (SPEC-09 and every staged spec and plan). Exit 0 no findings, 1 findings, 2 usage error. It only reads; where its stack has no resolver, a name check is a note, not a finding. `[spec]` in `buenzli.toml` sets the globs ([core/process/rule-delivery.md](core/process/rule-delivery.md), section 5). Elixir: `mix buenzli.spec_check`.
+- **Checker:** `buenzli spec-check [--root DIR] <spec.md>...` (SPEC-01 or SPEC-10, SPEC-02), `--plan <plan.md>` (SPEC-08) and `--staged` (SPEC-09 and every staged spec and plan). Exit 0 no findings, 1 findings, 2 usage error. It only reads; where its stack has no resolver, a name check is a note, not a finding. `[spec]` in `buenzli.toml` sets the globs ([core/process/rule-delivery.md](core/process/rule-delivery.md), section 5). Elixir: `mix buenzli.spec_check`.
 - **Hook:** after an edit of a spec or plan the plugin answers the findings as context (advisory, never blocks).
 - **Gate offer:** the setup check offers an optional pre-commit line that refuses a spec committed together with code.
 - **Review stage:** an agent reviews the spec against [core/process/spec-review.md](core/process/spec-review.md) before the plan ([core/process/working-with-agents.md](core/process/working-with-agents.md)).
@@ -192,17 +203,17 @@ Diátaxis types: https://diataxis.fr/.
 
 ## Versioning
 
-The repo has one release version: the line in `VERSION` (tag `v<X.Y.Z>`), equal in every `plugin.json`, in `@version` of `stacks/elixir/checks/mix.exs`, in the newest heading of the root `CHANGELOG.md` and in the status line above (`scripts/check-plugin-version`). A project pins a release tag (the Elixir dependency's `tag:`, `ref` in `buenzli.toml`) and sees nothing new until it bumps; the plugin reads pins of the last two minor releases. The root `CHANGELOG.md` has one section per release with one subsection per area (core, elixir, android, harnesses), a table of the contract changes and the migration steps; each entry for a check records its expected baseline effect, and a marker-grammar change comes with a migration script. The per-area changelogs are frozen at 0.4.0.
+The repo has one release version: the line in `VERSION` (tag `v<X.Y.Z>`), equal in every `plugin.json`, in `@version` of `stacks/elixir/checks/mix.exs`, in the newest heading of the root `CHANGELOG.md` and in the marker on line 1 of this file (`<!-- checked: v<X.Y.Z> -->`, checked by `scripts/check-plugin-version`). A project pins a release tag (the Elixir dependency's `tag:`, `ref` in `buenzli.toml`) and sees nothing new until it bumps; the plugin reads pins of the last two minor releases. The root `CHANGELOG.md` has one section per release; each final release since 0.5.0 has an `Upgrading from <previous>` subsection (the steps a consumer takes) and one subsection per area (core, elixir, go, android, rust, harnesses); each entry for a check records its expected baseline effect, and a marker-grammar change comes with a migration script. The per-area changelogs are frozen at 0.4.0.
 
-Rule ids (`LV-11`, `ECTO-11`, `KT-03`, ...) are permanent: never renumbered or reused. Each document carries a dated status line; "draft v0.x" there means the wording may still change, not that the rule is untested.
+Rule ids (`LV-11`, `ECTO-11`, `KT-03`, ...) are permanent: never renumbered or reused. Each document apart from this README carries a dated status line; "draft v0.x" there means the wording may still change, not that the rule is untested.
 
 ## Contributing
 
 Contributions arrive as issues, not pull requests: this public repository is an export of a private workspace, and its `main` is overwritten by every export. [CONTRIBUTING.md](CONTRIBUTING.md) says what a good rule, check or bug issue contains; security problems go through [SECURITY.md](SECURITY.md).
 
-Agents working in the private workspace read [CLAUDE.md](CLAUDE.md): the contracts (permanent rule ids, the marker grammar, the generated-rules formats, names), how to test, and the path for turning a learning into a rule or a check. A new check needs tests with hit, non-hit and marker cases, and becomes hard only at 80 % measured precision ([core/process/checks.md](core/process/checks.md)). Nothing from a private project goes into a proposal: no names, paths or code.
+Agents working in the private workspace read [CLAUDE.md](CLAUDE.md): the contracts (permanent rule ids, the marker grammar, the generated-rules formats, names), how to test, and the path for turning a learning into a rule or a check. A new check needs tests with hit, non-hit and marker cases, and becomes hard only at 80 % measured precision with at least 5 classified hits (the rule, with its exception for project-specific checks: [stacks/elixir/checks/README.md](stacks/elixir/checks/README.md#precision); process: [core/process/checks.md](core/process/checks.md)). Nothing from a private project goes into a proposal: no names, paths or code.
 
-The toolchains (Erlang/OTP, Elixir, Go) are pinned in `.tool-versions`; install them with mise or asdf. CI uses the same versions.
+The toolchains (Erlang/OTP, Elixir, Go) are pinned in `.tool-versions`; install them with mise or asdf. CI uses the same versions. The Rust version stands in `harnesses/toolchains.txt`, because a row in `.tool-versions` would make mise install Rust for everybody; only the Rust suites need it.
 
 The export tooling (`scripts/public-release`, `scripts/export-stage`, `scripts/denylist-scan`) is maintainer tooling published for transparency; it needs private lists and does not run in a clone.
 

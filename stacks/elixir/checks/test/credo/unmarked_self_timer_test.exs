@@ -51,6 +51,27 @@ defmodule Buenzli.Credo.UnmarkedSelfTimerTest do
     |> assert_issues(fn issues -> assert length(issues) == 2 end)
   end
 
+  # one row per arming form, and one per side of the send_update_after arities
+  for {call, flagged?} <- [
+        {"Process.send_after(self(), :a, 1)", true},
+        {":timer.send_interval(1, :a)", true},
+        {":timer.send_after(1, :a)", true},
+        {":timer.apply_interval(1, M, :f, [])", true},
+        {":timer.apply_after(1, M, :f, [])", true},
+        {"Phoenix.LiveView.send_update_after(Panel, [id: 1], 1)", true},
+        {"send_update_after(Panel, [id: 1])", false},
+        {"send_update_after(Panel, [id: 1], 1)", true},
+        {"send_update_after(self(), Panel, [id: 1], 1)", true},
+        {"send_update_after(self(), Panel, [id: 1], 1, :extra)", false}
+      ] do
+    test "#{call} flagged: #{flagged?}" do
+      issues =
+        "defmodule Sample do\n  def a, do: #{unquote(call)}\nend\n" |> check() |> List.wrap()
+
+      assert length(issues) == if(unquote(flagged?), do: 1, else: 0)
+    end
+  end
+
   test "accepts debounce-ok and expiry-ok markers and sends to other pids" do
     """
     defmodule Sample do

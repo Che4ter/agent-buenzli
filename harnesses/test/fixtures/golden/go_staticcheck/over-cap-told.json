@@ -1,0 +1,83 @@
+{
+  "name": "over-cap-told",
+  "dispatch": "go-staticcheck.json",
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@"
+  },
+  "steps": [
+    {
+      "bin": "staticcheck",
+      "script": "#!/bin/sh\nhead -c 5000000 /dev/zero\n"
+    },
+    {
+      "write": "go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "a.go",
+      "text": "package demo\n\nvar x = 1\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PreToolUse",
+          "equals": "Not checked (output over the cap): ."
+        },
+        "log": [
+          {
+            "hook": "go.staticcheck_commit",
+            "outcome": "skipped",
+            "reason": "output over the cap"
+          }
+        ]
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    }
+  ]
+}

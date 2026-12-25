@@ -102,7 +102,7 @@ Guidance for specs, plans and reviews. The binding rules live in their files; th
 | `:timer` | Unit helpers (`:timer.minutes/1`) | `send_interval`/`apply_*` in new code | Ticks can pile up |
 | GenServer `timeout` return | Idle detection | Periodic work | Any message resets it |
 | Oban `schedule_in`/`scheduled_at` | One-off delayed durable work | Sub-minute UI timing | A row |
-| `Oban.Plugins.Cron` | Recurring durable work at minute granularity, once per cluster | Second-level ticks | Static crontab |
+| `Oban.Cron` (before 2.24 `Oban.Plugins.Cron`) | Recurring durable work at minute granularity, once per cluster | Second-level ticks | Static crontab |
 
 ## 8. UI building blocks
 

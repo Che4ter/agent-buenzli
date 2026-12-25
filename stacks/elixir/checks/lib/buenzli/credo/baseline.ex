@@ -11,12 +11,32 @@ defmodule Buenzli.Credo.Baseline do
   # BUENZLI_BASELINE=off ignores the file (used by the task itself).
 
   @default_path "config/buenzli_baseline.exs"
+  @recorder __MODULE__
 
   @doc "The baseline file: BUENZLI_BASELINE_FILE or `config/buenzli_baseline.exs`."
   def path, do: System.get_env("BUENZLI_BASELINE_FILE") || @default_path
 
+  @doc """
+  Runs `run` and returns `{its result, the issues every check handed to `apply/4` meanwhile}`.
+  For `mix buenzli.credo_baseline`, whose counts are these issues; no other run records.
+  """
+  def recording(run) do
+    # ets-ok: checks run in parallel processes; the table lives for one task run
+    :ets.new(@recorder, [:named_table, :public, :duplicate_bag])
+    result = run.()
+    issues = for {_file, issue} <- :ets.tab2list(@recorder), do: issue
+    :ets.delete(@recorder)
+    {result, issues}
+  end
+
+  defp record(issues) do
+    if :ets.whereis(@recorder) != :undefined,
+      do: :ets.insert(@recorder, Enum.map(issues, &{&1.filename, &1}))
+  end
+
   @doc "Filters `issues` of `check` for `source_file` against the baseline."
   def apply(issues, check, %Credo.SourceFile{filename: filename}, stale_issue) do
+    record(issues)
     allowed = allowed(check, filename)
     count = length(issues)
 

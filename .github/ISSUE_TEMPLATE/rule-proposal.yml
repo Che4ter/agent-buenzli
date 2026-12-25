@@ -12,7 +12,7 @@ body:
     id: stack
     attributes:
       label: Stack and file
-      description: The stack and the rule file or module it belongs in (see the layer tables in stacks/elixir/rules/README.md and stacks/android/README.md), or core/rules for a rule that names no language.
+      description: The stack and the rule file or module it belongs in (see the layer tables in stacks/elixir/rules/README.md, stacks/android/README.md, stacks/go/README.md and stacks/rust/rules/README.md), or core/rules for a rule that names no language.
       placeholder: "elixir, stacks/elixir/rules/liveview.md"
     validations:
       required: true

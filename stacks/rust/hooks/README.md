@@ -1,0 +1,120 @@
+# Rust hooks
+
+Two hooks check the Rust lines an agent changes. Both are advice: they add text to the agent's context and never block an edit or a commit. Your own Git hooks and CI stay the place that enforces.
+
+| Hook | Runs | Runs what | Time budget (option `budget_ms`) |
+|---|---|---|---|
+| `rust.fmt_changed` | after an edit or a shell command (`post_edit`, `post_shell`) | `rustfmt --check` on each changed `.rs` file | 10 s for all files |
+| `rust.clippy_commit` | before a shell command that runs `git commit` (`pre_shell`) | `cargo clippy` on the packages with changed `.rs` files | 30 s for the whole run |
+
+The harness bounds the time of all `pre_shell` hooks together: its limit is the sum over every stack's hooks, so this stack's hooks make it longer in every project that has the plugin. It is 245 s: 180 s for the other stacks, 45 s for `clippy_commit` and 20 s for the snapshot that `fmt_changed` takes before a shell command.
+
+Both report only what touches a line that differs from `HEAD`. An untracked file, or a repository without a commit, counts as changed on every line.
+
+A crate that `cargo vendor` copied is not yours: a file whose nearest `Cargo.toml` has `.cargo-checksum.json` beside it is not checked, and the setup items leave its manifest out. The `Cargo.toml` at the Git root never counts as vendored. If you maintain such a copy, delete its `.cargo-checksum.json`; Cargo does not need it for a path dependency.
+
+The hooks never download. They set `RUSTUP_AUTO_INSTALL=0`, so rustup installs no toolchain or component for them, and Cargo runs with `--offline`.
+
+**A project that builds in a container.** The hooks start `cargo` and `rustfmt` from `PATH` on the host. Put two small scripts with these names first on the `PATH` of the agent's session; each runs its tool in the container and passes on all arguments, standard input and output, and the exit code. The repository must have the same path inside the container, because the hooks compare the paths Cargo prints, and the working folder must be the caller's.
+
+The oldest Cargo tried is 1.75. `rust.fmt_changed` needs the `rustfmt` of Rust 1.61 or newer: older ones refuse standard input.
+
+## What a message means
+
+A finding is told once per agent of a session. The main agent and each subagent have their own memory of what they were told. `rust.fmt_changed` tells a file once, whatever is unformatted in it later. A finding that did not fit in the message is told by a later run. When a commit still holds findings on changed lines that were told before, `rust.clippy_commit` only counts them.
+
+| Message | Meaning |
+|---|---|
+| `rustfmt on the Rust lines this change touches:` | rustfmt would change lines you changed. The message lists the files and line numbers. It names at most 12 files, and 10 line ranges per file. |
+| `cargo clippy on the Rust lines this commit changes:` | Clippy findings on changed lines, at most 12 |
+| `cargo clippy: <n> findings told before are still open on the lines this commit changes.` | So many findings of earlier messages are neither fixed nor suppressed |
+| `Rust check skipped in <folder>: <reason>. <fix>, then the checks resume.` | A file, or some or all of a workspace, was not checked for this reason. Findings can stand beside it. See the reasons below. |
+| `Not checked (does not compile): <package> (<file>:<line>: <error>)` | The package has a compile error, or its build script failed or reported an error with `cargo::error=` |
+| `Not checked (a denied lint stopped the build): <package> (<files>)` | A lint at `deny` or `forbid` stopped the build, so the targets named were not checked |
+| `Not checked (a crate it depends on was not built): <package>` | A dependency failed, so Clippy never reached the package |
+| `Not checked (part of Clippy's output could not be read): <package>` | The output was too long or had a form the hook does not know |
+| `Not checked (a target that this check does not build): <file>` | The changed file is the root of a target that the command leaves out, such as a bench. After a failed dependency this can be named for a target that another package's features would have switched on. |
+| `Not checked (time): …` | The budget ran out. This is told every time it happens. |
+
+A `Rust check skipped` reason is told once per agent for each workspace, and the two hooks share that memory: what `fmt_changed` told, `clippy_commit` does not repeat.
+
+| Reason | What to do |
+|---|---|
+| `cargo is not on PATH` | Put `cargo` on `PATH` |
+| `rustfmt is not installed`, `Clippy is not installed` | `rustup component add rustfmt` or `clippy`, or install the system's package. A custom toolchain needs its own. |
+| `the toolchain rust-toolchain.toml names is not installed` | `rustup toolchain install` |
+| `<manifest> is below a workspace that does not list it` | Add the folder to `members` or `exclude` of that workspace |
+| `Cargo.lock is missing` | `cargo generate-lockfile` |
+| `Cargo.lock does not match the manifests` | `cargo check`, then commit `Cargo.lock` |
+| `a dependency is not downloaded` | `cargo fetch`, then commit `Cargo.lock` if it changed. A crate name that does not exist reads the same; `cargo fetch` then shows the real error. |
+| `the edition could not be read from <manifest>` | Fix that file, or set `edition` in it |
+| `rustfmt cannot parse <file> as edition <year>` | Fix the syntax error, or `edition` in `Cargo.toml`. Told once per file. |
+| `<file> is larger than 4 MiB…` or `is too large for this check…` | See "Large files" |
+| any other text | The first error line of `cargo` or `rustfmt`. Run the command in that folder to see the whole error. A broken `rustfmt.toml` or `clippy.toml` shows up here. |
+
+## `rust.fmt_changed`
+
+The hook gives `rustfmt` each changed file on standard input, in the file's folder. So a `rustfmt.toml` above the file applies, and modules that the file declares are not read (a missing one does not stop the check). The edition comes from the nearest `Cargo.toml` (2015 without one there). When the workspace sets it (`edition.workspace = true`), the hook asks `cargo metadata`.
+
+A change that rustfmt would make is reported when its group of lines holds a changed line, and the message then names the whole group. Lines that were unformatted before your edit stay silent.
+
+Skipped without a message: files outside the project root, files in a `target` folder beside a `Cargo.toml`, files of vendored crates (above), and files without a package above them.
+
+Limits:
+
+- The `ignore` list of `rustfmt.toml` has no effect: a file listed there is checked too. A file with `#![rustfmt::skip]` is left alone, and so is everything under `disable_all_formatting`.
+- **Large files.** `rustfmt --check` can need gigabytes of memory. The hook does not run it on a file over 4 MiB, or on one with very many lines and much punctuation (in ordinary code, several thousand lines); such a file is told once. For a file it does run on, `rustfmt` can take about 2 GiB for an extreme generated file; ordinary code stays well below 0.5 GiB.
+
+## `rust.clippy_commit`
+
+**Which commits.** A `git commit` in the shell command, with the folder that `cd` and `git -C` name. It is read as the Go hook reads it: a commit inside `sh -c`, `$(…)` or a wrapper such as `env` is not seen, and where the folder is not known the commit is not checked. The folder may be outside the session's working folder, and in another repository; it must be in a Rust project (a `Cargo.toml` at or above it, or `rust` in the `stacks` of the `buenzli.toml` at the Git root). See [the Go hooks](../../go/hooks/README.md#staticcheck_commit).
+
+**Which files.** All `.rs` files of the Git worktree that are staged, unstaged or untracked and not ignored. This is more than the commit takes: with partial staging or `git commit <path>` you also hear about files that are not in it. With `--amend`, the lines of the commit you amend do not count as changed. Symbolic links, `target` folders and vendored crates are left out.
+
+**The command.** For each workspace, in its folder:
+
+```sh
+cargo clippy --offline --locked --keep-going --message-format=json -p <each changed package> [--lib] --bins --tests --examples
+```
+
+`--lib` is added when one of the packages has a library. The hook leaves out `--all-targets`, which [the gate](../README.md#the-gate) uses, because it builds the benches too, and they may need a nightly toolchain. It never passes `-D` or feature flags either; your `clippy.toml` and lint tables apply. A finding that several builds report, as a library and its test build do, is told once.
+
+The hook reads Clippy's messages, not the exit code, so `build.warnings = "deny"` changes nothing. With `-Dwarnings` in `rustflags` it does: an old warning fails the build of its package, and the packages that depend on it are told as not checked.
+
+**The first commit in a new worktree is often unchecked.** A new worktree has its own `target` folder, so the build starts from nothing and can take longer than the budget. The message then names the packages and a command. Run it once in that folder; Cargo keeps what it built, and the next commit goes on from there. When the budget runs out, the running Cargo is killed with what it started, and the findings read until then are still told.
+
+**Build lock.** While the hook's Cargo builds, a `cargo` of yours in the same workspace waits. When yours holds the lock, the hook's Cargo waits, which counts against the budget; the message says so.
+
+**Build scripts and procedural macros run** when the hook runs Clippy, as they do in your own builds, and can write what they like. Cargo itself leaves `Cargo.lock` as it is (`--locked`).
+
+**Lock file.** Because of `--locked`, a project that does not commit `Cargo.lock` meets `Cargo.lock is missing` in every new worktree.
+
+**Packages that use a changed one are not checked.** Rename a public function of a library, and the hook says nothing about the application that still calls the old name: it builds the packages with changed files only. The gate finds it.
+
+**A package that only builds with its workspace.** The hook builds the changed packages alone (`-p`). When the tests of a package need one of its features that only another member of the workspace switches on, that build fails, also by hand: the hook names the package and the compiler's error, and its files are not checked. `cargo clippy --workspace`, as in [the gate](../README.md#the-gate), checks them.
+
+What the hook does not see:
+
+- Code behind a feature that is not on, and code for another platform (`--target`). On are the package's `default` features, those it asks of itself as its own dev-dependency, and those another package of the same run switches on. For `required-features`, `dependency/feature` also counts when the package declares or switches it on. What a dependency's own `default` switches on is not seen.
+- Targets whose `required-features` are not on, and benches (unless a bench sets `test = true`). A changed root file of such a target is told as not built; when the run did not finish, its package is named as not checked (time) instead. Another file of it, under the folder of a target that was built, is silent.
+- A feature of a dependency that is declared for one platform only (`[target.….dependencies]`) is never counted as on, on any platform.
+- A new `.rs` file that no `mod` line names: the compiler does not read it, and nothing is said.
+- A finding whose place is on an unchanged line. `clippy::too_many_lines` points at the function's signature, so making the body longer reports nothing. The same holds when your change makes an unchanged item unused.
+- An alias `clippy` in the project's Cargo configuration replaces the real command, and then no lint is reported. That is no more than a `build.rs` of the project may do.
+
+## Setup items
+
+At the start of a session the setup check reads the Rust project and may offer:
+
+- `rust.lints_table`: no lint table at all, or a `[workspace.lints]` and a member without a `[lints]` table. It looks at the workspace of the `Cargo.toml` you work in, and only there. If there is none above the start folder and your `buenzli.toml` lists `rust`, it asks once for the repository, about the first workspace with a finding.
+- `rust.min_publish_age`: Cargo is 1.100 or newer, and no `.cargo` configuration of the repository sets `registry.global-min-publish-age` or `registries.crates-io.min-publish-age`. One offer per repository, for the file at the Git root; a key in any one workspace ends it too. A configuration that only includes other files is not judged. A configuration inside the repository counts, also where its folder is your Cargo home; a Cargo home outside the repository does not count: it protects nobody else.
+
+The workspaces of a repository are those of the manifests Git tracks (at most 200 manifests and 20 workspaces; none below `testdata`, `fixtures`, `vendor` or `target`; one below another workspace, such as a fuzz crate or an example, is left out).
+
+The detectors only read. Declining a lint offer covers that workspace; where the offer was one for the repository, no other workspace is offered there. Declining the age offer covers the whole repository.
+
+## Log and explain
+
+`buenzli explain <harness> <event> < payload.json` tells what the hooks would do for an event, without running `rustfmt` or Cargo (see [explain](../../../core/hooks/README.md#debugging-buenzli-explain)).
+
+Set `BUENZLI_RUST_LOG` to a file. Both hooks and the setup detectors then append JSON lines: what was checked or skipped and why, the time taken and the number of findings. This is where to look when a hook is silent and you expected a message.

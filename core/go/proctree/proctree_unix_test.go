@@ -7,47 +7,42 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
 
-// TestConfineKillsGrandchildren: after the deadline the child's background process is gone too.
-func TestConfineKillsGrandchildren(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "child.pid")
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+// alive reports whether the process pid exists.
+func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+
+// TestRunKillsProcessOnly: with Process, the child runs in the caller's process group (a harness
+// that kills the hook's group reaches it) and the deadline ends the child alone.
+func TestRunKillsProcessOnly(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 60 &\necho $! > '"+marker+"'\nwait")
-	Confine(cmd)
+	cmd, pidFile := helperCmd(ctx, t, "tree")
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Run(); err == nil {
-		t.Fatal("Run() = nil, want a kill error")
+	if err := Run(ctx, cmd, Process); err == nil {
+		t.Error("Run(tree, Process) = nil, want the error of a killed child")
 	}
-	raw, err := os.ReadFile(marker)
+	pid := leafPID(t, pidFile)
+	got, err := syscall.Getpgid(pid)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Getpgid(%d) of the leaf after the deadline: %v, want it alive", pid, err)
 	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
-	for range 30 {
-		if syscall.Kill(pid, 0) != nil {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
+	if want := syscall.Getpgrp(); got != want {
+		t.Errorf("Getpgid(%d) = %d, want the caller's group %d", pid, got, want)
 	}
-	_ = syscall.Kill(pid, syscall.SIGKILL)
-	t.Fatal("the grandchild survived the deadline")
 }
 
 // TestCancelAfterExitIsProcessDone: a cancel once the group is gone reports os.ErrProcessDone, the
 // error exec.Cmd.Cancel expects for a process that already ended.
 func TestCancelAfterExitIsProcessDone(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "exit 0")
-	Confine(cmd)
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("Run() = %v", err)
+	cmd.WaitDelay = time.Second
+	if err := Run(t.Context(), cmd, Group); err != nil {
+		t.Fatalf("Run(exit 0) = %v", err)
 	}
 	if err := cmd.Cancel(); !errors.Is(err, os.ErrProcessDone) {
 		t.Errorf("Cancel() after exit = %v, want os.ErrProcessDone", err)

@@ -26,6 +26,11 @@ defmodule Buenzli.Credo.BangInEvent do
       (`depth:` levels), flags a call `Ctx.<bang_prefix>_*!(...)` on a module of
       `contexts:` or `wrapper_modules:` and a bare match `{:ok, _} = ...`, `:ok = ...`, `%{} = ...` or `%Struct{} = ...` whose right side is a
       context call with a `write_prefixes:` name. Match the error tuple and show a message.
+      No failing path, so no issue: a bang whose ids all come from `socket.assigns` (literal
+      arguments beside them count for nothing); code inside a `try` or function body whose
+      `rescue` handles the error (the first clause that catches it, a catch-all,
+      `Ecto.NoResultsError` for a bang or `MatchError` for a match, has no `raise` or `reraise`), and a function only reached from there; a
+      `:ok = ...` on a callee of the run whose every clause ends in `:ok`.
       Not a write: a name ending in `_changeset` (a changeset builder), and a call into a
       schema module of the `mix credo` run: a module with `use Ecto.Schema`, or with `use`
       of a project module whose `defmacro __using__` brings it in (quotes it outside any
@@ -33,6 +38,7 @@ defmodule Buenzli.Credo.BangInEvent do
       quote outside `__using__` does not count. Hook limit: a one-file run (the Credo hook after an edit)
       sees no schema module of another file, so it can count a call into one that a full
       run skips.
+      See "Credo on changed files only" in the package README.
       Marker: `# bang-ok: <reason>` on the line or the comment block above it.
       """,
       params: [
@@ -51,6 +57,7 @@ defmodule Buenzli.Credo.BangInEvent do
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.Reads
   alias Credo.IssueMeta
 
   @impl true
@@ -67,21 +74,12 @@ defmodule Buenzli.Credo.BangInEvent do
   @impl true
   def run_on_all_source_files(exec, source_files, params),
     do:
-      Common.once_per_run(
+      Reads.run_indexed_with_schemas(
         exec,
         source_files,
         params,
         __MODULE__,
-        Common.unconfigured(params, __MODULE__, [:context_prefix]),
-        fn run_params ->
-          Writes.with_schema_index(
-            exec,
-            source_files,
-            run_params,
-            true,
-            &super(exec, source_files, &1)
-          )
-        end
+        &super(exec, source_files, &1)
       )
 
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
@@ -97,18 +95,27 @@ defmodule Buenzli.Credo.BangInEvent do
       contexts: contexts(params),
       bangs: Params.get(params, :bang_prefixes, __MODULE__),
       writes: Params.get(params, :write_prefixes, __MODULE__),
-      schemas: Writes.schema_index(params)
+      schemas: Writes.schema_index(params),
+      index: Reads.index(params)
     }
 
     depth = Params.get(params, :depth, __MODULE__)
-    helper? = module_name(ast) in Params.get(params, :helper_modules, __MODULE__)
+    # the first module of the file
+    module = Aliases.full_name([{:__MODULE__, [], nil}], aliases)
+    helper? = module in Params.get(params, :helper_modules, __MODULE__)
+
+    entries = entry_clauses(funs, helper?)
 
     issues =
-      funs
-      |> entry_clauses(helper?)
-      |> Enum.flat_map(&reached_clauses(&1, ctx, depth))
-      |> Enum.uniq_by(& &1.line)
-      |> Enum.flat_map(&hits(&1.body, ctx))
+      [{"MatchError", &match_hit/2}, {"Ecto.NoResultsError", &bang_hit/2}]
+      |> Enum.flat_map(fn {error, hit} ->
+        unprotected = &drop_rescued(&1, error, aliases)
+
+        entries
+        |> Enum.flat_map(&reached_clauses(&1, ctx, depth, unprotected))
+        |> Enum.uniq_by(& &1.line)
+        |> Enum.flat_map(&hits(&1.body, ctx, unprotected, hit))
+      end)
       |> Enum.uniq_by(fn {line, _what} -> line end)
       |> Enum.reject(fn {line, _what} -> Common.marked?(lines, line, ["bang"]) end)
       |> Enum.map(fn {line, what} ->
@@ -137,19 +144,6 @@ defmodule Buenzli.Credo.BangInEvent do
     domain ++ Params.get(params, :wrapper_modules, __MODULE__)
   end
 
-  defp module_name(ast) do
-    {_ast, name} =
-      Macro.prewalk(ast, nil, fn
-        {:defmodule, _, [{:__aliases__, _, parts} | _]} = node, nil ->
-          {node, Enum.join(parts, ".")}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    name
-  end
-
   defp entry_clauses(funs, helper?) do
     for {{name, _arity}, clauses} <- funs,
         clause <- clauses,
@@ -158,42 +152,104 @@ defmodule Buenzli.Credo.BangInEvent do
   end
 
   # The entry clause plus the clauses of every local function it reaches.
-  defp reached_clauses(clause, ctx, depth) do
+  defp reached_clauses(clause, ctx, depth, unprotected) do
     locals =
       for {:local, name, arity, _line} <-
-            Calls.reached_calls(clause.body, ctx.funs, ctx.aliases, depth),
-          reached <- Map.get(ctx.funs, {name, arity}, []),
+            Calls.reached_calls(clause.body, ctx.funs, ctx.aliases, depth, prune: unprotected),
+          key <- Calls.reachable(ctx.funs, name, arity),
+          reached <- Map.fetch!(ctx.funs, key),
           do: reached
 
     [clause | locals]
   end
 
-  defp hits(body, ctx) do
+  # The `do` part of a `try` or function body whose `rescue` handles `error` cannot crash.
+  defp drop_rescued(node, error, aliases) do
+    if Keyword.keyword?(node) and handles?(node[:rescue], error, aliases),
+      do: Keyword.delete(node, :do),
+      else: node
+  end
+
+  # Elixir runs the first clause that catches the error, so that one decides.
+  defp handles?(clauses, error, aliases) when is_list(clauses) do
+    case Enum.find(clauses, fn {:->, _, [[head], _body]} -> catches?(head, error, aliases) end) do
+      {:->, _, [_head, body]} -> not raises?(body)
+      nil -> false
+    end
+  end
+
+  defp handles?(_clauses, _error, _aliases), do: false
+
+  defp catches?({name, _, context}, _error, _aliases) when is_atom(name) and is_atom(context),
+    do: true
+
+  defp catches?({:in, _, [_variable, types]}, error, aliases),
+    do: types |> List.wrap() |> Enum.any?(&(Calls.module_name(&1, aliases) == error))
+
+  defp catches?(type, error, aliases), do: Calls.module_name(type, aliases) == error
+
+  defp raises?(body) do
+    {_ast, found} =
+      Macro.prewalk(body, false, fn
+        {kind, _, args} = node, _acc when kind in [:raise, :reraise] and is_list(args) ->
+          {node, true}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
+  end
+
+  defp hits(body, ctx, unprotected, hit) do
     {_ast, acc} =
       body
       |> Calls.unpipe()
-      |> Macro.prewalk([], fn node, acc -> {node, hit(node, ctx) ++ acc} end)
+      |> Macro.prewalk(unprotected)
+      |> Macro.prewalk([], fn node, acc -> {node, hit.(node, ctx) ++ acc} end)
 
     acc
   end
 
-  defp hit({:=, meta, [pattern, rhs]}, ctx) do
-    if ok_pattern?(pattern) and write_call?(rhs, ctx),
+  defp match_hit({:=, meta, [pattern, rhs]}, ctx) do
+    if ok_pattern?(pattern) and write_call?(rhs, ctx) and not cannot_fail?(pattern, rhs, ctx),
       do: [{meta[:line], "a bare match on #{call_name(rhs, ctx)}"}],
       else: []
   end
 
-  defp hit({{:., _, [{:__aliases__, _, _}, fun]}, meta, args} = node, ctx) when is_list(args) do
-    with {:remote, mod, ^fun, _arity, _line} <- Calls.call_of(node, ctx.aliases),
+  defp match_hit(_node, _ctx), do: []
+
+  defp cannot_fail?(:ok, rhs, ctx) do
+    {:remote, mod, fun, arity, _line} = Calls.named_call(rhs, ctx.aliases)
+    Reads.always_ok?(ctx.index, mod, fun, arity)
+  end
+
+  defp cannot_fail?(_pattern, _rhs, _ctx), do: false
+
+  defp bang_hit({{:., _, [_mod, fun]}, meta, args} = node, ctx) when is_list(args) do
+    with {:remote, mod, ^fun, _arity, _line} <- Calls.named_call(node, ctx.aliases),
          true <- context?(mod, ctx),
-         true <- bang?(fun, ctx.bangs) do
+         true <- bang?(fun, ctx.bangs),
+         false <- ids_from_assigns?(args) do
       [{meta[:line], "#{mod}.#{fun}"}]
     else
       _ -> []
     end
   end
 
-  defp hit(_node, _ctx), do: []
+  defp bang_hit(_node, _ctx), do: []
+
+  # Every argument is a literal or a field of `socket.assigns`, one at least the latter: the
+  # page chose none of the ids.
+  defp ids_from_assigns?(args),
+    do:
+      Enum.any?(args, &assigned?/1) and
+        Enum.all?(args, &(assigned?(&1) or Macro.quoted_literal?(&1)))
+
+  # `socket.assigns.field`, and fields of it.
+  defp assigned?({{:., _, [{{:., _, [_socket, :assigns]}, _, []}, _field]}, _, []}), do: true
+  defp assigned?({{:., _, [inner, _field]}, _, []}), do: assigned?(inner)
+  defp assigned?(_node), do: false
 
   defp ok_pattern?(:ok), do: true
   defp ok_pattern?({:ok, _}), do: true
@@ -204,7 +260,7 @@ defmodule Buenzli.Credo.BangInEvent do
   defp ok_pattern?(_), do: false
 
   defp write_call?(rhs, ctx) do
-    case Calls.call_of(rhs, ctx.aliases) do
+    case Calls.named_call(rhs, ctx.aliases) do
       {:remote, mod, fun, _arity, _line} ->
         context?(mod, ctx) and Writes.write_name?(fun, ctx.writes) and
           not Writes.schema_module?(ctx, mod)
@@ -215,7 +271,7 @@ defmodule Buenzli.Credo.BangInEvent do
   end
 
   defp call_name(rhs, ctx) do
-    {:remote, mod, fun, _arity, _line} = Calls.call_of(rhs, ctx.aliases)
+    {:remote, mod, fun, _arity, _line} = Calls.named_call(rhs, ctx.aliases)
     "#{mod}.#{fun}"
   end
 

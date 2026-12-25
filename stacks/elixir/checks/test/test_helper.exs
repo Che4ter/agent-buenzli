@@ -35,6 +35,9 @@ defmodule Buenzli.ReleaseServer do
   use GenServer
 
   @wait_ms 5_000
+  # The server makes its certificates and listens before its first answer. No test is about how
+  # long that takes, and on a loaded machine it took more than the default 5 s of a call.
+  @ready_ms 60_000
 
   def child_spec({routes, opts}) do
     %{id: {__MODULE__, make_ref()}, start: {__MODULE__, :start_link, [routes, opts]}}
@@ -43,10 +46,10 @@ defmodule Buenzli.ReleaseServer do
   def start_link(routes, opts \\ []), do: GenServer.start_link(__MODULE__, {routes, opts})
 
   @doc "The port the server listens on."
-  def port(pid), do: GenServer.call(pid, :port)
+  def port(pid), do: GenServer.call(pid, :port, @ready_ms)
 
   @doc "The root certificate (DER) that signed the TLS certificate."
-  def cacerts(pid), do: GenServer.call(pid, :cacerts)
+  def cacerts(pid), do: GenServer.call(pid, :cacerts, @ready_ms)
 
   @doc "Waits until `event` was recorded; returns `:ok` or `:timeout`."
   def await(pid, event, timeout \\ @wait_ms) do

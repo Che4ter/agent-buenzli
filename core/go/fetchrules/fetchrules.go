@@ -4,6 +4,7 @@
 package fetchrules
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/argparse"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
 const (
@@ -170,8 +172,17 @@ func ElixirConfigJSON(cfg *Config) (string, error) {
 		files[i] = fmt.Sprintf(`{"name": %s, "sources": %s, "paths": %s, "house": %s}`,
 			jsonStr(f.Name), jsonList(f.Sources), jsonList(f.Paths), house)
 	}
+	// The `_set` marks are further keys, so an older :buenzli_elixir reads this version as before.
+	house := jsonStr(cfg.Elixir.HouseDir)
+	if cfg.Elixir.HouseDirSet {
+		house += `, "house_dir_set": true`
+	}
+	edits := jsonStr(cfg.Elixir.EditsFile)
+	if cfg.Elixir.EditsFileSet {
+		edits += `, "edits_file_set": true`
+	}
 	return fmt.Sprintf(`{"version": %d, "otp_app": %s, "house_dir": %s, "edits_file": %s, "files": [%s]}`,
-		elixirConfigVersion, otp, jsonStr(cfg.Elixir.HouseDir), jsonStr(cfg.Elixir.EditsFile), strings.Join(files, ", ")), nil
+		elixirConfigVersion, otp, house, edits, strings.Join(files, ", ")), nil
 }
 
 // Options are the stack parts of `fetch-rules`, built by the binary's wiring (cli.Wiring; core
@@ -180,6 +191,7 @@ func ElixirConfigJSON(cfg *Config) (string, error) {
 type Options struct {
 	Inits          map[string]InitFunc
 	UmbrellaReader UmbrellaReader
+	Version        string // the version --init pins; "" is this binary's own
 }
 
 // Main runs one `fetch-rules` invocation under ctx with o's stack parts; args exclude the subcommand
@@ -220,6 +232,11 @@ func (o Options) mainWith(ctx context.Context, load func(root string) (*Config, 
 	return o.run(ctx, load, opts, stdout, stderr, fail)
 }
 
+// errElixirConfig is the refusal of a plain run in a project that lists "elixir".
+func errElixirConfig() error {
+	return errf("%s lists \"elixir\": run `mix buenzli.rules_sync` (it writes the Elixir and the core rules from the dependency checkout); this script alone delivers the other stacks", ConfigName)
+}
+
 func (o Options) run(ctx context.Context, load func(root string) (*Config, error), opts options, stdout, stderr io.Writer, fail func(string) int) (code int) {
 	defer func() { // crash guard, never a traceback: exit 2 is "could not do it", 1 is drift
 		if r := recover(); r != nil {
@@ -243,7 +260,7 @@ func (o Options) run(ctx context.Context, load func(root string) (*Config, error
 		if opts.check || opts.elixirConfig || opts.checkout != "" || opts.sha != "" {
 			return fail("--init takes no other option than --root and --stack")
 		}
-		return runInit(ctx, o.Inits, root, opts.stacks, stdout, fail)
+		return runInit(ctx, o.Inits, cmp.Or(o.Version, version.String()), root, opts.stacks, stdout, fail)
 	}
 	if opts.elixirConfig {
 		if opts.check || opts.checkout != "" || opts.sha != "" {
@@ -276,7 +293,7 @@ func (o Options) run(ctx context.Context, load func(root string) (*Config, error
 			return fail(fmt.Sprintf("--sha must be the full 40-character sha that mix.lock pins, got %s", pyReprStr(opts.sha)))
 		}
 	} else if elixir {
-		return fail(fmt.Sprintf("%s lists \"elixir\": run `mix buenzli.rules_sync` (it writes the Elixir and the core rules from the dependency checkout); this script alone delivers the other stacks", ConfigName))
+		return fail(errElixirConfig().Error())
 	}
 	code, err = o.generate(ctx, root, cfg, opts, stdout, stderr)
 	if err != nil {

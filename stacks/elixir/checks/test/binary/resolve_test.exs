@@ -67,6 +67,17 @@ defmodule Buenzli.BinaryTest do
       assert length(requests(server)) == 1
     end
 
+    test "a cached binary that lost its execute bit gets it back", %{tmp_dir: dir} do
+      {server, port} = serve(%{route() => {200, [], @bytes}})
+      {checkout, opts} = setup_resolve(dir, port)
+      assert {:ok, %{path: path}} = Binary.resolve(dir, checkout, opts)
+      File.chmod!(path, 0o644)
+
+      assert {:ok, %{path: ^path, source: :cache}} = Binary.resolve(dir, checkout, opts)
+      assert Bitwise.band(File.stat!(path).mode, 0o100) != 0
+      assert length(requests(server)) == 1
+    end
+
     test "a cached file with one byte changed is downloaded again, once", %{tmp_dir: dir} do
       {server, port} = serve(%{route() => {200, [], @bytes}})
       {checkout, opts} = setup_resolve(dir, port)
