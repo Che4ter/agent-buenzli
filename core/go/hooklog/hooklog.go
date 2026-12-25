@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"os"
 
+	"github.com/Che4ter/agent-buenzli/core/go/internal/logappend"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 )
 
@@ -72,10 +73,5 @@ func (l Logger) EventTo(variable string, record map[string]any, hook string) {
 		return
 	}
 	// 0600 like the instruction log: the records name the user's project paths
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	_, _ = f.Write(buf.Bytes()) // one write per line, so concurrent hooks do not interleave
-	_ = f.Close()               // best-effort log file; a failed close loses nothing the hook needs
+	_ = logappend.Line(path, buf.Bytes()) // best-effort log file: a lost line loses nothing the hook needs
 }

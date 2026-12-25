@@ -21,6 +21,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
+	"github.com/Che4ter/agent-buenzli/core/go/internal/logappend"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
@@ -96,12 +97,7 @@ func Append(ctx context.Context, record map[string]any) {
 	if enc.Encode(record) != nil {
 		return
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
-	if err != nil {
-		return
-	}
-	_, _ = f.Write(line.Bytes()) // one write per line, so concurrent hooks do not interleave
-	_ = f.Close()                // best-effort log file; a failed close loses nothing the hook needs
+	_ = logappend.Line(path, line.Bytes()) // best-effort log file: a lost line loses nothing the hook needs
 }
 
 // Handle is the core hook "instlog" (instructions_loaded): it logs the payload record the entry kept.

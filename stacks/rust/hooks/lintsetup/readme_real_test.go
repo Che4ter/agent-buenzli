@@ -763,7 +763,9 @@ func TestRealReadmeMigration(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "sh", "-ec", strings.ReplaceAll(script, "/tmp/", filepath.ToSlash(tmp)+"/"))
+		cmd := exec.CommandContext(ctx, "sh", "-e")
+		// On standard input: the sh of Git for Windows reads \\ in an argument as one backslash.
+		cmd.Stdin = strings.NewReader(strings.ReplaceAll(script, "/tmp/", filepath.ToSlash(tmp)+"/"))
 		cmd.Dir = dir
 		out, err := cmd.CombinedOutput()
 		if err != nil {
