@@ -6,7 +6,6 @@
 package buildinputs
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,11 +19,13 @@ func Read(root string) error {
 		// WalkDir opens every folder, which is what go test records.
 		top := filepath.Join(root, dir)
 		err := filepath.WalkDir(top, func(path string, d fs.DirEntry, err error) error {
-			if path != top && errors.Is(err, fs.ErrNotExist) {
-				return nil // removed since its folder was read: another suite's output, no source
-			}
 			if err != nil {
-				return err
+				if path == top {
+					return err
+				}
+				// Mostly the output of another suite that removes it at this moment (Windows then says
+				// "in use" or "access denied"). A source folder that cannot be read fails the build.
+				return nil
 			}
 			if d.IsDir() {
 				switch d.Name() {

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -73,6 +74,25 @@ func TestCacheSeesSources(t *testing.T) {
 		if cached() {
 			t.Errorf("after a change of %s the run is still cached", path)
 		}
+	}
+}
+
+// A folder that cannot be read ends nothing either: on Windows one that is being removed looks so.
+func TestReadUnreadableFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the mode of a folder keeps nobody out here")
+	}
+	root := t.TempDir()
+	for _, path := range []string{"core/a.go", "stacks/x/h.go", "stacks/shut/h.go", "go.mod", "go.sum", "VERSION", "scripts/build-binary"} {
+		write(t, filepath.Join(root, filepath.FromSlash(path)), "x\n")
+	}
+	shut := filepath.Join(root, "stacks", "shut")
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shut, 0o755) }) // so that TempDir can remove it
+	if err := buildinputs.Read(root); err != nil {
+		t.Errorf("Read = %v, want no error", err)
 	}
 }
 
