@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -101,11 +100,10 @@ func TestRow(t *testing.T) {
 	}
 }
 
-// Damaged or generated text: no destination is read far past the place where it is rejected, so the
-// time does not grow with maxLinkTail for every "](". Read whole, each of these took seconds.
+// Damaged or generated text: no destination is read far past the place where it is rejected, so
+// what is read does not grow with maxLinkTail for every "](". Bytes are counted, not time.
 func TestLinksOnManyUnclosedTargets(t *testing.T) {
-	t.Skip("flaky: over its 2 s bound under the parallel gate, flake register 2026-12-24")
-	const size = 200_000
+	const size, perByte = 200_000, 40 // maxParenDepth openings of two bytes, less than one per byte read
 	for name, unit := range map[string]string{
 		"parentheses":   "](",
 		"angle":         "](<",
@@ -114,13 +112,18 @@ func TestLinksOnManyUnclosedTargets(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			text := strings.Repeat(unit, size/len(unit))
-			start := time.Now() // TIME-01: the elapsed time of this run is what is bounded
-			got := Links(text)
-			if d := time.Since(start); d > 2*time.Second {
-				t.Errorf("Links(%q repeated) took %v, want below 2s", unit, d)
-			}
-			if len(got) != 0 {
+			if got := Links(text); len(got) != 0 {
 				t.Errorf("Links(%q repeated) = %v, want none", unit, got)
+			}
+			read := 0
+			for i := range text {
+				if strings.HasPrefix(text[i:], "](") {
+					_, n, _ := destination(tail(text, i+2))
+					read += n
+				}
+			}
+			if read > perByte*len(text) {
+				t.Errorf("destination reads %d bytes of the %d of %q repeated, want at most %d per byte", read, len(text), unit, perByte)
 			}
 		})
 	}

@@ -124,12 +124,52 @@ defmodule Mix.Tasks.Buenzli.CredoBaselineTaskTest do
     assert_counts(dir)
   end
 
+  test "a run of mix credo counts a disabled site as --write does", %{tmp_dir: dir} do
+    held = "  def a, do: Process.sleep(1)\n"
+
+    for {name, disabled} <- [
+          {"next line",
+           "  # credo:disable-for-next-line Buenzli.Credo.NoProcessSleep\n  def b, do: Process.sleep(2)\n"},
+          {"previous line",
+           "  def b, do: Process.sleep(2)\n  # credo:disable-for-previous-line\n"},
+          {"lines",
+           "  # credo:disable-for-lines:2 Buenzli.Credo.NoProcessSleep\n  def b, do: Process.sleep(2)\n  def c, do: Process.sleep(2)\n"}
+        ] do
+      write!(dir, "lib/sleeps.ex", "defmodule Sleeps do\n#{held}#{disabled}end\n")
+      run(dir, ["--write", "--allow-rise"])
+      {counts, _} = Code.eval_file(Path.join(dir, @baseline))
+      assert counts == %{"NoProcessSleep" => %{"lib/sleeps.ex" => 1}}, name
+
+      Shell.suppress_output(fn ->
+        send(self(), {:exec, File.cd!(dir, fn -> Credo.run(["--strict"]) end)})
+      end)
+
+      assert_received {:exec, exec}
+      assert Credo.Execution.get_issues(exec) == [], name
+    end
+  end
+
   test "a .heex file named in included runs as without it", %{tmp_dir: dir} do
     write!(dir, "lib/page.html.heex", "<p :for={x <- @xs}>{x}</p>\n")
     write!(dir, ".credo.exs", config(included: ["lib/", "lib/**/*.heex"]))
     assert_counts(dir)
     # Credo's own warnings are not swallowed with its report.
     assert run(dir, []) =~ "lib/page.html.heex"
+  end
+
+  test "a template's sites are counted, held and told when they rise", %{tmp_dir: dir} do
+    template = "<p style=\"color: red\">a</p>\n<p style=\"color: red\">b</p>\n"
+    write!(dir, "lib/page.html.heex", template)
+    write!(dir, ".credo.exs", config(checks: [{Buenzli.Credo.NoInlineStyle, []}]))
+
+    run(dir, ["--write"])
+    {counts, _} = Code.eval_file(Path.join(dir, @baseline))
+    assert counts == %{"NoInlineStyle" => %{"lib/page.html.heex" => 2}}
+    run(dir, ["--check"])
+
+    write!(dir, "lib/page.html.heex", template <> "<p style=\"color: red\">c</p>\n")
+    assert failure(dir, ["--check"]).message =~ "stale"
+    assert_received {:mix_shell, :error, ["rose: NoInlineStyle lib/page.html.heex" <> _]}
   end
 
   for {name, text, timeout} <- [
@@ -530,10 +570,11 @@ defmodule Mix.Tasks.Buenzli.CredoBaselineTaskTest do
 
     test "a site that a Credo comment disables is not counted", %{tmp_dir: dir} do
       write!(dir, "lib/sleeps.ex", @disabled)
+      assert verdict(dir) == {0, ["guardrail baseline is current (0 issues)"]}
+      # Credo itself reports the allowance that is too high, as for a site that was fixed.
       baseline(dir, sleeps(1))
-
-      assert verdict(dir) ==
-               {1, ["can be lowered: NoProcessSleep lib/sleeps.ex: baseline 1, now 0"]}
+      assert {status, []} = verdict(dir)
+      assert status > 0
     end
 
     test "an issue below the run's priority is not counted", %{tmp_dir: dir} do

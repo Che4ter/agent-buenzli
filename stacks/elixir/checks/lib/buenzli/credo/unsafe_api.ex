@@ -88,7 +88,9 @@ defmodule Buenzli.Credo.UnsafeApi do
             a server-built path is no site
           * `:html`: `raw/1`, `Phoenix.HTML.raw/1` or `{:safe, _}` of a non-literal (not the
             keyword pair `safe: v`; not a bare `raw/1` when the module defines its own `raw/1`),
-            also in `~H` templates
+            also in `~H` and, from 0.9.0, in `.heex` files (there with `:redirect`; the
+            `categories:` rows and the other detectors read Elixir code only). The marker in a
+            template is `<%!-- unsafe-ok: html: <reason> --%>`
           * `:weak_hash`: `:crypto.hash`/`hash_init` with `:md5` or `:sha` (a module attribute
             is judged by its value), `:crypto.mac(:hmac, :md5 | :sha, ...)`, `:erlang.md5`
           A pattern, a module attribute body and an Ecto query are not sites. The marker is
@@ -116,6 +118,7 @@ defmodule Buenzli.Credo.UnsafeApi do
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Heex
+  alias Buenzli.Credo.Common.Templates
   alias Buenzli.Credo.Common.UnsafeDetectors
 
   @doc false
@@ -143,7 +146,9 @@ defmodule Buenzli.Credo.UnsafeApi do
       params,
       __MODULE__,
       problem,
-      &super(exec, source_files, &1)
+      fn params ->
+        Templates.run(exec, source_files, params, __MODULE__, &super(exec, &1, params))
+      end
     )
   end
 
@@ -214,10 +219,12 @@ defmodule Buenzli.Credo.UnsafeApi do
       for {cat, line, trigger, _} <- hard,
           do: issue(issue_meta, hard_message(cat, trigger), line, trigger)
 
+    heex = heex_block_lines(source_file)
+
     ratchet =
       for(
         {cat, line, trigger, _} <- ratchet,
-        do: issue(issue_meta, message(cat, trigger), line, trigger)
+        do: issue(issue_meta, message(cat, trigger, line in heex), line, trigger)
       ) ++ sobelow_issues(skips, lines, classes, issue_meta)
 
     # A hard site is outside the baseline: no allowance covers it.
@@ -399,10 +406,24 @@ defmodule Buenzli.Credo.UnsafeApi do
       not Enum.any?(Map.get(cat, :hard_except, []), &String.starts_with?(file, &1))
   end
 
-  defp message(cat, trigger),
-    do:
-      "#{cat.id}: #{trigger} is an unsafe API (#{cat.name}); use the safe API, or mark the " <>
-        "site `# unsafe-ok: #{cat.name}: <reason>`"
+  # In a template a `#` is text on the page, so a hit there names the HEEx comment.
+  defp message(cat, trigger, heex?) do
+    marker = "unsafe-ok: #{cat.name}: <reason>"
+    marker = if heex?, do: "<%!-- #{marker} --%>", else: "# #{marker}"
+
+    "#{cat.id}: #{trigger} is an unsafe API (#{cat.name}); use the safe API, or mark the " <>
+      "site `#{marker}`"
+  end
+
+  # The lines of a `.heex` file and of the `~H` sigils with lines of their own; a `~H` inside a
+  # line of code takes the `#` marker above that line.
+  defp heex_block_lines(%SourceFile{filename: filename} = source_file) do
+    for {first, text} <- Common.heex_texts(source_file),
+        String.ends_with?(filename, ".heex") or text =~ "\n",
+        line <- first..(first + length(String.split(text, "\n")) - 1),
+        into: MapSet.new(),
+        do: line
+  end
 
   defp hard_message(cat, trigger),
     do:

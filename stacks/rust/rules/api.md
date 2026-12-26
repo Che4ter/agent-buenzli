@@ -11,7 +11,7 @@ code: true
 
 - **RS-06** A type with an invariant has private fields, a fallible constructor (`TryFrom` or `new -> Result`) and no `Deref` to its inner value; if it derives `Deserialize`, then with `#[serde(try_from = "…")]`. *(test: an invalid value is refused)*
 - **RS-07** Cut text only at a character boundary (`floor_char_boundary(n)`, `.get(..n)`, `chars().take(n)`): `&s[..n]` panics inside a multi-byte character, and a length check does not help. *(test: a multi-byte character at the cut)*
-- **RS-08** An item that is not API is private or `pub(crate)`; in an application that is everything `main` and the files in `tests/` do not use. A `lib.rs` only its own package uses declares `mod`, not `pub mod`, and re-exports by name: rustc reports no unused item reachable from outside. *(check: rustc unreachable_pub, libraries)*
+- **RS-08** An item that is not API is private or `pub(crate)`; in an application that is everything `main`, `tests/` and other workspace members do not use. A `lib.rs` only its own package uses declares `mod`, not `pub mod`, and re-exports by name: rustc reports no unused item reachable from outside. *(check: rustc unreachable_pub, libraries)*
 
 ## Doc comments
 

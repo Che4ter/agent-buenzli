@@ -1,6 +1,6 @@
 {
   "name": "agent-buenzli",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Bünzli guidance for Codex: the project rule digest for the session and its subagents, the rules the project's glob table matches for a patched file, for Elixir, Phoenix, LiveView, Ecto and OTP projects the Credo hook and the Elixir skills, for Go projects gofmt, go vet and staticcheck on the changed lines, and for Rust projects rustfmt and Clippy on the changed lines. Android has rules only, no hooks.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",

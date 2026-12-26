@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/buildinputs"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/pathrules"
 )
@@ -20,6 +21,9 @@ func TestCodexRustEditBudget(t *testing.T) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	root, err := repoRoot()
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := buildinputs.Read(root); err != nil {
 		t.Fatal(err)
 	}
 	bin, err := buenzliBinary(t.Context(), root, t.TempDir())

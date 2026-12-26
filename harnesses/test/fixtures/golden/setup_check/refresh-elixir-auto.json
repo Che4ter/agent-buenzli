@@ -25,7 +25,7 @@
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.7.0\", depth: 1]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.8.0\", depth: 1]},\n}\n"
     }
   ],
   "calls": [
@@ -43,7 +43,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.7.0; this plugin is v0.8.0. Fix: [refresh] auto is set: without asking first, run @LAUNCHER_Q@ refresh --root @PROJECT_Q@ and tell the user. It moves the pin to v0.8.0 on a new branch; merging that branch needs their yes. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made.",
+            "buenzli_elixir is pinned to v0.8.0; this plugin is v0.9.0. Fix: [refresh] auto is set: without asking first, run @LAUNCHER_Q@ refresh --root @PROJECT_Q@ and tell the user. It moves the pin to v0.9.0 on a new branch; merging that branch needs their yes. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made.",
             "setup decline elixir.rules_refresh --root"
           ],
           "not_contains": [
@@ -64,7 +64,7 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.lock",
-          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.8.0\", depth: 1]},\n}\n"
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.9.0\", depth: 1]},\n}\n"
         }
       ],
       "expect": {
@@ -92,7 +92,7 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.lock",
-          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.8.0-rc.2\", depth: 1]},\n}\n"
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.9.0-rc.2\", depth: 1]},\n}\n"
         }
       ],
       "expect": {

@@ -10,6 +10,7 @@ defmodule Buenzli.Credo.Common.Renderers do
 
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.ControllerTemplates
   alias Buenzli.Credo.Common.Heex
 
   @live ["Phoenix.LiveView", "Phoenix.LiveComponent"]
@@ -241,11 +242,15 @@ defmodule Buenzli.Credo.Common.Renderers do
 
   defp owner?(%{file: file, name: name}, path, globs) do
     Path.expand(file) == String.replace(path, ~r/(\.\w+)*\.heex\z/, ".ex") or
-      Enum.any?(Map.get(globs, name, []), &Regex.match?(&1, path)) or
+      ControllerTemplates.embeds?(Map.get(globs, name, []), path) or
       view_of?(name, path)
   end
 
-  defp view_of?(name, path) do
+  @doc """
+  True when the template at `path` is one of the `Phoenix.View` module `name`:
+  `templates/a/b/x.html.heex` belongs to `A.BView`.
+  """
+  def view_of?(name, path) do
     case Regex.run(~r{/templates/(.+)/[^/]+\z}, path) do
       [_, folder] ->
         view = folder |> String.split("/") |> Enum.map_join(".", &Macro.camelize/1)

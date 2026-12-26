@@ -179,6 +179,9 @@ type Result struct {
 	// DeclineFor is the plugin's minor version ("v0.8") when a no to this finding holds only for
 	// it; the printed decline command carries it. "" is a no for good.
 	DeclineFor string
+	// DeclineAs is the id a no to this finding is kept under, for a finding that an earlier no to
+	// the item does not cover; "" is the item's own id.
+	DeclineAs string
 }
 
 // Detector tells whether one item is missing. It must only read; an error means "could not tell".
@@ -307,7 +310,7 @@ const (
 type evaluated struct {
 	it     item
 	status status
-	detail string // the error type, the blocking id or the absent stack
+	detail string // the error type, the blocking id, or the stack and why it does not count
 	res    Result
 	root   string // the root a project item is keyed by
 }
@@ -358,7 +361,9 @@ func pluginRoot(env model.HookEnv) string {
 // deadline derived from ctx) and settles every item's status in order. Its log lines, and the
 // detectors' (Probe.log), go through log.
 func (o Options) evaluate(ctx context.Context, log hooklog.Logger, ev model.Event, env model.HookEnv, items []item) []evaluated {
-	present := func(it item) bool { return it.Stack == "core" || slices.Contains(env.Stacks, it.Stack) }
+	present := func(it item) bool {
+		return it.Stack == "core" || slices.Contains(env.Stacks, it.Stack) && !slices.Contains(env.OffStacks, it.Stack)
+	}
 	declines := loadAllDeclines(log, env.DataDir, eventRoot(ev))
 	if v, err := versions.Parse(cmp.Or(o.binary, version.String())); err == nil {
 		declines.minor = v.MinorTag()
@@ -452,7 +457,10 @@ func (st *settler) eval(i int) *evaluated {
 	e := &evaluated{it: it}
 	st.memo[it.ID] = e
 	if !st.present(it) {
-		e.status, e.detail = stAbsent, it.Stack
+		e.status, e.detail = stAbsent, it.Stack+" absent"
+		if slices.Contains(st.env.OffStacks, it.Stack) {
+			e.detail = it.Stack + " switched off by `stacks = []`"
+		}
 		return e
 	}
 	for _, need := range it.Requires {
@@ -485,7 +493,7 @@ func (st *settler) eval(i int) *evaluated {
 	switch {
 	case !o.res.Missing:
 		e.status = stPresent
-	case st.declines.Has(it.ID, e.root):
+	case st.declines.Has(cmp.Or(o.res.DeclineAs, it.ID), e.root):
 		e.status = stDeclined
 	default:
 		e.status = stMissing
@@ -520,7 +528,7 @@ func (o Options) handle(ctx context.Context, ev model.Event, env model.HookEnv) 
 			case stRequires:
 				rep.Line(2, "%s: not run (requires %s)", e.it.ID, e.detail)
 			case stAbsent:
-				rep.Line(2, "%s: not run (stack %s absent)", e.it.ID, e.detail)
+				rep.Line(2, "%s: not run (stack %s)", e.it.ID, e.detail)
 			case stNoProject:
 				rep.Line(2, "%s: not run (no project)", e.it.ID)
 			case stSkipped:
@@ -639,7 +647,7 @@ func (o Options) render(log hooklog.Logger, ev model.Event, env model.HookEnv, m
 		quotedRoot := sh.quote(root)
 		// Without a data folder the decline is kept in the project (--project-dir), where the
 		// next session's hook reads it back (loadAllDeclines).
-		decline := named + " setup decline " + e.it.ID
+		decline := named + " setup decline " + cmp.Or(e.res.DeclineAs, e.it.ID)
 		if e.it.Scope == "project" {
 			decline += " --root " + quotedRoot
 		}

@@ -41,7 +41,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.3.1; this plugin supports 0.7 to 0.8.",
+            "buenzli.toml pins v0.3.1; this plugin supports 0.8 to 0.9.",
             "Fix: Remove `ref` from buenzli.toml, keeping every other line: mix.lock pins the playbook where `stacks` lists elixir. Then run mix buenzli.rules_sync in @PROJECT_Q@."
           ],
           "not_contains": [

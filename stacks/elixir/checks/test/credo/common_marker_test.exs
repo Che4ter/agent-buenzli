@@ -2,10 +2,18 @@ defmodule Buenzli.Credo.CommonMarkerTest do
   use ExUnit.Case, async: true
 
   alias Buenzli.Credo.Common
+  alias Buenzli.Credo.Common.Markers
   alias Buenzli.Credo.NoSystemClock
 
   defp lines(text),
     do: text |> String.split("\n") |> Enum.with_index(1) |> Enum.map(fn {t, n} -> {n, t} end)
+
+  # The lines of a `.heex` file, as the readers of templates hand them over.
+  defp heex_lines(text) do
+    lines = lines(text)
+    :ok = Markers.template(lines)
+    lines
+  end
 
   describe "one-slot markers" do
     test "a reason is required" do
@@ -360,6 +368,59 @@ defmodule Buenzli.Credo.CommonMarkerTest do
     test "with an apostrophe above a block of one-line comments keeps the block" do
       src = "<p>it's</p>\n<%!-- demo-ok: why --%>\n<%!-- b --%>\n<p>x</p>"
       assert Common.marked?(lines(src), 4, ["demo"], previous_line: false)
+    end
+  end
+
+  describe "a # in a .heex file" do
+    # Outside an EEx tag it is text on the page, not a comment.
+    test "is no marker as text, on the line, above it or in an attribute" do
+      for {template, line} <- [
+            {"<p>it</p>\n# demo-ok: why\n<b>{f(@x)}</b>", 3},
+            {"<b>{f(@x)}</b> # demo-ok: why", 1},
+            {~s|<a href="# demo-ok: why">{f(@x)}</a>|, 1},
+            {"<% a %>\n# demo-ok: why\n<%= f(@x) %>", 3}
+          ] do
+        refute Common.marked?(heex_lines(template), line, ["demo"]), template
+      end
+    end
+
+    test "is one inside an EEx tag" do
+      for {template, line} <- [
+            {"<p>it</p>\n<% # demo-ok: why %>\n<b>{f(@x)}</b>", 3},
+            {"<p>it's</p>\n<%=\n  # demo-ok: why\n  f(@x)\n%>", 4},
+            {"<p>it</p>\n<%# demo-ok: why %>\n<b>{f(@x)}</b>", 3},
+            {"<p>it</p>\n<%# demo-ok: why %>\n<%!-- more --%>\n<b>{f(@x)}</b>", 4}
+          ] do
+        assert Common.marked?(heex_lines(template), line, ["demo"]), template
+
+        assert Common.marked?(heex_lines(template), line, ["demo"], previous_line: false),
+               template
+      end
+    end
+
+    test "in a tag that shares its line with the page belongs to that line" do
+      for tag <- ["<%# demo-ok: why %> <b>{f(@x)}</b>", "<b>{f(@x)}</b> <% # demo-ok: why %>"] do
+        template = "<p>it</p>\n#{tag}\n<b>{f(@y)}</b>"
+        assert Common.marked?(heex_lines(template), 2, ["demo"], previous_line: false), template
+        refute Common.marked?(heex_lines(template), 3, ["demo"], previous_line: false), template
+      end
+    end
+  end
+
+  describe "a # in text that is no Elixir and that nobody calls a template" do
+    # A snippet of a project's own check, or a file that does not parse at the moment.
+    test "is a comment" do
+      for {text, line} <- [
+            {"# demo-ok: a full reload resets it\n<a href={~p\"/\"}>", 2},
+            {"def f(x) do\n  # demo-ok: why\n  g(x)", 3},
+            {"<%!-- note --%>\n# demo-ok: why\n<p>{f(@x)}</p>", 3}
+          ] do
+        assert Common.marked?(lines(text), line, ["demo"]), text
+      end
+    end
+
+    test "is none in a string" do
+      refute Common.marked?(lines(~s|def f do\n  x = "# demo-ok: why"\n  g(x)|), 3, ["demo"])
     end
   end
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,7 +41,8 @@ or the line "Structure and boundaries: not applicable: <reason>".
                 folder. With --root, the spec paths are relative to it; without, to the working folder.
 
 Findings print as "<rel path>:<line>: SPEC-0N: <text>", notes as "<rel path>: note: <text>".
-Exit 0 no findings, 1 findings, 2 usage or config error.
+Exit 0 no findings, 1 findings, 2 usage or config error, 3 no findings and a file that could not be
+checked (its note says why).
 `
 }
 
@@ -174,7 +176,7 @@ func runPlan(ctx context.Context, f folders, plan string, stdout, stderr io.Writ
 	}
 	findings, notes, err := CheckPlan(ctx, f.root, rel, g)
 	if err != nil {
-		notes = append(notes, Note{Rel: rel, Text: "not checked: " + err.Error()})
+		notes = append(notes, Note{Rel: rel, Text: "not checked: " + err.Error(), Unchecked: true})
 	}
 	return report(stdout, findings, notes)
 }
@@ -209,7 +211,8 @@ func (o Options) runSpecs(ctx context.Context, f folders, files []string, stdout
 		}
 		abss = append(abss, abs)
 	}
-	exit := 0
+	var findings []Finding
+	var notes []Note
 	for i, file := range files {
 		abs := abss[i]
 		// Detection starts at the spec's folder, then the working folder, then the root: a Mix root in
@@ -217,18 +220,17 @@ func (o Options) runSpecs(ctx context.Context, f folders, files []string, stdout
 		// and the resolver searches that root.
 		present := o.detectStacks(ctx, []string{filepath.Dir(abs), f.cwd, f.root}, f.root)
 		rel := rootRel(f.root, abs, file)
-		findings, notes, err := o.CheckSpec(ctx, f.root, rel, g, present)
+		fs, ns, err := o.CheckSpec(ctx, f.root, rel, g, present)
 		if err != nil {
-			notes = append(notes, Note{Rel: rel, Text: "not checked: " + err.Error()})
+			ns = append(ns, Note{Rel: rel, Text: "not checked: " + err.Error(), Unchecked: true})
 		}
-		if report(stdout, findings, notes) != 0 {
-			exit = 1
-		}
+		findings, notes = append(findings, fs...), append(notes, ns...)
 	}
-	return exit
+	return report(stdout, findings, notes)
 }
 
-// report prints findings, then notes, and returns the exit code: 1 with findings, else 0.
+// report prints findings, then notes, and returns the exit code: 1 with findings, 3 without one
+// when a file could not be checked, else 0.
 func report(stdout io.Writer, findings []Finding, notes []Note) int {
 	for _, f := range findings {
 		fmt.Fprintln(stdout, f.String())
@@ -236,8 +238,11 @@ func report(stdout io.Writer, findings []Finding, notes []Note) int {
 	for _, n := range notes {
 		fmt.Fprintf(stdout, "%s: note: %s\n", n.Rel, n.Text)
 	}
-	if len(findings) > 0 {
+	switch {
+	case len(findings) > 0:
 		return 1
+	case slices.ContainsFunc(notes, func(n Note) bool { return n.Unchecked }):
+		return 3
 	}
 	return 0
 }

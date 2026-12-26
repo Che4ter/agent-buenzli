@@ -639,7 +639,7 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
   defp heex_hits(source_file, detectors, aliases) do
     for {first, text} <- Heex.heex_texts(source_file),
         {offset, kind, code} <- Heex.heex_expressions(text),
-        ast = parse(kind, code),
+        ast = Heex.expression_ast(kind, code),
         ast != nil,
         base = Heex.heex_line_at(first, text, offset),
         {cat, line, trigger} <-
@@ -654,21 +654,5 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
       node -> node
     end)
     |> Calls.unpipe()
-  end
-
-  # An EEx tag that opens a block (`<%= if ok? do %>`) parses once closed.
-  defp parse(kind, code) do
-    case Code.string_to_quoted(code) do
-      {:ok, ast} -> ast
-      {:error, _} when kind == :eex -> parse_block(code)
-      {:error, _} -> nil
-    end
-  end
-
-  defp parse_block(code) do
-    case Code.string_to_quoted(code <> "\nend") do
-      {:ok, ast} -> ast
-      {:error, _} -> nil
-    end
   end
 end

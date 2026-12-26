@@ -13,7 +13,7 @@ paths:
 
 - **ANDUI-32** No orientation lock and no `resizeableActivity="false"`; from target SDK 36 both are ignored at 600 dp and wider anyway (the opt-out ends at target SDK 37). *(check: lint LockedOrientationActivity, SourceLockedOrientationActivity, NonResizeableActivity)*
 - **ANDUI-33** Navigation chrome adapts to the window size class (`NavigationSuiteScaffold`); layouts branch on window size, never on device type. *(check: lint ConfigurationScreenWidthHeight)*
-- **ANDUI-34** State survives rotation, fold and resize: scroll, text input and selection (`rememberSaveable`, ViewModel, saveable back stack).
+- **ANDUI-34** State survives rotation, fold and resize: scroll, text input and selection (`rememberSaveable`, ViewModel, saveable back stack). Not a secret: it may be typed again (ANDSEC-23).
 - **ANDUI-35** `(policy)` Screens with input get a `StateRestorationTester` test. *(planned check: StateRestorationTestForInputScreens)*
 - **ANDUI-36** `(policy)` Screens with layout branches get screenshots at compact, medium and expanded widths (for example 411, 673 and 840 dp). *(planned check: ScreenshotMatrixHasWidths)*
 - **ANDUI-37** Keyboard and mouse basics work: text input with a hardware keyboard, every clickable reachable by focus.

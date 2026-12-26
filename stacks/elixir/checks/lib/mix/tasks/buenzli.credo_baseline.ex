@@ -34,15 +34,12 @@ defmodule Mix.Tasks.Buenzli.CredoBaseline do
 
   All four count only the sites that the baseline holds: the ones a check hands to it, as Credo
   filters them (priority and its comments). The issues reported past the baseline (UnsafeApi's
-  non-literal SQL, SizeGuard's stale allowlist entries, config notices) are in no count;
+  non-literal SQL, ForbiddenCall rows with `baseline: false`, SizeGuard's stale allowlist entries,
+  config notices) are in no count;
   `mix credo --strict` reports them until they are fixed.
 
-  In a file with baselined sites, exempt a site with the check's own marker where
-  it has one, not with a `credo:disable` comment that covers the check: the check
-  still counts the disabled site and then reports the others as above their
-  allowance. A check without a marker (for example NoProcessSleep) has no
-  exemption for a single site there: leave the site in the baseline without a
-  disable comment, or take the file out of the check with its params or `files:`.
+  A site that a `credo:disable` comment drops is in no count, neither here nor in a `mix credo`
+  run. Prefer the check's own marker where it has one: it carries the reason.
 
   `--gate` is one full `mix credo --strict` run, with its output, in place of that command and
   `--check`. An unread file, a failed run or a config without a `Buenzli.*` check is exit 2,

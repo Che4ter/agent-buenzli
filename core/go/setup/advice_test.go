@@ -60,7 +60,7 @@ func applyAdvice(t *testing.T, config, fix string) string {
 	}
 	var top strings.Builder
 	for _, m := range adviceAddLine.FindAllStringSubmatch(fix, -1) {
-		line := strings.NewReplacer("<app>", "demo", "<tag>", "v0.8.0").Replace(m[1])
+		line := strings.NewReplacer("<app>", "demo", "<tag>", "v0.9.0").Replace(m[1])
 		top.WriteString(line + "\n")
 	}
 	config = top.String() + config
@@ -83,7 +83,7 @@ func applyAdvice(t *testing.T, config, fix string) string {
 // that fetch-rules' own config reader accepts.
 func TestAdviceEndsInAValidConfig(t *testing.T) {
 	const (
-		pin   = "repo = \"https://example.invalid/r.git\"\nref = \"v0.8.0\"\n"
+		pin   = "repo = \"https://example.invalid/r.git\"\nref = \"v0.9.0\"\n"
 		old   = "repo = \"https://example.invalid/r.git\"\nref = \"v0.3.0\"\n"
 		docs  = "[docs]\nchoice = \"own\"\nformat = 1\n"
 		spec  = "[spec]\nui = false\n"
@@ -99,8 +99,8 @@ func TestAdviceEndsInAValidConfig(t *testing.T) {
 		nested bool     // the config and the Elixir code are in a folder below the Git root
 		ref    string   // the `ref` of the resulting file, "" = not looked at
 	}{
-		{name: "go, older pin without stacks", config: "repo = \"r\"\nref = \"v0.7.0\"\n", stacks: []string{"go"}, stack: []string{"go"}, ref: "v0.8.0"},
-		{name: "go, refused pre-release pin", config: "repo = \"r\"\nref = \"v0.7.0-rc.8\"\nstacks = []\n", stacks: []string{"go"}, stack: []string{"go"}, ref: "v0.8.0"},
+		{name: "go, older pin without stacks", config: "repo = \"r\"\nref = \"v0.8.0\"\n", stacks: []string{"go"}, stack: []string{"go"}, ref: "v0.9.0"},
+		{name: "go, refused pre-release pin", config: "repo = \"r\"\nref = \"v0.8.0-rc.8\"\nstacks = []\n", stacks: []string{"go"}, stack: []string{"go"}, ref: "v0.9.0"},
 		{name: "old ref, elixir listed", config: old + "stacks = [\"elixir\"]\notp_app = \"demo\"\n" + entry, detect: detectRulesRef, stack: []string{"elixir"}},
 		{name: "newer ref, elixir listed", config: "ref = \"v99.0.0\"\nstacks = [\"elixir\"]\notp_app = \"demo\"\n" + entry, detect: detectRulesRef, stack: []string{"elixir"}},
 		{name: "go alone, only docs", config: docs, stacks: []string{"go"}, stack: []string{"go"}},
@@ -108,7 +108,7 @@ func TestAdviceEndsInAValidConfig(t *testing.T) {
 		{name: "go alone, repo only", config: "repo = \"r\"\n", stacks: []string{"go"}, stack: []string{"go"}},
 		{name: "elixir alone, repo and ref", config: pin, stacks: []string{"elixir"}, stack: []string{"elixir"}},
 		{name: "elixir alone, repo only", config: "repo = \"r\"\n", stacks: []string{"elixir"}, stack: []string{"elixir"}},
-		{name: "elixir alone, ref only", config: "ref = \"v0.8.0\"\n", stacks: []string{"elixir"}, stack: []string{"elixir"}},
+		{name: "elixir alone, ref only", config: "ref = \"v0.9.0\"\n", stacks: []string{"elixir"}, stack: []string{"elixir"}},
 		{name: "elixir listed, go missing", config: "stacks = [\"elixir\"]\notp_app = \"demo\"\n", stacks: []string{"elixir", "go"}, stack: []string{"elixir", "go"}},
 		{name: "both, only docs", config: docs, stacks: []string{"elixir", "go"}, stack: []string{"elixir", "go"}},
 		{name: "both, only spec", config: spec, stacks: []string{"elixir", "go"}, stack: []string{"elixir", "go"}},
@@ -138,7 +138,7 @@ func TestAdviceEndsInAValidConfig(t *testing.T) {
 			}
 			put(t, filepath.Join(root, configName), tt.config)
 			p := probe(top, map[string]any{"update_claude": "Update the plugin."})
-			p.binary = "0.8.0"
+			p.binary = "0.9.0"
 			p.Stacks = tt.stacks
 			p.StackRoots = map[string]string{}
 			for _, name := range tt.stacks {
@@ -187,11 +187,11 @@ func TestStacksAdviceAsksOnlyForWhatIsMissing(t *testing.T) {
 		stacks       []string
 		want, not    []string
 	}{
-		{"go, repo and ref present", "repo = \"r\"\nref = \"v0.8.0\"\nstacks = []\n", []string{"go"},
+		{"go, repo and ref present", "repo = \"r\"\nref = \"v0.9.0\"\nstacks = []\n", []string{"go"},
 			[]string{`add "go" to ` + "`stacks`", "Then run {buenzli} fetch-rules --root {root}"}, []string{"`repo", "`ref", "otp_app", "elixir"}},
 		{"go, neither", "stacks = []\n", []string{"go"},
 			[]string{"add `repo = \"" + fetchrules.DefaultRepo + "\"`", "add `ref = \"<tag>\"`", "newest release tag", "-rc"}, []string{"otp_app"}},
-		{"both, ref only", "ref = \"v0.8.0\"\n", []string{"elixir", "go"},
+		{"both, ref only", "ref = \"v0.9.0\"\n", []string{"elixir", "go"},
 			[]string{"remove `ref`", "add `otp_app = \"<app>\"`", "`app:` of mix.exs", "add `stacks = [\"elixir\", \"go\"]`", "Then run mix buenzli.rules_sync in {root}"}, []string{"`repo", "fetch-rules"}},
 		{"both, repo only", "repo = \"r\"\n", []string{"elixir", "go"},
 			[]string{"remove `repo`;"}, []string{"`ref`"}},
@@ -203,7 +203,7 @@ func TestStacksAdviceAsksOnlyForWhatIsMissing(t *testing.T) {
 			root := t.TempDir()
 			put(t, filepath.Join(root, configName), tt.config)
 			p := probe(root, nil)
-			p.binary = "0.8.0"
+			p.binary = "0.9.0"
 			p.Stacks = tt.stacks
 			p.StackRoots = map[string]string{}
 			for _, name := range tt.stacks {
@@ -234,8 +234,8 @@ func TestStacksAdviceSilent(t *testing.T) {
 	}{
 		{"elixir alone, only docs", "[docs]\nchoice = \"own\"\nformat = 1\n", []string{"elixir"}, false},
 		{"nothing detected, only repo", "repo = \"r\"\n", nil, false},
-		{"nothing detected, only ref", "ref = \"v0.8.0\"\n", nil, false},
-		{"nothing detected, empty stacks", "repo = \"r\"\nref = \"v0.8.0\"\nstacks = []\n", nil, false},
+		{"nothing detected, only ref", "ref = \"v0.9.0\"\n", nil, false},
+		{"nothing detected, empty stacks", "repo = \"r\"\nref = \"v0.9.0\"\nstacks = []\n", nil, false},
 		{"elixir below the root, only docs", "[docs]\nchoice = \"own\"\nformat = 1\n", []string{"elixir"}, true},
 	}
 	for _, tt := range tests {

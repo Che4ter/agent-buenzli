@@ -29,7 +29,7 @@ Add the dependency to `deps/0` in `mix.exs` with that tag as `tag: "v<version>"`
 mix deps.get
 ```
 
-(Keep an existing `:credo` entry; the package needs `~> 1.7` and Elixir `~> 1.20`.) For an umbrella, put it in the root `mix.exs`.
+(Keep an existing `:credo` entry; the package needs `~> 1.7`, at least 1.7.16 (update an older one in `mix.lock`), and Elixir `~> 1.20`.) For an umbrella, put it in the root `mix.exs`.
 
 ## 2. Credo config
 
@@ -107,3 +107,24 @@ Project rules win over the playbook's, so a line of it can override a rule unnot
 - `this.pushEvent` with a reply callback. Against JS-03: use `await` in `try`/`catch`.
 
 Show the user each line found with the rule it contradicts and offer to correct or remove it. Change nothing without a yes. No `AGENTS.md`, or no such line: say nothing.
+
+## 10. Layers (optional)
+
+SEC-01 and STRUCT-04 name a border: the web code never uses `Repo`, and no context uses the web code. The library [`boundary`](https://hexdocs.pm/boundary) checks it at compile time. Offer it when `mix.exs` has no `:boundary`; it adds a dependency and a line to four modules, to every Mix task and to every module outside `MyApp` and `MyAppWeb`. Do the step only after a yes. In a new project it costs nothing yet, later every existing violation has to be sorted.
+
+1. Get `mix compile --force --warnings-as-errors` to pass first. When the first full compile with `boundary` fails on another warning, it stores no state, and the next compile says "is not included in any boundary" for modules that are; `mix compile --force` clears that.
+2. In `mix.exs`: the dependency `{:boundary, "~> 0.12.1", runtime: false}` (look up the newest version on hex.pm) for every environment, since `use Boundary` is compiled everywhere; `:boundary` as the first entry of `compilers:`, for example `[:boundary, :phoenix_live_view] ++ Mix.compilers()`; and `boundary: [default: [check: [aliases: true]]]` in `project/0`. Then `mix deps.get`. Without `aliases: true` a module that is only passed on, as in `repo.get(MyApp.Repo, …)` or `apply(MyApp.Repo, …)`, is not seen.
+3. The four boundaries. The line stands directly after the `@moduledoc`, in a module without one directly after `defmodule`:
+
+   | Module | Line |
+   |---|---|
+   | `MyApp` | `use Boundary, deps: [MyApp.Repo], exports: :all` |
+   | `MyAppWeb` | `use Boundary, deps: [MyApp], exports: :all` |
+   | `MyApp.Repo` | `use Boundary, top_level?: true` |
+   | `MyApp.Application` | `use Boundary, top_level?: true, deps: [MyApp, MyApp.Repo, MyAppWeb]` |
+
+   Every Mix task, and every module whose name starts with neither `MyApp` nor `MyAppWeb`, gets `use Boundary, top_level?: true, deps: [...]` with those of the four it calls (`deps: []` for none). In an umbrella the dependency, `compilers:` and `boundary:` go into the `mix.exs` of each app; `MyApp`, `MyApp.Repo` and `MyApp.Application` (its `deps` without `MyAppWeb`) stand in the core app, `MyAppWeb` and `MyAppWeb.Application` (`deps: [MyAppWeb]`) in the web app.
+4. Run `mix compile --force --warnings-as-errors`, and once with `MIX_ENV=test` for `test/support`. "is not included in any boundary" names a module that still needs its line (3). Show the user how many "forbidden reference" warnings there are and in which files, and ask which are fixed now. The others go into `dirty_xrefs: [Module]` of the boundary that makes the call, each with a comment that says why. Tell the user that such an entry lets the whole boundary use that module, so new calls to it pass too. `boundary` reports an entry that is no longer needed.
+5. Prove it once: add a call of `MyApp.Repo` to a LiveView, see the compile fail, take it out again.
+
+Whatever the project runs before a merge (a CI workflow, the `precommit` alias) needs `--warnings-as-errors` on the compile (step 8). Without it a violation is a warning and the build passes. Tell the user at the end what stays unchecked: the step does not check the borders between contexts, and a query the web code builds on a schema still passes (ELX-07 stays a review question). The code of a `defimpl` is not checked unless it says `use Boundary, classify_to: MyAppWeb`. A project that wants more gives single contexts their own boundary later.

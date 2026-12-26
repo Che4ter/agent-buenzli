@@ -3,8 +3,9 @@
 # stays untouched: copy this file to config/.credo.exs and replace `MyApp`/`my_app`.
 # Every check is hard (it fails `mix credo --strict`); existing sites are held by the
 # per-file ratchet config/buenzli_baseline.exs (`mix buenzli.credo_baseline`).
-# Scopes are explicit; a check runs only on the files listed here. Credo does not read templates:
-# the HEEx checks see `~H` only, and a glob for `.heex` files in `included:` only adds a warning.
+# Scopes are explicit; a check runs only on the files listed here. Credo itself reads no template:
+# seven checks read the `.heex` files of these folders on their own (README, "Templates"), and a
+# glob for `.heex` files in `included:` is not needed (Credo warns about each file it names).
 # ForbiddenCall and UnsafeApi also cover priv/repo/ (seeds, migrations). A check's `files:` only
 # filters what the run has read: add "priv/repo/" to `files: %{included: [...]}` in the project's
 # own .credo.exs (not here, this file's list would replace the project's); Credo's built-in checks
@@ -39,6 +40,8 @@ pure = [
 # is empty). `calls` are patterns after alias resolution; `marker` names the reasoned
 # `# <marker>: <reason>` that exempts a site. Every id is a rule of stacks/elixir; drop a row
 # the project does not follow. Hits go through the per-file baseline (`BUENZLI_BASELINE`).
+# A call that only its owner may make gets a row of the project's own with `baseline: false`
+# (README, "Holding an owner").
 forbidden_calls = [
   # ECTO-11: a new transaction is `Repo.transact/2`. A pipe that starts at `Ecto.Multi` and ends
   # in `Repo.transaction()` is exempt (`skip_pipe_from`).
@@ -318,6 +321,9 @@ sobelow_categories = %{
           {Module.concat(g, UnmarkedSelfTimer), [files: %{included: [web]}]},
           {Module.concat(g, NoPollingTick), [files: %{included: [web]}]},
           {Module.concat(g, HandleAsyncWithoutExit), [files: %{included: [web]}]},
+          # what the browser may send
+          {Module.concat(g, IndexFromParams), [files: %{included: [web]}]},
+          {Module.concat(g, UploadWithoutLimits), [files: %{included: [web]}]},
           # HEEx change tracking and components
           {Module.concat(g, ForWithoutKey), [files: %{included: [web]}]},
           {Module.concat(g, ForBlockWithoutKey), [files: %{included: [web]}]},
@@ -366,6 +372,8 @@ sobelow_categories = %{
           # project-specific: for a project with such a helper; remove the entry without one
           {Module.concat(g, HandleInfoCatchAllViaHelper),
            [helper: {MyApp.Messages, :ignore}, files: %{included: ["lib/"]}]},
+          # only with Oban; add your own wrapper of `use Oban.Worker` to `workers:`
+          {Module.concat(g, ObanDiscardReturn), [files: %{included: ["lib/"]}]},
           {Module.concat(g, InfinityNeedsReason),
            [files: %{included: ["lib/"], excluded: ["lib/mix/"]}]},
           # one table for the forbidden calls and one for the unsafe APIs (above)

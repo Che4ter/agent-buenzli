@@ -1,10 +1,14 @@
 package credochanged
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 )
 
 // warning is a mix script line that prints Credo's warning for lib/a.ex on stderr.
@@ -92,5 +96,51 @@ func TestUnreadLineUsesTheRoom(t *testing.T) {
 				t.Errorf("room %d: %d lines, want %d: %v", tc.room, len(d.Context), tc.lines, d.Context)
 			}
 		})
+	}
+}
+
+// TestTemplateIsRead: Credo names every .heex file as one it cannot parse; the package's checks
+// read it themselves, so the warning is no news and the issues of the report count.
+func TestTemplateIsRead(t *testing.T) {
+	for _, tc := range []struct{ name, mix, want string }{
+		{"a hit", warning(invalid) + report(issue("NoInlineStyle", 1, "style")), "lib/a.html.heex:1: [NoInlineStyle] style"},
+		{"clean", warning(invalid) + report(), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.target = filepath.Join(s.root, "lib", "a.html.heex")
+			if err := os.WriteFile(s.target, []byte("<p>x</p>\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s.mix(tc.mix)
+			d := handleIn(s, model.HookEnv{DataDir: t.TempDir()})
+			if got := strings.Join(d.Context, "\n"); (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+				t.Errorf("handle = %q, want %q", got, tc.want)
+			}
+			entries := s.logEntries(t)
+			if len(entries) != 1 || entries[0]["outcome"] != "checked" || entries[0]["file"] != "lib/a.html.heex" {
+				t.Errorf("log = %v, want lib/a.html.heex checked", entries)
+			}
+		})
+	}
+}
+
+// TestDrainKeepsTemplates: a queued template waits for the run that holds the lock like a queued
+// Elixir file; a file of another kind is dropped.
+func TestDrainKeepsTemplates(t *testing.T) {
+	s := newSandbox(t)
+	queue := queueOf(s)
+	if err := os.MkdirAll(filepath.Dir(queue), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	template, other := filepath.Join(s.root, "lib", "a.html.heex"), filepath.Join(s.root, "lib", "a.css")
+	for _, p := range []string{template, other, s.target} {
+		if err := projlock.Enqueue(t.Context(), queue, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, ok := drain(t.Context(), s.root, queue, nil)
+	if want := []string{template, s.target}; !ok || !slices.Equal(got, want) {
+		t.Errorf("drain = %v, %v, want %v, true", got, ok, want)
 	}
 }

@@ -369,11 +369,11 @@ func TestVersionFromLockTag(t *testing.T) {
 		missing bool
 		contain string
 	}{
-		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.7 to 0.8"},
-		{"v0.6.0", true, "buenzli_elixir is pinned to v0.6.0; this plugin supports 0.7 to 0.8"},
-		{"v0.7.0", false, ""},
-		{"v0.8.0-rc.2", false, ""},
-		{"v0.9.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.8 to 0.9"},
+		{"v0.7.0", true, "buenzli_elixir is pinned to v0.7.0; this plugin supports 0.8 to 0.9"},
+		{"v0.8.0", false, ""},
+		{"v0.9.0-rc.2", false, ""},
+		{"v0.10.0", true, "newer than this plugin supports"},
 		{"nightly", false, ""},
 	}
 	for _, c := range cases {
@@ -393,7 +393,7 @@ func TestVersionFromLockTag(t *testing.T) {
 	if !strings.Contains(older.Vars["fix"], "adopt skill, step 1") || !strings.Contains(older.Vars["fix"], "mix deps.get") || !strings.Contains(older.Vars["fix"], "mix buenzli.rules_sync") {
 		t.Errorf("older fix: %q", older.Vars["fix"])
 	}
-	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.9.0"))
+	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.10.0"))
 	if got := detect(t, detectVersion, probeAt(p, versionOptions())).Vars["fix"]; got != "Update the plugin (claude)." {
 		t.Errorf("newer fix: %q", got)
 	}
@@ -413,9 +413,9 @@ func TestVersionShaPinFromCheckout(t *testing.T) {
 	if !res.Missing || res.Root != p || !strings.Contains(res.Vars["problem"], "0.3.2") {
 		t.Fatalf("sha pin with checkout 0.3.2: got %+v, want older", res)
 	}
-	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.7.1\"\nend\n")
+	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.8.1\"\nend\n")
 	if detect(t, detectVersion, probeAt(p, versionOptions())).Missing {
-		t.Fatal("0.7.1 is in range")
+		t.Fatal("0.8.1 is in range")
 	}
 	// MIX_DEPS_PATH moves the deps folder
 	moved := filepath.Join(p, "elsewhere")

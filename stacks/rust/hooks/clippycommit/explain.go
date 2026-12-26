@@ -17,7 +17,8 @@ import (
 // explainRun reports what the hook would do for the commits of ev in the folders dirs, without
 // running cargo or writing anything. It reads what the hook reads: the changed files and lines
 // (git, read only) and the manifests.
-func explainRun(ctx context.Context, rep *explain.Report, ev model.Event, dirs []string, budget time.Duration) {
+func explainRun(ctx context.Context, env model.HookEnv, ev model.Event, dirs []string, budget time.Duration) {
+	rep := env.Explain
 	if len(dirs) == 0 {
 		rep.Line(2, "decision: skip, the command runs no git commit in a folder the hook can tell")
 		return
@@ -26,12 +27,19 @@ func explainRun(ctx context.Context, rep *explain.Report, ev model.Event, dirs [
 	for _, dir := range dirs {
 		rep.Line(2, "git commit in: %s", dir)
 		top, files, err := cargoproj.ChangedFiles(ctx, dir)
+		files, off := env.SwitchedOn(files, top)
+		for _, f := range off {
+			rep.Line(2, "file: %s: skipped, `stacks = []` switches the Rust hooks off there", cargoproj.RelativeTo(top, f))
+		}
 		switch {
 		case err != nil:
 			rep.Line(2, "decision: skip, the changed files cannot be listed (%s)", err.Error())
 			continue
 		case top == "":
 			rep.Line(2, "decision: skip, not in a Git worktree")
+			continue
+		case len(files) == 0 && len(off) > 0:
+			rep.Line(2, "decision: skip, no changed Rust files against HEAD in a project that has the hooks on")
 			continue
 		case len(files) == 0:
 			rep.Line(2, "decision: skip, no changed Rust files against HEAD")

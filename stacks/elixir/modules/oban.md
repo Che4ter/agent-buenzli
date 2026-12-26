@@ -18,7 +18,7 @@ paths:
 
 - **OBAN-01** Insert follow-up work in the same transaction as its trigger: `Oban.insert/3,4` into the `Ecto.Multi`, or `Oban.insert/2` inside the `Repo.transact` fun, never after it returns. *prevents* a committed write without its job, or a job for a rolled-back write.
 - **OBAN-02** Every worker is safe to run twice: `perform/1` re-reads its row and checks the current state before acting; a row that is gone is `{:cancel, reason}`. Oban retries on `{:error, _}`, raise, exit, throw and timeout. *(test: run the job twice, assert one effect)*
-- **OBAN-03** Return `{:cancel, reason}` for what a retry cannot fix, `{:error, reason}` only for transient failures, `{:snooze, seconds}` for "not yet" (from Oban 2.24 a snooze uses no attempt: bound an endless "not yet" with `meta["snoozed"]`); never `:discard`. *(planned check: ObanDiscardReturn)*
+- **OBAN-03** Return `{:cancel, reason}` for what a retry cannot fix, `{:error, reason}` only for transient failures, `{:snooze, seconds}` for "not yet" (from Oban 2.24 a snooze uses no attempt: bound an endless "not yet" with `meta["snoozed"]`); never `:discard`. *(check: ObanDiscardReturn)*
 - **OBAN-04** `unique:` is insert-time deduplication, not a guarantee and never a lock: always give `period:`, `keys:` and `states:` that include an insert state; where a duplicate harms, a database unique index or the worker enforces it too. *(runtime test over all workers)*
 - **OBAN-05** Detect a deduplicated insert with `job.conflict?`, not by comparing ids.
 - **OBAN-06** `(policy)` Every worker defines `timeout/1` (not `:infinity`) and a chosen `max_attempts` and queue; by default a job may run forever. *(runtime test over all workers)*

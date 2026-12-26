@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
+	"github.com/Che4ter/agent-buenzli/core/go/gitcmd"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
@@ -330,5 +331,163 @@ func TestDetectionRunsOnlyWhenAnEntryNeedsIt(t *testing.T) {
 	runStart(t, o, dir, model.Event{Kind: "post_edit", Harness: "claude", Start: folder(t)})
 	if calls == 0 {
 		t.Error("post_edit has a stack entry: the detector must run")
+	}
+}
+
+// `stacks = []` in the nearest buenzli.toml, beside the stack's own code, is the project's word for
+// "not this stack": its hooks stay off, the core hooks run and still learn that the stack is there
+// (the setup check offers to list it).
+func TestRunNoStacksInConfigSwitchesTheStackHooksOff(t *testing.T) {
+	const none, some = "stacks = []\n", "stacks = [\"b\"]\n"
+	for name, c := range map[string]struct {
+		top, sub string // the buenzli.toml of the Git root and of the folder below, "" = none
+		onlySub  bool   // the stack has no code at the Git root
+		want     []string
+	}{
+		"no config":                {"", "", false, []string{"core", "a"}},
+		"empty list":               {none, "", false, []string{"core"}},
+		"another stack listed":     {some, "", false, []string{"core", "a"}},
+		"no stacks key":            {"[docs]\nchoice = \"own\"\n", "", false, []string{"core", "a"}},
+		"broken config":            {"stacks = [\n", "", false, []string{"core", "a"}},
+		"the nearest config wins":  {none, some, false, []string{"core", "a"}},
+		"the nearest is empty":     {some, none, false, []string{"core"}},
+		"the nearest has no key":   {none, "[docs]\nchoice = \"own\"\n", false, []string{"core"}},
+		"no code at the Git root":  {none, "", true, []string{"core", "a"}},
+		"stacks is no list at all": {"stacks = \"\"\n", "", false, []string{"core", "a"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := stackOptions()
+			var env model.HookEnv
+			o.Handlers["t.core"] = func(_ context.Context, _ model.Event, e model.HookEnv) (model.Decision, error) {
+				env = e
+				return model.Decision{Context: []string{"core"}}, nil
+			}
+			top := folder(t)
+			sub := filepath.Join(top, "svc")
+			if err := os.Mkdir(sub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for path, text := range map[string]string{filepath.Join(sub, "A"): "x", filepath.Join(top, "A"): map[bool]string{false: "x"}[c.onlySub], filepath.Join(top, "buenzli.toml"): c.top, filepath.Join(sub, "buenzli.toml"): c.sub} {
+				if text == "" {
+					continue
+				}
+				if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := runStart(t, o, stackSetup(t, stackDoc), model.Event{Kind: "session_start", Harness: "claude", Start: sub, Root: top})
+			if diff := cmp.Diff(c.want, got); diff != "" {
+				t.Errorf("runStart mismatch (-want +got):\n%s", diff)
+			}
+			if env.StackRoots["a"] != sub {
+				t.Errorf("StackRoots[a] = %q, want %q", env.StackRoots["a"], sub)
+			}
+		})
+	}
+}
+
+// A stack switched off where the session works still runs for a commit in another project.
+func TestRunCommitInAnotherProjectOfASwitchedOffStack(t *testing.T) {
+	o := stackOptions()
+	hooks := stackSetup(t, `{"stacks": [{"name": "a", "detect": "dispatchtest.a", "markers": ["A"]}],
+	  "hooks": [{"name": "ha", "call": "t.a", "stack": "a", "events": ["pre_shell"]}]}`)
+	o.Handlers["t.a"] = func(_ context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
+		if env.OffIn(gitcmd.CommitDirs(ev.Command, ev.Cwd)[0], "") {
+			return model.Decision{}, nil
+		}
+		return model.Decision{Context: []string{"a"}}, nil
+	}
+	here, other := folder(t, "A"), folder(t, "A")
+	if err := os.WriteFile(filepath.Join(here, "buenzli.toml"), []byte("stacks = []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ev := model.Event{Kind: "pre_shell", Harness: "claude", Start: here, Cwd: here, Root: here}
+	for command, want := range map[string][]string{"git commit -m x": nil, "cd " + other + " && git commit -m x": {"a"}} {
+		ev.Command = command
+		if diff := cmp.Diff(want, runStart(t, o, hooks, ev)); diff != "" {
+			t.Errorf("%s: mismatch (-want +got):\n%s", command, diff)
+		}
+	}
+}
+
+func TestExplainNamesTheConfigThatSwitchesAStackOff(t *testing.T) {
+	o := stackOptions()
+	hooks := stackSetup(t, stackDoc)
+	dir := folder(t, "A")
+	config := filepath.Join(dir, "buenzli.toml")
+	if err := os.WriteFile(config, []byte("stacks = []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep := explain.New()
+	o.Explain(context.Background(), model.Event{Kind: "session_start", Harness: "claude", Start: dir, Root: dir}, Read(hooks), t.TempDir(), model.Budget{}, rep)
+	for _, want := range []string{"hooks off: `stacks = []` in " + config, "ha (t.a): `stacks = []` in " + config + " switches the hooks of a off"} {
+		if !strings.Contains(rep.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, rep.String())
+		}
+	}
+}
+
+// The switch belongs to a project, not to the session: with several projects below one Git root,
+// an edited file, a file a shell command changed and a commit's folder each follow their own.
+func TestRunSwitchedOffFollowsTheProjectOfTheFile(t *testing.T) {
+	const none, listed = "stacks = []\n", "stacks = [\"a\"]\n"
+	top := folder(t)
+	gitIn(t, top, "init", "-q")
+	for path, text := range map[string]string{"off/A": "", "off/buenzli.toml": none, "off/in/A": "", "off/in/buenzli.toml": listed, "on/A": "", "on/buenzli.toml": listed, "plain/A": ""} {
+		path = filepath.Join(top, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	off, on, plain, inner := filepath.Join(top, "off"), filepath.Join(top, "on"), filepath.Join(top, "plain"), filepath.Join(top, "off", "in")
+	hooks := stackSetup(t, `{"stacks": [{"name": "a", "detect": "dispatchtest.a", "markers": ["A"]}],
+	  "hooks": [{"name": "ha", "call": "t.a", "stack": "a", "events": ["post_edit", "post_shell", "pre_shell"], "shell": true, "suffixes": [".ex"]}]}`)
+	for name, c := range map[string]struct {
+		start   string
+		folders []string // of the edited files, or of the commits
+		want    []string // those the hook gets; nil = it does not run
+	}{
+		"from the off project, files of others": {off, []string{on, plain, inner}, []string{on, plain, inner}},
+		"from the on project, a file of off":    {on, []string{off}, nil},
+		"both in one call":                      {on, []string{off, on}, []string{on}},
+		"from off, its own file":                {off, []string{off}, nil},
+	} {
+		for _, kind := range []string{"post_edit", "post_shell", "pre_shell"} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				o := stackOptions()
+				o.snapshot = func(context.Context, model.Event, model.HookEnv, []string) {}
+				var got, files []string
+				o.Handlers["t.a"] = func(_ context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
+					for _, e := range ev.Edits {
+						got = append(got, filepath.Dir(e.Path))
+					}
+					if ev.Kind == model.PreShell {
+						on, _ := env.SwitchedOn(files, top)
+						for _, f := range on {
+							got = append(got, filepath.Dir(f))
+						}
+					}
+					return model.Decision{}, nil
+				}
+				ev := model.Event{Kind: model.EventKind(kind), Harness: "claude", Start: c.start, Cwd: c.start, Root: top}
+				for _, dir := range c.folders {
+					files = append(files, filepath.Join(dir, "x.ex"))
+					ev.Command += "git -C '" + filepath.ToSlash(dir) + "' commit -m x; "
+				}
+				if kind == "post_edit" {
+					for _, f := range files {
+						ev.Edits = append(ev.Edits, model.EditedFile{Path: f, ByDiff: true})
+					}
+				}
+				o.changed = func(context.Context, model.Event, model.HookEnv, []string) []string { return files }
+				runStart(t, o, hooks, ev)
+				if diff := cmp.Diff(c.want, got); diff != "" {
+					t.Errorf("mismatch (-want +got):\n%s", diff)
+				}
+			})
+		}
 	}
 }

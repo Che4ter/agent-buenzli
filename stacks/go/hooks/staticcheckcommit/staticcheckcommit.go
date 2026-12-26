@@ -125,7 +125,7 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	}
 	budget := time.Duration(max(1, env.Options.Int("budget_ms", defaultBudget))) * time.Millisecond
 	if rep.Enabled() {
-		h.explain(ctx, rep, dirs, budget)
+		h.explain(ctx, env, dirs, budget)
 		return model.Decision{}, nil
 	}
 	ctx, cancel := context.WithDeadline(ctx, h.now().Add(budget))
@@ -140,7 +140,14 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 		top, files, err := changedGoFiles(ctx, dir)
 		root := cmp.Or(top, dir) // the commit's root, or its folder while git has not named the root
 		cause := listingCause(ctx.Err() != nil, top, err)
+		files, off := env.SwitchedOn(files, top)
+		if len(off) > 0 {
+			logEvent(ctx, map[string]any{"outcome": "skipped", "reason": "switched off", "files": len(off)})
+		}
 		switch {
+		case cause != "" && env.OffIn(dir, top):
+			logEvent(ctx, map[string]any{"outcome": "skipped", "reason": "switched off"})
+			continue
 		case cause == gonotice.StaticcheckListTimeout:
 			logEvent(ctx, map[string]any{"outcome": "timeout", "step": "changed files"})
 			unchecked.Add(root, cause, root)
@@ -151,6 +158,8 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 			continue
 		case top == "":
 			logEvent(ctx, map[string]any{"outcome": "skipped", "reason": "not in a Git worktree"})
+			continue
+		case len(files) == 0 && len(off) > 0:
 			continue
 		case len(files) == 0:
 			logEvent(ctx, map[string]any{"outcome": "skipped", "reason": "no changed Go files"})

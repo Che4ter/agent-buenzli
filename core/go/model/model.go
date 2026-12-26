@@ -4,6 +4,7 @@ package model
 
 import (
 	"context"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -165,10 +166,37 @@ type HookEnv struct {
 	// StackRoots maps a present stack's name to the root its detector found (the setup check reads
 	// the opt-out file there); nil when no detection ran.
 	StackRoots map[string]string
+	// OffStacks are the names in Stacks whose project says `stacks = []` where the session works: the
+	// setup check asks nothing of them but to be listed.
+	OffStacks []string
+	// SwitchedOff reports whether the project of the folder dir says `stacks = []` for this hook's
+	// stack (nil: none does); top is the Git root of dir, "" has it looked up. An event with files
+	// arrives without those of such projects; a hook that finds its files itself (those of a commit)
+	// keeps only the ones SwitchedOn names.
+	SwitchedOff func(dir, top string) bool
 	// Explain is set only by `buenzli explain`: a handler then appends what it would do to the report
 	// and returns an empty decision without acting (no log record, no state file, no tool that
 	// writes). nil in a real hook run; a nil report is inert, so a handler may call it unguarded.
 	Explain *explain.Report
+}
+
+// SwitchedOn splits files, of the Git worktree top, into those whose project has this hook's stack
+// switched on and those whose project switches it off. What counts is where a file lies, not where
+// the command runs: a commit can hold files of several projects.
+func (e HookEnv) SwitchedOn(files []string, top string) (on, off []string) {
+	for _, file := range files {
+		if e.OffIn(filepath.Dir(file), top) {
+			off = append(off, file)
+		} else {
+			on = append(on, file)
+		}
+	}
+	return on, off
+}
+
+// OffIn reports whether the project of the folder dir switches this hook's stack off.
+func (e HookEnv) OffIn(dir, top string) bool {
+	return e.SwitchedOff != nil && e.SwitchedOff(dir, top)
 }
 
 // Unit is what a Budget's Max counts.

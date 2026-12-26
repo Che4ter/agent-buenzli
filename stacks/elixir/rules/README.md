@@ -57,7 +57,7 @@ Rule ids (`ECTO-06`, `LV-20`, ...) are stable; a project overlay cites them and 
 
 Rule-line grammar (`**ID**`, `*prevents*`, the check annotation, the header comment, frontmatter): `core/templates/rule-file-template.md`.
 
-**Checks named in the rules:** `*(check: X)*` names a check that exists in `stacks/elixir/checks/` (or a Credo built-in); `*(planned check: X)*` names one that does not exist yet, so the rule is review-only until it lands. A `*(review: question)*` rule has no check; the question is what the reviewer asks.
+**Checks named in the rules:** `*(check: X)*` names a check that exists in `stacks/elixir/checks/` (or a Credo built-in; for SEC-01 the library `boundary`, which the project chooses); `*(planned check: X)*` names one that does not exist yet, so the rule is review-only until it lands. A `*(review: question)*` rule has no check; the question is what the reviewer asks.
 
 ## Rule delivery: evidence and limits
 

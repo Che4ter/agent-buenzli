@@ -154,6 +154,22 @@ func TestNewAndModifiedFilesReported(t *testing.T) {
 	}
 }
 
+// The caller's pathspec variables must not hide a changed file from the check.
+func TestChangedUnderPathspecVars(t *testing.T) {
+	for _, name := range []string{"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS"} {
+		t.Run(name, func(t *testing.T) {
+			root, data, _ := newProject(t)
+			t.Setenv(name, "1")
+			Snapshot(t.Context(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)
+			writeFile(t, filepath.Join(root, "lib/deep/new.exs"), "new\n")
+			got := Changed(t.Context(), event(root, "post_shell", "s1", "t1"), env(data), suffixes)
+			if want := []string{"lib/deep/new.exs"}; !slices.Equal(rel(root, got), want) {
+				t.Errorf("Changed() = %v, want %v", rel(root, got), want)
+			}
+		})
+	}
+}
+
 func TestSnapshotConsumedOnce(t *testing.T) {
 	root, data, logPath := newProject(t)
 	Snapshot(context.Background(), event(root, "pre_shell", "s1", "t1"), env(data), suffixes)

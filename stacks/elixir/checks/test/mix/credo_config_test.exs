@@ -28,7 +28,10 @@ defmodule Buenzli.CredoConfigTest do
     Buenzli.Credo.NoCatchAllWithElse,
     Buenzli.Credo.NoRawErrorNearLogger,
     # new in 0.8.0: fewer than 5 classified hits on public apps
-    Buenzli.Credo.GenericLogRefuteInAsync
+    Buenzli.Credo.GenericLogRefuteInAsync,
+    # new in 0.9.0: fewer than 5 classified hits on public apps
+    Buenzli.Credo.HashedDomId,
+    Buenzli.Credo.AsyncResultWithoutFailed
   ]
 
   test "the example config lists every guardrail check of the package, except the advisory ones" do

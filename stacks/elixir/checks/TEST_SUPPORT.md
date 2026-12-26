@@ -9,12 +9,17 @@ compiled with the dependency in `:dev` and `:test`; nothing is copied).
   `Phoenix.LiveView.LiveStream` fields; the package test
   `test/test_support/live_assert_test.exs` pins them (LiveView 1.x). Needs LiveView (and `:telemetry`):
   compiled only when `phoenix_live_view` is present.
+- `Buenzli.SchemaAssert`: `assert_foreign_keys_indexed(MyApp.Repo, except: [])` fails for every
+  foreign key of the test database that no index serves (MIG-08, PostgreSQL). `except:` takes
+  `{"constraint_name", "reason"}`; an entry that is no longer needed fails too, and so does a
+  database without any foreign key. `foreign_keys_without_index(MyApp.Repo)` returns the list.
 - `Buenzli.QueryBudget`: `count(pid, fun, opts)` = Ecto queries the given
   process ran during `fun` (repo telemetry, emitted in the querying process). Needs the
   `:telemetry` application (any Phoenix or Ecto project has it); in a project without it the
-  package still compiles warning-free and `count/3` raises `UndefinedFunctionError`. The event
-  is `opts[:event]`, `config :buenzli_elixir, :query_event`, or
-  `[<app>, :repo, :query]`.
+  package still compiles warning-free and `count/3` raises `UndefinedFunctionError`. It listens
+  to `opts[:event]`, else to `config :buenzli_elixir, :query_event`, else to every running repo.
+  When it counted nothing and no running repo sends the event it listened to, it raises: a 0
+  would say nothing. `expect_none: true` accepts it for an event that no repo names.
 - `Buenzli.Ratchets`: source counts that may only fall (raw `<form>`, inline
   `to_form`/map forms, `:for` without `:key`, components without attr/slot, helper
   copies, orders that end in no unique key, second-precision `timestamps`). Paths default to `lib/<app>_web`, `lib`, `lib/<app>/ecto_helpers.ex` and the

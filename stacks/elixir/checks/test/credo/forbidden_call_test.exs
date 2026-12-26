@@ -3,6 +3,7 @@ defmodule Buenzli.Credo.ForbiddenCallTest do
   # no other test module may run at the same time.
   use Credo.Test.Case, async: false
 
+  alias Buenzli.Credo.Baseline
   alias Buenzli.Credo.ForbiddenCall
 
   @legacy %{
@@ -132,6 +133,79 @@ defmodule Buenzli.Credo.ForbiddenCallTest do
                end
              end
              """)
+  end
+
+  describe "a row with `baseline: false`" do
+    @owner %{
+      id: "R-10",
+      calls: ["Http.*"],
+      paths: ["lib/"],
+      except: ["lib/outbound.ex", "lib/outbound/"],
+      baseline: false
+    }
+
+    test "is reported in a file whose other hits are baselined, and only it" do
+      source =
+        "defmodule A do\n  def f(x), do: MyApp.Legacy.open(x)\n  def g(x), do: Http.get(x)\nend\n"
+
+      with_baseline(%{"ForbiddenCall" => %{"lib/x.ex" => 1}}, fn ->
+        assert [issue] = lib(source, [@legacy, @owner])
+        assert issue.message =~ "R-10"
+        assert issue.line_no == 3
+      end)
+    end
+
+    test "is reported when it takes the place of a removed baselined hit" do
+      with_baseline(%{"ForbiddenCall" => %{"lib/x.ex" => 1}}, fn ->
+        issues = one_call("Http.get(x)") |> lib([@legacy, @owner]) |> assert_issues()
+        assert Enum.any?(issues, &(&1.message =~ "R-10"))
+      end)
+    end
+
+    test "stays out of the counts `mix buenzli.credo_baseline` writes" do
+      {issues, recorded} =
+        Baseline.recording(fn ->
+          lib(one_call("{Http.get(x), MyApp.Legacy.open(x)}"), [@legacy, @owner])
+        end)
+
+      assert length(issues) == 2
+      assert [%{message: message}] = recorded
+      assert message =~ "R-1:"
+    end
+
+    test "is silent in the owner's file and folder, and takes a marker when the row has one" do
+      for file <- ["lib/outbound.ex", "lib/outbound/retry.ex"],
+          do: one_call("Http.get(x)") |> run(file, [@owner]) |> refute_issues()
+
+      "defmodule A do\n  # http-ok: the health probe has its own limits\n  def f(x), do: Http.get(x)\nend\n"
+      |> lib([Map.put(@owner, :marker, "http-ok")])
+      |> refute_issues()
+    end
+
+    test "with a value that is no boolean the table is reported, not ignored" do
+      issues =
+        one_call("Http.get(x)") |> lib([%{@owner | baseline: "false"}]) |> assert_issues()
+
+      assert Enum.any?(
+               issues,
+               &(&1.message =~ ~s|:baseline must be true or false (rule "R-10": "false")|)
+             )
+    end
+  end
+
+  defp with_baseline(counts, run) do
+    dir = Path.join(System.tmp_dir!(), "fc_owner_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    path = Path.join(dir, "baseline.exs")
+    File.write!(path, inspect(counts))
+    System.put_env("BUENZLI_BASELINE_FILE", path)
+
+    try do
+      run.()
+    after
+      System.delete_env("BUENZLI_BASELINE_FILE")
+      File.rm_rf!(dir)
+    end
   end
 
   test "hits are counted against the per-file baseline" do

@@ -48,23 +48,29 @@ func NumstatPaths(out []byte) []string {
 
 // Run runs `git <args>` in dir with output captured, at most timeout (0 or less: ctx alone, see
 // RunEnv), for a git that only reads (ReadOnly). Pathspecs are literal (a file named "[ab].ex"
-// never names "a.ex", and the caller's GIT_GLOB_PATHSPECS and GIT_ICASE_PATHSPECS are dropped)
-// unless literal is false. A timeout returns context.DeadlineExceeded and a ctx cancelled by the
+// never names "a.ex") unless literal is false; the caller's variables do not change what they mean
+// (pathspecEnv). A timeout returns context.DeadlineExceeded and a ctx cancelled by the
 // caller context.Canceled (ctx.Err(), git killed in both cases: on Unix the git process, on Windows
 // the tree); a git that cannot start returns that error; a git that exits non-zero returns its code
 // with a nil error. Child stdout is captured, never inherited.
 func Run(ctx context.Context, dir string, args []string, timeout time.Duration, literal bool) (out, errOut []byte, code int, err error) {
-	argv, env := ReadOnly(args...), ownEnv(os.Environ())
+	argv := ReadOnly(args...)
 	if literal {
 		argv = append([]string{"--literal-pathspecs"}, argv...)
-		// git refuses --literal-pathspecs beside either variable ("global 'literal' pathspec
-		// setting is incompatible with all other global pathspec settings")
-		env = slices.DeleteFunc(env, func(kv string) bool {
-			name, _, _ := strings.Cut(kv, "=")
-			return name == "GIT_GLOB_PATHSPECS" || name == "GIT_ICASE_PATHSPECS"
-		})
 	}
-	return RunEnv(ctx, dir, env, argv, timeout)
+	return RunEnv(ctx, dir, slices.DeleteFunc(ownEnv(os.Environ()), pathspecEnv), argv, timeout)
+}
+
+// pathspecEnv reports whether kv sets a variable that changes what a pathspec means (git(1),
+// "Environment Variables"). A shell sets one, or a git that runs a hook under --literal-pathspecs.
+// The pathspecs here are ours: with GIT_LITERAL_PATHSPECS "*.ex" names no file, and git refuses
+// --literal-pathspecs beside the others.
+func pathspecEnv(kv string) bool {
+	switch name, _, _ := strings.Cut(kv, "="); name {
+	case "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS":
+		return true
+	}
+	return false
 }
 
 // RunEnv is Run with the environment given (nil: the process's own) and the arguments as they
@@ -164,10 +170,13 @@ func ownEnv(env []string) []string {
 // sets for the repository it runs in (https://git-scm.com/docs/githooks, DESCRIPTION). They are the
 // list of `git rev-parse --local-env-vars` except GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT: those
 // two carry settings (`git -c`, the credentials of a CI job), and git itself keeps them for another
-// repository. The result is never nil, which exec would take for the process's own environment.
+// repository. The variables of pathspecEnv go too. The result is never nil, which exec would take for the process's own environment.
 func ForeignEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
+		if pathspecEnv(kv) {
+			continue
+		}
 		switch name, _, _ := strings.Cut(kv, "="); name {
 		case "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_DIR", "GIT_GRAFT_FILE",
 			"GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX",

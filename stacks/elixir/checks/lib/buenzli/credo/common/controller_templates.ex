@@ -43,7 +43,7 @@ defmodule Buenzli.Credo.Common.ControllerTemplates do
       Keyword.get(params, @param, %{files: MapSet.new(), globs: []})
 
     MapSet.member?(files, filename) or
-      Enum.any?(globs, &Regex.match?(&1, Path.expand(filename)))
+      embeds?(globs, Path.expand(filename))
   end
 
   defp scan(files) do
@@ -196,25 +196,125 @@ defmodule Buenzli.Credo.Common.ControllerTemplates do
     Enum.any?(mentions, fn {segment, by} -> segment == last and not own?(by, name, own) end)
   end
 
-  defp own?({:heex, path}, _name, own), do: Enum.any?(own, &Regex.match?(&1, path))
+  defp own?({:heex, path}, _name, own), do: embeds?(own, path)
 
   defp own?(by, name, _own),
     do: by == name or (is_binary(by) and String.ends_with?(by, "Controller"))
 
-  # The `.heex` files a module embeds, as `Phoenix.Template.embed_templates/2` finds them:
-  # the pattern under `root:` (relative to the module's folder, which is the default).
+  @doc """
+  The `.heex` files that the module with this own body (`Calls.own_body/1`) in `file` embeds,
+  for `embeds?/2`.
+  """
+  def globs(file, own_body), do: globs(%{file: file, embeds: embeds(own_body)})
+
+  # As `Phoenix.Template.embed_templates/2` finds them: the pattern under `root:` (relative to
+  # the module's folder, which is the default).
   defp globs(%{file: file, embeds: embeds}) do
     dir = file |> Path.expand() |> Path.dirname()
 
+    # Options that are no literal keyword list (`@opts`) can name any root.
     for {pattern, opts} <- embeds,
+        Keyword.keyword?(opts),
         root = Keyword.get(opts, :root, dir),
         is_binary(root) do
-      root
-      |> Path.expand(dir)
-      |> Path.join(pattern)
-      |> Regex.escape()
-      |> String.replace("\\*", "[^/]*")
-      |> then(&Regex.compile!("\\A" <> &1 <> "\\.heex\\z"))
+      # Folders named before the first wildcard can be `.` and `..`.
+      {named, wild} =
+        (pattern <> ".heex")
+        |> String.split("/", trim: true)
+        |> Enum.split_while(&(not wild?(&1)))
+
+      {last, folders} = List.pop_at(wild, -1)
+      folder = Enum.join([root | named], "/") |> Path.expand(dir) |> Regex.escape()
+
+      source =
+        if last, do: ["/", Enum.map(folders, &folder_source/1), part_source(last)], else: []
+
+      Regex.compile!(IO.iodata_to_binary(["\\A", folder, source, "\\z"]), "u")
     end
   end
+
+  @doc "True when one of `globs` (`globs/2`) names the file `path`, an expanded path."
+  # A regex for Unicode raises on a name that is no UTF-8.
+  def embeds?(globs, path),
+    do: String.valid?(path) and Enum.any?(globs, &Regex.match?(&1, path))
+
+  # The grammar of `Path.wildcard/1`, which is that of Erlang's `filelib:wildcard/1`: sets and
+  # alternatives end within one part of the path, and a `[` or `{` that does not is a character.
+  defp wild?(part), do: String.contains?(part, ["*", "?", "[", "{", "\\"])
+
+  # `**` is any number of folders, also none.
+  defp folder_source("**"), do: "(?:[^/]+/)*"
+  defp folder_source(part), do: [part_source(part), "/"]
+
+  defp part_source(part), do: part |> String.to_charlist() |> chars()
+
+  defp chars([]), do: []
+  defp chars([?* | rest]), do: ["[^/]*" | chars(rest)]
+  defp chars([?? | rest]), do: ["[^/]" | chars(rest)]
+
+  defp chars([?[ | rest]) do
+    case set(rest) do
+      {:ok, source, rest} -> [source | chars(rest)]
+      :error -> ["\\[" | chars(rest)]
+    end
+  end
+
+  defp chars([?{ | rest]) do
+    case alternatives(rest, [], []) do
+      {:ok, source, rest} -> [source | chars(rest)]
+      :error -> ["\\{" | chars(rest)]
+    end
+  end
+
+  defp chars([?\\, char | rest]), do: [literal(char) | chars(rest)]
+  defp chars([?\\]), do: []
+  defp chars([char | rest]), do: [literal(char) | chars(rest)]
+
+  defp literal(char), do: Regex.escape(<<char::utf8>>)
+
+  # `{:ok, source, what follows}` of a set after its `[`; a `]` that comes first is a member.
+  defp set([?] | rest]), do: members(rest, [code(?])])
+  defp set(rest), do: members(rest, [])
+
+  defp members([low, ?-, high | rest], found) when low <= high,
+    do: members(rest, [[code(low), "-", code(high)] | found])
+
+  defp members([?] | rest], found), do: {:ok, ["[", found, "]"], rest}
+  defp members([?\\, char | rest], found), do: members(rest, [code(char) | found])
+  defp members([char | rest], found), do: members(rest, [code(char) | found])
+  defp members([], _found), do: :error
+
+  defp code(char), do: "\\x{#{Integer.to_string(char, 16)}}"
+
+  # `{:ok, source, what follows}` of `a,b}` after its `{`; `current` and `done` are reversed.
+  # Alternatives do not nest.
+  defp alternatives([], _current, _done), do: :error
+  defp alternatives([?{ | _], _current, _done), do: :error
+
+  defp alternatives([end_char | rest], current, done) when end_char in [?,, ?}] do
+    done = [Enum.reverse(current) | done]
+
+    if end_char == ?},
+      do: {:ok, ["(?:", done |> Enum.reverse() |> Enum.intersperse("|"), ")"], rest},
+      else: alternatives(rest, [], done)
+  end
+
+  defp alternatives([?* | rest], current, done),
+    do: alternatives(rest, ["[^/]*" | current], done)
+
+  defp alternatives([?? | rest], current, done),
+    do: alternatives(rest, ["[^/]" | current], done)
+
+  defp alternatives([?[ | rest], current, done) do
+    case set(rest) do
+      {:ok, source, rest} -> alternatives(rest, [source | current], done)
+      :error -> alternatives(rest, ["\\[" | current], done)
+    end
+  end
+
+  defp alternatives([?\\, char | rest], current, done),
+    do: alternatives(rest, [literal(char) | current], done)
+
+  defp alternatives([char | rest], current, done),
+    do: alternatives(rest, [literal(char) | current], done)
 end

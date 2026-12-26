@@ -8,7 +8,7 @@ paths:
 
 ## Authorization
 
-- **SEC-01** Web code reaches data only through context functions that take the caller's scope (`current_scope`) first; never `Repo` in web code. Contexts own authorization, transactions, lock order and audit records; they are not thin wrappers around `Repo`. *(boundary compiler)*
+- **SEC-01** Web code reaches data only through context functions that take the caller's scope (`current_scope`) first; never `Repo` in web code. Contexts own authorization, transactions, lock order and audit records; they are not thin wrappers around `Repo`. *(check: the `boundary` compiler for "never `Repo` in web code", where the project took step 10 of the adopt skill; review: does web code call `Repo`, or a context function without the scope?)*
 - **SEC-02** Every load by id and every write is authorized in the context through the scope (`fetch_x(scope, id)`); "forbidden" and "not found" return the same result, so an id's existence is not confirmed. *prevents* IDOR.
 - **SEC-03** A hidden or disabled control is not authorization: every write the UI can hide is refused by the context too.
 

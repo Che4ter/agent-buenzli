@@ -62,14 +62,33 @@ Common causes of noise and their fix:
   batch lands: a fresh reviewer tries to fix each marked site and reports the
   ones that were avoidable or whose reason is false.
 
-## 4. Pair every visual acceptance with a code-quality acceptance
+## 4. Keep a decided structure
+
+When a rebuild gives a fact, a rule or a job one owner, something has to fail when somebody goes around it later. Take the first that is possible:
+
+1. **The wrong way cannot be written or stored:** a type, a private function, a database constraint. It holds only once the old field, setter or function is deleted.
+2. **A lint or boundary entry** that fails outside the owner. It sees the calls it names, not a second implementation of the same job.
+3. **A test over all cases,** when the rule is "every X does Y". The test reads the X from the code or the database. A list kept by hand misses exactly the new case it is there for.
+
+Where the X come from:
+
+| Source | Example |
+|---|---|
+| the database catalogue | every foreign key to `users` has a decided `on_delete`; a new table fails until somebody decides |
+| the registry the program itself uses | every type in `Registry.all()` renders, saves and has a home for each of its fields |
+| the source files | every file that lifts a ban is one of the owners |
+| the compiler | a `match` over an enum without a catch-all arm: a new variant does not compile |
+
+The test also fails when it finds no X at all, else a renamed table turns it off without a word. An X that is right as it is goes into a list of exceptions with its reason, and an exception that names no X any more fails.
+
+## 5. Pair every visual acceptance with a code-quality acceptance
 
 "Matches the mockup" measures the look, not the code behind it. Every
 acceptance signal that rewards appearance (parity, screenshots, demos) has a
 counterpart checked as mechanically: the stack's checks green on the changed
 files, the layer's self-review checklist, and no new ratchet count.
 
-## 5. Per plan
+## 6. Per plan
 
 - **Drift audit** after the final review: duplicated code over the touched
   files, new public functions with no caller, ratchet counts against the last
@@ -77,10 +96,10 @@ files, the layer's self-review checklist, and no new ratchet count.
 - Patterns spread unnoticed between tasks (one invented timer was copied into
   five screens); once found, ban it mechanically.
 
-## 6. Examples per stack
+## 7. Examples per stack
 
 | Stack | Built-in | Custom checks |
 |---|---|---|
-| Elixir / Phoenix | `mix compile --warnings-as-errors`, Credo (`--strict`), Sobelow, `mix deps.audit`, `mix format --check-formatted`, unused-code check | custom Credo checks, compile-time boundaries, ratchet tests (see the Elixir stack playbook) |
+| Elixir / Phoenix | `mix compile --warnings-as-errors`, Credo (`--strict`), Sobelow, `mix deps.audit`, `mix format --check-formatted`, unused-code check | custom Credo checks, compile-time boundaries (`boundary`), ratchet tests (see the Elixir stack playbook) |
 | Android / Kotlin | Android Lint (`lint { warningsAsErrors = true; baseline = file("lint-baseline.xml") }`, https://developer.android.com/studio/write/lint), detekt with a baseline file, ktlint | custom Lint detectors or detekt rules, architecture tests (layer boundaries per https://developer.android.com/topic/architecture), Compose screenshot tests |
 | Any | formatters, dependency audits, secret scanners | doc guard tests ([docs-approach](../docs-approach/README.md#8-guard-tests)) |

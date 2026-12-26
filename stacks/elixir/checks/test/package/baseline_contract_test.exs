@@ -447,6 +447,40 @@ defmodule Buenzli.Package.BaselineContractTest do
        end
      end
      ''', [placeholders: :allow]},
+    {Buenzli.Credo.ObanDiscardReturn, "lib/sample.ex",
+     ~S'''
+     defmodule Sample do
+       use Oban.Worker
+       def perform(%{args: nil}), do: :discard
+       def perform(_job), do: {:discard, :gone}
+     end
+     ''', []},
+    {Buenzli.Credo.UploadWithoutLimits, "lib/sample.ex",
+     ~S'''
+     defmodule Sample.Live do
+       def a(s), do: allow_upload(s, :photo, accept: ~w(.png))
+       def b(s), do: allow_upload(s, :file, accept: :any, max_entries: 1, max_file_size: 1)
+     end
+     ''', []},
+    {Buenzli.Credo.IndexFromParams, "lib/sample.ex",
+     ~S'''
+     defmodule Sample.Live do
+       def handle_event("a", %{"i" => i}, s), do: {:noreply, Enum.at(s, i)}
+       def handle_event("b", %{"i" => i}, s), do: {:noreply, List.delete_at(s, i)}
+     end
+     ''', []},
+    {Buenzli.Credo.HashedDomId, "lib/my_app_web/thing.html.heex",
+     ~S'''
+     <ul>
+       <li id={:erlang.phash2(@a)}>a</li>
+       <li id={"b-#{:erlang.phash2(@b)}"}>b</li>
+     </ul>
+     ''', []},
+    {Buenzli.Credo.AsyncResultWithoutFailed, "lib/my_app_web/thing.html.heex",
+     ~S'''
+     <.async_result assign={@a}>a</.async_result>
+     <.async_result assign={@b}>b</.async_result>
+     ''', []},
     {Buenzli.Credo.UnboundedIdParse, "lib/sample.ex",
      ~S'''
      defmodule Sample do

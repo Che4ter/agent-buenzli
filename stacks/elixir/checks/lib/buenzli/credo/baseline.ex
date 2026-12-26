@@ -10,6 +10,8 @@ defmodule Buenzli.Credo.Baseline do
   # is locked in (`mix buenzli.credo_baseline --write` regenerates the file).
   # BUENZLI_BASELINE=off ignores the file (used by the task itself).
 
+  alias Buenzli.Credo.Common.ConfigComments
+
   @default_path "config/buenzli_baseline.exs"
   @recorder __MODULE__
 
@@ -34,8 +36,12 @@ defmodule Buenzli.Credo.Baseline do
       do: :ets.insert(@recorder, Enum.map(issues, &{&1.filename, &1}))
   end
 
-  @doc "Filters `issues` of `check` for `source_file` against the baseline."
-  def apply(issues, check, %Credo.SourceFile{filename: filename}, stale_issue) do
+  @doc """
+  Filters `issues` of `check` for `source_file` against the baseline. A site that a Credo comment
+  (`credo:disable-for-…`) drops is in no count, here as in the file that `--write` writes.
+  """
+  def apply(issues, check, %Credo.SourceFile{filename: filename} = source_file, stale_issue) do
+    issues = ConfigComments.keep(issues, source_file)
     record(issues)
     allowed = allowed(check, filename)
     count = length(issues)

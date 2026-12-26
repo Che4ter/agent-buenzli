@@ -63,7 +63,7 @@ func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts .
 		data, small, err := idx.show(ctx, rel)
 		if err != nil {
 			LogSkipped(ctx, rel, err)
-			notes = append(notes, Note{Rel: rel, Text: "not checked: cannot read the staged file"})
+			notes = append(notes, Note{Rel: rel, Text: "not checked: cannot read the staged file", Unchecked: true})
 			continue
 		}
 		dirs := append([]string{filepath.Dir(filepath.Join(top, filepath.FromSlash(rel)))}, starts...)
@@ -88,7 +88,7 @@ func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts .
 		data, small, err := idx.show(ctx, rel)
 		if err != nil {
 			LogSkipped(ctx, rel, err)
-			notes = append(notes, Note{Rel: rel, Text: "not checked: cannot read the staged file"})
+			notes = append(notes, Note{Rel: rel, Text: "not checked: cannot read the staged file", Unchecked: true})
 			continue
 		}
 		f, n, err := checkPlanData(ctx, rel, planDirFromRoot(rootPrefix, rel), data, small, g, readSpec)

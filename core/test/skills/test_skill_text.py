@@ -552,3 +552,50 @@ def test_spec_upgrade_names_the_section_of_a_project_without_a_ui():
     assert "`Structure and boundaries: not applicable: <reason>`" in body
     assert "step 4 writes no `Flow:` lines" in body
     assert "the pre-commit gate at its end is still offered" in body
+
+
+# find-faults: the brief that was tried (it finds more with nothing added), the step from the faults to their cause, and
+# the hand-over that promises nothing about the rest.
+FIND_FAULTS_BRIEF = (
+    "Find faults that `<user>` can meet today: something wrong shown, something lost, something that does not work or "
+    "says something untrue. Not style, not structure, not security, not missing tests."
+)
+FIND_FAULTS_CAUSE_FIELDS = [
+    "Missing decision",
+    "Faults it explains",
+    "Places that decide it today",
+    "What would make these faults impossible",
+    "Against it",
+]
+
+
+def test_find_faults_has_frontmatter_and_generic_text():
+    test_frontmatter_name_is_the_folder_and_a_description_is_given("find-faults")
+    test_generic_text("find-faults")
+    assert frontmatter(text("find-faults"))["description"].startswith("Use when ")
+
+
+def test_find_faults_carries_the_tried_brief():
+    body = text("find-faults")
+    step2 = body[body.index("## 2. ") : body.index("## 3. ")]
+    assert FIND_FAULTS_BRIEF in step2
+    assert "open the code on both sides of each fault" in step2
+    for slot in ("`<area>`", "`<commit>`", "`<user>`", "`<wanted>`"):
+        assert slot in step2, slot
+    assert "nothing added" in step2
+
+
+def test_find_faults_asks_for_the_cause_before_the_hand_over():
+    body = text("find-faults")
+    step3 = body[body.index("## 3. ") : body.index("## 4. ")]
+    for field in FIND_FAULTS_CAUSE_FIELDS:
+        assert f"- **{field}:**" in step3, field
+    assert "can the next change to this area make the same mistake again?" in step3
+    assert '"no common cause" is a good result' in step3
+
+
+def test_find_faults_promises_nothing_about_the_rest_and_changes_nothing():
+    body = text("find-faults")
+    step4 = body[body.index("## 4. ") :]
+    assert '"This is what was found; it does not say that the rest is fine."' in step4
+    assert "Before the yes: no edit, no commit, no issue" in step4

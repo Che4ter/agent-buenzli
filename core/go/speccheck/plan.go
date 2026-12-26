@@ -24,6 +24,10 @@ var (
 
 const flowSyntax = "`Flow: <flow name> (trace: <test name>; query-count: <test name>)`, with `query-count: none: <reason>` when no work grows per row"
 
+// specForm ends a note about a plan whose spec cannot be found: what to write, since the note stops
+// a commit (exit code 3).
+const specForm = ": write `**Spec:** <path from the project root>`, or `**Spec:** none: <reason>` for a plan without a spec"
+
 // CheckPlan reads root/rel (a plan) and its spec (the `**Spec:**` header line, relative to root)
 // and returns the SPEC-08 findings. Without a `**Spec:**` line, with a spec that is missing,
 // unreadable or without the flow section, or with `**Spec:** none` without a reason, SPEC-08 is
@@ -33,7 +37,7 @@ func CheckPlan(ctx context.Context, root, rel string, g Globs) ([]Finding, []Not
 	data, small, err := ReadCapped(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
 		LogSkipped(ctx, rel, err)
-		return nil, []Note{{Rel: rel, Text: "not checked: cannot read the file", Transient: true}}, nil
+		return nil, []Note{{Rel: rel, Text: "not checked: cannot read the file", Transient: true, Unchecked: true}}, nil
 	}
 	readSpec := func(p string) ([]byte, bool, error) {
 		return ReadCapped(filepath.Join(root, filepath.FromSlash(p)))
@@ -52,12 +56,16 @@ func checkPlanData(ctx context.Context, rel, planDir string, data []byte, small 
 	if !small {
 		return []Finding{{rel, 1, "SPEC-08", "too large to check"}}, nil, nil
 	}
+	// Nothing was missed where SPEC-08 has nothing to say: a project without a UI, a plan that is
+	// history, the README of the plans.
+	state, _ := SpecStatus(data)
+	due := !g.NoUI && state != "history" && !strings.EqualFold(path.Base(rel), "README.md")
 	skip := func(why string) ([]Finding, []Note, error) {
-		return nil, []Note{{Rel: rel, Text: "SPEC-08 not checked: " + why}}, nil
+		return nil, []Note{{Rel: rel, Text: "SPEC-08 not checked: " + why, Unchecked: due}}, nil
 	}
 	plan := scanPlan(string(data))
 	if plan.specLine == 0 {
-		return skip("the plan has no **Spec:** line")
+		return skip("the plan has no **Spec:** line" + specForm)
 	}
 	if plan.specNone {
 		if plan.noneReason == "" {
@@ -69,26 +77,31 @@ func checkPlanData(ctx context.Context, rel, planDir string, data []byte, small 
 		return skip("the **Spec:** line is not in the form for a plan without a spec: write `**Spec:** none: <reason>`")
 	}
 	if plan.specPath == "" {
-		return skip("the **Spec:** line names no spec path")
+		return skip("the **Spec:** line names no spec path" + specForm)
 	}
 	specRel, inside := planSpecRel(planDir, plan.specPath, plan.specIsLink)
 	if !inside {
-		return skip(fmt.Sprintf("the spec path %s in the **Spec:** line is outside the root", specRel))
+		return skip(fmt.Sprintf("the spec path %s in the **Spec:** line is outside the root", specRel) + specForm)
 	}
 	specData, specSmall, err := readSpec(specRel)
 	if err != nil {
 		LogSkipped(ctx, specRel, err)
-		return skip(fmt.Sprintf("the spec %s named in the **Spec:** line cannot be read", specRel))
+		return skip(fmt.Sprintf("the spec %s named in the **Spec:** line cannot be read", specRel) + specForm)
 	}
 	if !specSmall {
 		return skip(fmt.Sprintf("the spec %s is too large to read", specRel))
 	}
-	spec, _ := ParseSpec(specRel, specData)
+	spec, broken := ParseSpec(specRel, specData)
 	if len(spec.Rows) == 0 {
 		if g.NoUI { // a project without a UI has no flows to own
 			return nil, nil, nil
 		}
-		return skip(fmt.Sprintf("the spec %s has no flow table", specRel))
+		// The spec says that it has none, or is history: the plan owns no flow. Else SPEC-01 reports
+		// it, but only in a run on the spec, so this one could not check the plan.
+		if state, _ := SpecStatus(specData); len(broken) > 0 && state != "history" {
+			return skip(fmt.Sprintf("the spec %s has no flow table: add it there, or its line \"Screens, actors and data flow: not applicable: <reason>\"", specRel))
+		}
+		return nil, []Note{{Rel: rel, Text: fmt.Sprintf("SPEC-08 not checked: the spec %s has no flow table", specRel)}}, nil
 	}
 	want := map[string]bool{}
 	var order []string

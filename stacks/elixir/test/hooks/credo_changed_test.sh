@@ -13,7 +13,7 @@
 # a good edit exits 0 silently; a non-Elixir file and a broken payload exit 0; the same bad and
 # good file named by an apply_patch payload exit 2 with the check on stderr and 0 silently; a file
 # Credo could not parse, or not in time, and a project without fetched dependencies, are told as
-# "Not checked".
+# "Not checked"; a template is checked.
 # Needs elixir/mix and python3; the first run fetches Credo from Hex.
 # BUENZLI_CREDO_TEST_KEEP=1 keeps the temp project and prints its path.
 set -u
@@ -149,10 +149,23 @@ print("end")' > "$target"
   unread "unparsable file (config: NoSystemClock$check)" "it does not parse"
 done
 
+# A template: Credo itself warns that it cannot parse it, the package's check reads it. A hit on the
+# edited line is told, an edit without one is silent (no "Not checked").
+credo_config 60000 ', {Buenzli.Credo.NoInlineStyle, []}'
+cp "$fixtures/good.ex.fixture" "$target"
+template="$proj/lib/page.html.heex"
+printf '<p>\n  <b style="color: red">x</b>\n</p>\n<i>y</i>\n' > "$template"
+out=$(edit_json "$template" '  <b style="color: red">x</b>' | hook 2>&1); code=$?
+if ! echo "$out" | grep -q 'page.html.heex:2: .*NoInlineStyle' || echo "$out" | grep -q "Not checked"; then
+  echo "FAIL template with a hit: exit $code: $out"; fail=1
+fi
+out=$(edit_json "$template" '<i>y</i>' | hook 2>&1); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] || { echo "FAIL template without a hit on the edited line: exit $code: $out"; fail=1; }
+
 # A project without its fetched dependencies, as a fresh worktree is: Mix stops before Credo. This
 # pins the text the hook reads (runner.go, depsMissing) against the Elixir of .tool-versions.
 rm -rf "$proj/deps"
 unread "no fetched dependencies" "dependencies missing, run mix deps.get"
 
-[ "$fail" = 0 ] && echo "credo_changed hook (bin/buenzli hook claude post_edit and hook codex post_edit): 11 cases passed"
+[ "$fail" = 0 ] && echo "credo_changed hook (bin/buenzli hook claude post_edit and hook codex post_edit): 13 cases passed"
 exit "$fail"

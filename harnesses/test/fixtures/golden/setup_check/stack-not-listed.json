@@ -25,7 +25,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0-rc.8\"\nstacks = []\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0-rc.8\"\nstacks = []\n"
     }
   ],
   "calls": [
@@ -41,7 +41,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "stack that `stacks` of the buenzli.toml at @PROJECT_Q@ does not list (\"go\"), so that stack's rules are not delivered. Fix: Ask the user; on a yes edit the buenzli.toml at @PROJECT_Q@, keeping every other line (a new top-level line goes above the first table): add \"go\" to `stacks`; set `ref` to \"v0.8.0\". Then run @LAUNCHER_Q@ fetch-rules --root @PROJECT_Q@ and propose the commit. Decline: @LAUNCHER_Q@ setup decline core.stacks --root @PROJECT_Q@ --data-dir @DATA_Q@"
+            "stack that `stacks` of the buenzli.toml at @PROJECT_Q@ does not list (\"go\"), so that stack's rules are not delivered. The empty list also switches that stack's hooks off. Fix: Ask the user; on a yes edit the buenzli.toml at @PROJECT_Q@, keeping every other line (a new top-level line goes above the first table): add \"go\" to `stacks`; set `ref` to \"v0.9.0\". Then run @LAUNCHER_Q@ fetch-rules --root @PROJECT_Q@ and propose the commit. Decline: @LAUNCHER_Q@ setup decline core.stacks_off --root @PROJECT_Q@ --data-dir @DATA_Q@"
           ]
         }
       }

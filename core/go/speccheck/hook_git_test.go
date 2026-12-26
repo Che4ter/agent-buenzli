@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/buildinputs"
 )
 
 // gateBinary builds the buenzli binary once per test.
@@ -14,6 +16,9 @@ func gateBinary(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the pre-commit hook needs sh")
+	}
+	if err := buildinputs.Read(filepath.Join("..", "..", "..")); err != nil {
+		t.Fatal(err)
 	}
 	bin := filepath.Join(t.TempDir(), "buenzli")
 	cmd := exec.Command("go", "build", "-o", bin, "../cmd/buenzli")

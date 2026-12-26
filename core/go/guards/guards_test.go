@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -110,7 +111,11 @@ func goFiles(t *testing.T, root string, tests bool, dirs ...string) []string {
 	t.Helper()
 	var out []string
 	for _, d := range dirs {
-		err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(d)), func(p string, e os.DirEntry, err error) error {
+		top := filepath.Join(root, filepath.FromSlash(d))
+		err := filepath.WalkDir(top, func(p string, e os.DirEntry, err error) error {
+			if p != top && errors.Is(err, os.ErrNotExist) {
+				return nil // another suite's output, removed meanwhile
+			}
 			if err != nil {
 				return err
 			}

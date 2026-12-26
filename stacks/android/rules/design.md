@@ -21,7 +21,7 @@ Each rule names a decision the spec (or, where the spec leaves it open, the plan
 
 - **ANDARCH-26** For each screen, the spec writes its UiState: the fields, or the sealed cases (loading, content, error) when they exclude each other, and the repository streams it is derived from (ANDUI-01, ANDUI-02, KT-03).
 - **ANDARCH-27** For each screen, the spec lists the user actions and what each result (saved, failed, navigate) changes in the UiState, so no one-off event channel is needed (ANDUI-04, ANDUI-07).
-- **ANDARCH-28** The spec names the state that survives configuration change and process death (text input, selection, scroll, the back stack) and where each lives: saved state (`rememberSaveable`, `SavedStateHandle`), the ViewModel, or local storage (ANDUI-12, ANDUI-34).
+- **ANDARCH-28** The spec names the state that survives configuration change and process death (text input, selection, scroll, the back stack), which input is a secret and is not saved (ANDSEC-23), and where each lives: saved state (`rememberSaveable`, `SavedStateHandle`), the ViewModel, or local storage (ANDUI-12, ANDUI-34).
 
 ## Data and offline
 

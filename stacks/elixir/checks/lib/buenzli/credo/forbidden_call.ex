@@ -49,13 +49,18 @@ defmodule Buenzli.Credo.ForbiddenCall do
         * `skip_in` (a list of `{call_pattern, "name/arity"}`): that call is exempt inside a
           function of that name and arity (`{"Task.start_link", "start_link/1"}`: the start
           function of a supervised child)
+        * `baseline` (`false`; default `true`): no baseline entry covers a hit of this row. For
+          a call only its owner may make ("Holding an owner" in the package README): the
+          baseline counts per file, all rows together, so a new hit could take the place of a
+          removed one
 
       A key not listed here is reported once per run, on line 1 of the first file (a typo such as `path:`
       would otherwise widen the rule to every file). A table still holding the `MyApp`
       placeholder reports once on line 1 instead of matching nothing; `placeholders: :allow`
       skips that for an app really named `MyApp`.
 
-      Every hit goes through the per-file baseline (`Common.finish/4`, key `ForbiddenCall`).
+      Every hit goes through the per-file baseline (`Common.finish/4`, key `ForbiddenCall`),
+      except those of a row with `baseline: false`.
       """,
       params: [rules: "The rule table, see above."]
     ]
@@ -65,7 +70,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
   alias Buenzli.Credo.Common.Calls
 
   @keys ~w(id message calls pairs fields paths except marker locals first_arg_var
-           only_with_option skip_key_prefix skip_pipe_from skip_in arity)a
+           only_with_option skip_key_prefix skip_pipe_from skip_in arity baseline)a
 
   @doc false
   @impl true
@@ -81,7 +86,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
 
     Common.once_per_run(exec, source_files, params, __MODULE__, problem, fn run_params ->
       rules = Params.get(run_params, :rules, __MODULE__)
-      notice? = unknown_key_message(rules) != nil or bad_arity_message(rules) != nil
+      notice? = rule_messages(rules) != []
 
       Common.notice_once(
         exec,
@@ -112,7 +117,11 @@ defmodule Buenzli.Credo.ForbiddenCall do
   end
 
   defp rule_messages(rules),
-    do: Enum.reject([unknown_key_message(rules), bad_arity_message(rules)], &is_nil/1)
+    do:
+      Enum.reject(
+        [unknown_key_message(rules), bad_arity_message(rules), bad_baseline_message(rules)],
+        &is_nil/1
+      )
 
   defp unknown_key_message(rules) do
     found =
@@ -137,6 +146,18 @@ defmodule Buenzli.Credo.ForbiddenCall do
 
     if found != [] do
       "#{inspect(__MODULE__)}: :arity must be a non-negative integer (#{Enum.join(found, "; ")})."
+    end
+  end
+
+  # `baseline: "false"` or `nil` would leave the row under the baseline without a word.
+  defp bad_baseline_message(rules) do
+    found =
+      for rule <- rules, not is_boolean(Map.get(rule, :baseline, true)) do
+        "rule #{inspect(Map.get(rule, :id, "?"))}: #{inspect(rule.baseline)}"
+      end
+
+    if found != [] do
+      "#{inspect(__MODULE__)}: :baseline must be true or false (#{Enum.join(found, "; ")})."
     end
   end
 
@@ -165,13 +186,26 @@ defmodule Buenzli.Credo.ForbiddenCall do
         fn node, {stack, acc} -> {node, {pop_function(node, stack), acc}} end
       )
 
-    hits
-    |> Enum.uniq()
-    |> Enum.reject(fn {rule, line, _} -> exempt?(rule, lines, line) end)
-    |> Enum.map(fn {rule, line, trigger} ->
-      Common.issue(issue_meta, __MODULE__, message(rule, trigger), line, trigger)
-    end)
-    |> Common.finish(__MODULE__, source_file, issue_meta)
+    {hard, ratchet} =
+      hits
+      |> Enum.uniq()
+      |> Enum.reject(fn {rule, line, _} -> exempt?(rule, lines, line) end)
+      |> Enum.split_with(fn {rule, _line, _trigger} ->
+        Map.get(rule, :baseline, true) == false
+      end)
+
+    # A hit of a `baseline: false` row is outside the baseline: no allowance covers it.
+    Enum.sort_by(
+      issues(hard, issue_meta) ++
+        Common.finish(issues(ratchet, issue_meta), __MODULE__, source_file, issue_meta),
+      & &1.line_no
+    )
+  end
+
+  defp issues(hits, issue_meta) do
+    for {rule, line, trigger} <- hits,
+        uniq: true,
+        do: Common.issue(issue_meta, __MODULE__, message(rule, trigger), line, trigger)
   end
 
   defp relative(filename), do: filename |> Path.expand() |> Path.relative_to_cwd()

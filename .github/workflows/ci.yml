@@ -328,7 +328,7 @@ jobs:
     name: Rust (hooks on the real tools, ban paths)
     runs-on: ubuntu-26.04
     env:
-      RUSTUP_TOOLCHAIN: "1.100.1"
+      RUSTUP_TOOLCHAIN: "1.101.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -340,7 +340,7 @@ jobs:
           cache: false
       - name: Rust toolchain with Clippy and rustfmt
         if: ${{ !cancelled() }}
-        run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
+        run: rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
       - if: ${{ !cancelled() }}
         run: go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/...
       # fetches the crates of stacks/rust/hooks/lintsetup/testdata/bans from crates.io

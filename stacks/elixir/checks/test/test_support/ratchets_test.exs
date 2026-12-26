@@ -268,6 +268,14 @@ defmodule Buenzli.RatchetsTest do
              "lib/sample.html.heex",
              "<form>\n<%!-- raw-form-ok: --%>\n<form>"
            ) == 2
+
+    # On the page a `#` is text, so it marks nothing.
+    assert Ratchets.raw_form_tags("lib/x.html.heex", "# raw-form-ok: text\n<form>") == 1
+
+    assert Ratchets.inline_to_form("lib/x.html.heex", "# raw-form-ok: text\n<.form for={%{}}>") ==
+             1
+
+    assert for_without_key("# for-key-ok: text\n<p :for={x <- @xs}>{x}</p>") == 1
   end
 
   test "inline_to_form counts `<.form for={to_form(...)}>` in HEEx and honours raw-form-ok (a renamed <form>)" do

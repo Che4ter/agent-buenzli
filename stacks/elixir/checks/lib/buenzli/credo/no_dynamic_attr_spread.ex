@@ -11,7 +11,8 @@ defmodule Buenzli.Credo.NoDynamicAttrSpread do
       empty dynamic part"): the whole component re-renders and re-sends on every change of
       its parent. Pass named attrs instead.
 
-      Flags, in `~H` sigils of `.ex` files (Credo reads no `.heex` template):
+      Flags, in the `~H` sigils of `.ex` files and, from 0.9.0, in the `.heex` files that LiveView
+      provably renders (package README, "Templates"):
       - a function-component or `<.live_component>` tag (`<.name`, `<Mod.name`) with a bare
         `{...}` part (not `name={...}`);
       - on any tag, HTML elements included, a bare `{assigns}` or
@@ -27,10 +28,18 @@ defmodule Buenzli.Credo.NoDynamicAttrSpread do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Heex
+  alias Buenzli.Credo.Common.Templates
+  alias Buenzli.Credo.Common.TemplateUse
   alias Credo.IssueMeta
 
   @component_tag ~r/\A<(?:\.[a-z_]\w*|[A-Z][\w.]*\.[a-z_]\w*)/
   @assigns_spread ~r/\A\{\s*(?:assigns|Map\.(?:take|drop|merge)\(\s*assigns\b.*)\s*\}\z/s
+
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    opts = [only: &TemplateUse.live/3]
+    Templates.run(exec, source_files, params, __MODULE__, opts, &super(exec, &1, params))
+  end
 
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do

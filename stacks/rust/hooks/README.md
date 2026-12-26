@@ -17,6 +17,8 @@ The hooks never download. They set `RUSTUP_AUTO_INSTALL=0`, so rustup installs n
 
 **A project that builds in a container.** The hooks start `cargo` and `rustfmt` from `PATH` on the host. Put two small scripts with these names first on the `PATH` of the agent's session; each runs its tool in the container and passes on all arguments, standard input and output, and the exit code. The repository must have the same path inside the container, because the hooks compare the paths Cargo prints, and the working folder must be the caller's.
 
+**A project without these hooks.** `stacks = []` in the `buenzli.toml` beside the `Cargo.toml` switches them off for the files of that project, also in a commit that holds files of others; the project then gets the core rules only.
+
 The oldest Cargo tried is 1.75. `rust.fmt_changed` needs the `rustfmt` of Rust 1.61 or newer: older ones refuse standard input.
 
 ## What a message means

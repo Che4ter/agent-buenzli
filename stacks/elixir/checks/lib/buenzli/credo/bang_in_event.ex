@@ -30,7 +30,8 @@ defmodule Buenzli.Credo.BangInEvent do
       arguments beside them count for nothing); code inside a `try` or function body whose
       `rescue` handles the error (the first clause that catches it, a catch-all,
       `Ecto.NoResultsError` for a bang or `MatchError` for a match, has no `raise` or `reraise`), and a function only reached from there; a
-      `:ok = ...` on a callee of the run whose every clause ends in `:ok`.
+      `:ok = ...` on a callee of the run whose every clause ends in `:ok`
+      or calls the same function again.
       Not a write: a name ending in `_changeset` (a changeset builder), and a call into a
       schema module of the `mix credo` run: a module with `use Ecto.Schema`, or with `use`
       of a project module whose `defmacro __using__` brings it in (quotes it outside any

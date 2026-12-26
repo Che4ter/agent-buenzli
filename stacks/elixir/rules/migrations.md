@@ -15,7 +15,7 @@ MIG-01, 02 and 04–07 protect a live database. A project without production dat
 - **MIG-05** Make an existing column `NOT NULL` through a `CHECK (col IS NOT NULL)` constraint added `NOT VALID`, validated, then `SET NOT NULL` and drop the check.
 - **MIG-06** Backfill data outside the schema migration (a separate data migration or task), in batches, idempotently.
 - **MIG-07** Every migration is reversible: `change/0` with reversible commands, or explicit `up/0` and `down/0`.
-- **MIG-08** Every foreign key states `on_delete:` and has an index whose leading columns are the foreign key's columns (in any order), also for composite keys, `on_delete: :nilify_all` and self references. *prevents* a table scan on every delete of a referenced row. *(planned check: ForeignKeyWithoutIndex)*
+- **MIG-08** Every foreign key states `on_delete:` and has an index whose leading columns are the foreign key's columns (in any order), also for composite keys, `on_delete: :nilify_all` and self references. *prevents* a table scan on every delete of a referenced row. *(test helper: `Buenzli.SchemaAssert.assert_foreign_keys_indexed/2`)*
 - **MIG-09** Migrations do not use schema modules or context functions; use table names and `execute`, so later schema changes cannot break old migrations.
 - **MIG-10** A migration that takes a strong lock on a live table sets `lock_timeout` so it fails fast instead of queueing every query behind it.
 

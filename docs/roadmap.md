@@ -32,11 +32,12 @@
 - **After 0.8.0, Rust (not started):** helpers shared by the Go and Rust hooks move to `core/`.
 - **After 0.8.0, Rust (not started):** security check of the `Cargo.lock` of the crates the ban paths are checked against.
 - **After 0.8.0, Rust (not started):** the Rust hooks on a real Windows and macOS machine.
-- **0.9 starts with a review of its ideas (owner, 2026-12-24):** the review skill, the architecture tests and the design guidance below are outlines. Before anything is built they are checked at their sources, reviewed together, refined or dropped, and put into one design for the owner's approval.
-- **0.9, first item: a review skill for the quality of a whole project (owner, 2026-12-24; designed in outline, not started):** a core skill for every stack that measures a project, lets independent readers look for quality deficits, lets a critic try to refute each finding, and hands the owner one checked list. It changes no code. Outline, quality criteria and the proof it needs: [below](#review-skill-for-the-quality-of-a-whole-project).
-- **0.9, architecture tests (owner, 2026-12-24; after the review skill, not started):** the rules on layers get a check. STRUCT-03 (a view never owns another feature's queries) and STRUCT-04 (dependencies point one way) are held only by review today, and a rule that nothing checks is broken sooner or later. The project states once which unit may depend on which; for a project without a UI the spec's table under "Structure and boundaries" (SPEC-10, column "May depend on") already says it, for one with a UI the design has to find the place. A test or lint in the project's gate then fails on a forbidden dependency and names the rule, both units and the way out. Existing violations are recorded and may only fall, so an existing project starts with new ones only; an exception needs a reason. Candidates, each to be checked at its source and measured on public projects before a choice: Elixir the `boundary` library or `mix xref`; Go `depguard` or a small test over `go list`; Rust separate crates, where the compiler holds the direction; Android Konsist once it is stable (already noted in the Android README) or Gradle modules. No new dependency without a reason: a tool the stack already has comes first. Limits: it sees forbidden dependencies and shapes, not whether a unit is cut well or a job is done twice; that stays with the review skill, which takes the count of violations as one of its measures.
-- **0.9, design guidance for the brainstorm and the spec (owner, 2026-12-24; not started):** a few design questions, taken from newer books on software design, that reach a project when new software or a feature is thought out, before a spec exists. Four ideas are tried first; what does not find anything on real specs is dropped. Outline: [below](#design-guidance-for-the-brainstorm-and-the-spec).
-- **0.9, five more Elixir checks and one advisory (owner, 2026-12-24; after 0.8.0, not started):** ForeignKeyWithoutIndex (MIG-08), ObanDiscardReturn (OBAN-03) and UploadWithoutLimits (WEB-14); IndexFromParams (WEB-20), HashedDomId (LV-40) and AsyncResultWithoutFailed as advisory, the last reading the slots of the `<.async_result>` tag itself. The other seven planned checks are dropped. Every precision figure so far is a guess: each check is measured on the public apps before it gets a status. ForeignKeyWithoutIndex is a schema test and needs its own shrinking list; ObanDiscardReturn skips patterns, the job state and `Enum.chunk_every(..., :discard)`; UploadWithoutLimits needs a marker name for `accept: :any`.
+- **0.9, order of the ideas below (owner, 2026-12-26):** the review skill was tried first and is out as planned (next line); the design guidance was tried a second time and is dropped (below); the architecture review is a sentence and the architecture tests are built (below). The Elixir checks run beside. **It starts with a review of the ideas (owner, 2026-12-24):** the review skill, the architecture tests and the design guidance below are outlines. Before anything is built they are checked at their sources, reviewed together, refined or dropped, and put into one design for the owner's approval.
+- **Not in 0.9 as planned: a review skill for the quality of a whole project (owner, 2026-12-24; taken out 2026-12-26 after three blind trials):** it was to measure a project, let independent readers look for quality deficits and hand the owner one checked list. The trials found 17 of 30, 7 of 19 and, with a changed flow, 10 of 20 known deficits in full, and readers called several of the missed ones fine; a report that says a project was reviewed would promise too much. A deficit class that comes back gets a check or a rule instead. **What the trials left behind:** their 17 new user-visible faults were tested by the project and all are real, but one simple review with a brief of one page found about twice as many that matter (19 against 9 in the same two areas; the project tested them, all real) in a fraction of the time. So no flow of several readers and critics is built. That brief ships as the skill `find-faults` (owner, 2026-12-26): on request, for one area; it brings the faults together by their structural cause, changes nothing and never says that the rest is fine. Criteria and proof: [below](#review-skill-for-the-quality-of-a-whole-project).
+- **Architecture review on request: a sentence, no skill (owner, 2026-12-26; tried the same day):** on old states of two projects, scored against what was rebuilt there later, the plain sentence named 4.3 later rebuilds per run, a skill with two readers and a report form 2.5, a page of instructions 2.2, all without a problem that reading found wrong. The sentence and how to go on from its answer are in [working with agents](../core/process/working-with-agents.md#10-review-of-the-architecture-on-request). Known limit: at 250,000 lines it names two to three of fifteen, and cutting the application into parts did not change that enough.
+- **0.9: architecture tests (owner, 2026-12-24; built 2026-12-26):** a structure that was decided once stays decided. 43 real rebuilds of two projects were sorted by what would hold them: 19 by making the wrong way impossible, 10 by "only the owner may", 9 by a test over all cases, 4 by layers. So a layer check alone was not enough and no engine of our own was needed. Built: [checks, section 4](../core/process/checks.md#4-keep-a-decided-structure) (what holds a structure, in which order), a question in the spec review, `baseline: false` for a ForbiddenCall row and what such a row does not see, `boundary` as an optional step of the `adopt` skill, a Rust test that names the owners of a ban. Dropped after their check: a rule on specs (authors do most of it unasked), a check for queries on another context's table by its name (finds deliberate workarounds), a count of the exceptions of `boundary`. Next: one owner entry and one adoption of `boundary` in a real project; then decide on a setup item for `boundary`.
+- **Dropped: design guidance for the brainstorm and the spec (owner, 2026-12-24; dropped 2026-12-26 after its second trial, as fixed before it):** design questions that were to reach a project before a spec exists. Readers of old specs found no more with them (1.5 against 2.5 of 6 known deficits), and authors who designed the same changes anew avoided fewer with them (3.5 against 5 of 6). A fresh author with a clear task avoids most of these deficits already; the one nobody avoided was a shape the existing code had, and all went on with it.
+- **0.9: five new Elixir checks and a schema test (owner, 2026-12-24; built 2026-12-26):** hard: ObanDiscardReturn (OBAN-03), UploadWithoutLimits (WEB-14) and IndexFromParams (WEB-20); advisory, with fewer than five sites on the public apps: HashedDomId (LV-40) and AsyncResultWithoutFailed (LV-04). The missing index on a foreign key (MIG-08) is a test on the migrated database, `Buenzli.SchemaAssert`, with a list of exceptions that each carry a reason. All 32 hits on three public apps were judged right. The other seven planned checks are dropped.
 - **After 0.8.0, freshness and workflow follow-ups (owner, 2026-12-23; not started):** a weekly scheduled freshness run that costs no private CI minutes, `go.mod` as a pin kind, a note (never red) for a `mix.lock` entry more than 14 days behind, and orders that could not be applied also in the workflow run's returned result, with the docs saying that an order for the plan now running is read only after that plan.
 - **Open, Android stack detector:** nothing detects an Android project, so the setup check does not offer `android` for `stacks` in `buenzli.toml`; it is added by hand. A detector is a new feature for a later release.
 - **Open, adopting from a vendored pre-0.5 copy (inbox, 2026-12-17):** a project that vendors the pre-0.5 checks as a path dependency under their old package name and hand-syncs its rules cannot re-sync to a current release (the package was renamed). First a session in that layout to see what the setup check offers; then, if needed, a step in the `adopt` skill for replacing the vendored copy.
@@ -118,11 +119,18 @@ The question above all: **does the next change get easier or harder with this?**
 
 A first blind trial ran on a project whose deficits were known and checked before. Three readers found 17 of 30 in full and 6 in part and missed 7; they repeated none of 7 findings that had been refuted earlier, and named 4 new faults, all confirmed by failing tests. They missed what only a picture shows, tests as a cost, and what a recorded exception seemed to cover; the flow and the rules above already answer that, but this is not proven yet.
 
-1. A second blind trial with the improved flow, on a part of a web application with known deficits. Bar: more found than in the first trial, no refuted finding repeated, no wrong claim of a present fault.
-2. One run per stack that has a measure script, with the cost written down (agents, time, reading by the owner).
-3. Only then the skill ships, with these criteria as its reference file.
+The second and third trial (2026-12-26, two parts of a web application, one key each by an agent nobody else talked to) were not passed. The bar was more than the 57 % of the first trial, no refuted finding, no wrong claim of a present fault.
 
-### Open for the owner
+| Trial | Known deficits in full | Refuted findings repeated | Wrong claims |
+|---|---|---|---|
+| 2, three readers | 7 of 19 | 0 | 1 |
+| 3, a reader for the interface added, a second pass over writes and reads, critics who first say what would refute a finding | 10 of 20 | 2, both open to argument | 1 |
+
+- In the third trial readers found 8 of 11 deficits that the criteria nearly name and 2 of 9 others. Half of the misses had been looked at and called fine.
+- The critics refuted none of 63 findings; they were useful for cures: five would have broken something.
+- So there is no fourth trial with the same idea. As a search for faults the flow lost against a simple review of the same areas: 9 faults that matter against 19 and 19 in two runs, 28 in both together.
+
+### Open for the owner, if the smaller one is built
 
 - When it runs: on request only, or also offered before each `x.y.0` release (proposed: both, never by itself).
 - From which size of project it is worth its cost.
@@ -130,56 +138,5 @@ A first blind trial ran on a project whose deficits were known and checked befor
 
 ## Design guidance for the brainstorm and the spec
 
-Outline from 2026-12-24; the design follows in 0.9. The cheapest place to prevent a structural deficit is before the code exists, and the review skill above finds it only afterwards. Both use the same ideas: here as questions, there as criteria.
+Dropped on 2026-12-26 after two trials (see the line above). The goals it named stay what the rules, the spec review and the checks already ask for; the outline is in the history of this file.
 
-### What is missing today
-
-The brainstorm and spec sections of [working with agents](../core/process/working-with-agents.md) ask for user stories, reasons and two or three approaches, but not what makes one structure better than another. They are not delivered to a project with the plugin either; `core-spec.md` is, but it loads on a spec file, when the structure is mostly chosen.
-
-### The goals stay, the recommendation follows the problem
-
-The goals are the same for every project and are not asked for each time: code that is **of high quality, tested, maintainable, efficient, consistent and secure**. How to reach them depends on the problem, so the agent works that out and recommends it:
-
-- It names what this problem is really about (much state, many writers at once, untrusted input, large amounts of data, an outside service, rules that change often) and which of the goals that puts at risk.
-- From that it recommends a structure, the patterns that fit and the way to test it, with the reason, and says what was considered and left out. A pattern is recommended because of the problem, never because it is known.
-- Where two goals pull apart (efficient against simple, consistent with the old code against better), it says which one it gave more weight and why. Security is never what is given up without the owner's word.
-- It looks first at how the project does this already; a different way needs a reason (consistent).
-- "Efficient" means fitted to the expected amounts, stated as numbers; no tuning without a measured problem.
-- The recommendation says how each goal at risk will be checked: a test, a check in the gate, or a question for the review.
-
-### The questions
-
-| Idea | Question in the brainstorm or spec | In the review skill |
-|---|---|---|
-| **Deep modules** (Ousterhout, *A Philosophy of Software Design*) | What does a caller have to know to use this unit, and what does it take off the caller's hands? A unit whose use is as hard as its content needs a reason. | criteria 2 and 5: units that only pass on |
-| **Knowledge that leaks** (the same) | Which decisions may change later (a format, a provider, a limit, an order of steps), and which one unit knows each? | criterion 3: one decision that several units must change together |
-| **Design it twice** (the same) | For a new unit or a new boundary: two structures that really differ, compared by the next two likely changes, not two spellings of one | none; it belongs before the code |
-| **Architecture that is measured** (Ford, Parsons, Kua, *Building Evolutionary Architectures*) | Which property of the structure must still hold in a year, and which test would show that it broke? | criterion 9; the architecture tests of 0.9 |
-
-Dependencies that point one way are a rule already (STRUCT-04).
-
-### Two sizes
-
-- **New software:** all four questions, plus the first units, what each owns and which may depend on which (the table of SPEC-10). It names what is left open on purpose and when it has to be decided.
-- **A feature in existing software:** first what does this job today and why that is not enough, then only the questions the change touches. A change that adds no unit and no boundary skips the guidance.
-
-### Rules for the design
-
-- It joins the stages that exist (brainstorm, spec, spec review) and replaces none, also where another plugin leads the brainstorm.
-- Few questions, asked by the agent of itself and chosen by the problem; the owner sees a recommendation with its reason, not a questionnaire, and decides only what is a matter of the product or of taste.
-- It has to arrive during the brainstorm: a short skill or a hint at that moment, no text loaded on every edit.
-- The spec review gets at most two questions from it.
-- "The simple structure is enough" is a good answer. No layers for later, no unit without a job today.
-
-### Not taken over
-
-- Very short functions as a goal, and merging everything that looks alike: a unit is not split for a number, and a wanted difference stays.
-- Clean Architecture as a full set of layers: it often ends in code that only passes on, and the Android rules follow the platform's own guide where the two differ.
-- "Define errors out of existence" as a general advice: applied wrongly, a real failure looks like a clean result.
-
-### Proof before it ships
-
-1. Each idea is read at its source first; the table above is a working note.
-2. Old specs whose code later showed a structural deficit, and as many without one: does a fresh agent with the questions name the deficit, and does it leave the good ones alone?
-3. Deep modules and leaking knowledge are also tried as criteria in the second blind trial of the review skill.
-4. An idea that finds nothing the present process does not find is dropped. One that adds noise on a good spec is reworded once, then dropped.

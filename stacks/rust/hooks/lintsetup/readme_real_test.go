@@ -622,6 +622,54 @@ func denied(t *testing.T, dir string, args ...string) int {
 	return 0
 }
 
+// realBanOwners: the README's test of the owners of a ban lints clean under the library table and
+// fails for the lift of a second module, which Clippy accepts.
+func realBanOwners(t *testing.T) {
+	const lift = `
+use std::time::SystemTime;
+
+/// Reads the clock.
+#[must_use]
+#[expect(clippy::disallowed_methods, reason = "reads the clock for the crate")]
+pub fn now() -> SystemTime {
+    SystemTime::now()
+}
+`
+	const ban = `disallowed-methods = [{ path = "std::time::SystemTime::now", reason = "read in clock only" }]` + "\n"
+	crate := func(lib, other string) string {
+		return build(t, map[string]string{
+			"Cargo.toml":      scratchPackage + readmeBlock(t, libraryTable, "toml"),
+			"clippy.toml":     readmeBlock(t, clippyConf, "toml") + ban,
+			"src/lib.rs":      lib,
+			"src/clock.rs":    "//! The clock.\n" + lift,
+			"src/deep/two.rs": other,
+			"tests/owners.rs": readmeBlock(t, bansPerModule, "rust"),
+		})
+	}
+	const lib = "//! A scratch crate.\npub mod clock;\n"
+	const both = lib + "#[path = \"deep/two.rs\"]\npub mod two;\n"
+	for _, tc := range []struct {
+		name, dir string
+		pass      bool
+	}{
+		{"the owner alone", crate(lib, "//! Not lifted.\n"), true},
+		{"a second lift", crate(both, "//! Lifts too.\n"+lift), false},
+		{"a lift by the group", crate(both, "//! Lifts too.\n"+strings.Replace(lift, "clippy::disallowed_methods", "clippy::style", 1)), false},
+	} {
+		if got := clippy(t, tc.dir); len(got) != 0 {
+			t.Errorf("%s: clippy: %v", tc.name, got)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "cargo", "test", "--offline", "--test", "owners")
+		cmd.Dir = tc.dir
+		out, err := cmd.CombinedOutput()
+		if tc.pass != (err == nil) || (!tc.pass && !strings.Contains(string(out), "src/deep/two.rs")) {
+			t.Errorf("%s: cargo test: %v, want pass = %v\n%s", tc.name, err, tc.pass, out)
+		}
+	}
+}
+
 // realBesideLibrary: a library beside a binary with old findings, set up as the README says. The
 // table's allow does not beat the line at the top of lib.rs.
 func realBesideLibrary(t *testing.T) {
@@ -733,6 +781,7 @@ func TestRealReadmeTables(t *testing.T) {
 		{"tests of a parser", realParserTests},
 		{"suppression", realSuppression},
 		{"bans", realBans},
+		{"owners of a ban", realBanOwners},
 		{"gate", realGate},
 		{"a library beside a binary", realBesideLibrary},
 		{"examples and benches", realExamples},

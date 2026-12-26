@@ -30,6 +30,7 @@ const (
 	banHTTP       = "Module `http-client`"
 	suppression   = "Suppressing a lint"
 	noUnsafeLine  = "No unsafe"
+	bansPerModule = "Bans per module"
 	datedBlock    = "Existing code: the dated block"
 	gate          = "The gate"
 	setupItems    = "Setup items"
@@ -297,7 +298,8 @@ CARGO_BUILD_WARNINGS=deny cargo doc --workspace --no-deps
 var rustFence = regexp.MustCompile("^[ \t]*(?:(?:[-+*]|[0-9]+[.)]) +)?(?:```+|~~~+)[ \t]*(?:rust|rs)\\b")
 
 // TestRustBlocksAreCompiled: every Rust block of the stack is one that a real test compiles:
-// realCrateLines (the lines of a crate), realNoUnsafe, realTestLines and realSuppression. A new
+// realCrateLines (the lines of a crate), realNoUnsafe, realTestLines, realBanOwners and
+// realSuppression. A new
 // block needs a real test and its place here.
 func TestRustBlocksAreCompiled(t *testing.T) {
 	var got []string
@@ -328,7 +330,7 @@ func TestRustBlocksAreCompiled(t *testing.T) {
 	}
 	var want []string
 	for _, heading := range []string{
-		besideBinary, serviceLine, publishedLine, parserLine, noUnsafeLine, testLines, suppression,
+		besideBinary, serviceLine, publishedLine, parserLine, noUnsafeLine, testLines, bansPerModule, suppression,
 	} {
 		want = append(want, "README.md: "+heading)
 	}

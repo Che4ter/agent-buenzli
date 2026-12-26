@@ -10,7 +10,8 @@ defmodule Buenzli.Credo.NoInlineStyle do
       browser block the attribute, and where the project allows inline styles today (or sends
       no CSP) they break when a CSP tightens. A style that matters must be a class.
 
-      Scans every `~H` sigil of an `.ex` file (Credo reads no `.heex` template) for a `style=`
+      Scans every `~H` sigil of an `.ex` file and, from 0.9.0, every `.heex` file that is not the
+      template of a mail (package README, "Templates") for a `style=`
       attribute on an HTML tag or a component call (`<.chart style="...">` reaches the DOM the same way; a
       component call's `style={@style}` or other non-string expression is the component's own
       attribute, a variant, and is not reported, except on the passthrough components
@@ -44,6 +45,8 @@ defmodule Buenzli.Credo.NoInlineStyle do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Heex
+  alias Buenzli.Credo.Common.Templates
+  alias Buenzli.Credo.Common.TemplateUse
   alias Credo.Check.Params
 
   @doc false
@@ -74,15 +77,20 @@ defmodule Buenzli.Credo.NoInlineStyle do
   # A bad `csp_allows_inline_style:` joins the findings: the first file carries the notice.
   @impl true
   def run_on_all_source_files(exec, source_files, params) do
-    Common.notice_once(
-      exec,
-      source_files,
-      params,
-      __MODULE__,
-      not is_boolean(Params.get(params, :csp_allows_inline_style, __MODULE__)),
-      Keyword.put(params, :config_notice, false),
-      &super(exec, &1, &2)
-    )
+    quiet = Keyword.put(params, :config_notice, false)
+    opts = [params: quiet, only: &TemplateUse.not_mail/3]
+
+    Templates.run(exec, source_files, params, __MODULE__, opts, fn files ->
+      Common.notice_once(
+        exec,
+        files,
+        params,
+        __MODULE__,
+        not is_boolean(Params.get(params, :csp_allows_inline_style, __MODULE__)),
+        quiet,
+        &super(exec, &1, &2)
+      )
+    end)
   end
 
   # A value that is not a boolean (`"false"`) would silently pick the default message.

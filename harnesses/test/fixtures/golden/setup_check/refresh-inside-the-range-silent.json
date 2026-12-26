@@ -33,7 +33,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0-rc.2\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.9.0-rc.2\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
     }
   ],
   "calls": [
@@ -62,7 +62,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.9.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
         }
       ],
       "expect": {
@@ -81,7 +81,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
         },
         {
           "git": [
@@ -94,7 +94,7 @@
         {
           "git": [
             "branch",
-            "buenzli/refresh-v0.8.0"
+            "buenzli/refresh-v0.9.0"
           ]
         }
       ],

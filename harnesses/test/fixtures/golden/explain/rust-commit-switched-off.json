@@ -1,0 +1,80 @@
+{
+  "name": "rust-commit-switched-off",
+  "dispatch": "rust-clippy.json",
+  "steps": [
+    {
+      "write": "@PROJECT@/Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "@PROJECT@/src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://example.invalid/rules.git\"\nref = \"v0.9.0\"\nstacks = [\"rust\"]\n"
+    },
+    {
+      "write": "@PROJECT@/off/Cargo.toml",
+      "text": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "@PROJECT@/off/src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    1\n}\n"
+    },
+    {
+      "write": "@PROJECT@/off/buenzli.toml",
+      "text": "repo = \"https://example.invalid/rules.git\"\nref = \"v0.9.0\"\nstacks = []\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "@PROJECT@/off/src/lib.rs",
+      "text": "pub fn one() -> u32 {\n    2\n}\n"
+    }
+  ],
+  "calls": [
+    {
+      "subcommand": "explain",
+      "harness": "claude",
+      "event": "pre_shell",
+      "payload_file": "claude/pre_tool_use_bash.json",
+      "payload_set": {
+        "cwd": "@PROJECT@",
+        "tool_input.command": "git commit -am x"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "clippy_commit",
+            "git commit in: @PROJECT@\n",
+            "file: off/src/lib.rs: skipped, `stacks = []` switches the Rust hooks off there",
+            "decision: skip, no changed Rust files against HEAD in a project that has the hooks on"
+          ]
+        },
+        "stderr": {
+          "empty": true
+        }
+      }
+    }
+  ]
+}

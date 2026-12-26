@@ -1,9 +1,10 @@
 // Package credochanged is the PostToolUse hook (post_edit and post_shell) that runs Credo on the
-// edited Elixir files and reports only the issues on the lines this tool call changed.
+// edited Elixir files and `.heex` templates and reports only the issues on the lines this tool call
+// changed.
 //
 // The hook returns advisory context and blocking feedback (only the near-certain checks in
 // blocking); the adapter owns exit codes and JSON. It fails open on any error or the time budget,
-// and never runs for anything but .ex and .exs files. One run at a time per Mix project: a file
+// and never runs for anything but .ex, .exs and .heex files. One run at a time per Mix project: a file
 // whose lock stays busy is queued (`_build/.credo-hook.pending`) and the run that holds the lock
 // checks it before it releases. With a plugin data folder and a session id, a finding is reported
 // once per session (core/go/reported). A git call that times out while
@@ -415,6 +416,16 @@ func pySuffix(path string) string {
 	return name[i:]
 }
 
+// isTemplate reports whether path is a HEEx template. Credo parses every file as Elixir and names a
+// template as one it cannot parse; the package's checks (from 0.9.0) read it themselves.
+func isTemplate(path string) bool { return pySuffix(path) == ".heex" }
+
+// isChecked reports whether the hook runs Credo on path.
+func isChecked(path string) bool {
+	s := pySuffix(path)
+	return s == ".ex" || s == ".exs" || isTemplate(path)
+}
+
 // Handle is the hook: Credo on every Elixir file the event edited, below the project root, scoped
 // to the changed lines. Blocking issues come back as Block, the rest as Context.
 func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
@@ -439,8 +450,8 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	var told []reported.Key
 	for n, edited := range ev.Edits {
 		path := edited.Path
-		if s := pySuffix(path); s != ".ex" && s != ".exs" {
-			rep.Line(2, "file: %s: skipped, not an .ex or .exs file", path)
+		if !isChecked(path) {
+			rep.Line(2, "file: %s: skipped, not an .ex, .exs or .heex file", path)
 			continue
 		}
 		slash := filepath.ToSlash(path)

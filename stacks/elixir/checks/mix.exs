@@ -1,7 +1,7 @@
 defmodule Buenzli.MixProject do
   use Mix.Project
 
-  @version "0.8.0"
+  @version "0.9.0"
 
   def project do
     [
@@ -22,7 +22,8 @@ defmodule Buenzli.MixProject do
 
   defp deps do
     [
-      {:credo, "~> 1.7"},
+      # 1.7.14 and 1.7.15 do not compile this package.
+      {:credo, "~> 1.7 and >= 1.7.16"},
       # LiveAssert reads LiveView streams; QueryBudget listens to repo telemetry. A
       # Phoenix project has both; the package itself only needs them for those helpers.
       {:phoenix_live_view, "~> 1.0", optional: true},

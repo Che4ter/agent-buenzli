@@ -12,7 +12,8 @@ shellcheck docker.io/koalaman/shellcheck:v0.12.0 sha256:58f379f5dc85dd049c9795f6
 # (https://www.powershellgallery.com/packages/PSScriptAnalyzer, read 2026-12-10); scripts/lint-powershell.ps1 saves it
 # with `Save-PSResource -Version` (else `Save-Module -RequiredVersion`) into a temp folder put first on `PSModulePath`.
 psscriptanalyzer 1.25.0
-# Rust `<name> <version>` (no image), the toolchain of the Rust suites: 1.100.1, published 2026-11-27, is the newest
-# release older than three days (https://github.com/rust-lang/rust/releases, read 2026-12-25). It is not in
+# Rust `<name> <version>` (no image), the toolchain of the Rust suites: 1.101.0, published 2026-12-24, is the newest
+# release (https://static.rust-lang.org/dist/channel-rust-stable.toml, read 2026-12-26). Taken after two days, not the
+# three of SUPPLY-02: the maintainer's decision for this one version. It is not in
 # .tool-versions: mise would then install Rust for everybody.
-rust 1.100.1
+rust 1.101.0

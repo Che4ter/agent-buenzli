@@ -1,6 +1,7 @@
 package capbuf
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -78,6 +79,9 @@ func TestNoStructEmbedsABytesBuffer(t *testing.T) {
 	root := filepath.Join(filepath.Dir(self), "..", "..", "..")
 	files := 0
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if path != root && errors.Is(err, fs.ErrNotExist) {
+			return nil // another suite's output, removed meanwhile
+		}
 		if err != nil {
 			return err
 		}

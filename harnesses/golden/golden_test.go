@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/buildinputs"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 )
 
@@ -78,6 +79,9 @@ func findRepo() (string, error) {
 func builtBinary(t *testing.T) string {
 	t.Helper()
 	buildOnce.Do(func() {
+		if buildErr = buildinputs.Read(repoRoot); buildErr != nil {
+			return
+		}
 		builtPath = filepath.Join(tmpDir, "buenzli")
 		// The release flags live in scripts/build-binary only; the tag is an extra argument.
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute) // a build that hangs fails, never stalls

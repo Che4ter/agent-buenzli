@@ -12,8 +12,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
-// rustFiles is the pathspec of the .rs files at any depth. ":(glob)" keeps its meaning when the
-// environment sets GIT_GLOB_PATHSPECS.
+// rustFiles is the pathspec of the .rs files at any depth.
 const rustFiles = ":(glob)**/*.rs"
 
 // Lines is the changed lines of a file: what changes.LinesSinceHead and changes.ChangedLines
@@ -107,10 +106,9 @@ func gitNames(ctx context.Context, top string, args ...string) ([]string, error)
 	return names, nil
 }
 
-// gitOutput runs one git call in top under ctx, with pathspec magic on whatever the environment
-// says. A non-zero exit is no error.
+// gitOutput runs one git call in top under ctx. A non-zero exit is no error.
 func gitOutput(ctx context.Context, top string, args ...string) (out, errOut []byte, code int, err error) {
-	out, errOut, code, err = gitrun.Run(ctx, top, append([]string{"--no-literal-pathspecs"}, args...), 0, false)
+	out, errOut, code, err = gitrun.Run(ctx, top, args, 0, false)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("git %s: %w", args[0], err)
 	}

@@ -13,8 +13,8 @@ Changes are recorded in the root [CHANGELOG.md](../../CHANGELOG.md) under `### r
 ## Ids and budget
 
 - **Rule ids** (their prefixes: [rules/README.md](rules/README.md) and [modules/README.md](modules/README.md)) have two or three digits, are gap-free per prefix and permanent: a retired id is marked retired and never reused. File shape and rule-line grammar: [core/templates/rule-file-template.md](../../core/templates/rule-file-template.md).
-- **Rule budget:** an edit of a source file below `src/` other than its tests (`tests.rs`, `tests/`), with no module, should load at most 24,000 characters (digest, core rules and the four files `code`, `api`, `errors`, `security`, which hold 28 rules). Measured on 2026-12-25 with the generated files (`go run ./scripts/ruleload -playbook rust src/lib.rs crates/app/src/main.rs crates/app/tests/it.rs Cargo.toml src/tests.rs`), in code points, with no module and with every module: `src/lib.rs` 23,841 (159 left) and 33,163; the unit test file `src/tests.rs`, which the budget does not cover, 29,189 and 38,511; `crates/app/src/main.rs` 23,841 and 36,431; `crates/app/tests/it.rs` 13,567 either way; `Cargo.toml` 12,749 and 17,305.
-- **What a module costs:** a module adds its whole file to every edit it matches, so with a module an edit of a source file below `src/` other than its tests (`tests.rs`, `tests/`) can pass the 24,000 characters. Claude Code loads the files by their globs. On Codex the plugin's hook sends at most 24,000 characters: whole files, `core-structure.md` first, then the project's own, then by name; from the first file that does not fit, the rest are only named. On an edit of such a source file, `rust-security.md` comes last by name, so it is dropped first. With `async` or `library` it is the one file only named on every such edit, with `http-client` on a client file (`src/http/client.rs`); `cli` alone drops nothing, with 2 characters to spare on `src/main.rs`: a longer line in a file of that edit drops `rust-security.md` there too. With every module `rust-library.md` is only named too, and on a binary or client file a third file: `rust-errors.md` (`src/main.rs`) or `rust-http-client.md` (`src/http/client.rs`). A unit test file below `src/` also loads `rust-testing.md` and `core-time-tests.md`: on `src/parser/tests.rs` Codex only names `rust-testing.md`, also with no module, besides the files a module drops. The digest is not part of these 24,000 characters: it arrives at session start.
+- **Rule budget:** an edit of a source file below `src/` other than its tests (`tests.rs`, `tests/`), with no module, should load at most 24,000 characters (digest, core rules and the four files `code`, `api`, `errors`, `security`, which hold 28 rules). Measured on 2026-12-26 with the generated files (`go run ./scripts/ruleload -playbook rust src/lib.rs crates/app/src/main.rs crates/app/tests/it.rs Cargo.toml src/tests.rs`), in code points, with no module and with every module: `src/lib.rs` 23,789 (211 left) and 33,168; the unit test file `src/tests.rs`, which the budget does not cover, 29,137 and 38,516; `crates/app/src/main.rs` 23,789 and 36,436; `crates/app/tests/it.rs` 13,558 either way; `Cargo.toml` 12,833 and 17,389.
+- **What a module costs:** a module adds its whole file to every edit it matches, so with a module an edit of a source file below `src/` other than its tests (`tests.rs`, `tests/`) can pass the 24,000 characters. Claude Code loads the files by their globs. On Codex the plugin's hook sends at most 24,000 characters: whole files, `core-structure.md` first, then the project's own, then by name; from the first file that does not fit, the rest are only named. On an edit of such a source file, `rust-security.md` comes last by name, so it is dropped first. With `async` or `library` it is the one file only named on every such edit, with `http-client` on a client file (`src/http/client.rs`); `cli` alone drops nothing, with 54 characters to spare on `src/main.rs`: a longer line in a file of that edit drops `rust-security.md` there too. With every module `rust-library.md` is only named too, and on a binary or client file a third file: `rust-errors.md` (`src/main.rs`) or `rust-http-client.md` (`src/http/client.rs`). A unit test file below `src/` also loads `rust-testing.md` and `core-time-tests.md`: on `src/parser/tests.rs` Codex only names `rust-testing.md`, also with no module, besides the files a module drops. The digest is not part of these 24,000 characters: it arrives at session start.
 - **Globs:** a path tells apart a source file, a file of a test or bench target and a manifest, not the layers of a program. What a path cannot select is a module.
 
 ## Lint profile
@@ -271,6 +271,43 @@ A ban for a crate that the project does not use does nothing and says nothing, s
 
 A ban applies in tests too. A test that must call a banned item does so under its own `#[expect(clippy::disallowed_methods, reason = "…")]`.
 
+A ban for a job with one owner (one module reads the clock, one saves files) needs a second half: Clippy accepts the same `#[expect]` in any other module. This test names the owners; it goes into `tests/` of every crate that must keep to the ban.
+
+```rust
+//! Each ban of `clippy.toml` is lifted by its owners only.
+use std::{fs, path::Path};
+
+/// What lifts a ban: the lints themselves, their group and all of Clippy.
+const LIFTS: [&str; 3] = ["clippy::disallowed_", "clippy::style", "clippy::all"];
+/// The files that may lift a ban, sorted.
+const OWNERS: [&str; 1] = ["src/clock.rs"];
+
+fn lifts(dir: &Path, found: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).expect("a readable source folder") {
+        let path = entry.expect("a readable entry").path();
+        if path.is_dir() {
+            lifts(&path, found);
+        } else if path.extension().is_some_and(|e| e == "rs")
+            && let source = fs::read_to_string(&path).expect("UTF-8 source")
+            && LIFTS.iter().any(|lint| source.contains(lint))
+        {
+            found.push(path.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+#[test]
+fn only_owners_lift_a_ban() {
+    let mut found = Vec::new();
+    lifts(Path::new("src"), &mut found);
+    found.sort();
+    assert_eq!(found, OWNERS, "a file outside the owners lifts a ban of clippy.toml");
+}
+```
+
+- The test reads `src/`, so a file with a unit test that lifts a ban stands in the list too, or the test moves to `tests/`.
+- An owner may lift every ban, not only its own: Clippy's lint does not say which item is meant. The `reason` of the `#[expect]` does; read it when the list grows.
+
 ### Long-running programs and libraries
 
 For RS-23. A short-lived command may leave it out.
@@ -472,7 +509,7 @@ git grep -IohE '(^|[^[:alnum:]_-])(RS|RSERR|RSASYNC|RSTEST|RSDEP|RSSEC|RSDESIGN)
 
 Decide for each one: the new id with the same content, or an id under a prefix of the project's own that keeps the rule, or "dropped" with the reason.
 
-- "The same content" means that nothing is lost. When your rule is stricter, or the new one covers only a part of it, keep yours under your own prefix.
+- "The same content" means that nothing is lost. Compare more than the main sentence: the paths the rule loads for, the name of a check or test of the project, a wider scope ("every write", not "every save"). When your rule is stricter, or the new one covers only a part of it, keep yours under your own prefix.
 - Two old ids may get the same new id. A line that cited both then names it twice, and your rule files hold it twice until the `rules-migrate` skill removes your copies.
 - The fitting rule may be in an opt-in module, as `RS-57` to `RS-65` are in `http-client` ([modules/README.md](modules/README.md) lists the ids per module). Take the module or keep your rule: without the module, no file in the project explains the id.
 
@@ -485,7 +522,7 @@ git grep -IlzE '(^|[^[:alnum:]_-])(RS|RSERR|RSASYNC|RSTEST|RSDEP|RSSEC|RSDESIGN)
   | xargs -0 sed -i -E -f /tmp/pass1.sed -f /tmp/pass2.sed
 ```
 
-This changes tracked text files only (`-I` leaves binary files alone). An id after a hyphen is left alone, as in `ACME-RS-03`. Check with `git grep -I '@@[0-9]'` that no placeholder is left.
+This changes tracked text files only (`-I` leaves binary files alone). An id after a hyphen is left alone, as in `ACME-RS-03`. Check with `git grep -I '@@[0-9]'` that no placeholder is left. Then read the dated documents (old specs, plans, reviews) where an id stands beside a file name: the passes change the id, not the name of the rule file, which may have moved or gone.
 
 **2. `#[expect]` left from another profile.** The compiler does not report them: `expect` turns its lint on for that item, so it stays fulfilled when the table switches the lint off. Find every lint that the new table leaves off:
 
@@ -497,7 +534,9 @@ git grep -nwE 'clippy::(exit|print_stderr|print_stdout)|missing_debug_implementa
 
 Remove those `#[expect]` attributes, run Clippy again, and put back only what an inner `#![warn(…)]` turns on.
 
-**3. An existing lint table.** Compare lint by lint. A stricter level of the project stays.
+**3. An existing lint table.** Compare lint by lint. A stricter level of the project stays. The table is not all: compare also the lints your table does not have, the keys of `clippy.toml`, the lines at each crate root (RSTEST-03, RSSEC-06), and the bans of each module you take ([Bans per module](#bans-per-module)). Fixes for new findings can break another platform, for example a log line in place of `drop(f())` where the logging crate is a dependency for Linux only: run Clippy for each target you ship (RSDESIGN-03) before you commit them.
+
+**4. After the generated files are committed.** Read your own rules that stay beside the generated ones on the same subject. Where yours contradicts one on purpose, write the id it replaces and the reason into your rule (`replaces TIME-01 here: …`); otherwise an agent gets two orders and picks one.
 
 ## Adopt
 

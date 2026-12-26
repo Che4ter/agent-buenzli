@@ -47,7 +47,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.7 to 0.8. Fix: Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync."
+            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.8 to 0.9. Fix: Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync."
           ],
           "not_contains": [
             " refresh --root",

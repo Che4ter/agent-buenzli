@@ -3,7 +3,8 @@ defmodule Mix.Tasks.Buenzli.SpecCheck do
   @moduledoc """
   The pre-commit front end of the spec phase: runs the project-pinned `buenzli` binary as
   `buenzli spec-check --root <Mix project root> <args>` and forwards its stdout, stderr and exit
-  code unchanged (0 no findings, 1 findings, 2 usage or config error).
+  code unchanged (0 no findings, 1 findings, 2 usage or config error, 3 a file could not be
+  checked).
 
       mix buenzli.spec_check docs/superpowers/specs/2026-01-01-topic-design.md
       mix buenzli.spec_check --plan docs/superpowers/plans/2026-01-01-topic.md

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/buildinputs"
 )
 
 // TestPlaybookCommitInHook: the commit of the temporary playbook goes into its own repository, also
@@ -107,6 +109,13 @@ func playbookOutput(t *testing.T, stack, tree string, paths ...string) string {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := buildinputs.Read(root); err != nil { // run builds the binary
+		t.Fatal(err)
+	}
 	var out, errOut bytes.Buffer
 	args := append([]string{"-playbook", stack, "-tree", tree}, paths...)
 	if err := run(t.Context(), args, &out, &errOut); err != nil {

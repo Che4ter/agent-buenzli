@@ -126,13 +126,15 @@ func appendLinks(out []Link, para string, first int) []Link {
 		if para[i] != ']' || para[i+1] != '(' || escaped(para, i) {
 			continue
 		}
-		rest := para[i+2:]
-		if target, ok := destination(rest[:min(len(rest), maxLinkTail)]); ok {
+		if target, _, ok := destination(tail(para, i+2)); ok {
 			out = append(out, Link{Target: target, Line: line})
 		}
 	}
 	return out
 }
+
+// tail is what is read of para for the link destination that starts at i.
+func tail(para string, i int) string { return para[i:min(len(para), i+maxLinkTail)] }
 
 // escaped reports whether the byte at i follows an odd number of backslashes.
 func escaped(s string, i int) bool {
@@ -151,21 +153,21 @@ var (
 )
 
 // destination reads what follows "](": the destination, an optional title and the closing
-// parenthesis. ok is false when that is not there.
-func destination(s string) (target string, ok bool) {
+// parenthesis. ok is false when that is not there. read is the number of bytes it looked at.
+func destination(s string) (target string, read int, ok bool) {
 	i := skipSpace(s, 0)
 	switch {
 	case i < len(s) && s[i] == '<':
-		end := closing(s, i+1, '>', '<')
-		if end < 0 || strings.Contains(s[i:end], "\n") {
-			return "", false
+		end, ok := closing(s, i+1, '>', '<')
+		if !ok || strings.Contains(s[i:end], "\n") {
+			return "", end, false
 		}
 		target, i = unescape(s[i+1:end]), end+1
 	default:
 		var raw string
 		raw, i = bare(s, i)
 		if raw == "" {
-			return "", false
+			return "", i, false
 		}
 		target = trailingGroup.ReplaceAllString(raw, "")
 	}
@@ -176,21 +178,21 @@ func destination(s string) (target string, ok bool) {
 		if quote == '(' {
 			quote = ')'
 		}
-		end := closing(s, i+1, quote, open)
-		if end < 0 {
-			return "", false
+		end, ok := closing(s, i+1, quote, open)
+		if !ok {
+			return "", end, false
 		}
 		i = skipSpace(s, end+1)
 	}
 	if i >= len(s) || s[i] != ')' {
-		return "", false
+		return "", i, false
 	}
 	target, _, _ = strings.Cut(target, "#")
 	target = strings.TrimSpace(target)
 	if decoded, err := url.PathUnescape(target); err == nil {
 		target = decoded
 	}
-	return target, true
+	return target, i, true
 }
 
 // bare reads a destination without angle brackets from s[i:] and returns it with the index after
@@ -253,18 +255,15 @@ func skipSpace(s string, i int) int {
 	return i
 }
 
-// closing is the index of the first unescaped end in s[i:], -1 without one or with an unescaped
-// open before it.
-func closing(s string, i int, end, open byte) int {
+// closing is the index of the first unescaped end in s[i:]; ok is false without one or with an
+// unescaped open before it, and the index is then where the reading stopped.
+func closing(s string, i int, end, open byte) (at int, ok bool) {
 	for ; i < len(s); i++ {
 		if (s[i] == end || s[i] == open) && !escaped(s, i) {
-			if s[i] != end {
-				return -1
-			}
-			return i
+			return i, s[i] == end
 		}
 	}
-	return -1
+	return i, false
 }
 
 // DropCodeSpans replaces every code span (a backtick run, the text, a run of the same length)

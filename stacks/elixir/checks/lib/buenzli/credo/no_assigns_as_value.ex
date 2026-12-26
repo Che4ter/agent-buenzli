@@ -14,8 +14,9 @@ defmodule Buenzli.Credo.NoAssignsAsValue do
       bypasses the named attribute contract the same way. Reading one key
       (`assigns.x`, `assigns[:x]`, `Map.get(assigns, :x)`) is not flagged.
 
-      Scans the Elixir expressions of `~H` sigils of `.ex` files (body `{...}`, EEx tags and
-      `name={...}` values, any tag; Credo reads no `.heex` template); comments, quoted static attribute
+      Scans the Elixir expressions (body `{...}`, EEx tags and `name={...}` values, any tag) of
+      the `~H` sigils of `.ex` files and, from 0.9.0, of the `.heex` files that LiveView provably
+      renders (package README, "Templates"); comments, quoted static attribute
       values, `{...}` in the body of a `phx-no-curly-interpolation` tag and everything but EEx
       tags in `<script>`/`<style>` bodies are not code. Elixir code outside `~H` is not
       scanned: `comp(assigns)` in a function body hands the caller's assigns, `__changed__`
@@ -32,10 +33,18 @@ defmodule Buenzli.Credo.NoAssignsAsValue do
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Heex
+  alias Buenzli.Credo.Common.Templates
+  alias Buenzli.Credo.Common.TemplateUse
   alias Credo.IssueMeta
 
   # One-key reads of assigns: not the whole map as a value.
   @key_reads [{"Access", :get}] ++ for(f <- [:get, :fetch, :fetch!, :has_key?], do: {"Map", f})
+
+  @impl true
+  def run_on_all_source_files(exec, source_files, params) do
+    opts = [only: &TemplateUse.live/3]
+    Templates.run(exec, source_files, params, __MODULE__, opts, &super(exec, &1, params))
+  end
 
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
@@ -65,27 +74,11 @@ defmodule Buenzli.Credo.NoAssignsAsValue do
     tags = Heex.attr_tag_offsets(text, expressions)
 
     for {offset, kind, code} <- expressions,
-        ast = parse(kind, code),
+        ast = Heex.expression_ast(kind, code),
         ast != nil,
         whole_assigns?(kind, ast, aliases) do
       line = Heex.heex_line_at(first, text, offset)
       {Heex.heex_line_at(first, text, Map.get(tags, offset, offset)), line, shown(kind, code)}
-    end
-  end
-
-  # An EEx tag that opens a block (`<%= if ok?(assigns) do %>`) parses once closed.
-  defp parse(kind, code) do
-    case Code.string_to_quoted(code) do
-      {:ok, ast} -> ast
-      {:error, _} when kind == :eex -> parse_block(code)
-      {:error, _} -> nil
-    end
-  end
-
-  defp parse_block(code) do
-    case Code.string_to_quoted(code <> "\nend") do
-      {:ok, ast} -> ast
-      {:error, _} -> nil
     end
   end
 

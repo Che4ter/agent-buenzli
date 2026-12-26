@@ -69,7 +69,7 @@ func (h hook) lock(ctx context.Context, c callShared, root, rel, path string, st
 // drainQueue checks the files queued for the project p.root while this run holds its lock: it
 // drains the queue and checks each file on its lines changed since HEAD, then drains again, until
 // the queue is empty or less than a second is left before p.stop. A file named in skip (checked by
-// this call anyway), of another Mix root or no .ex or .exs file is dropped. Drained files that the
+// this call anyway), of another Mix root or no file isChecked takes is dropped. Drained files that the
 // deadline or a cancel leaves unchecked are queued again; one whose change lookup fails is added
 // to p.retry, queued again when the call ends. err is as checkFile's; the files not yet
 // checked are queued again first. took reports that the queue was emptied at least once, so no
@@ -137,7 +137,7 @@ func drain(ctx context.Context, root, queue string, skip []string) (out []string
 		logEvent(ctx, map[string]any{"outcome": "error", "step": "drain", "error": string(errkind.Of(err))})
 	}
 	for _, p := range paths {
-		if s := pySuffix(p); (s == ".ex" || s == ".exs") && !slices.Contains(skip, p) && findRoot(p) == root {
+		if isChecked(p) && !slices.Contains(skip, p) && findRoot(p) == root {
 			out = append(out, p)
 		}
 	}

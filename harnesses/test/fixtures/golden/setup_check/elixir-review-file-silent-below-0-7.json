@@ -50,7 +50,7 @@
           "event": "SessionStart",
           "contains": [
             "1 missing",
-            "buenzli_elixir is pinned to v0.6.1; this plugin supports 0.7 to 0.8."
+            "buenzli_elixir is pinned to v0.6.1; this plugin supports 0.8 to 0.9."
           ],
           "not_contains": [
             "review.md"

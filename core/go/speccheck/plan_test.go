@@ -141,7 +141,7 @@ func TestPlanSpecNone(t *testing.T) {
 		t.Fatalf("%s %v", texts(f), n)
 	}
 	f, n = checkPlan(t, root, "# Plan\n\n### Task 1: Fix\n\nFix it.\n") // no Spec line
-	if len(f) != 0 || len(n) != 1 || n[0].Text != "SPEC-08 not checked: the plan has no **Spec:** line" {
+	if len(f) != 0 || len(n) != 1 || n[0].Text != "SPEC-08 not checked: the plan has no **Spec:** line: write `**Spec:** <path from the project root>`, or `**Spec:** none: <reason>` for a plan without a spec" {
 		t.Fatalf("%s %v", texts(f), n)
 	}
 	// A spec file whose name starts with "none" is still a path.
@@ -157,6 +157,17 @@ func TestPlanSpecNotApplicable(t *testing.T) {
 	f, n := checkPlan(t, root, planDoc(goodTasks))
 	if len(f) != 0 || len(n) != 1 || !strings.Contains(n[0].Text, "SPEC-08 not checked") {
 		t.Fatalf("%s %v", texts(f), n)
+	}
+}
+
+// Such a note stops a commit, so it says what the spec lacks.
+func TestPlanSpecWithoutFlowSection(t *testing.T) {
+	root := t.TempDir()
+	put(t, root, "docs/specs/a.md", "# Loans\n\nText.\n")
+	f, n := checkPlan(t, root, planDoc(goodTasks))
+	want := "SPEC-08 not checked: the spec docs/specs/a.md has no flow table: add it there, or its line \"Screens, actors and data flow: not applicable: <reason>\""
+	if len(f) != 0 || len(n) != 1 || n[0].Text != want {
+		t.Fatalf("%s %v, want the note %q", texts(f), n, want)
 	}
 }
 
@@ -271,7 +282,7 @@ func TestPlanSpecMarkdownLinkEscapes(t *testing.T) {
 func TestPlanSpecUnreadableNoteText(t *testing.T) {
 	root := t.TempDir()
 	_, n := checkPlan(t, root, planWithSpecLine("[Screen 6 design](../specs/gone.md)", goodTasks))
-	want := "SPEC-08 not checked: the spec docs/specs/gone.md named in the **Spec:** line cannot be read"
+	want := "SPEC-08 not checked: the spec docs/specs/gone.md named in the **Spec:** line cannot be read: write `**Spec:** <path from the project root>`, or `**Spec:** none: <reason>` for a plan without a spec"
 	if len(n) != 1 || n[0].Text != want {
 		t.Fatalf("%v", n)
 	}

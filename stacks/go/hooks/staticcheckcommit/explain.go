@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/explain"
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
@@ -13,17 +13,25 @@ import (
 // explain reports what the hook would do for the folders of the command's `git commit`
 // invocations, without running staticcheck or writing anything. It reads what the hook reads: the
 // changed files (git diff and ls-files, read only), go.mod and PATH.
-func (h hook) explain(ctx context.Context, rep *explain.Report, dirs []string, budget time.Duration) {
+func (h hook) explain(ctx context.Context, env model.HookEnv, dirs []string, budget time.Duration) {
+	rep := env.Explain
 	rep.Line(2, "budget: %s for all packages, then the rest is named as not checked", budget)
 	for _, dir := range dirs {
 		rep.Line(2, "git commit in: %s", dir)
 		top, files, err := changedGoFiles(ctx, dir)
+		files, off := env.SwitchedOn(files, top)
+		for _, f := range off {
+			rep.Line(2, "file: %s: skipped, `stacks = []` switches the Go hooks off there", gotool.RelTo(top, f))
+		}
 		switch {
 		case err != nil:
 			rep.Line(2, "decision: skip, the changed files cannot be listed (%s)", err.Error())
 			continue
 		case top == "":
 			rep.Line(2, "decision: skip, not in a Git worktree")
+			continue
+		case len(files) == 0 && len(off) > 0:
+			rep.Line(2, "decision: skip, no changed Go files against HEAD in a project that has the hooks on")
 			continue
 		case len(files) == 0:
 			rep.Line(2, "decision: skip, no changed Go files against HEAD")

@@ -73,14 +73,14 @@ defmodule Buenzli.AppEnvKeysTest do
   end
 
   describe "config :buenzli_elixir, :query_event" do
-    test "event/1 and count/3 honour it" do
+    test "count/3 honours it" do
       event = [:shop, :repo, :query]
       put_env_for_test(:buenzli_elixir, :query_event, event)
       {:ok, agent} = Agent.start_link(fn -> :ok end)
 
-      assert QueryBudget.event() == event
       assert count_in(agent, event, []) == 1
-      assert count_in(agent, [:buenzli_elixir, :repo, :query], []) == 0
+      other = [:buenzli_elixir, :repo, :query]
+      assert count_in(agent, other, expect_none: true) == 0
     end
 
     test "a value under the pre-0.4.0 app key is ignored" do
@@ -88,8 +88,8 @@ defmodule Buenzli.AppEnvKeysTest do
       put_env_for_test(@old_app, :query_event, old)
       {:ok, agent} = Agent.start_link(fn -> :ok end)
 
-      assert QueryBudget.event() == [:buenzli_elixir, :repo, :query]
-      assert count_in(agent, old, []) == 0
+      assert count_in(agent, [:buenzli_elixir, :repo, :query], []) == 1
+      assert count_in(agent, old, expect_none: true) == 0
     end
   end
 end

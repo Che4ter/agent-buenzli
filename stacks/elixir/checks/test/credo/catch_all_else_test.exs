@@ -2,8 +2,6 @@ defmodule Buenzli.Credo.CatchAllElseTest do
   use Credo.Test.Case
 
   alias Buenzli.Credo.CatchAllElse
-  alias Credo.Check.ConfigComment
-  alias Credo.Check.ConfigCommentFinder
   alias Credo.Execution
   alias Credo.Execution.ExecutionIssues
 
@@ -209,24 +207,21 @@ defmodule Buenzli.Credo.CatchAllElseTest do
   end
 
   test "marker still silences a writing with" do
-    source_file =
-      to_source_file("""
-      defmodule Sample do
-        def run(attrs) do
-          with {:ok, user} <- Demo.Accounts.create_user(attrs) do
-            user
-          else
-            # credo:disable-for-next-line Buenzli.Credo.CatchAllElse
-            _ -> :error
-          end
+    code = """
+    defmodule Sample do
+      def run(attrs) do
+        with {:ok, user} <- Demo.Accounts.create_user(attrs) do
+          user
+        else
+          # credo:disable-for-next-line Buenzli.Credo.CatchAllElse
+          _ -> :error
         end
       end
-      """)
+    end
+    """
 
-    [issue] = run_check(source_file, CatchAllElse, @writing)
-    {_file, comments} = ConfigCommentFinder.find_and_set_in_source_file(source_file)
-
-    assert Enum.any?(comments, &ConfigComment.ignores_issue?(&1, issue))
+    code |> check(@writing) |> refute_issues()
+    code |> String.replace("disable", "keep") |> check(@writing) |> assert_issue()
   end
 
   test "a malformed write_calls entry is one config issue" do

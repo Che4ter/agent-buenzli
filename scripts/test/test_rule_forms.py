@@ -450,14 +450,7 @@ def test_readme_sample_rule_is_the_rule_line():
 
 
 # The checks a rule still announces; the ones dropped leave their rule review-only.
-PLANNED_CHECKS = [
-    "AsyncResultWithoutFailed",
-    "ForeignKeyWithoutIndex",
-    "HashedDomId",
-    "IndexFromParams",
-    "ObanDiscardReturn",
-    "UploadWithoutLimits",
-]
+PLANNED_CHECKS: list[str] = []
 DROPPED_CHECKS = [
     "CrossLiveSessionNavigate",
     "EmptyRejectionHandler",

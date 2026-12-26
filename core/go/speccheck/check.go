@@ -42,7 +42,7 @@ func (o Options) CheckSpec(ctx context.Context, root, rel string, g Globs, prese
 	data, small, err := ReadCapped(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
 		LogSkipped(ctx, rel, err)
-		return nil, []Note{{Rel: rel, Text: "not checked: cannot read the file", Transient: true}}, nil
+		return nil, []Note{{Rel: rel, Text: "not checked: cannot read the file", Transient: true, Unchecked: true}}, nil
 	}
 	return o.checkSpecData(ctx, root, rel, data, small, g, present)
 }

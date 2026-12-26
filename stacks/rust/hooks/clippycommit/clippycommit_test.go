@@ -1189,7 +1189,7 @@ func TestCommitRoomOfTheHarness(t *testing.T) {
 		if s.clippy = overBudget(cancel, "", lines...); !timeout {
 			s.clippy = always(printed{lines: append(lines, ended(false)), out: cargoproj.Output{Code: 101}})
 		}
-		return hook{Seams: cargoproj.Seams{Run: s.run}}.examine(ctx, commit(root, "git commit"), []string{root}, time.Minute)
+		return hook{Seams: cargoproj.Seams{Run: s.run}}.examine(ctx, commit(root, "git commit"), model.HookEnv{}, []string{root}, time.Minute)
 	}
 	late, finished := examine(true), examine(false)
 	tell := func(r *run, dataDir string, room int) string {

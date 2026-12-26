@@ -25,7 +25,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0\"\nstacks = []\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = []\n"
     }
   ],
   "calls": [
@@ -41,7 +41,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "stack that `stacks` of the buenzli.toml at @PROJECT_Q@ does not list (\"go\"), so that stack's rules are not delivered. Fix: The pinned playbook may be older than the stack, so the pin moves first. Ask the user one question: move the rules to v0.8.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@. It moves the pin to v0.8.0 and commits it with the rules on a new branch; the merge is the user's decision. If an item on this pin is in this session too, it is the same run: do it once for both, as that item says. On a no, here or to that item, change nothing for this item: the stack needs the newer pin. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. Only after that branch is merged, ask the user; on a yes edit the buenzli.toml at @PROJECT_Q@, keeping every other line (a new top-level line goes above the first table): add \"go\" to `stacks`. Then run @LAUNCHER_Q@ fetch-rules --root @PROJECT_Q@ and propose the commit. Decline: @LAUNCHER_Q@ setup decline core.stacks --root @PROJECT_Q@ --data-dir @DATA_Q@"
+            "stack that `stacks` of the buenzli.toml at @PROJECT_Q@ does not list (\"go\"), so that stack's rules are not delivered. The empty list also switches that stack's hooks off. Fix: The pinned playbook may be older than the stack, so the pin moves first. Ask the user one question: move the rules to v0.9.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@. It moves the pin to v0.9.0 and commits it with the rules on a new branch; the merge is the user's decision. If an item on this pin is in this session too, it is the same run: do it once for both, as that item says. On a no, here or to that item, change nothing for this item: the stack needs the newer pin. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. Only after that branch is merged, ask the user; on a yes edit the buenzli.toml at @PROJECT_Q@, keeping every other line (a new top-level line goes above the first table): add \"go\" to `stacks`. Then run @LAUNCHER_Q@ fetch-rules --root @PROJECT_Q@ and propose the commit. Decline: @LAUNCHER_Q@ setup decline core.stacks_off --root @PROJECT_Q@ --data-dir @DATA_Q@"
           ]
         }
       }

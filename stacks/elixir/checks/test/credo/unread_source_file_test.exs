@@ -133,8 +133,8 @@ defmodule Buenzli.Credo.UnreadSourceFileTest do
     exec = credo(dir, included: ["lib/", "lib/**/*.heex"], checks: [NoInlineStyle])
 
     assert files_of(exec, UnreadSourceFile) == []
-    # Credo reads no template: only the `~H` of the module is checked.
-    assert files_of(exec, NoInlineStyle) == relative(dir, ["lib/page.ex"])
+    # The check reads the template itself, once, though two patterns name it.
+    assert files_of(exec, NoInlineStyle) == relative(dir, ["lib/page.ex", "lib/page.html.heex"])
   end
 
   test "a linked project folder", %{tmp_dir: dir} do

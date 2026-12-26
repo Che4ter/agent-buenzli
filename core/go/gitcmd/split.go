@@ -39,6 +39,7 @@ var (
 // lexer reads the commands of s, or of one `( … )` in it.
 type lexer struct {
 	s        string
+	closers  []int // closers(s)
 	segs     []segment
 	words    []word
 	cur      []byte
@@ -65,7 +66,7 @@ type heredoc struct {
 // holds only their first character; heredoc bodies are left out. A `)` without its `(` ends the
 // reading and drops the command it stands in: what it closes is not known.
 func split(command string) []segment {
-	l := lexer{s: command}
+	l := lexer{s: command, closers: closers(command)}
 	l.read(0)
 	return l.segs
 }
@@ -189,8 +190,8 @@ func (l *lexer) expansion(i int) int {
 // `case` inside makes it unclear, since a pattern ends with `)` too.
 func (l *lexer) paren(i int) int {
 	// A `$(` starts commands again, also inside arithmetic.
-	arith := arithmetic(l.s, i) || l.arith && l.s[i-1] != '$'
-	sub := lexer{s: l.s, heredocs: l.heredocs, arith: arith}
+	arith := l.arithmetic(i) || l.arith && l.s[i-1] != '$'
+	sub := lexer{s: l.s, closers: l.closers, heredocs: l.heredocs, arith: arith}
 	end := sub.read(i + 1)
 	if sub.hasCase {
 		return len(l.s)
@@ -199,24 +200,29 @@ func (l *lexer) paren(i int) int {
 	return end
 }
 
-// arithmetic reports whether the `(` at i is the second of a `((` that closes with `))`. Parentheses
-// are counted without regard to quotes.
-func arithmetic(s string, i int) bool {
-	if i == 0 || s[i-1] != '(' {
-		return false
-	}
-	depth := 0
-	for j := i; j < len(s); j++ {
-		switch s[j] {
+// arithmetic reports whether the `(` at i is the second of a `((` that closes with `))`.
+func (l *lexer) arithmetic(i int) bool {
+	return i > 0 && l.s[i-1] == '(' && strings.HasPrefix(l.s[l.closers[i]:], "))")
+}
+
+// closers is, for the index of each `(` of s, the index of the `)` that closes it, or len(s)
+// without one. Parentheses are counted without regard to quotes.
+func closers(s string) []int {
+	out := make([]int, len(s))
+	var open []int
+	for i := range len(s) {
+		switch s[i] {
 		case '(':
-			depth++
+			out[i] = len(s)
+			open = append(open, i)
 		case ')':
-			if depth--; depth == 0 {
-				return strings.HasPrefix(s[j:], "))")
+			if len(open) > 0 {
+				out[open[len(open)-1]] = i
+				open = open[:len(open)-1]
 			}
 		}
 	}
-	return false
+	return out
 }
 
 // brace returns the index of the `}` that closes the `{` of a `${` at i, or one not below

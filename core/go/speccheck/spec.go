@@ -64,10 +64,12 @@ type Finding struct {
 
 // Note is a finding-free message about a file or a run. Transient marks a note about this run (a
 // deadline, an incomplete file index, an unreadable file): the hook sends it every time instead
-// of once per session.
+// of once per session. Unchecked marks a file that the run could not check: the CLI then does not
+// end like a clean run.
 type Note struct {
 	Rel, Text string
 	Transient bool
+	Unchecked bool
 }
 
 // Row is one table row: the raw cell text by column name.

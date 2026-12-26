@@ -43,8 +43,8 @@ func TestParse(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	cases := map[string]Verdict{
-		"0.6.9": ProjectOlder, "0.7.0": InRange, "0.8.0-rc.1": InRange, "0.8.9": InRange,
-		"0.9.0": ProjectNewer, "1.0.0": ProjectNewer,
+		"0.7.9": ProjectOlder, "0.8.0": InRange, "0.9.0-rc.1": InRange, "0.9.9": InRange,
+		"0.10.0": ProjectNewer, "1.0.0": ProjectNewer,
 	}
 	for in, want := range cases {
 		t.Run(in, func(t *testing.T) {

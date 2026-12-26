@@ -5,7 +5,7 @@ defmodule Buenzli.Credo.Common do
 
   alias Buenzli.Credo.Baseline
   alias Buenzli.Credo.Common.Calls
-  alias Credo.Check.ConfigComment
+  alias Buenzli.Credo.Common.ConfigComments
   alias Credo.Check.Params
 
   @doc "Builds one issue for `check`."
@@ -65,11 +65,6 @@ defmodule Buenzli.Credo.Common do
     end
   end
 
-  # Credo's config comment grammar (Credo 1.7.19 `Credo.Check.ConfigCommentFinder`), applied to the
-  # comments of `Code.string_to_quoted_with_comments/1`: a trailing comment counts, a string or
-  # heredoc line does not. Re-read that module on a Credo bump.
-  defp config_comment_format, do: ~r/#\s*credo\:([\w\-\:]+)\s*(.*)/i
-
   @doc """
   The first of `source_files` whose Credo config comments keep an issue of `check` on line 1 (the
   line of a config notice), or `nil`. Read as Credo reads them: `credo:disable-for-this-file`
@@ -79,27 +74,8 @@ defmodule Buenzli.Credo.Common do
   def first_reportable(source_files, check),
     do: Enum.find(source_files, &(not drops_notice?(&1, check)))
 
-  defp drops_notice?(source_file, check) do
-    source = Credo.SourceFile.source(source_file)
-    issue = %Credo.Issue{check: check, line_no: 1}
-
-    source =~ config_comment_format() and
-      Enum.any?(config_comments(source), &ConfigComment.ignores_issue?(&1, issue))
-  end
-
-  defp config_comments(source) do
-    case Code.string_to_quoted_with_comments(source) do
-      {:ok, _ast, comments} -> Enum.flat_map(comments, &config_comment/1)
-      {:error, _} -> []
-    end
-  end
-
-  defp config_comment(%{text: text, line: line}) do
-    case Regex.run(config_comment_format(), text) do
-      [_, instruction, params] -> [ConfigComment.new(instruction, params, line)]
-      nil -> []
-    end
-  end
+  defp drops_notice?(source_file, check),
+    do: ConfigComments.keep([%Credo.Issue{check: check, line_no: 1}], source_file) == []
 
   @doc """
   A configuration notice is one issue per run, not one per file. Runs `check` on the first
@@ -234,9 +210,17 @@ defmodule Buenzli.Credo.Common do
       Enum.any?(statements, &live_use?(&1, aliases)) and
         not Enum.any?(statements, &render_def?/1)
 
-  defp live_use?({:use, _, [_module, kind | _]}, _aliases)
-       when kind in [:live_view, :live_component],
-       do: true
+  @doc """
+  True when a module body is that of a LiveView or LiveComponent: `use X, :live_view` or
+  `use X, live_view: opts` (`:live_component` alike), `use Phoenix.LiveView` or
+  `Phoenix.LiveComponent`.
+  """
+  def live_module?(body, aliases), do: body |> statements() |> Enum.any?(&live_use?(&1, aliases))
+
+  @live_kinds [:live_view, :live_component]
+
+  defp live_use?({:use, _, [_module, kind | _]}, _aliases) when kind in @live_kinds, do: true
+  defp live_use?({:use, _, [_module, [{kind, _}]]}, _aliases) when kind in @live_kinds, do: true
 
   defp live_use?({:use, _, [mod | _]}, aliases),
     do: Calls.module_name(mod, aliases) in ["Phoenix.LiveView", "Phoenix.LiveComponent"]
@@ -254,7 +238,7 @@ defmodule Buenzli.Credo.Common do
 
   defdelegate marker_aliases, to: Markers
   defdelegate marked?(lines, line, markers, opts \\ []), to: Markers
-  defdelegate marked_between?(lines, from, to, markers), to: Markers
+  defdelegate marked_between?(lines, from, to, markers, opts \\ []), to: Markers
   defdelegate heex_texts(source_file), to: Heex
   defdelegate heex_texts(filename, source), to: Heex
 end

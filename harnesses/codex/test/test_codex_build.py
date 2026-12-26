@@ -52,11 +52,13 @@ def test_one_package_and_its_catalogue_built(packages):
         "adopt",
         "agent-buenzli-elixir",
         "docs-migrate",
+        "find-faults",
         "phoenix-liveview-dataflow",
         "rules-migrate",
         "spec-upgrade",
     ]
-    for core_skill in ("docs-migrate", "spec-upgrade", "rules-migrate"):  # the core skills (core/skills/README.md)
+    # the core skills (core/skills/README.md)
+    for core_skill in ("docs-migrate", "find-faults", "rules-migrate", "spec-upgrade"):
         assert (root / "skills" / core_skill / "SKILL.md").read_bytes() == (
             REPO / "core" / "skills" / core_skill / "SKILL.md"
         ).read_bytes()

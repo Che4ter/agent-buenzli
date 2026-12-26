@@ -314,6 +314,16 @@ defmodule Buenzli.Credo.ForWithoutKeyTest do
       |> assert_issue()
     end
 
+    test "the errors of a form field are messages, whatever tag prints them" do
+      for field <- ["@form[:name].errors", "@form[@field].errors ", ~s|@f["a b"].errors|] do
+        component("", "<span :for={e <- #{field}}>{e}</span>") |> refute_issues()
+      end
+
+      for rows <- ["@form.errors", "@form[:name].rows", "@a[:b].errors.rows"] do
+        component("", "<span :for={e <- #{rows}}>{e}</span>") |> assert_issue()
+      end
+    end
+
     test "the errors exemption is for a component call, not a data row" do
       component("  attr :errors, :list", "<li :for={e <- @errors}>{e.text}</li>")
       |> assert_issue()

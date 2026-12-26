@@ -37,9 +37,11 @@ paths:
 - **ANDSEC-21** Do not use `androidx.security:security-crypto` (`EncryptedSharedPreferences`, `EncryptedFile`, `MasterKey`; all deprecated since 1.1.0): generate the key with `KeyGenerator` on the `AndroidKeyStore` provider and encrypt the DataStore or file contents with it. *(planned check: NoSecurityCrypto)*
 - **ANDSEC-11** Backup rules exclude tokens and keys, and `allowBackup` is an explicit decision: `dataExtractionRules` (Android 12+) with both `<cloud-backup>` and `<device-transfer>`, and `fullBackupContent` too when minSdk is below 31. *(check: lint DataExtractionRules, FullBackupContent)*
 - **ANDSEC-12** No secrets in source, resources or `BuildConfig`; signing keys never enter the repository. *(planned check: SecretScan)*
+- **ANDSEC-23** `(policy)` A secret (password, PIN, passphrase, decrypted text) never enters the saved state: not `rememberSaveable`, `rememberTextFieldState()`, `SavedStateHandle` or a navigation key. It lives in `remember` or, where it must survive a rotation, in the ViewModel, and is cleared after use. *prevents* a password that Android keeps readable outside the app's process
 
 ## Web and identity
 
 - **ANDSEC-13** WebView: JavaScript off unless needed, file and content access off, Safe Browsing on, URLs checked against an allow-list. *(check: lint SetJavaScriptEnabled)*
 - **ANDSEC-14** If the app signs users in, it does so through Credential Manager (passkeys); the app stores no passwords of its own.
+- **ANDSEC-24** A secret that is no account password (the app's own PIN, a passphrase, a recovery code) stays out of autofill: `Modifier.semantics { contentDataType = ContentDataType.None }` on the field, since a secure text field always says `ContentType.Password`. *prevents* a password manager that saves the PIN to a foreign account
 - **ANDSEC-15** `(policy)` Use Play Integrity only when the server must trust the client binary.

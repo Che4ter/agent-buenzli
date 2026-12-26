@@ -533,8 +533,8 @@ func (o Options) run(ctx context.Context, ev model.Event, loaded *Loaded, dataDi
 			changed = o.shellFiles(ctx, ev, model.HookEnv{PluginRoot: hooksDir, DataDir: dataDir}, shellEntries)
 		}
 	}
-	env := model.HookEnv{PluginRoot: hooksDir, DataDir: dataDir, Budget: b, Stacks: det.present, StackRoots: det.roots, Explain: rep}
-	decisions, ran, skipped := runEntries(ctx, o.Handlers, ev, entries, changed, env)
+	env := model.HookEnv{PluginRoot: hooksDir, DataDir: dataDir, Budget: b, Stacks: det.present, StackRoots: det.roots, OffStacks: det.offStacks(), Explain: rep}
+	decisions, ran, skipped := runEntries(ctx, o.Handlers, ev, entries, changed, env, o.offTest(ctx, ev, doc), det)
 	notRun = append(notRun, skipped...)
 	if rep.Enabled() {
 		if ran == 0 {
@@ -587,6 +587,36 @@ func detect(ctx context.Context, detectors map[string]stacks.Detector, ev model.
 		}
 	}
 	return out
+}
+
+// offTest returns, for a stack and a folder, the config that switches the stack's hooks off in the
+// project of that folder ("" when none does). It asks once per stack and folder. top is the Git root
+// of the folder where the caller knows it, else "".
+func (o Options) offTest(ctx context.Context, ev model.Event, doc Doc) func(stack, dir, top string) string {
+	type key struct{ stack, dir string }
+	asked := map[key]string{}
+	return func(stack, dir, top string) string {
+		k := key{stack, dir}
+		if config, ok := asked[k]; ok {
+			return config
+		}
+		i := slices.IndexFunc(doc.Stacks, func(d stacks.Def) bool { return d.Name == stack })
+		if i < 0 {
+			return ""
+		}
+		switch {
+		case top != "":
+		case ev.Kind == model.PreShell || !project.Inside(ev.Root, dir):
+			top = project.GitRoot(ctx, dir, commitRootTimeout) // of the commit's own repository, or of a file elsewhere
+			if top == "" && project.Inside(ev.Root, dir) {
+				top = ev.Root
+			}
+		default:
+			top = ev.Root
+		}
+		asked[k] = stacks.SwitchedOff(ctx, o.StackDetectors, doc.Stacks[i], dir, top)
+		return asked[k]
+	}
 }
 
 // commitRootTimeout bounds the lookup of the Git root of a commit's folder (unit: time.Duration).
@@ -665,8 +695,10 @@ func selectEntries(ev model.Event, doc Doc, det detection, rep *explain.Report) 
 // runEntries calls every entry that runs on ev, in order, each with base plus its options and the
 // room left of the budget; a shell entry on post_shell gets the changed files of its suffixes
 // (and is not called when there are none). It returns the decisions, the count of hooks explain
-// reported and, for explain, the entries of the event left out for their source.
-func runEntries(ctx context.Context, handlers map[string]model.Handler, ev model.Event, entries []Entry, changed []string, base model.HookEnv) (decisions []model.Decision, ran int, notRun []string) {
+// reported and, for explain, the entries of the event left out for their source or by a config. A
+// stack's entry gets only the files of projects that do not switch the stack off; without files,
+// what the session's own project says decides.
+func runEntries(ctx context.Context, handlers map[string]model.Handler, ev model.Event, entries []Entry, changed []string, base model.HookEnv, off func(stack, dir, top string) string, det detection) (decisions []model.Decision, ran int, notRun []string) {
 	rep := base.Explain
 	var pieces []string // the output so far, in the order the adapter joins it
 	for _, e := range entries {
@@ -691,6 +723,15 @@ func runEntries(ctx context.Context, handlers map[string]model.Handler, ev model
 			}
 		}
 		env := base
+		if e.Stack != Core {
+			env.SwitchedOff = func(dir, top string) bool { return off(e.Stack, dir, top) != "" }
+			if config := filterOff(&target, e.Stack, off, det); config != "" {
+				if rep.Enabled() {
+					notRun = append(notRun, fmt.Sprintf("%s (%s): `stacks = []` in %s switches the hooks of %s off", e.Name, e.Call, config, e.Stack))
+				}
+				continue
+			}
+		}
 		env.Options, env.Room = e.Options, room(base.Budget, pieces)
 		if rep.Enabled() {
 			ran++
@@ -704,6 +745,52 @@ func runEntries(ctx context.Context, handlers map[string]model.Handler, ev model
 		}
 	}
 	return decisions, ran, notRun
+}
+
+// filterOff takes the files out of ev whose project switches the stack off. It returns the config
+// that does when the entry has nothing left to do: every file is out, or the event has no files and
+// the project the session works in says so. A hook that reads a command asks HookEnv itself.
+func filterOff(ev *model.Event, stack string, off func(stack, dir, top string) string, det detection) string {
+	if len(ev.Edits) == 0 {
+		if ev.Kind == model.PreShell {
+			return ""
+		}
+		return det.off(stack)
+	}
+	var config string
+	var on []model.EditedFile
+	for _, edit := range ev.Edits {
+		if c := off(stack, filepath.Dir(edit.Path), ""); c != "" {
+			config = c
+			continue
+		}
+		on = append(on, edit)
+	}
+	ev.Edits = on
+	if len(on) > 0 {
+		return ""
+	}
+	return config
+}
+
+// offStacks are the names of the stacks that are switched off where they were found.
+func (d detection) offStacks() []string {
+	var names []string
+	for _, f := range d.findings {
+		if f.Off != "" {
+			names = append(names, f.Name)
+		}
+	}
+	return names
+}
+
+// off is the config that switches the stack off where it was found, "" when none does.
+func (d detection) off(stack string) string {
+	i := slices.IndexFunc(d.findings, func(f stacks.Finding) bool { return f.Name == stack })
+	if i < 0 {
+		return ""
+	}
+	return d.findings[i].Off
 }
 
 // editsOfSuffixes is the files of changed whose name ends in one of suffixes, as diff edits.
@@ -780,6 +867,9 @@ func explainStacks(rep *explain.Report, doc Doc, detected bool, findings []stack
 			case f.Present && f.Detect == "":
 				rep.Line(1, "%s: present (no detector: always)", f.Name)
 			case f.Present:
+				if f.Off != "" {
+					rep.Line(1, "%s: hooks off: `stacks = []` in %s", f.Name, f.Off)
+				}
 				rep.Line(1, "%s: present (%s at %s; detector %s from %s)", f.Name, strings.Join(f.Markers, ", "), f.Root, f.Detect, f.Start)
 			case f.Err != nil:
 				rep.Line(1, "%s: absent (detector %s could not tell: %s)", f.Name, f.Detect, errkind.Of(f.Err))

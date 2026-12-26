@@ -399,7 +399,9 @@ the entry (git-worktree(1), DESCRIPTION and COMMANDS; Git 2.56.1, read 2026-12-2
 **Core-only projects.** `stacks = []` is valid (with `repo` and `ref`): the project gets the core
 rules only, with the globs of the row `None` of "Globs per stack" in `core/rules/README.md`; a core
 file whose `None` cell is `—` is not written (no error). With a non-empty `stacks` nothing changes.
-A project adds a stack to the list when that stack exists.
+A project adds a stack to the list when that stack exists. Until then, a stack with code beside a file
+that says `stacks = []` gets no hooks and no setup items of the plugin either (`buenzli explain` names the file; the setup check offers to list the stack); each
+edited file and each file of a commit follows the project it lies in.
 
 **Several roots.** One `buenzli.toml` per stack root as before, plus one at the Git root: the Git-root
 file holds the core rules, the stacks at the root (or `stacks = []`) and the `[docs]` and `[spec]`
@@ -441,6 +443,9 @@ Where both generators write into one project:
   same way, and the message says to remove that generator and delete its files
   instead of naming the rules-migrate skill; `core.hand_copy` does not count it as
   a hand copy.
+- A glob of `[code]` or of `[overrides."<file>"] paths` that matches no file of the project (tracked,
+  or new and not ignored) is named in a warning on stderr, also with `--check`; the exit code stays.
+  Outside Git nothing is said.
 - Umbrellas: the Elixir row names one app's `lib/<otp_app>/**`. An umbrella sets
   `[overrides."core-<x>.md"] paths` per file for every core file that takes that row
   (`core-writes.md`, `core-time.md`, `core-time-tests.md`, `core-input.md`,

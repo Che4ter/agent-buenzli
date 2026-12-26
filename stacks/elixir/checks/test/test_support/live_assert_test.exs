@@ -1,13 +1,12 @@
 defmodule Buenzli.LiveAssertTest do
   @moduledoc """
-  Pins what `Buenzli.LiveAssert` and `Buenzli.QueryBudget` rely on: the
+  Pins what `Buenzli.LiveAssert` relies on: the
   private `Phoenix.LiveView.LiveStream` fields and the render telemetry event. A
   LiveView upgrade that changes them fails here, not silently in the budget tests.
   """
   use ExUnit.Case, async: true
 
   alias Buenzli.LiveAssert
-  alias Buenzli.QueryBudget
   alias Phoenix.LiveView.LiveStream
 
   test "LiveStream still has the private fields LiveAssert reads" do
@@ -49,24 +48,5 @@ defmodule Buenzli.LiveAssertTest do
 
     assert source =~ "[:phoenix, :live_view, :render]"
     assert source =~ "%{socket: socket, force?: force?, changed?: changed?}"
-  end
-
-  test "QueryBudget counts only the given process's queries" do
-    event = [:sample_app, :repo, :query]
-    {:ok, agent} = Agent.start_link(fn -> :ok end)
-    query = fn -> :telemetry.execute(event, %{total_time: 1}, %{source: "notes"}) end
-
-    in_agent = fn -> Agent.get(agent, fn _ -> query.() end) end
-
-    assert QueryBudget.count(agent, fn -> Enum.each(1..2, fn _ -> in_agent.() end) end,
-             event: event
-           ) == 2
-
-    assert QueryBudget.count(agent, query, event: event) == 0
-    assert QueryBudget.count(agent, in_agent, event: event, sources: true) == {1, ["notes"]}
-  end
-
-  test "QueryBudget defaults to the Mix project's repo event" do
-    assert QueryBudget.event() == [:buenzli_elixir, :repo, :query]
   end
 end

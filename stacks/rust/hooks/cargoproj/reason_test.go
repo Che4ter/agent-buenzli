@@ -12,7 +12,8 @@ import (
 )
 
 // The texts are the whole stderr of cargo 1.100.1, clippy 0.1.100 and rustup 1.29.4 on Linux, with
-// the folders written as /w. Status lines before the error are left out of most of them.
+// the folders written as /w. Status lines before the error are left out of most of them. cargo 1.101.0
+// words the errors of --offline and --locked the same (compared 2026-12-26).
 const (
 	lockMissing = `error: cannot create the lock file /w/app/Cargo.lock because --locked was passed to prevent this
 help: to generate the lock file without accessing the network, remove the --locked flag and use --offline instead.

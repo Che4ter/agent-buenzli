@@ -36,7 +36,7 @@ paths:
 
 ## Uploads and limits
 
-- **WEB-14** Every `allow_upload/3` declares `accept:`, `max_entries:` and `max_file_size:`; `accept: :any` carries a comment with the reason. *(planned check: UploadWithoutLimits)*
+- **WEB-14** Every `allow_upload/3` declares `accept:`, `max_entries:` and `max_file_size:`; `accept: :any` carries `# upload-any-ok: <reason>`. *(check: UploadWithoutLimits)*
 - **WEB-15** Never trust `entry.client_type` or `client_name`: detect the type server-side, store under a server key, show the client name only sanitised. *(check: ForbiddenCall on `.client_type` outside the validator)*
 - **WEB-16** Rate-limit sign-in and other expensive actions on the server; `phx-debounce` is UX, not a limit.
-- **WEB-20** An event parameter used as a list index is parsed with `Integer.parse/1` (the whole string, no remainder) or accepted as an `is_integer/1` value (a hook's `pushEvent` sends JSON numbers), and checked `0 <= i < length(list)`; a missing, negative or non-numeric index is refused, never passed to `Enum.at/2`, `List.replace_at/3` or `List.delete_at/2`, which count a negative index from the end. *prevents* a forged index that edits the last item. *(planned check: IndexFromParams)*
+- **WEB-20** An event parameter used as a list index is parsed with `Integer.parse/1` (the whole string, no remainder) or accepted as an `is_integer/1` value (a hook's `pushEvent` sends JSON numbers), and checked `0 <= i < length(list)`; a missing, negative or non-numeric index is refused, never passed to `Enum.at/2`, `List.replace_at/3` or `List.delete_at/2`, which count a negative index from the end. *prevents* a forged index that edits the last item. *(check: IndexFromParams)*

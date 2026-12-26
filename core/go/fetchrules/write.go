@@ -434,6 +434,7 @@ func (o Options) prepare(ctx context.Context, r WriteRequest, cfg *Config, mode 
 	if err := warnUmbrella(o.UmbrellaReader, root, cfg, files, stderr); err != nil {
 		return nil, nil, err
 	}
+	warnDeadGlobs(ctx, root, cfg, stderr)
 	for _, f := range files { // refuse before the first write, and under --check too (no write may fail later)
 		if err := inside(root, f.rel); err != nil {
 			return nil, nil, err

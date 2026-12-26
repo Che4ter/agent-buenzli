@@ -5,8 +5,9 @@ defmodule Buenzli.Credo.ForWithoutKey do
     param_defaults: [message_components: ["error", "errors"]],
     explanations: [
       check: """
-      Reads the `~H` sigils of `.ex` files; comments are not read. Credo reads no `.heex` template,
-      so none has a finding (the `for_without_key` ratchet of `Buenzli.Ratchets` counts there).
+      Reads the `~H` sigils of `.ex` files and, from 0.9.0, the `.heex` files that LiveView
+      provably renders (package README, "Templates"); comments are
+      not read. The `for_without_key` ratchet of `Buenzli.Ratchets` counts in every template.
 
       A HEEx comprehension over an assign (`:for={x <- @items}`) without `:key` makes
       LiveView diff by index: a prepend or removal re-sends every following row. Add
@@ -37,7 +38,8 @@ defmodule Buenzli.Credo.ForWithoutKey do
       `phx-update={...}`) container (a stream row; `phx-update="ignore"` does not count), and
       `<.error :for={msg <- @errors}>` where the function declares `attr :errors, :list` (the
       validation messages of `input/1`, recomputed from the form field on every render, plain
-      strings without identity or state). The param `message_components:` (default
+      strings without identity or state), and on any tag the messages of a form field
+      (`:for={error <- @form[:name].errors}`). The param `message_components:` (default
       `["error", "errors"]`) names those message components: `<.name :for={msg <- @errors}>`
       where the calling function declares `attr :errors, :list`, and a `:for={msg <- @errors}`
       inside the body of a listed component that declares `attr :errors, :list`, are accepted.
@@ -75,6 +77,8 @@ defmodule Buenzli.Credo.ForWithoutKey do
   alias Buenzli.Credo.Common.ControllerTemplates
   alias Buenzli.Credo.Common.Heex
   alias Buenzli.Credo.Common.Slots
+  alias Buenzli.Credo.Common.Templates
+  alias Buenzli.Credo.Common.TemplateUse
   alias Credo.Check.Params
   alias Credo.IssueMeta
 
@@ -82,14 +86,13 @@ defmodule Buenzli.Credo.ForWithoutKey do
   @for_start ~r/:for\s*=\s*\{/
 
   @impl true
-  def run_on_all_source_files(exec, source_files, params),
-    do:
-      ControllerTemplates.with_templates(
-        exec,
-        source_files,
-        params,
-        &super(exec, source_files, &1)
-      )
+  def run_on_all_source_files(exec, source_files, params) do
+    opts = [only: &TemplateUse.live/3]
+
+    Templates.run(exec, source_files, params, __MODULE__, opts, fn files ->
+      ControllerTemplates.with_templates(exec, files, params, &super(exec, files, &1))
+    end)
+  end
 
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []),
@@ -455,7 +458,7 @@ defmodule Buenzli.Credo.ForWithoutKey do
         source = String.trim(source)
 
         String.starts_with?(source, "@") and not String.starts_with?(source, "@streams") and
-          not stream_pattern?(expr)
+          not stream_pattern?(expr) and not field_errors?(source)
 
       _ ->
         false
@@ -465,6 +468,10 @@ defmodule Buenzli.Credo.ForWithoutKey do
   # A component iterating a stream it received as an attr (`{dom_id, row} <- @rows`):
   # the stream owns the row ids.
   defp stream_pattern?(expr), do: Regex.match?(~r/^\s*\{\s*dom_id\s*,/, expr)
+
+  # `@form[:name].errors`: the messages of a form field, recomputed on every render, without
+  # identity or state (as `<.error :for={msg <- @errors}>`).
+  defp field_errors?(source), do: Regex.match?(~r/\A@\w+\[[^\]]+\]\.errors\z/, source)
 
   defp last_index(string, char) do
     case :binary.matches(string, char) do

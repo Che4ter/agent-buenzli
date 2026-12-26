@@ -280,8 +280,85 @@ func TestPlanCLI(t *testing.T) {
 		t.Fatalf("%d %q", code, out)
 	}
 	put(t, root, "docs/plans/q.md", "# no spec line\n")
-	if code, out, _ := run(t, o, "--root", root, "--plan", "docs/plans/q.md"); code != 0 || !strings.HasPrefix(out, "docs/plans/q.md: note: ") {
+	if code, out, _ := run(t, o, "--root", root, "--plan", "docs/plans/q.md"); code != 3 || !strings.HasPrefix(out, "docs/plans/q.md: note: ") {
 		t.Fatalf("%d %q", code, out)
+	}
+}
+
+// Exit 3: no finding, and a file that no rule could check. A note about one rule or one name of a
+// checked file, a history spec and a plan with nothing to own stay 0.
+func TestExitCodeOfAnUncheckedFile(t *testing.T) {
+	const notApplicable = "Screens, actors and data flow: not applicable: a refactor\n"
+	files := map[string]string{
+		"docs/specs/ok.md":        notApplicable,
+		"docs/specs/bad.md":       "# no section\n",
+		"docs/specs/old.md":       "> **Status (2026-01-01):** history — shipped\n",
+		"docs/plans/no-line.md":   "# a plan\n",
+		"docs/plans/gone.md":      "**Spec:** docs/specs/gone.md\n",
+		"docs/plans/outside.md":   "**Spec:** ../../../x.md\n",
+		"docs/plans/no-reason.md": "**Spec:** none\n",
+		"docs/plans/none.md":      "**Spec:** none: a fix\n",
+		"docs/plans/no-flow.md":   "**Spec:** docs/specs/ok.md\n",
+		"docs/plans/bad-spec.md":  "**Spec:** docs/specs/bad.md\n",
+		"docs/plans/old-spec.md":  "**Spec:** docs/specs/old.md\n",
+		"docs/plans/README.md":    "# The plans\n",
+		"docs/plans/shipped.md":   "> **Status (2026-01-01):** history — shipped\n\n# a plan\n",
+	}
+	o := setup(t)
+	root := repo(t)
+	for rel, text := range files {
+		put(t, root, rel, text)
+	}
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"docs/specs/ok.md", "docs/specs/old.md"}, 0},
+		{[]string{"--plan", "docs/plans/none.md"}, 0},
+		{[]string{"--plan", "docs/plans/no-flow.md"}, 0},
+		{[]string{"--plan", "docs/plans/README.md"}, 0},
+		{[]string{"--plan", "docs/plans/shipped.md"}, 0},
+		{[]string{"--plan", "docs/plans/old-spec.md"}, 0},
+		{[]string{"--plan", "docs/plans/bad-spec.md"}, 3},
+		{[]string{"--plan", "docs/plans/no-line.md"}, 3},
+		{[]string{"--plan", "docs/plans/gone.md"}, 3},
+		{[]string{"--plan", "docs/plans/outside.md"}, 3},
+		{[]string{"--plan", "docs/plans/no-reason.md"}, 3},
+	} {
+		t.Run(fmt.Sprint(tc.args), func(t *testing.T) {
+			if code, out, errs := run(t, o, append([]string{"--root", root}, tc.args...)...); code != tc.want || errs != "" {
+				t.Errorf("exit %d, want %d: %q %q", code, tc.want, out, errs)
+			}
+		})
+	}
+	git(t, root, "add", "docs/specs/ok.md", "docs/plans/no-line.md")
+	if code, out, _ := run(t, o, "--root", root, "--staged"); code != 3 || !strings.Contains(out, "docs/plans/no-line.md: note: ") {
+		t.Errorf("--staged with an unchecked plan: exit %d, want 3: %q", code, out)
+	}
+	git(t, root, "add", "docs/specs/bad.md")
+	if code, out, _ := run(t, o, "--root", root, "--staged"); code != 1 {
+		t.Errorf("--staged with a finding beside it: exit %d, want 1: %q", code, out)
+	}
+	// SPEC-08 is no rule of a project without a UI, so there is nothing that was not checked.
+	put(t, root, "buenzli.toml", "[spec]\nui = false\n")
+	if code, out, errs := run(t, o, "--root", root, "--plan", "docs/plans/no-line.md"); code != 0 || errs != "" {
+		t.Errorf("ui = false: exit %d, want 0: %q %q", code, out, errs)
+	}
+}
+
+// A run that ends before its files are read is no clean run.
+func TestExitCodeOfACancelledRun(t *testing.T) {
+	o := setup(t)
+	root := t.TempDir()
+	put(t, root, "docs/specs/a.md", planSpec)
+	put(t, root, "docs/plans/p.md", planDoc(goodTasks))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, args := range [][]string{{"docs/specs/a.md"}, {"--plan", "docs/plans/p.md"}} {
+		var out, errs bytes.Buffer
+		if code := o.Main(ctx, append([]string{"--root", root}, args...), &out, &errs); code != 3 {
+			t.Errorf("%v, cancelled: exit %d, want 3: %q %q", args, code, out.String(), errs.String())
+		}
 	}
 }
 

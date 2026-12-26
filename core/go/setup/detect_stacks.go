@@ -18,8 +18,9 @@ import (
 
 // detectStacks: a stack detected at the Git root (the same folder) whose name `stacks` of that
 // root's buenzli.toml does not list, so fetch-rules delivers none of its rules. The Elixir stack
-// is left to its own items, as in detectConfig, except in a file that `stacks` is missing from and
-// that needs elixir to be valid: beside another stack's code, or with `repo` or `ref`. A file with
+// is left to its own items, as in detectConfig, except in a file with `stacks = []`, which switches
+// the Elixir hooks off, and in one that `stacks` is missing from and that needs elixir to be valid:
+// beside another stack's code, or with `repo` or `ref`. A file with
 // `repo` and `ref`, no `stacks` and no stack at the root is reported too: fetch-rules refuses it.
 // Without a config core.config makes the offer. The vars problem and fix carry the text; applied
 // to the file, the fix gives one that fetch-rules accepts. Where the version the project pins is
@@ -47,13 +48,19 @@ func detectStacks(ctx context.Context, p Probe) (Result, error) {
 			missing = append(missing, name)
 		}
 	}
-	if !cfg.stacksSet && elixirAt(p, root) && (len(missing) > 0 || cfg.hasRepo || cfg.hasRef) {
+	needsElixir := len(missing) > 0 || cfg.hasRepo || cfg.hasRef
+	if elixirAt(p, root) && (cfg.stacksSet && len(cfg.stacks) == 0 || !cfg.stacksSet && needsElixir) {
 		missing = append([]string{"elixir"}, missing...)
 	}
 	switch {
 	case len(missing) > 0:
 		res.Missing = true
 		res.Vars = missingStacks(cfg, missing)
+		if cfg.stacksSet && len(cfg.stacks) == 0 {
+			// More than the rules is missing then, so a no to the rules alone does not cover it.
+			res.Vars["problem"] += " The empty list also switches that stack's hooks off."
+			res.DeclineAs = "core.stacks_off"
+		}
 		res.Vars["fix"] = olderPinFix(ctx, p, root, cfg, missing, res.Vars["fix"])
 	case !cfg.stacksSet && cfg.hasRepo && cfg.hasRef:
 		res.Missing = true

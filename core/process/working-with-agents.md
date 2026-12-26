@@ -71,7 +71,8 @@ reasoning below.
   a fresh agent on the strongest model answers the rubric of
   [spec-review](spec-review.md) and records a verdict (`pass`, `fix-spec`,
   `owner-decision`) in the spec. It applies when SPEC-01 applies, or SPEC-10
-  in a project without a UI.
+  in a project without a UI, and to every spec that gives a fact, a rule or a
+  job one owner (question 8).
 - **Approved by the owner** before a plan is written; "Approved" is written
   by the owner, never by the authoring or the reviewing agent. Builder's
   calls inside the spec are marked as such.
@@ -430,6 +431,21 @@ logs. Fields (JSON keys in brackets):
 | rule delivery, editors that loaded the rule files (`rule_delivery`: loaded / editors) | below 100% of editors ([rule-delivery](rule-delivery.md)) |
 
 A review that finds nothing is an alarm, not a pass.
+
+## 10. Review of the architecture, on request
+
+Ask a fresh session with nothing added, neither criteria nor a form for the answer:
+
+> Please review the architecture of this application and tell me what the fundamental structural problems are, not the symptoms, and what you recommend.
+
+This was tried on four old states of two applications against what was rebuilt in them later. The sentence named 4.3 of the later rebuilds per run on three states of 22,000 to 48,000 lines; a skill with a fixed report form and two readers 2.5; a page of instructions 2.2. No problem named was found wrong by reading. So there is no skill for it.
+
+- **Run it twice**, in two fresh sessions, and compare: what both name comes first.
+- **It does not see everything.** On an application of 250,000 lines it named two to three of fifteen; cutting it into parts hardly helped.
+- **You decide** which problems are wanted as they are; record the reason where the project keeps its decisions.
+- **A rebuild is complete with three things:** one owner for the fact, the rule or the job; the old way removed, because agents copy the code they find; and a check that fails when somebody goes around the owner ([checks](checks.md#4-keep-a-decided-structure)).
+
+For an area that keeps producing small bugs, the skill `find-faults` starts from the faults instead.
 
 ## Sources
 

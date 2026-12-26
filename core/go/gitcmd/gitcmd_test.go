@@ -276,15 +276,27 @@ func FuzzCommits(f *testing.F) {
 	})
 }
 
+// The bound is far from both sides: read in one pass each takes some milliseconds, and the open
+// parentheses took over ten seconds when each was searched for its end on its own.
 func TestCommitsLargeInputIsBounded(t *testing.T) {
-	in := strings.Repeat(`git -C "a b" commit -m 'x y' && `, 2048) // about 64 KiB
-	start := time.Now()
-	got := Commits(in)
-	if len(got) != 2048 {
-		t.Errorf("len(Commits(large)) = %d, want 2048", len(got))
-	}
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("Commits(large) took %v, want under 2s", d)
+	for name, tc := range map[string]struct {
+		in   string
+		want int
+	}{
+		"many commits":     {strings.Repeat(`git -C "a b" commit -m 'x y' && `, 2048), 2048},
+		"open parentheses": {"git commit; " + strings.Repeat("(", 1<<18), 1},
+		"open arithmetic":  {"git commit; " + strings.Repeat("$((", 1<<16), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			got := Commits(tc.in)
+			if d := time.Since(start); d > 5*time.Second {
+				t.Errorf("Commits(%d bytes) took %v, want under 5s", len(tc.in), d)
+			}
+			if len(got) != tc.want {
+				t.Errorf("len(Commits(%d bytes)) = %d, want %d", len(tc.in), len(got), tc.want)
+			}
+		})
 	}
 }
 

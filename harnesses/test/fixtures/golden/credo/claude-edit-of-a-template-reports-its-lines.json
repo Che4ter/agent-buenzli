@@ -1,0 +1,57 @@
+{
+  "name": "claude-edit-of-a-template-reports-its-lines",
+  "from": [
+    "stacks/elixir/hooks/credochanged/unread_test.go::TestTemplateIsRead"
+  ],
+  "project": "edit",
+  "dispatch": "credo-changed.json",
+  "project_git": false,
+  "steps": [
+    {
+      "write": "mix.exs",
+      "text": ""
+    },
+    {
+      "path_only": [
+        "sh",
+        "git",
+        "touch",
+        "sleep"
+      ]
+    },
+    {
+      "bin": "mix",
+      "script": "#!/bin/sh\ntouch '@HOME@/mix-ran'\nprintf 'info: Some source files could not be parsed correctly and are excluded:\\n\\n   1) lib/demo_app/a.html.heex\\n\\n' >&2\necho '{\"issues\":[{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":1,\"message\":\"at1\"},{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":2,\"message\":\"at2\"},{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":3,\"message\":\"at3\"},{\"check\":\"Elixir.Buenzli.Credo.Other\",\"line_no\":4,\"message\":\"at4\"}]}'\n"
+    },
+    {
+      "write": "lib/demo_app/a.html.heex",
+      "text": "l1\nl2\nl3\nl4\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_edit.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/lib/demo_app/a.html.heex",
+        "tool_input.new_string": "l2"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "contains": [
+            "a.html.heex:2:"
+          ],
+          "not_contains": [
+            "a.html.heex:1:",
+            "a.html.heex:3:",
+            "a.html.heex:4:",
+            "Not checked"
+          ]
+        }
+      }
+    }
+  ]
+}

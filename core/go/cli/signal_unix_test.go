@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/buildinputs"
 )
 
 // The binary's signal context (cmd/buenzli main): a SIGTERM or Ctrl-C cancels the run, which ends
@@ -27,6 +29,9 @@ func buildBuenzli(t *testing.T, dir string, extra ...string) string {
 	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go not on PATH")
+	}
+	if err := buildinputs.Read(filepath.Join("..", "..", "..")); err != nil {
+		t.Fatal(err)
 	}
 	if dir == "" {
 		dir = t.TempDir()

@@ -4,8 +4,9 @@
 name = "core"
 # core has no `detect` and no `markers`: its hooks always run.
 
-# The core skills (core/skills/README.md): the setup items core.docs, core.spec_format and core.hand_copy send the agent there.
-skills = ["skills/docs-migrate", "skills/spec-upgrade", "skills/rules-migrate"]
+# The core skills (core/skills/README.md): the setup items core.docs, core.spec_format and core.hand_copy send the agent to
+# the first three; find-faults runs on request.
+skills = ["skills/docs-migrate", "skills/spec-upgrade", "skills/rules-migrate", "skills/find-faults"]
 
 # Bundled files of the core hooks (copied to the tree's hooks/ folder).
 [bundle]

@@ -131,3 +131,51 @@ func TestRunWarnsWhenRulesAreIgnored(t *testing.T) {
 		t.Errorf("not ignored: %d %q", code, errs)
 	}
 }
+
+// A glob of the config that matches no file of the project scopes a rule to nothing: a typo or a
+// moved folder. The run tells it and goes on; outside Git nothing is known.
+func TestFetchRulesWarnsAboutGlobsWithoutAFile(t *testing.T) {
+	repo, sha := codePlaybook(t, true, true)
+	cacheEnv(t)
+	t.Setenv("BUENZLI_CHECKOUT", "")
+	root := initRepo(t, "/gen/\n")
+	for _, name := range []string{"api/a.go", "new file.go", "gen/g.go"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte("package a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustGit(t, root, "add", "api")
+	writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n"+
+		"[code]\ngo = [\"api/**/*.go\", \"atuh/**/*.go\"]\n"+
+		"[overrides.\"go-style.md\"]\npaths = [\"/*.go\", \"apy/**\", \"gen/**\", \"{api,x}/*.go\"]\n")
+	const want = "fetch-rules: warning: no file of the project matches these globs of buenzli.toml, so they load no rule: " +
+		"[code] go \"atuh/**/*.go\", [overrides.\"go-style.md\"] \"apy/**\", [overrides.\"go-style.md\"] \"gen/**\"\n"
+	for _, args := range [][]string{nil, {"--check"}} {
+		code, _, errs := runMain(t, root, args...)
+		if code != 0 || errs != want {
+			t.Errorf("%v: %d, stderr mismatch (-want +got):\n%s", args, code, cmp.Diff(want, errs))
+		}
+	}
+}
+
+// A glob into a submodule matches its files, though git lists the submodule as one entry.
+func TestFetchRulesKnowsTheFilesOfASubmodule(t *testing.T) {
+	repo, sha := codePlaybook(t, true, true)
+	cacheEnv(t)
+	t.Setenv("BUENZLI_CHECKOUT", "")
+	lib := initRepo(t, "")
+	if err := os.WriteFile(filepath.Join(lib, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, lib, "add", "a.go")
+	mustGit(t, lib, "commit", "-q", "-m", "a")
+	root := initRepo(t, "")
+	mustGit(t, root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "sub")
+	writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n[code]\ngo = [\"sub/*.go\"]\n")
+	if code, _, errs := runMain(t, root); code != 0 || errs != "" {
+		t.Errorf("%d, stderr %q, want none", code, errs)
+	}
+}

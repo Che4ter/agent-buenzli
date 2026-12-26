@@ -220,11 +220,18 @@ def test_hooks_json_matcher_and_command():
 
 
 def test_the_core_skills_ship_with_the_stack_skills():
-    """core/skills/README.md: docs-migrate, spec-upgrade and rules-migrate come from core/skills, beside the Elixir skills."""
+    """core/skills/README.md: the core skills come from core/skills, beside the Elixir skills."""
     files = real_tree_files()
     skills = sorted({path.split("/")[1] for path in files if path.startswith("skills/")})
-    assert skills == ["adopt", "docs-migrate", "phoenix-liveview-dataflow", "rules-migrate", "spec-upgrade"]
-    for name in ("docs-migrate", "spec-upgrade", "rules-migrate"):
+    assert skills == [
+        "adopt",
+        "docs-migrate",
+        "find-faults",
+        "phoenix-liveview-dataflow",
+        "rules-migrate",
+        "spec-upgrade",
+    ]
+    for name in ("docs-migrate", "find-faults", "rules-migrate", "spec-upgrade"):
         assert files[f"skills/{name}/SKILL.md"].data == (REPO / "core" / "skills" / name / "SKILL.md").read_bytes()
 
 

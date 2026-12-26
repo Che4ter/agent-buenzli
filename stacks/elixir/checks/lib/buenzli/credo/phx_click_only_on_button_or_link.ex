@@ -8,7 +8,7 @@ defmodule Buenzli.Credo.PhxClickOnlyOnButtonOrLink do
       `phx-click` only on a `button` or an `a` (A11Y-03): a `div`, `span` or `tr` with a click
       binding cannot be reached by keyboard and has no role for a screen reader.
 
-      Scans every `~H` sigil of an `.ex` file (Credo reads no `.heex` template) for an HTML tag
+      Scans every `~H` sigil of an `.ex` file and, from 0.9.0, every `.heex` file for an HTML tag
       with a `phx-click` attribute whose tag is not in `allowed_tags` (default: the native controls
       `button a input select textarea summary`). Component calls (`<.link phx-click>`,
       `<Mod.comp phx-click>`) are not reported: the component decides what it renders.
@@ -39,6 +39,12 @@ defmodule Buenzli.Credo.PhxClickOnlyOnButtonOrLink do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Heex
+  alias Buenzli.Credo.Common.Templates
+
+  @doc false
+  @impl true
+  def run_on_all_source_files(exec, source_files, params),
+    do: Templates.run(exec, source_files, params, __MODULE__, &super(exec, &1, params))
 
   @doc false
   @impl true

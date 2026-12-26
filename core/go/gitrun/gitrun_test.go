@@ -63,28 +63,41 @@ func TestRunLiteralPathspecs(t *testing.T) {
 	}
 }
 
-// Only a literal call drops the caller's pathspec variables: git refuses them beside
-// --literal-pathspecs; another call keeps what the caller set.
+// pathspecVars are the variables that change what a pathspec means (git(1), "Environment
+// Variables"). A shell, or a git that runs a hook under --literal-pathspecs, hands them on.
+var pathspecVars = []string{"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"}
+
+// A pathspec means the same whatever the caller's environment says.
 func TestRunPathspecEnv(t *testing.T) {
 	dir := realTemp(t)
 	gitEnv(t, filepath.Dir(dir))
 	initRepo(t, dir)
-	putFile(t, filepath.Join(dir, "a.EX"), "x\n")
-	t.Setenv("GIT_ICASE_PATHSPECS", "1")
-	for _, tc := range []struct {
-		name    string
-		literal bool
-		want    string
-	}{
-		{"not literal keeps the variable", false, "a.EX"},
-		{"literal drops the variable", true, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			out, errOut, code, err := Run(t.Context(), dir, []string{"ls-files", "--others", "--", "*.ex"}, 5*time.Second, tc.literal)
-			if got := strings.TrimSpace(string(out)); err != nil || code != 0 || got != tc.want {
-				t.Errorf("Run(literal %t) = %q, exit %d, %v (%s), want %q", tc.literal, got, code, err, errOut, tc.want)
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.ex", "sub/a.ex", "sub/B.EX"} {
+		putFile(t, filepath.Join(dir, name), "x\n")
+	}
+	for _, name := range append([]string{"none"}, pathspecVars...) {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "1")
+			for literal, want := range map[bool]string{false: "sub/a.ex", true: ""} {
+				out, errOut, code, err := Run(t.Context(), dir, []string{"ls-files", "--others", "--", "s*[ab].ex"}, 5*time.Second, literal)
+				if got := strings.TrimSpace(string(out)); err != nil || code != 0 || got != want {
+					t.Errorf("Run(literal %t) = %q, exit %d, %v (%s), want %q", literal, got, code, err, errOut, want)
+				}
 			}
 		})
+	}
+}
+
+func TestForeignEnvDropsPathspecVars(t *testing.T) {
+	env := []string{"PATH=/bin"}
+	for _, name := range pathspecVars {
+		env = append(env, name+"=1")
+	}
+	if got := ForeignEnv(env); !slices.Equal(got, env[:1]) {
+		t.Errorf("ForeignEnv(%q) = %q, want %q", env, got, env[:1])
 	}
 }
 

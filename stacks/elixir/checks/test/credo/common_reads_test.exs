@@ -472,6 +472,30 @@ defmodule Buenzli.Credo.CommonReadsTest do
       assert ok?("def delete(x, y \\\\ 1), do: :ok", 1)
     end
 
+    test "a clause that ends in a call of the same function" do
+      assert ok?(
+               "def delete(%{id: id}), do: delete(id)\n def delete(x), do: (send(x, :bye); :ok)"
+             )
+
+      assert ok?("def delete(%{id: id}), do: id |> delete()\n def delete(_), do: :ok")
+      assert ok?("def delete([]), do: :ok\n def delete([_ | xs]) do\n f(xs)\n delete(xs)\n end")
+    end
+
+    test "not a call that leads to another tail, another function or never to an end" do
+      refute ok?(
+               "def delete(%{id: id}), do: delete(id)\n def delete(x), do: MyApp.Repo.delete(x)"
+             )
+
+      refute ok?("def delete(x), do: delete(x)")
+
+      refute ok?(
+               "def delete(nil), do: :ok\n def delete(x), do: delete(x, 1)\n def delete(x, _), do: x"
+             )
+
+      refute ok?("def delete(nil), do: :ok\n def delete(x), do: MyApp.Other.delete(x)")
+      refute ok?("def delete(nil), do: :ok\n def delete(x), do: &delete/1")
+    end
+
     test "not another tail, another clause, a handler part or an unknown function" do
       refute ok?("def delete(x), do: MyApp.Repo.delete(x)")
       refute ok?("def delete(x) do\n send(x, :bye)\n MyApp.Repo.delete(x)\n end")

@@ -53,7 +53,7 @@ func (r rulesMover) Pin(root, to string) (string, bool, error) {
 func (r rulesMover) Move(ctx context.Context, m Move, stderr io.Writer) (Moved, error) {
 	var out Moved
 	req := fetchrules.WriteRequest{Root: m.Root, RepoBase: m.UserRoot}
-	switch changed, err := r.rules.Drift(ctx, req, stderr); {
+	switch changed, err := r.rules.Drift(ctx, req, io.Discard); { // Write says the same warnings again
 	case err != nil:
 		out.Notes = append(out.Notes, Note{Text: "Whether rules were changed by hand is not known", Err: err})
 	case len(changed) > 0:

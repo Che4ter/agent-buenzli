@@ -33,7 +33,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
     }
   ],
   "calls": [
@@ -52,7 +52,7 @@
           "event": "SessionStart",
           "contains": [
             "0 missing, 1 optional",
-            "- buenzli.toml pins v0.7.0; this plugin is v0.8.0. Fix: Ask the user one question: move the rules to v0.8.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v0.8.0 and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.8. Decline: @LAUNCHER_Q@ setup decline core.rules_refresh --root @PROJECT_Q@ --for v0.8 --data-dir @DATA_Q@"
+            "- buenzli.toml pins v0.8.0; this plugin is v0.9.0. Fix: Ask the user one question: move the rules to v0.9.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v0.9.0 and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.9. Decline: @LAUNCHER_Q@ setup decline core.rules_refresh --root @PROJECT_Q@ --for v0.9 --data-dir @DATA_Q@"
           ],
           "not_contains": [
             "core.rules_ref ",
@@ -74,7 +74,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = false\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.8.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = false\n"
         }
       ],
       "expect": {
@@ -83,7 +83,7 @@
           "event": "SessionStart",
           "contains": [
             "0 missing, 1 optional",
-            "- buenzli.toml pins v0.7.0; this plugin is v0.8.0. Fix: Ask the user one question: move the rules to v0.8.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v0.8.0 and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.8. Decline: @LAUNCHER_Q@ setup decline core.rules_refresh --root @PROJECT_Q@ --for v0.8 --data-dir @DATA_Q@"
+            "- buenzli.toml pins v0.8.0; this plugin is v0.9.0. Fix: Ask the user one question: move the rules to v0.9.0? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v0.9.0 and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.9. Decline: @LAUNCHER_Q@ setup decline core.rules_refresh --root @PROJECT_Q@ --for v0.9 --data-dir @DATA_Q@"
           ],
           "not_contains": [
             "core.rules_ref ",

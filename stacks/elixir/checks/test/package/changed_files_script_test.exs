@@ -94,8 +94,17 @@ defmodule Buenzli.Package.ChangedFilesScriptTest do
     end
   end
 
+  test "a changed template is checked, a text template is not", c do
+    files = ["lib/a.html.heex", "lib/a.text.eex"]
+    base(c, files)
+    change(c, files)
+
+    assert runs(c) == ["#{@full} lib/a.html.heex"]
+  end
+
   test "an umbrella root checks the files under apps/", c do
-    files = ["apps/a/lib/a.ex", "apps/a/lib/a.exs", "apps/b/test/b.ex", "apps/b/test/b.exs"]
+    files = ["apps/a/lib/a.ex", "apps/a/lib/a.exs", "apps/a/lib/a.html.heex", "apps/b/test/b.ex"]
+    files = files ++ ["apps/b/test/b.exs"]
     base(c, files)
     change(c, files)
 

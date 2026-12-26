@@ -12,7 +12,8 @@ defmodule Buenzli.Credo.ForBlockWithoutKey do
       unique within the list (a duplicate raises at render): use a row id, never a label or
       content; when no unique id exists, mark the site instead of inventing a key.
 
-      Scans `~H` sigils in `.ex` files (Credo reads no `.heex` template). A block `for` with one generator
+      Reads the `~H` sigils of `.ex` files and, from 0.9.0, the `.heex` files that LiveView
+      provably renders (package README, "Templates"). A block `for` with one generator
       over a slot declared on the same function (`slot :action` and `for a <- @action do`, as
       `mix phx.new` generates for a table's actions) is accepted: slot entries are fixed by the
       caller's markup.
@@ -31,19 +32,20 @@ defmodule Buenzli.Credo.ForBlockWithoutKey do
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.ControllerTemplates
   alias Buenzli.Credo.Common.Slots
+  alias Buenzli.Credo.Common.Templates
+  alias Buenzli.Credo.Common.TemplateUse
   alias Credo.IssueMeta
 
   @block_for ~r/<%=?\s*for\s/
 
   @impl true
-  def run_on_all_source_files(exec, source_files, params),
-    do:
-      ControllerTemplates.with_templates(
-        exec,
-        source_files,
-        params,
-        &super(exec, source_files, &1)
-      )
+  def run_on_all_source_files(exec, source_files, params) do
+    opts = [only: &TemplateUse.live/3]
+
+    Templates.run(exec, source_files, params, __MODULE__, opts, fn files ->
+      ControllerTemplates.with_templates(exec, files, params, &super(exec, files, &1))
+    end)
+  end
 
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []),

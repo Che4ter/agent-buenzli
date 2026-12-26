@@ -15,7 +15,7 @@ project may keep them advisory or allowlist a site with a reason.
   function index, transitive local-call walk, branch-aware write counting, HEEx
   expression scan, the marker grammar) and `baseline.ex` (per-file issue ratchet).
 - `lib/mix/tasks/`: the `buenzli.*` mix tasks (GENERATORS.md).
-- `lib/buenzli/`: `Ratchets`, `LiveAssert`, `QueryBudget`, `CredoConfig`
+- `lib/buenzli/`: `Ratchets`, `LiveAssert`, `QueryBudget`, `SchemaAssert`, `CredoConfig`
   (TEST_SUPPORT.md).
 - `test/`: one `Credo.Test.Case` file per check with hit, non-hit and marker cases,
   and the tests of the tasks and helpers.
@@ -35,7 +35,7 @@ dependency with `subdir:` (the package inside the checkout; no `sparse:`, so the
 
 The install pin is the release tag: the binary is downloaded from the release of the same version. A branch or sha pin works for the package, but the download is still the release of the package's `VERSION`, which may lag the checkout; `mix buenzli.rules_sync` prints one warning line per run then. Use a tag pin, or `BUENZLI_BIN` for a dev build.
 
-The package requires `:credo` `~> 1.7` and Elixir `~> 1.20`; the project lists `:credo` itself, with the same `only:` and `runtime: false`.
+The package requires `:credo` `~> 1.7`, at least 1.7.16, and Elixir `~> 1.20`; the project lists `:credo` itself, with the same `only:` and `runtime: false`.
 
 Credo loads checks from compiled dependencies, so nothing is copied into the project.
 Copy `config.credo.exs.example` to `config/.credo.exs` and replace `MyApp`/`my_app` (a check whose
@@ -74,7 +74,8 @@ checkout. It refuses, with the steps by hand, what it cannot move safely, a sha 
 **Spec check.** `mix buenzli.spec_check <args>` is the pre-commit front end of the spec phase: it resolves the
 `buenzli` binary exactly as `mix buenzli.rules_sync` does (same warnings, same one-line failure naming
 `BUENZLI_BIN`, exit 2 and nothing run), then runs `buenzli spec-check --root <Mix project root> <args>` and forwards
-stdout, stderr and the exit code (0 no findings, 1 findings, 2 usage or config error). The arguments go to the binary
+stdout, stderr and the exit code (0 no findings, 1 findings, 2 usage or config error, 3 no findings and a file that could
+not be checked). The arguments go to the binary
 verbatim and it parses them strictly (ELX-05); `--root` is added unless you pass your own. A gate alias:
 `gate: [..., "buenzli.spec_check --staged"]`.
 
@@ -175,6 +176,11 @@ no effect but a warning. The `for_without_key` and `raw_form_tags` ratchets do r
 | LowTrustEventGate | low-trust `on_mount` paths attach the per-event re-check; point `files:` only at mounts of visitors without an account (guest, invite or share link, app password), never at regular mounts (session auth, a registration toggle, the main auth hook) | `depth`, `optional_mounts` |
 | HelperWriteRecheck | every write of a delegated-role LiveView re-checks the actor | `authorize` (`MyAppWeb.Actor.authorize`), `context_prefix`, `write_prefixes`, `depth` |
 | ControllerParamGuards | controller params bound from a string-keyed map carry an `is_*` guard; no fallback clause is asked for (no matching clause raises `Phoenix.ActionClauseError`, a 400); a path segment of a route to the action of that module (full name, through the `scope` aliases; verb macros, `match`, `resources`, `scope`, paths written as literal or interpolated strings) needs no guard; a `router:` file that cannot be read or parsed exempts nothing and is reported once per run | `router` |
+| IndexFromParams | in `handle_event/3`, an index of `Enum.at`, `fetch`, `fetch!` or `List.replace_at`, `delete_at`, `update_at`, `insert_at`, `pop_at` that comes from the params has a range check in the clause (WEB-20); `==` and `is_integer/1` are none; marker `# index-ok: <reason>` | - |
+| UploadWithoutLimits | `allow_upload/3` states `accept:`, `max_entries:` and `max_file_size:` (WEB-14); `accept: :any` takes `# upload-any-ok: <reason>` above or inside the call; options that are not a literal list are not judged | - |
+| ObanDiscardReturn | a worker does not return `:discard` or `{:discard, reason}`, both deprecated, but `{:cancel, reason}` (OBAN-03); marker `# discard-ok: <reason>` | `workers` (`["Oban.Worker", "Oban.Pro.Worker"]`; add your own wrapper) |
+| HashedDomId | no `id={...}` from `:erlang.phash2`, `phash`, `md5` or `:crypto.hash`, in `~H` and `.heex` (LV-40; advisory, not in the example); marker `dom-id-ok` | - |
+| AsyncResultWithoutFailed | every `<.async_result>` has a `:failed` slot, in `~H` and `.heex` (LV-04; advisory, not in the example); marker `async-failed-ok` | - |
 | UnboundedIdParse | ids from the page go through the bounded parser (WEB-23; advisory, not in the example; an id that is only compared or interpolated, or bounded from above in the function, passes) | `helper` (`MyAppWeb.Params.parse_positive/1`), `id_names` |
 | NoTokenInLog | no tokens or secrets in logs; in `x.field` the last field decides, and a module attribute set to a literal string is a name (advisory: no evidence; see Precision) | `patterns`, `except` |
 | ForbiddenLocalHelper | a shared helper is not copied | `names`, `web_path` (default `lib/my_app_web/`, as SizeGuard; with `shapes` on and the placeholder left, one issue on line 1; `placeholders: :allow` skips it; where the shapes are read), `shapes` (default `[]`; `:blank_to_nil` and `:trim_params` in the web layer whatever the name, ECTO-02, in a module with a write path only; advisory, below the bar), `write_prefixes` (the verbs that make that write path: the list of OneWritePerEvent plus `invite`) |
@@ -186,7 +192,7 @@ no effect but a warning. The `for_without_key` and `raw_form_tags` ratchets do r
 | NoBareGetStateSyncInTests | a LiveView test does not sync with a bare `:sys.get_state(view.pid)`, discarded (`_ =`, `_state =`, a statement of a block but its last, or a pipe; the last expression of a block is its value, except in a `test`/`setup` body) (TEST-02) | `barrier` (`MyApp.TestSync.settle/2`); `# one-hop-ok: <reason>` |
 | NoApplicationPutEnvInTests | no `Application.put_env` in tests (TEST-06); `test/test_helper.exs` (suite setup) is not reported | `exempt_moduletags` (`[]`; `[:integration]`; atom, keyword and list forms of `@moduletag`, which exempts its own module, `@describetag` its describe, `@tag` the next test); also `Application.delete_env`, `:application.set_env/unset_env` (which undo a write like their `Application` twins); the undo of a write (a `put_env` of a variable saved from `get_env`/`fetch_env`, or a `delete_env` of a key the same test put, inside `on_exit` or an `after` block; also one call into a local `def`/`defp` from there, a `case` unwrap `{:ok, old}` of a saved `fetch_env`, a literal module-alias key, and a delete of a key a test of the same module puts) is not reported; a put of a literal default in `on_exit` is not proven a restore and takes the marker; marker `# app-env-ok: <reason>` for a deliberate put in an `async: false` module |
 | RenderSubmitWithValues | forms are filled through `form/3`, `render_submit/1` carries no values (TEST-16); `render_submit(view, "event")` and the qualified `Phoenix.LiveViewTest` form are read; the message names `put_submitter/2` as the way to set the clicked button's name and value; `# raw-event-ok: <reason>` exempts a test `form/3` cannot express (a hostile payload, a form not in the markup, a hidden input) | - |
-| ForbiddenCall | a table of forbidden calls, keyword pairs and field reads per path scope: ECTO-11, ECTO-09, FP-12, OTP-09, OTP-14, OTP-15, OTP-16, OTP-19, OTP-20, TEST-13, UNSAFE-18, CFG-04, WEB-10, WEB-15, LV-08 | `rules` (default empty, the example config has the set; a table still holding `MyApp` reports once per run, on line 1, `placeholders: :allow` skips that); per rule `id`, `message`, `calls` (default `[]`), `pairs`, `fields`, `locals`, `paths`, `except`, `marker`, `first_arg_var`, `skip_key_prefix`, `skip_pipe_from`, `skip_in`, `only_with_option`, `arity` (a non-negative integer, any other value reported on line 1; only calls with that many arguments, a pipeline step's piped argument counted, a capture by its written arity; TEST-13's row: `arity: 1`, marker `# perform-ok: <reason>`) (absent `paths`: every file; an unknown rule key is reported once on line 1) |
+| ForbiddenCall | a table of forbidden calls, keyword pairs and field reads per path scope: ECTO-11, ECTO-09, FP-12, OTP-09, OTP-14, OTP-15, OTP-16, OTP-19, OTP-20, TEST-13, UNSAFE-18, CFG-04, WEB-10, WEB-15, LV-08 | `rules` (default empty, the example config has the set; a table still holding `MyApp` reports once per run, on line 1, `placeholders: :allow` skips that); per rule `id`, `message`, `calls` (default `[]`), `pairs`, `fields`, `locals`, `paths`, `except`, `marker`, `first_arg_var`, `skip_key_prefix`, `skip_pipe_from`, `skip_in`, `only_with_option`, `arity` (a non-negative integer, any other value reported on line 1; only calls with that many arguments, a pipeline step's piped argument counted, a capture by its written arity; TEST-13's row: `arity: 1`, marker `# perform-ok: <reason>`), `baseline` (`false`: no baseline entry covers the row, any value but `true` and `false` reported on line 1, see [Holding an owner](#holding-an-owner)) (absent `paths`: every file; an unknown rule key is reported once on line 1) |
 | UnsafeApi | every call of an unsafe API carries `# unsafe-ok: <category>: <reason>`; a non-literal SQL string is never allowed; every `sobelow_skip` carries its marker (UNSAFE-01, -03, -04, -06 to -17, -19; -11 and -14 through the opt-in `:path` and `:timing` detectors) | `categories` (default empty, the example config has the table; a row's `except_calls:` drops calls its `calls:` would match, so the example's decompression row skips compression and zlib cleanup calls; an `atom` row skips compile-time conversions (a macro body outside `quote`, function heads, module-body code; the `def`s inside a module-level `if`/`for` stay runtime; inside `quote` only a conversion of a literal) and a variable bounded by `in` a literal list until it is rebound; a table still holding `MyApp` reports once per run, on line 1, `placeholders: :allow` skips that), `sobelow`, `detectors` (default `[:weak_hash, :ssrf, :redirect, :html]`, opt-in `:timing` and `:path`, `[]` turns all off; each reported in the UNSAFE-02 category of its name, `weak-hash` for `:weak_hash`; `:path` reports a `File` call only when a path argument traces to outside data in its function clause (web handler params, `params`/`*_params`, `conn.params` and siblings, a variable bound from them), never a server-built path; `:timing` skips a comparison of a side named like an identifier (`*_name`, `*_slug`, `*_id`, `.name`, `.slug`) with a side not named like a secret; `:ssrf` and `:redirect` take a URL with a literal scheme and host (or a leading module attribute) as fixed, also through a variable its function clause binds only to such a URL, and `:ssrf` reports a request on a client variable (`Req.get(client, url: "/x")`) because its base is unknown; sites a detector reports take `# unsafe-ok: <category>: <reason>` or a baseline refresh) |
 | HandleInfoCatchAllViaHelper | a catch-all `handle_info/2` logs through one helper, directly or through a local function that does (OTP-17); project-specific: with `helper:` at the placeholder one issue per run | `helper` (`{MyApp.Messages, :ignore}`, or a list of such tuples; set it or remove the check), `exempt_on_mount` |
 | InfinityNeedsReason | a wait with `:infinity` in the timeout position carries `# infinity-ok: <reason>` (OTP-07) | `calls` (`GenServer.call`/`multi_call`, `Task.await`/`await_many`/`yield`/`yield_many`, `Agent.get`/`update`/`get_and_update`; or `{pattern, index}`) |
@@ -245,7 +251,7 @@ keeps no comment in (a keyword value such as a multi-line `where:`, an `and` or 
 chain, the right side of `=`) also takes the marker above that element, where the
 formatter moves it (`Common.Anchors`). `UnsafeApi` also reads the span of the flagged call: for a site of a `categories:` row (not a detector site), a marker above any line from the call's line to its closing paren counts; where several calls with one trigger start on one line (one issue), the narrowest call's span counts. For a table or a detector site, a binding whose pipeline starts on the next line (`x =` then `|>` stages) takes the marker above the binding line, for the sites on the pipeline's own stage lines; a site inside the body of an `fn` in a stage needs its own marker. `Common.marked?/3` implements it once (and
 `Common.marked_between?/4` for multi-line tags). NoPollingTick, the `raw_form_tags` ratchet,
-ForWithoutKey (with the `for_without_key` ratchet), NoInlineStyle, NoAliveAssert, GenericLogRefuteInAsync, RenderSubmitWithValues, the `order_by_without_unique_last` and `second_precision_timestamps` ratchets and the span and binding reads of UnsafeApi pass `previous_line: false`
+ForWithoutKey (with the `for_without_key` ratchet), NoInlineStyle, NoAliveAssert, IndexFromParams, ObanDiscardReturn, UploadWithoutLimits, GenericLogRefuteInAsync, RenderSubmitWithValues, the `order_by_without_unique_last` and `second_precision_timestamps` ratchets and the span and binding reads of UnsafeApi pass `previous_line: false`
 (`Common.marked?/4`): their sites can follow each other, so a marker trailing one site must
 not also exempt the next; there the marker sits on the flagged line or in the comment block
 above. A marker counts only in a real comment: the same text inside a string, a charlist or
@@ -271,6 +277,30 @@ follow it), `["unsafe:*"]` accepts any category and still needs the reason, and 
 category never passes as a one-slot marker. A HEEx comment (`<%!-- … --%>`) is not scanned by
 the HEEx checks (`Common.heex_texts/1` blanks it); markers are read from the source lines.
 
+## Templates
+
+Credo 1.7.19 parses every file as Elixir and leaves a `.heex` file out. From 0.9.0 nine checks read the
+`.heex` files themselves: those below the folders that `files:` of the run and of the check name, or the
+one file a run names (`mix credo --strict lib/my_app_web/page.html.heex`).
+
+| Check | Templates it reads |
+|---|---|
+| `PhxClickOnlyOnButtonOrLink`, `UnsafeApi` (its `:html` and `:redirect` detectors), `HashedDomId`, `AsyncResultWithoutFailed` | all |
+| `NoInlineStyle` | all but those of a mail: a module that uses or imports `Swoosh.*`, `Phoenix.Swoosh` or `Bamboo.*` names the view or the layout, calls the template's function by name (`EmailHTML.welcome(assigns)`, or `welcome(assigns)` after an import), embeds it, or keeps it below its `template_root:` (mail clients need inline styles). A layout that only another mail template calls (`<.layout>`) has no such proof: mark it |
+| `ForWithoutKey`, `ForBlockWithoutKey`, `NoAssignsAsValue`, `NoDynamicAttrSpread` | those that LiveView provably renders: a LiveView or LiveComponent in the same folder has the template's name, it is the `layout:` of a LiveView, a `live_session` or an `{:ok, socket, layout: ...}`, or a LiveView or LiveComponent embeds it. In every other template nothing is diffed, or the check cannot know |
+
+The proofs are read from `lib/` (in an umbrella, `lib/` of each app) and from the files of the run. A
+template that only a function component's module embeds, or that a LiveView renders by a string name, has
+no proof and is not read by the last four.
+
+- The marker is a HEEx comment, `<%!-- <kind>-ok: <reason> --%>`. A `#` outside an EEx tag is text on the
+  page and exempts nothing; `credo:disable` comments have no effect in a template.
+- Credo still says on stderr that a `.heex` file named on the command line "could not be parsed", and
+  when no Elixir file is named beside it "No files found!" and "0 files". That is its own parser; the
+  nine checks have read the file. `mix credo explain <file>.heex:<line>` therefore answers "Could not
+  find source file"; `mix credo explain <Check>` works.
+- `mix buenzli.credo_baseline` counts the sites of a template like those of a module.
+
 ## Credo on changed files only
 
 `mix credo --strict <file> ...` reads those files and no others (Credo 1.7.19). A check that looks into
@@ -284,6 +314,7 @@ other files of the run can then answer differently from a full run.
 | `NoContextReadInUpdate`, `NoWorkInRender`, `NoContextCallInComponent` | can report more: a callee it cannot follow is reported |
 | `NoReadInBroadcastHandler` | can report fewer: no callee outside the run (`remote_depth:` above 0), and no tag that only another file broadcasts |
 | `ForWithoutKey`, `ForBlockWithoutKey` | can report more without the controller or the `*HTML` module, fewer without the module that also renders its template |
+| the nine checks of "Templates" | the same for a named `.heex` file: what renders it is read from disk, not from the run |
 
 `StreamRowsInAssigns`, `StreamResetPlacement`, `ForbiddenLocalHelper` and `HelperWriteRecheck` use the
 same helpers but follow calls only inside one file. `SizeGuard` judges each file on its own; a run on a
@@ -301,8 +332,9 @@ checks, so name yours there:
 base=$(git merge-base origin/main HEAD) || exec mix credo --strict
 git diff --quiet "$base" -- .credo.exs config credo_checks mix.lock \
   .tool-versions mise.toml ':/.tool-versions' ':/mise.toml' || exec mix credo --strict
-files=$(git diff --relative --name-only --diff-filter=d "$base" -- 'lib/*.ex' 'lib/*.exs' 'test/*.ex' 'test/*.exs' \
-  'apps/*/lib/*.ex' 'apps/*/lib/*.exs' 'apps/*/test/*.ex' 'apps/*/test/*.exs')
+files=$(git diff --relative --name-only --diff-filter=d "$base" -- 'lib/*.ex' 'lib/*.exs' 'lib/*.heex' \
+  'test/*.ex' 'test/*.exs' 'apps/*/lib/*.ex' 'apps/*/lib/*.exs' 'apps/*/lib/*.heex' \
+  'apps/*/test/*.ex' 'apps/*/test/*.exs')
 if [ -n "$files" ]; then mix credo --strict $files; fi
 ```
 
@@ -333,12 +365,13 @@ says "C, D, F: 0.8.0": those three cells were measured again for 0.8.0, with the
 `config.credo.exs.example`. Those cells were measured on 2026-12-23 and 2026-12-24, at the same
 commits of the three apps as the 0.5.0 cells. The C cells of BangInEvent and of the two `ratchet`
 rows also read the `extra/lib` folder that the app's own Credo config lists; the other C cells were
-measured without it, and a run with it on 2026-12-24 found no hard check below the bar. Credo reads
-no templates, so the HEEx cells cover `~H`, not `.heex` files. A `ratchet` row is a count of
+measured without it, and a run with it on 2026-12-24 found no hard check below the bar. The
+HEEx cells cover `~H`, not `.heex` files, which the checks read from 0.9.0 on. A `ratchet` row is a count of
 `Buenzli.Ratchets`. The rule that sets a status is under the table.
 
 | Check | A | B | C | D | E | F | G | Status | Note |
 |---|---|---|---|---|---|---|---|---|---|
+| AsyncResultWithoutFailed | – | – | 100% s | – | – | – | – | advisory | new in 0.9.0; 1 site in C, D and F have none: fewer than 5, so no evidence; not in the example |
 | BangInEvent | – | – | 80% s | – | 100% s | 100% s | – | hard | C, E, F: 0.8.0, C with the `extra/lib` folder its own Credo config lists: C 4 of 5 (the false positive is a clause that only delegates to a sibling clause returning `:ok`, which the check does not follow), E 5 of 5, F 2 of 2 |
 | CatchAllElse | – | 50% | 100% s | 100% s | 100% s | – | 100% | hard | default writing scope; C, D, F: 0.8.0; B measured before the 0.5.0 verb list; a head call whose callee writes nothing over the files of the run is no write (0.8.0): 1 site removed in D, a false positive (a `request_*` function that builds a map), no true site lost; B's group (reads named like writes) is met by the shorter verb list, the capture reading and this, not measured again |
 | CatchAllRescue | – | – | 100% s | 100% | – | 100% | 76% | hard | G's FP group (a clause that re-raises) removed in 0.5.0; C, D, F: 0.8.0 |
@@ -355,6 +388,8 @@ no templates, so the HEEx cells cover `~H`, not `.heex` files. A `ratchet` row i
 | HandleAsyncWithoutExit | – | – | – | – | – | 100% | – | hard | new in 0.8.0; C and D have no `handle_async/3`; every hit of F is a clause of a LiveComponent that takes `{:ok, _}` only; A, B, E, G not measured |
 | HandleInfoCatchAllViaHelper | – | 100% s | 100% s | 100% s | – | 100% | n/a | hard (project-specific) | project-specific; C, D, F: 0.8.0 with a helper named for the run, so every catch-all the apps have: all drop the message silently, D's one logs it itself, not through a shared helper; with `helper:` at the placeholder the check reports one issue per run (0.8.0) |
 | HelperWriteRecheck | 100% s | – | n/a | n/a | n/a | n/a | – | hard (project-specific) | helper-specific |
+| HashedDomId | – | – | 100% s | – | – | – | – | advisory | new in 0.9.0; 4 sites in C, all a hash of an email: fewer than 5, so no evidence; not in the example |
+| IndexFromParams | – | – | 100% s | – | – | 100% s | – | hard | new in 0.9.0; 9 sites (C 1, F 8), none checks the range; D has none; A, B, E, G not measured |
 | InfinityNeedsReason | – | – | 100% s | – | – | 100% s | 100% s | hard |  |
 | LowTrustEventGate | – | – | unmeasured | unmeasured | unmeasured | – | – | hard (project-specific) | `files:` names the project's own modules, so hard although unmeasured; point it only at mounts of visitors without an account, never at regular mounts: every hit counted false before (C, E, F) was in a regular mount (session auth, a registration toggle, a super-admin gate, the main auth hook); C, D and E have no such mount, F's one (apps behind an app password) has no hit; E's cell is void for the same reason (its hits were in the generated session mounts, unmeasured); C, D, F: 0.8.0 |
 | NoAliveAssert | – | – | 100% s | 100% s | – | 100% | – | hard | new in 0.8.0; 16 hits, all assertions TEST-01 forbids (several stand after a synchronous call, where the line adds nothing); A, B, E, G not measured |
@@ -379,6 +414,7 @@ no templates, so the HEEx cells cover `~H`, not `.heex` files. A `ratchet` row i
 | NoSystemClock | n/a | n/a | n/a | n/a | n/a | n/a | n/a | hard | clock-specific; public apps have no clock module, the premise measured for 0.8.0 is a clock read the code cannot replace: C, D, F 100%; since 0.8.0 a clock that is already injectable passes (C 87% and D 93% before; 55 reads removed in C, 53 in D, all of that kind) |
 | NoTokenInLog | – | – | – | – | – | – | – | advisory | C, D, F: 0.8.0; the three hits measured before were all false (`api_key.id`, `@bucket_key`) and are gone, so there is no evidence; not in the example |
 | NoWorkInRender | – | 20% | 30% | 90% s | – | 8% | – | advisory | C, D, F: 0.8.0; the callee is followed since 0.8.0: what is left are macros, dependencies, protocols and settings read from the environment; not in the example |
+| ObanDiscardReturn | – | – | 100% s | 100% s | – | – | – | hard | new in 0.9.0; 12 sites (C 3, D 9), all returned to Oban; F has no worker; A, B, E, G not measured |
 | OneWritePerEvent | 83% s | 17% | 100% s | – | 100% s | 88% s | – | hard | C, F: 0.8.0; a callee that writes nothing is no write, which fixes B's group (read helpers and builders named with a write verb; B not measured again); F's one false positive is an access question to an API, which the walk cannot tell from a write; A: field report (rc.2), 7 sites, 2 FP, the `*_changeset` one now not reported, `copy_*` kept (as reported, not measured) |
 | PhxClickOnlyOnButtonOrLink | – | – | 100% s | 100% s | 100% s | 91% | – | hard | C, D, F: 0.8.0; a wrapper of a button, radio or checkbox passes since 0.8.0 (2 sites removed in C, 1 in F, all false positives); the one false positive left (F) is a wrapper of a button component, which the check cannot see through |
 | RenderSubmitWithValues | 73% | 100% | 100% s | 100% s | 100% s | 100% s | – | hard | A's group (values that only name the clicked button) has a `form/3` path, `put_submitter/2`, so those sites are true findings (30 of 30) |
@@ -388,6 +424,7 @@ no templates, so the HEEx cells cover `~H`, not `.heex` files. A `ratchet` row i
 | SwallowedChangesetError | 25% s | 33% s | – | – | – | 100% s | – | advisory | A: field report (rc.2), 4 sites, 3 FP (calls whose spec returns only atom codes). Opt-in `trust_specs:` (the callee's `@spec` from any file of the run, 0.5.0-rc.3): C's 3 sites call functions without a spec (unchanged), D has no hits, so C and D cannot measure it; A reports 3 of 4 sites skipped, not measured; calls into schema modules are no writes (0.5.0-rc.3): C's site count is unchanged (one site now names `Repo.update` instead of a schema's changeset builder); rc.7: `trust_specs:` follows `defdelegate` facades; C and D: 0 sites fewer with `trust_specs: true` (no `defdelegate` facade on a write path of a submit handler), default counts unchanged; 0.8.0 (C, D, F measured again): a changeset passed on through `Repo.rollback/1`, to the form, to a `form` or `changeset` assign or to a local function that does so is no swallow (6 false sites removed, 3 in C and 3 in F, no true site lost; the one left in F is true), and `trust_specs:` is on by default (no site of C, D or F changes with it, so no true site is lost); A's and B's group (the callee cannot return a changeset) is met where the callee has a `@spec`, not measured again; advisory: B's cell is below the bar and its group is fixed only where the callee has a `@spec`; hard again only after A and B are measured with `trust_specs:` on; not in the example |
 | UnboundedIdParse | – | 37% | 100% s | – | – | – | – | advisory | C, D, F: 0.8.0, 2 hits, both true, in C: fewer than 5, so no evidence; not in the example; B's groups (ids only compared with loaded rows, topic names, bounded inputs) pass since 0.8.0, B not measured again |
 | UnmarkedSelfTimer | – | 100% | 100% s | 100% s | – | 100% s | – | hard |  |
+| UploadWithoutLimits | – | – | – | – | – | 100% s | – | hard | new in 0.9.0; 6 sites in F (2 without `max_file_size:`, 4 `accept: :any` without the marker, one of them with the reason in a plain comment); C builds its options in a variable, D has no upload; A, B, E, G not measured |
 | UnsafeApi (table, Sobelow) | 100% | 93% | 100% | 100% | – | 82% | 53% | hard | D's, F's and G's FP groups (compression calls, compile-time and bounded atoms) removed in 0.5.0; the marker span and binding-line reads (0.5.0-rc.3) change no site in C or D, which hold no `unsafe-ok` marker; C, D, F: 0.8.0; with `priv/repo/` read (0.8.0): 11 new hits in C and D, all sites that take their marker (`fragment` column defaults, literal SQL in a backfill, seeds); F has no such folder |
 | UnsafeApi `:weak_hash`, `:ssrf`, `:redirect`, `:html` | – | 100% | 100% | 100% | – | 100% | 96% | hard (default) | 117 sites classified in C-G, 1 FP |
 | UnsafeApi `:timing` | 0% s | 0% s | 50% s | – | – | 0% s | – | opt-in | 14% in C-G; A's `digest` group removed in 0.5.0 |
@@ -581,7 +618,7 @@ Checks added later (measured on project A, then tightened; every row was read hi
   `*HTML`, calls `embed_templates`, its `*Controller` is in the run and nothing but a controller
   names it, in code or in HEEx, in no other module and no `.heex` file the module does not embed
   (the module's `~H` passes). For the names, the `.heex` files beside and below the folders of the
-  run's source files are read from disk; a `.heex` file itself has no hits. A run without the controller, the hook after an edit included,
+  run's source files are read from disk. A `.heex` file itself is judged by "Templates" above. A run without the controller, the hook after an edit included,
   reports them; a run without the other caller (a one-file run on the module and its controller)
   accepts them. The `for_without_key` ratchet counts them.
   A component module passes too when a controller or view reaches it by name (in code, `~H`,
@@ -662,8 +699,42 @@ Planned checks that were measured and not built:
 written out in full: a call, an `alias` line (`alias X, as: Y` is flagged on that line), a
 multi-alias (`alias A.{B}` is expanded). It compares the literal alias text and does not
 resolve aliases, so `alias MyApp.Teams` followed by `Teams.Memberships.f()` passes. Use it as a
-cheap tripwire; a guarantee is the boundary compiler (SEC-01). Source:
+cheap tripwire; a guarantee is the `boundary` compiler (SEC-01; adopt skill, step 10). Source:
 https://github.com/rrrene/credo/blob/master/lib/credo/check/warning/forbidden_module.ex
+
+## Holding an owner
+
+When a rebuild gives a job one owner (one module that makes the outgoing requests, one that reads the
+clock, one that announces a change), a row in the `rules:` table of ForbiddenCall reports everybody
+else who does that job:
+
+```elixir
+%{
+  id: "OWNER-HTTP",
+  message: "outgoing requests go through MyApp.OutboundHttp (timeouts, no redirects)",
+  calls: ["Req.request*", "Req.run*", "Req.get*", "Req.head*", "Req.post*", "Req.put*", "Req.patch*", "Req.delete*"],
+  paths: ["lib/"],
+  except: ["lib/my_app/outbound_http.ex", "lib/my_app/outbound_http/"],
+  baseline: false
+}
+```
+
+- `calls` names the functions that do the job. `Req.*` would also report `Req.Response.get_header/2`, which only reads an answer: a pattern on a module covers the modules below it.
+- The row is the only list of owners. The message names the owner and why it owns the job.
+- `except` compares the start of the path. The owner's file and its folder are two entries:
+  `lib/my_app/outbound_http` alone also exempts `lib/my_app/outbound_http_old.ex`.
+- `baseline: false` because the rebuild deletes the old way, so the row starts at zero. Without it
+  a new hit can take the place of an old one in the same file: the baseline counts per file, all
+  rows together. While old calls remain, leave the key out and add it with the last of them.
+- **What it sees:** a call of a named function through an alias, a pipe or a capture. **What it does
+  not see:** a bare call after `import`, `defdelegate`, `apply/3`, a module held in a variable or
+  attribute, a second implementation of the same job, and data: `%Row{}`, `from r in Row`,
+  `Repo.get(Row, id)`. `locals: [:announce]` (atoms) adds the bare call, but by its name alone: a
+  function of that name in any other module is a hit too, so use it only for a name nobody else has.
+- A `# credo:disable-for-next-line` comment silences the row and needs no reason. A project that
+  holds owners this way searches for it in its gate: `git grep -n 'credo:disable' -- lib`.
+- So a row cannot hold "only this module writes this table". For data use what makes the wrong way
+  impossible: a database constraint, a private function, a schema that `boundary` does not export.
 
 ## Baseline
 
@@ -682,7 +753,7 @@ it: resolve the file (either side will do, then `--write`), or delete it for a f
 UnreadSourceFile: the counts of that file would be missing. It exits 2 the same way when no enabled
 check is a `Buenzli.*` check, and for any argument besides its flags.
 
-In a file with baselined sites, exempt a site with the check's own marker where it has one, not with a `credo:disable` comment that covers the check: the check still counts the disabled site and then reports the others as above their allowance. A check without a marker (for example NoProcessSleep) has no exemption for a single site there: leave the site in the baseline without a disable comment, or take the file out of the check with its params or `files:`.
+A site that a `credo:disable` comment drops is in no count, neither in the baseline file nor in a `mix credo` run. Prefer the check's own marker where it has one: it carries the reason.
 
 A gate runs `mix buenzli.credo_baseline --gate` in place of `mix credo --strict` followed by
 `--check`: one Credo run with the output of `mix credo --strict`, the project's own checks and
@@ -693,9 +764,10 @@ On a public app (D: 846 files, 48 to 119 checks, 20 cores under other load, 2026
 took 56 to 63 s, `mix credo --strict` 61 to 95 s and the `--check` after it 42 to 49 s.
 
 Every check reaches the baseline through `Common.finish/4` (a package test runs each check on a
-fixture with a baseline allowance and fails for a check that ignores it). Three exceptions to
+fixture with a baseline allowance and fails for a check that ignores it). Four exceptions to
 read: UnreadSourceFile reports on the run, not on code, and an entry for it would hide unread files,
-so it ignores the baseline; UnsafeApi's non-literal SQL hits are hard on purpose and never baselined; SizeGuard's
+so it ignores the baseline; UnsafeApi's non-literal SQL hits are hard on purpose and never baselined; so are the hits of a
+ForbiddenCall row with `baseline: false`; SizeGuard's
 `size_allowlist.exs` entries are its own shrinking list, and its remaining outliers go through the
 baseline as well. What is reported past the baseline (those hits, a stale allowlist entry, a config
 notice) is in none of the task's counts.

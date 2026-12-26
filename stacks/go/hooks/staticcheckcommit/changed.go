@@ -20,9 +20,7 @@ import (
 // errGit is a git call that failed or timed out while listing the changed files.
 var errGit = errors.New("git")
 
-// goFiles is the pathspec of every .go file. The magic holds under GIT_GLOB_PATHSPECS, and
-// gitOutput's --no-literal-pathspecs under GIT_LITERAL_PATHSPECS (git(1), gitglossary "pathspec");
-// git then runs no filter on other files.
+// goFiles is the pathspec of every .go file; git runs no filter on other files.
 const goFiles = ":(glob)**/*.go"
 
 // changedGoFiles is the Git root of dir and the .go files changed against HEAD below it as
@@ -73,10 +71,10 @@ func gitLines(ctx context.Context, top string, args ...string) (lines []string, 
 	return lines, err
 }
 
-// gitOutput runs one git call in top under ctx, its pathspecs not literal. A non-zero exit is an
+// gitOutput runs one git call in top under ctx. A non-zero exit is an
 // error that holds the first line of stderr; code is then the exit code.
 func gitOutput(ctx context.Context, top string, args ...string) (out []byte, code int, err error) {
-	out, errOut, code, err := gitrun.Run(ctx, top, append([]string{"--no-literal-pathspecs"}, args...), 0, false)
+	out, errOut, code, err := gitrun.Run(ctx, top, args, 0, false)
 	if err != nil {
 		return nil, code, fmt.Errorf("%w: %s: %w", errGit, args[0], err)
 	}

@@ -71,6 +71,7 @@ defmodule Buenzli.Ratchets do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Heex
+  alias Buenzli.Credo.Common.Markers
   alias Buenzli.Credo.ComponentWithoutAttrs
   alias Buenzli.Files
   alias Buenzli.Ratchets.OrderBy
@@ -281,7 +282,7 @@ defmodule Buenzli.Ratchets do
 
   @doc false
   def raw_form_tags(file, source) do
-    lines = Source.numbered(source)
+    lines = marker_lines(file, source)
     heex = heex_lines(file, source)
 
     Enum.count(lines, fn {no, _text} ->
@@ -292,7 +293,7 @@ defmodule Buenzli.Ratchets do
 
   @doc false
   def inline_to_form(file, source) do
-    lines = Source.numbered(source)
+    lines = marker_lines(file, source)
     heex = heex_lines(file, source)
 
     Enum.count(lines, fn {no, _text} ->
@@ -321,13 +322,20 @@ defmodule Buenzli.Ratchets do
         do: {no, line_text}
   end
 
+  # The numbered lines of the file for `Common.marked?/4`, which has to be told of a template.
+  defp marker_lines(file, source) do
+    lines = Source.numbered(source)
+    if String.ends_with?(file, ".heex"), do: Markers.template(lines)
+    lines
+  end
+
   # The shared marker grammar: on the form line or in the comment block above it.
   defp raw_form_marked?(lines, no),
     do: Common.marked?(lines, no, ["raw-form"], previous_line: false)
 
   @doc false
   def for_without_key(file, source) do
-    numbered = Source.numbered(source)
+    numbered = marker_lines(file, source)
 
     file
     |> Common.heex_texts(source)

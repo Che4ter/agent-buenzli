@@ -41,7 +41,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "setup decline core.stacks"
+            "setup decline core.stacks_off"
           ]
         }
       }
@@ -76,9 +76,49 @@
         "exit": 0,
         "context": {
           "event": "SessionStart",
+          "contains": [
+            "setup decline core.stacks_off"
+          ],
+          "not_contains": [
+            "go.staticcheck"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "core.stacks_off",
+        "--root",
+        "@PROJECT@",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined core.stacks_off for @PROJECT@\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
           "not_contains": [
             "core.stacks",
-            "does not list"
+            "does not list",
+            "go.staticcheck"
           ]
         }
       }

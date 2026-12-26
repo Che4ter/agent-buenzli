@@ -77,6 +77,7 @@ type changedFile struct {
 type run struct {
 	hook
 	ev      model.Event
+	env     model.HookEnv
 	base    string // what a message names folders from
 	changed map[string]changedFile
 
@@ -101,21 +102,21 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	dirs := gitcmd.CommitDirs(ev.Command, ev.Cwd)
 	budget := time.Duration(max(1, env.Options.Int("budget_ms", defaultBudget))) * time.Millisecond
 	if env.Explain.Enabled() {
-		explainRun(ctx, env.Explain, ev, dirs, budget)
+		explainRun(ctx, env, ev, dirs, budget)
 		return model.Decision{}, nil
 	}
 	if len(dirs) == 0 {
 		return model.Decision{}, nil
 	}
-	r := h.examine(ctx, ev, dirs, budget)
+	r := h.examine(ctx, ev, env, dirs, budget)
 	return r.decision(ctx, env), nil // the budget does not end the record of what was told
 }
 
 // examine checks the commits of ev in the folders dirs within the budget.
-func (h hook) examine(ctx context.Context, ev model.Event, dirs []string, budget time.Duration) *run {
+func (h hook) examine(ctx context.Context, ev model.Event, env model.HookEnv, dirs []string, budget time.Duration) *run {
 	ctx, cancel := context.WithDeadline(ctx, h.Now().Add(budget))
 	defer cancel()
-	r := &run{hook: h, ev: ev, base: cmp.Or(ev.Root, ev.Cwd), changed: map[string]changedFile{}, packages: map[cargoproj.Reason][]item{}}
+	r := &run{hook: h, ev: ev, env: env, base: cmp.Or(ev.Root, ev.Cwd), changed: map[string]changedFile{}, packages: map[cargoproj.Reason][]item{}}
 	var tops []string // several commits in one worktree are one check
 	for _, dir := range dirs {
 		if top := r.lookUp(ctx, dir, tops); top != "" {
@@ -135,7 +136,11 @@ func (h hook) examine(ctx context.Context, ev model.Event, dirs []string, budget
 // done, and returns its root ("" without one).
 func (r *run) lookUp(ctx context.Context, dir string, done []string) (top string) {
 	top, files, err := cargoproj.ChangedFiles(ctx, dir)
+	files, off := r.env.SwitchedOn(files, top)
 	switch {
+	case err != nil && r.env.OffIn(dir, top):
+		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "skipped", "reason": "switched off"})
+		return top
 	case err != nil && ctx.Err() != nil:
 		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "timeout", "step": "changed files"})
 		r.late = append(r.late, lateLine{short: lateList(r.where(cmp.Or(top, dir)))})
@@ -148,8 +153,12 @@ func (r *run) lookUp(ctx context.Context, dir string, done []string) (top string
 		return ""
 	case slices.Contains(done, top):
 		return ""
+	case len(off) > 0:
+		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "skipped", "reason": "switched off", "files": len(off)})
 	case len(files) == 0:
 		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "skipped", "reason": "no changed Rust files"})
+	}
+	if len(files) == 0 {
 		return top
 	}
 	all := len(files)

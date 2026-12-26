@@ -42,7 +42,7 @@
     {
       "git": [
         "branch",
-        "buenzli/refresh-v0.8.0"
+        "buenzli/refresh-v0.9.0"
       ]
     }
   ],
@@ -83,7 +83,7 @@
         {
           "git": [
             "branch",
-            "buenzli/refresh-v0.8.0-svc"
+            "buenzli/refresh-v0.9.0-svc"
           ]
         }
       ],
@@ -92,7 +92,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "Tell the user: \"the branch buenzli/refresh-v0.8.0 waits for your merge\". Do not run the refresh again.",
+            "Tell the user: \"the branch buenzli/refresh-v0.9.0 waits for your merge\". Do not run the refresh again.",
             "setup decline core.rules_ref --root @PROJECT_Q@ "
           ],
           "not_contains": [

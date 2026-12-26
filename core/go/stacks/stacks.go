@@ -6,7 +6,9 @@
 // only, the detector decides). Present runs the detectors of the defs against the start folders
 // of an event. A detector only stats and reads files; an error counts as "absent" and is logged
 // once per stack (rule INPUT-01: a broken file system never breaks a session). A def without a
-// detector is always present. The core hooks are not a stack: they always run.
+// detector is always present. A project whose buenzli.toml says `stacks = []` wants no stack: the
+// stack is still found (Finding.Off), its hooks leave the files of that project alone. The core
+// hooks are not a stack: they always run.
 package stacks
 
 import (
@@ -17,7 +19,9 @@ import (
 	"slices"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
 // Def is one stack of dispatch.json's top-level "stacks" list.
@@ -68,6 +72,47 @@ type Finding struct {
 	Markers []string // the def's marker names that exist in Root
 	Detect  string   // the detector's name ("" = always present)
 	Err     error    // the detector could not tell (and no other start found the stack)
+	Off     string   // the buenzli.toml whose `stacks = []` switches the stack's hooks off at Root, "" when none does
+}
+
+// SwitchedOff is the buenzli.toml that switches the hooks of the stack of def off in the project of
+// the folder dir, "" when none does or the stack is not there. top is as for a Detector.
+func SwitchedOff(ctx context.Context, detectors map[string]Detector, def Def, dir, top string) string {
+	d, ok := detectors[def.Detect]
+	if !ok {
+		return ""
+	}
+	root, err := run(ctx, d, dir, top)
+	if err != nil || root == "" {
+		return ""
+	}
+	return switchedOff(ctx, d, root, top)
+}
+
+// switchedOff is the buenzli.toml that says `stacks = []` for the stack of d at root: the nearest
+// one with a `stacks` key, from root up to top (without Git only root's own), when the stack has
+// code beside that file. At a Git root without code of the stack the empty list only means that the
+// root has no stack; those below it keep theirs. A file that cannot be read or parsed says nothing
+// here; the setup check reports it.
+func switchedOff(ctx context.Context, d Detector, root, top string) string {
+	atTop := project.SameDir(top)
+	for dir := root; ; dir = filepath.Dir(dir) {
+		if pc, err := fetchrules.ReadConfig(dir); err == nil {
+			if value, ok := pc.Raw()["stacks"]; ok {
+				list, isList := value.([]any)
+				if !isList || len(list) > 0 {
+					return ""
+				}
+				if at, err := run(ctx, d, dir, top); err != nil || !project.SameDir(dir)(at) {
+					return ""
+				}
+				return filepath.Join(dir, fetchrules.ConfigName)
+			}
+		}
+		if top == "" || atTop(dir) || filepath.Dir(dir) == dir {
+			return ""
+		}
+	}
 }
 
 // Detect is, for each def, whether its stack is present and why: the one detection both the hooks and
@@ -106,6 +151,7 @@ func Detect(ctx context.Context, detectors map[string]Detector, starts []string,
 			}
 			if root != "" {
 				f.Present, f.Root, f.Start, f.Err = true, root, start, nil
+				f.Off = switchedOff(ctx, d, root, top)
 				for _, m := range def.Markers {
 					if _, err := os.Stat(filepath.Join(root, m)); err == nil {
 						f.Markers = append(f.Markers, m)

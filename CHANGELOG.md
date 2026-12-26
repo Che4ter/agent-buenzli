@@ -4,6 +4,82 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release says 
 and lists its changes in one subsection per area (core, elixir, android, go, rust, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.9.0 (2026-12-26)
+
+### Upgrading from 0.8.0
+
+Update the plugin and the binary first, then the pins. Rules change in text; new are ANDSEC-23 and ANDSEC-24, no id is retired.
+
+- **Plugin:** Claude Code `claude plugin marketplace update agent-buenzli`, then `claude plugin update agent-buenzli@agent-buenzli` (in each project that has a project- or local-scope install); Codex `codex plugin marketplace upgrade`.
+- **Projects that run `buenzli fetch-rules`** (Go, Android, Rust): first move the binary CI installs to 0.9.0, then run `buenzli refresh` with the updated plugin's binary and merge its branch (by hand: set `ref = "v0.9.0"` in `buenzli.toml`, run `buenzli fetch-rules --root .` and commit the result).
+- **Elixir, Credo first:** the package needs Credo 1.7.16 or newer. When `mix.lock` holds an older one, run `mix deps.update credo` and commit it before the next step, which otherwise stops with "Hex dependency resolution failed".
+- **Elixir:** run `buenzli refresh` with the updated plugin's binary, merge its branch and run `mix deps.get` (by hand: set `tag: "v0.9.0"` on `:buenzli_elixir`, run `mix deps.update buenzli_elixir` and `mix buenzli.rules_sync`, and commit `mix.exs`, `mix.lock` and `.claude/rules/`).
+- **Elixir, `.heex` files:** seven checks you already have now read them, so `mix credo --strict` can report sites that were always there. Fix them, mark them with a HEEx comment, or record them once with `mix buenzli.credo_baseline --write --allow-rise` and commit the file.
+- **Elixir, new checks ObanDiscardReturn, UploadWithoutLimits and IndexFromParams:** a copied Credo config does not list them. Add their entries from `config.credo.exs.example`, run `mix credo --strict`, then fix what it reports or record it as above.
+- **Elixir, a script that runs Credo on changed files only:** the one of the README left changed `.heex` files out; copy its new lines, or add `*.heex` to a script of your own.
+- **Elixir, `Buenzli.QueryBudget`:** a test whose event name matched no repo passed with 0 and now raises; name the event the message lists, or pass `expect_none: true`. With two repos and no `event:` a count can rise. `event/1` is gone.
+- **Elixir, projects that use `Buenzli.Ratchets`:** `for_without_key` and `raw_form_tags` can change (elixir, below). Run `mix buenzli.ratchets --write` once and commit the file; a count that rose needs `--allow-rise`.
+- **Projects with `stacks = []`:** the empty list now switches the hooks of every stack beside that `buenzli.toml` off, not only its rules. To keep the hooks, list the stack. The setup check asks once more, also where its question about the rules was declined.
+- **Projects with the pre-commit gate `buenzli spec-check --staged`:** a plan that cannot be checked against its spec now stops the commit (exit code 3), and the note says what to write: in the plan `**Spec:** <path from the project root>`, or `**Spec:** none: <reason>` for a plan without a spec; in a spec without a flow table the table, or the line "Screens, actors and data flow: not applicable: <reason>".
+- **Rust:** a module that parses outside data may drop a lint from its RSSEC-09 line that its lint table already sets.
+- A project still pinned at 0.7 is outside the supported range and is told so at session start; follow the 0.8.0 steps below as well.
+
+### core
+
+- Supported range: 0.8 to 0.9 (package pins and generated-header version 1); outside it the setup check names the fix.
+- **WRITE-01:** an outside receiver that takes no dedupe key: read back after an unknown outcome, before any repeat. **WRITE-03:** "try again" is allowed where a repeat has no second effect.
+- **FS-03:** a refused save goes on once the user confirms it, and a planned step that cannot run because of the file stays pending and is not marked done.
+- **SUPPLY-01:** an action pinned by its commit does not pin what it downloads; read it at each bump (seen in cargo-deny-action v2.1.5, whose Dockerfile checks no hash).
+- Shorter wording without a change in meaning: FS-01, FS-03, INPUT-02, INPUT-03, STRUCT-01, WRITE-01, WRITE-04. The review questions of STRUCT-03, STRUCT-05, STRUCT-06, TIME-02 and WRITE-03, which repeated the rule, are gone. The rule load of a source file edit stays below that of 0.8.0 in the Elixir and Go stacks and in a Rust project without a module.
+- **Skill `rules-migrate`:** a hand-copied rule with other text that the owner keeps can get an id of the project's own prefix, so that one id does not have two texts.
+- **Skill `find-faults`** (new, both harnesses, on request only): one or two fresh readers search one area for faults a user can meet; the session then groups them by the structural cause that let them happen and hands over causes and single faults without changing anything. In a trial on two areas of one web application this one-paragraph brief named about twice as many faults that matter as a flow of several readers and critics with twelve criteria (19 against 9 per run); the project tested 42 of the faults named in that trial, all were real. With the skill, the reports on the same two areas brought 24 of 45 faults together under seven causes; without it they proposed a repair per fault. The project judged none of the seven wrong (its own analysis, made independently, had three of them) and tested 20 faults that were new to it: 18 real, 1 wrong, 1 undecided.
+- **Process:** `checks.md` section 4, "Keep a decided structure": what holds a structure after a rebuild (impossible to write, a lint entry, a test over all cases whose list comes from the code), in this order. The sections after it moved up by one. `spec-review.md` question 8 asks for it, and a spec that gives something one owner is reviewed even when it changes no screen. In a trial five of six fresh authors named such a check on their own, three of them for a part only and none a lint entry; a reader with the question found ways around in all six specs.
+- **Process:** `working-with-agents.md` section 10, how to ask for a review of the architecture: one sentence to a fresh session. In a trial on four old project states it named more of the later rebuilds than a skill made for it, so no skill ships.
+
+- **`buenzli spec-check` has exit code 3:** no findings, and a file that no rule could check (it cannot be read, or the plan names no spec that can be read or none with its flow section; its note says why). It was 0, and still is for a plan that is history, the README of the plans and a project with `ui = false`. The pre-commit gate `--staged` now stops such a commit; a plan without a spec says `**Spec:** none: <reason>`, and the note names both forms. A note about one rule or one name leaves the code 0.
+- **The caller's `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`, `GIT_NOGLOB_PATHSPECS` and `GIT_ICASE_PATHSPECS` change no hook any more.** With one of the first two set, the checks after a shell command saw no changed file and no Go module was found, without a word.
+- **`stacks = []` switches the hooks off** of every stack that has code beside that `buenzli.toml` (before, only its rules were left out). It holds for the files of that project, wherever the session works; a commit with files of several projects is checked for those that have the hooks on. The setup check says so and offers to list the stack, now for Elixir too, and asks for nothing else of a stack that is switched off; a no is kept under `core.stacks_off`. **Upgrading:** a project that wants the hooks lists its stack.
+- **`fetch-rules` names globs that match no file:** a glob of `[code]` or `[overrides]` without a file in the project loads no rule and looked right. A warning, also with `--check`; the exit code stays 0.
+- **A shell command with very many open parentheses** is read in one pass before a commit; 256 KB took 16 seconds.
+
+### elixir
+
+- **ForbiddenCall:** a row can say `baseline: false`; no baseline entry covers its hits. For a call that only its owner may make: the baseline counts per file, all rows together, so a new hit could take the place of a removed one. No effect on existing rows and baselines. README, "Holding an owner": the row, and what it does not see.
+- **Credo 1.7.16 or newer:** `mix.exs` allowed every 1.7, but the package does not compile with 1.7.14 and 1.7.15. A project whose lock holds an older one runs `mix deps.update credo`.
+- **Skill `adopt`, step 10 (optional):** sets up `boundary` with four boundaries, so that the web code cannot use `Repo` and no context can use the web code. SEC-01 named this check before, but nothing set it up. Tried on a new Phoenix project.
+
+- **`.heex` files are checked** (README, "Templates"): seven checks read templates themselves, in a full run, a run on one file and the hook after an edit. Until now they saw `~H` only and no run said so. New sites can appear in an existing project: fix them, mark them with a HEEx comment, or take them over once with `mix buenzli.credo_baseline --write --allow-rise`. Baseline effect per check, on two public Phoenix apps with 200 templates together:
+  - `UnsafeApi`: every template, `raw/1` and an external `redirect` of a value that is not literal; 12 new sites. Its message names the HEEx comment for a site in a template or a multi-line `~H`.
+  - `PhxClickOnlyOnButtonOrLink`: every template; 1.
+  - `NoInlineStyle`: every template but those of a mail; 3.
+  - `ForWithoutKey` (2), `ForBlockWithoutKey` (2), `NoAssignsAsValue` (6), `NoDynamicAttrSpread` (2): only templates that LiveView provably renders; change tracking does nothing in the others.
+- **New checks, hard** (add them to a copied Credo config from `config.credo.exs.example`, then fix what they report or run `mix buenzli.credo_baseline --write --allow-rise`):
+  - `ObanDiscardReturn` (OBAN-03): a worker that returns `:discard` or `{:discard, reason}`; Oban deprecates both for `{:cancel, reason}`. Marker `# discard-ok: <reason>`.
+  - `UploadWithoutLimits` (WEB-14): `allow_upload/3` without `accept:`, `max_entries:` or `max_file_size:`, or with `accept: :any` and no `# upload-any-ok: <reason>`. WEB-14 now names that marker; a plain comment does not count.
+  - `IndexFromParams` (WEB-20): a list index in `handle_event/3` that comes from the browser without a range check. Marker `# index-ok: <reason>`.
+- **New checks, advisory** (not in the example config, fewer than 5 sites on public apps): `HashedDomId` (LV-40), a DOM id from a hash, marker `dom-id-ok`; `AsyncResultWithoutFailed` (LV-04), an `<.async_result>` without a `:failed` slot, marker `async-failed-ok`. Both read `.heex` files too.
+- **New test helper `Buenzli.SchemaAssert`** (MIG-08, PostgreSQL): `assert_foreign_keys_indexed(MyApp.Repo)` fails for every foreign key without an index, for new tables too. An index `WHERE user_id IS NOT NULL` counts, since PostgreSQL uses it for the lookup of a delete. For a composite key like `(post_id, org_id)` on `posts (id, org_id)` an index on `post_id` is enough here, since `posts.id` is unique by itself; MIG-08 still asks new tables for the whole key.
+- **`ForWithoutKey`:** a `:for` over the errors of a form field (`@form[:name].errors`) needs no key. The baseline can fall.
+- **Markers in a `.heex` file:** a `#` counts only inside an EEx tag; elsewhere it is text on the page and exempts nothing. No check read templates before. The ratchets `raw_form_tags` and `for_without_key` did, and can count more where such a text stood.
+- **A module with `use X, live_view: opts`** or `live_component: opts` counts as a LiveView or LiveComponent, as `use X, :live_view` does.
+- **`embed_templates` with options that are not a literal list** (`@opts`) no longer ends the Credo run of `ForWithoutKey` and `ForBlockWithoutKey`; `**/` in its pattern reaches every level, as in Phoenix.
+- **`Buenzli.QueryBudget.count/3` no longer answers 0 when it cannot know:** when it counted no query and no running repo sends the event it listened to, it raises and names the events of the running repos. Before, a mistyped event or a repo with another name made `assert n == 0` pass always. Without `event:` and without `config :buenzli_elixir, :query_event` it now listens to every running repo, so in a project with two repos a count can rise. `expect_none: true` accepts a 0 for an event that no repo names. `event/1` is gone.
+- **Baseline and `credo:disable`:** a site that a Credo comment drops is in no count of a `mix credo` run either. Before, `--write` left it out and the run counted it, so the run reported the other sites of the file as above their allowance.
+- **`BangInEvent`:** `:ok = f(x)` is no hit when a clause of `f` ends in a call of `f` itself and the others in `:ok`.
+- **Hook `credo_changed`:** also runs after an edit of a `.heex` file. It needs the package at 0.9.0; with an older one the run finds nothing in a template.
+- **README, "Credo on changed files only":** the script names changed `.heex` files too. Copy the new lines when you use it.
+
+### android
+
+- **Secrets stay out of the saved state.** ANDUI-12, ANDUI-34 and ANDARCH-28 told an agent to keep text input in the saved state, a PIN or a password too. They name the exception now. New: ANDSEC-23 (a secret never enters `rememberSaveable`, `rememberTextFieldState()`, `SavedStateHandle` or a navigation key) and ANDSEC-24 (a secret that is no account password stays out of autofill). The text arrives with the new `ref`.
+
+### rust
+
+- **README, "Bans per module":** a test that names the files that may lift a ban of `clippy.toml`; Clippy itself accepts the same `#[expect]` in any module. What the test does not see is listed there.
+- **RS-05:** the release half of a `test-util` switch (RSTEST-11) is no fault. **RS-08:** an item another workspace member uses is not `pub(crate)`. **RS-67:** the 150 lines come from `clippy.toml`; Clippy's default is 100. **RSERR-03:** its two lints do not see `drop(f())`. **RSSEC-09:** the module's line leaves out a lint the table already sets, because its `warn` would lower a `deny` (RSDEP-07). **RSASYNC-03:** a client's own `.timeout(…)` or `.read_timeout(…)` is a deadline too.
+- **README, "Migration":** what counts as "nothing is lost", file names beside ids in dated documents, what to compare besides the lint table, Clippy for each shipped target before fixes are committed, and own rules that contradict a generated one name the id they replace.
+- The Rust suites run with Rust 1.101.0; the hooks read the messages of its cargo, Clippy and rustfmt as before.
+
 ## v0.8.0 (2026-12-26)
 
 ### Upgrading from 0.7.0

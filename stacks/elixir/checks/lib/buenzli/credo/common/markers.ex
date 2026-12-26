@@ -55,14 +55,18 @@ defmodule Buenzli.Credo.Common.Markers do
 
   @doc """
   True when any line between `from` and `to` (inclusive), or the comment block directly
-  above `from`, carries a reasoned marker.
+  above `from`, carries a reasoned marker. `previous_line:` as in `marked?/4`.
   """
-  def marked_between?(lines, from, to, markers) when is_integer(from) and is_integer(to) do
-    any_marker?(lines, markers, [], (from - 1)..to//1, from) or
+  def marked_between?(lines, from, to, markers, opts \\ [])
+
+  def marked_between?(lines, from, to, markers, opts) when is_integer(from) and is_integer(to) do
+    first = if Keyword.get(opts, :previous_line, true), do: from - 1, else: from
+
+    any_marker?(lines, markers, [], first..to//1, from) or
       anchored?(lines, from, &any_marker?(lines, markers, [], [], &1))
   end
 
-  def marked_between?(_lines, _from, _to, _markers), do: false
+  def marked_between?(_lines, _from, _to, _markers, _opts), do: false
 
   # A marker `mix format` moved above the element that holds `line` (`Anchors.anchor/2`).
   defp anchored?(lines, line, marked_at) do
@@ -115,32 +119,78 @@ defmodule Buenzli.Credo.Common.Markers do
   #
   # In Elixir source the strings, charlists and heredocs are blanked first: a `#` or a `<%!--`
   # that is not a comment disappears. A HEEx comment lives in a `~H` sigil, which that blanking
-  # leaves alone. A `.heex` file is no Elixir: an apostrophe in its text would blank the lines
-  # below it, so its HEEx comments are read from the raw text.
+  # leaves alone. In text that does not parse an apostrophe can blank the lines below it, so its
+  # HEEx comments are read from the raw text. That it is a template is never guessed from that:
+  # who reads one says so (`template/1`), and only then does a `#` count in EEx tags alone.
   defp readings(lines), do: LineMemo.fetch(lines, :readings, &build_readings/1)
 
   defp build_readings(lines) do
+    source = source(lines)
+
+    case Code.string_to_quoted(source, emit_warnings: false) do
+      {:ok, ast} -> elixir_readings(lines, source, ast)
+      _error -> unparsed_readings(lines, source)
+    end
+  end
+
+  defp elixir_readings(lines, source, ast) do
+    blanked = blanked_lines(lines, source)
+    texts = Map.new(blanked, fn {no, text} -> {no, [{"(#|<%!--)", text}]} end)
+    with_comments(texts, by_number(lines), {blanked, blanked}, Heex.sigil_texts(ast))
+  end
+
+  defp unparsed_readings(lines, source) do
+    raw = by_number(lines)
+    blanked = blanked_lines(lines, source)
+    texts = Map.new(raw, fn {no, text} -> {no, [{"<%!--", text}, {"#", blanked[no]}]} end)
+    with_comments(texts, raw, {raw, blanked}, [{1, source}])
+  end
+
+  defp template_readings(lines) do
     raw = by_number(lines)
     source = source(lines)
-    blanked = blanked_lines(lines, source)
+    code = eex_code(source)
+    texts = Map.new(raw, fn {no, text} -> {no, [{"<%!--", text}, {"#", code[no]}]} end)
+    # A line is a comment only when nothing of the page stands beside the tag.
+    alone = Map.new(raw, fn {no, text} -> {no, if(tag_alone?(text), do: code[no], else: "")} end)
+    with_comments(texts, raw, {raw, alone}, [{1, source}])
+  end
 
-    {plain, texts, bodies} =
-      case Code.string_to_quoted(source, emit_warnings: false) do
-        {:ok, ast} ->
-          {blanked, Map.new(blanked, fn {no, text} -> {no, [{"(#|<%!--)", text}]} end),
-           Heex.sigil_texts(ast)}
+  defp tag_alone?(text),
+    do: text =~ ~r/^\s*#/ or String.trim(Regex.replace(~r/<%=?\s*#.*?%>/, text, "")) == ""
 
-        _error ->
-          {raw, Map.new(raw, fn {no, text} -> {no, [{"<%!--", text}, {"#", blanked[no]}]} end),
-           [{1, source}]}
-      end
-
+  # `plain` is read for lines that hold only HEEx comments, `hashes` for lines that hold a `#`.
+  defp with_comments(texts, raw, {plain, hashes}, bodies) do
     multi = for {_start, [_, _ | _]} = comment <- heex_comments(bodies), do: comment
 
     %{
       texts: multi |> Enum.flat_map(&comment_texts/1) |> Enum.reduce(texts, &add_text/2),
-      comments: comment_lines(raw, plain, blanked, multi)
+      comments: comment_lines(raw, plain, hashes, multi)
     }
+  end
+
+  @doc """
+  Says that `lines` are those of a template, for the reads of the calling process until it reads
+  another file. Without it a `#` on the page is read as a comment.
+  """
+  def template(lines) do
+    LineMemo.fetch(lines, :readings, &template_readings/1)
+    :ok
+  end
+
+  # The code inside the EEx tags of a `.heex` file, as `line number => text`: only there does a
+  # `#` open a comment, elsewhere it is text on the page.
+  defp eex_code(source) do
+    ~r/<%(?!!--).*?%>/s
+    |> Regex.split(source, include_captures: true)
+    |> Enum.map_join(fn part ->
+      if String.starts_with?(part, "<%") and not String.starts_with?(part, "<%!--"),
+        do: part |> String.replace_prefix("<%", "  ") |> String.replace_suffix("%>", "  "),
+        else: String.replace(part, ~r/[^\n]/, " ")
+    end)
+    |> String.split("\n")
+    |> Enum.with_index(1)
+    |> Map.new(fn {text, no} -> {no, text} end)
   end
 
   defp add_text({no, text}, texts),
@@ -254,7 +304,7 @@ defmodule Buenzli.Credo.Common.Markers do
 
   def credo_disabled_with_reason?(_lines, _line, _check), do: false
 
-  defp raw_comment?(text), do: is_binary(text) and Regex.match?(~r/^\s*(#|<%!--)/, text)
+  defp raw_comment?(text), do: is_binary(text) and Regex.match?(~r/^\s*(#|<%!--|<%=?\s*#)/, text)
   defp hash_comment?(text), do: is_binary(text) and Regex.match?(~r/^\s*#/, text)
 
   # True when the text holds the name of one of the markers, whatever stands around it.

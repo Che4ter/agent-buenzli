@@ -115,22 +115,37 @@ defmodule Buenzli.Credo.Common.Reads do
 
   @doc """
   True when `module.fun/arity` is in the run and every clause a call reaches ends in a literal
-  `:ok`, with no `rescue`, `catch` or `else` part: `:ok = ...` on it cannot fail to match.
+  `:ok` or in a call of the same function and arity (one at least in `:ok`), with no `rescue`,
+  `catch` or `else` part: `:ok = ...` on it cannot fail to match.
   """
   @spec always_ok?(ProjectIndex.t() | ProjectIndex.handle(), String.t(), atom(), arity()) ::
           boolean()
   def always_ok?(index, module, fun, arity) do
     with {:ok, entry} <- ProjectIndex.module(index, module),
          [_ | _] = keys <- Calls.reachable(entry.funs, fun, arity) do
-      Enum.all?(keys, fn key -> Enum.all?(entry.funs[key], &ok_tail?(&1.body)) end)
+      Enum.all?(keys, fn key ->
+        tails = Enum.map(entry.funs[key], &tail(&1.body, key))
+        :ok in tails and Enum.all?(tails, &(&1 in [:ok, :same]))
+      end)
     else
       _ -> false
     end
   end
 
-  defp ok_tail?([{:do, {:__block__, _, [_ | _] = exprs}}]), do: ok_tail?(do: List.last(exprs))
-  defp ok_tail?([{:do, expr}]), do: expr == :ok
-  defp ok_tail?(_), do: false
+  # What a clause of `key` ends in: `:ok`, `:same` (a call of the same function) or `:other`.
+  defp tail([{:do, {:__block__, _, [_ | _] = exprs}}], key),
+    do: tail([do: List.last(exprs)], key)
+
+  defp tail([{:do, :ok}], _key), do: :ok
+
+  defp tail([{:do, expr}], {fun, arity}) do
+    case Calls.unpipe(expr) do
+      {^fun, _, args} when is_list(args) and length(args) == arity -> :same
+      _ -> :other
+    end
+  end
+
+  defp tail(_body, _key), do: :other
 
   @doc """
   `effect/4` for a call whose arity is not known (a name in a template): the worst of every

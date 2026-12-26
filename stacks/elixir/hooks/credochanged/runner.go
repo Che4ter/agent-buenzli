@@ -192,8 +192,10 @@ func runCredoCapped(parent context.Context, root, rel string, budget time.Durati
 	if err != nil {
 		return nil, err
 	}
-	if err := unread(errText, issues); err != nil {
-		return nil, err
+	if !isTemplate(rel) {
+		if err := unread(errText, issues); err != nil {
+			return nil, err
+		}
 	}
 	return issues, nil
 }

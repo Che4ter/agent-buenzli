@@ -11,7 +11,8 @@ defmodule Buenzli.Credo.UnreadSourceFile do
       Reports each such `.ex` or `.exs` file once, without a line. Fix the syntax; for a timeout
       set `parse_timeout: 60_000` in the Credo config (beside `checks:`); list a file that is not
       meant to parse in `files: excluded:` of `.credo.exs`, beside the entries it has. A `.heex`
-      file is not reported: Credo reads no templates. A run on stdin reports nothing.
+      file is not reported: Credo itself reads no template, the checks that need one read it
+      themselves (package README, "Templates"). A run on stdin reports nothing.
 
       It says something about the run, not about the code, so there is no marker and the
       baseline does not hold it. It takes the files of the run; a `files:` param has no effect.
