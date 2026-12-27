@@ -264,8 +264,9 @@ func codeProblem(output string) bool {
 		slices.ContainsFunc(loadMessages, func(m string) bool { return strings.Contains(output, m) })
 }
 
-// diagnosticFile is the file of a diagnostic of the go command or vet, at the start of its line.
-var diagnosticFile = regexp.MustCompile(`(?m)^\s*(?:vet: )?(.+?\.go):\d+:`)
+// diagnosticFile is the file of a diagnostic of the go command or vet, at the start of its line. Vet
+// puts the name of its program before it, which is vet.exe on Windows.
+var diagnosticFile = regexp.MustCompile(`(?m)^\s*(?:vet(?:\.exe)?: )?(.+?\.go):\d+:`)
 
 // folderOfError is the folder of a load message that names one.
 var folderOfError = regexp.MustCompile(`(?m)(?:found packages .+ and .+|build constraints exclude all Go files|no non-test Go files) in (.+?)\r?$`)

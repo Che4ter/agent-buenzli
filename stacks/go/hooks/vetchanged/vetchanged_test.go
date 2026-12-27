@@ -1126,6 +1126,7 @@ func TestPackageStoppedByAnotherIsTold(t *testing.T) {
 		{"excluded there", "package example.com/m/sub\n\timports example.com/m/exc: build constraints exclude all Go files in {root}/exc\n", told},
 		{"two packages there", "sub/a.go:3:8: found packages two (a.go) and other (b.go) in {root}/two\n", told},
 		{"its own error", "# example.com/m/sub\nvet: sub/a.go:3:23: cannot use \"x\" (untyped string constant) as int value in return statement\n", ""},
+		{"its own error, on Windows", "# example.com/m/sub\nvet.exe: sub/a.go:3:6: expected 'IDENT', found '{'\n", ""},
 		{"both", "# example.com/m/dep\ndep/dep.go:3:23: undefined: x\n# example.com/m/sub\nsub/a.go:3:1: undefined: y\n", ""},
 		{"two packages in its folder", "found packages m (a.go) and other (b.go) in {root}/sub\n", ""},
 		{"an import cycle", "package example.com/m/sub\n\timports example.com/m/b from a.go\n\timports example.com/m/sub from b.go: import cycle not allowed\n", ""},

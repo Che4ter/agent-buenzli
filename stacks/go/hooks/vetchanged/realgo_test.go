@@ -2,6 +2,7 @@ package vetchanged
 
 import (
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -53,7 +54,7 @@ func TestWithTheRealGo(t *testing.T) {
 				t.Setenv(k, v)
 			}
 			root := module(t, files)
-			toldOnce(t, hook{}, root, tc.edit, t.TempDir(), tc.want)
+			toldOnce(t, hook{}, root, tc.edit, t.TempDir(), filepath.FromSlash(tc.want))
 		})
 	}
 }
