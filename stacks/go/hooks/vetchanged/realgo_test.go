@@ -1,0 +1,59 @@
+package vetchanged
+
+import (
+	"os/exec"
+	"testing"
+)
+
+// TestWithTheRealGo: what the installed go prints for a package that it does not vet is read right.
+func TestWithTheRealGo(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go on PATH")
+	}
+	const (
+		broken  = "Not checked (a package it imports does not build): "
+		leftOut = "Not checked (go vet: not in this host's build): "
+	)
+	files := map[string]string{
+		"x/internal/y/y.go": "package y\n",
+		"inter/a.go":        "package inter\n\nimport _ \"example.com/m/x/internal/y\"\n",
+		"user/a.go":         "package user\n\nimport _ \"example.com/m/inter\"\n",
+		"tests/a_test.go":   "package tests\n",
+		"needs/a.go":        "package needs\n\nimport _ \"example.com/m/tests\"\n",
+		"c1/a.go":           "package c1\n\nimport _ \"example.com/m/c2\"\n",
+		"c2/a.go":           "package c2\n\nimport _ \"example.com/m/c1\"\n",
+		"cyc/a.go":          "package cyc\n\nimport _ \"example.com/m/c1\"\n",
+		"syntax/a.go":       "package syntax\n\nfunc {\n",
+		"build/a.go":        "package build\n",
+		"build/tag.go":      "//go:build e2e\n\npackage build\n\nimport \"fmt\"\n\nfunc f() { fmt.Printf(\"%d\", \"x\") }\n",
+		"build/_x.go":       "package build\n",
+		"build/c.go":        "package build\n\nimport \"C\"\n",
+		"only/a.go":         "//go:build e2e\n\npackage only\n",
+	}
+	for name, tc := range map[string]struct {
+		edit string
+		env  map[string]string
+		want string
+	}{
+		"its own forbidden import":           {edit: "inter/a.go"},
+		"the forbidden import of another":    {edit: "user/a.go", want: broken + "user"},
+		"an import with test files only":     {edit: "needs/a.go", want: broken + "needs"},
+		"its own import cycle":               {edit: "c1/a.go"},
+		"the import cycle of others":         {edit: "cyc/a.go", want: broken + "cyc"},
+		"its own syntax error":               {edit: "syntax/a.go"},
+		"a tag that is not set":              {edit: "build/tag.go", want: leftOut + "build/tag.go"},
+		"a tag that GOFLAGS sets, in quotes": {edit: "build/tag.go", env: map[string]string{"GOFLAGS": "'-tags=e2e'"}, want: header + "\nbuild/tag.go:7: fmt.Printf format %d has arg \"x\" of wrong type string"},
+		"a name with an underscore":          {edit: "build/_x.go", want: leftOut + "build/_x.go"},
+		"cgo that is off":                    {edit: "build/c.go", want: leftOut + "build/c.go"},
+		"the only file of its folder":        {edit: "only/a.go", want: leftOut + "only/a.go"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("CGO_ENABLED", "0")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			root := module(t, files)
+			toldOnce(t, hook{}, root, tc.edit, t.TempDir(), tc.want)
+		})
+	}
+}

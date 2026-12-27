@@ -1,10 +1,12 @@
 // Package gonotice words the notices the Go hooks give for what they did not check, each told
-// once per agent of a session per module and cause (Key). One kind of cause is a Go tool run
+// once per agent of a session per module and cause (Key), or per folder or file where the cause is
+// its own. One kind of cause is a Go tool run
 // that checked nothing because the module's dependencies cannot be loaded, which it also
 // recognises (ClassifyIn). The other leaves single folders unchecked: output over the cap, a run
 // out of time or failed, a missing go or toolchain, a package that does not load, a folder whose
 // Go files build constraints all exclude, a staticcheck.conf that cannot be read, a list of changed
-// files or a module lock or queue that cannot be used (Unchecked). These are per hook, so that one
+// files or a module lock or queue that cannot be used (Unchecked). A git that cannot compare a file
+// with HEAD leaves that file unchecked. These are per hook, so that one
 // hook's notice does not silence the other's.
 //
 // The Go hooks run their tools with GOPROXY=off and never download, so after a change to the
@@ -45,24 +47,36 @@ const (
 
 // The causes that leave package folders unchecked, one per hook and reason.
 const (
-	VetOverCap             Cause = "vet_over_cap"
-	VetTimeout             Cause = "vet_timeout"
-	VetNoGo                Cause = "vet_no_go"
-	VetNoToolchain         Cause = "vet_no_toolchain"
-	VetFailed              Cause = "vet_failed"
-	VetLockUnusable        Cause = "vet_lock_unusable"
-	VetQueueFailed         Cause = "vet_queue_failed"
-	StaticcheckOverCap     Cause = "staticcheck_over_cap"
-	StaticcheckNoGo        Cause = "staticcheck_no_go"
-	StaticcheckNoToolchain Cause = "staticcheck_no_toolchain"
-	StaticcheckTooOld      Cause = "staticcheck_too_old"
-	StaticcheckFailed      Cause = "staticcheck_failed"
-	StaticcheckNoPackage   Cause = "staticcheck_no_package"
+	VetOverCap      Cause = "vet_over_cap"
+	VetTimeout      Cause = "vet_timeout"
+	VetNoGo         Cause = "vet_no_go"
+	VetNoToolchain  Cause = "vet_no_toolchain"
+	VetFailed       Cause = "vet_failed"
+	VetLockUnusable Cause = "vet_lock_unusable"
+	VetQueueFailed  Cause = "vet_queue_failed"
+	VetGitFailed    Cause = "vet_git_failed" // names files
+	// VetDependency is a package that go vet did not reach since one that it imports does not
+	// build.
+	VetDependency Cause = "vet_dependency"
+	// VetAnalyzerFailed names the folder with the analyzers (AddPart).
+	VetAnalyzerFailed Cause = "vet_analyzer_failed"
+	VetNoGofmt        Cause = "vet_no_gofmt" // names files
+	// VetExcludedFile and StaticcheckExcludedFile are a changed file that the build on this host
+	// leaves out (gotool.LeftOut), in a folder that may hold others.
+	VetExcludedFile         Cause = "vet_excluded_file"
+	StaticcheckExcludedFile Cause = "staticcheck_excluded_file"
+	StaticcheckOverCap      Cause = "staticcheck_over_cap"
+	StaticcheckNoGo         Cause = "staticcheck_no_go"
+	StaticcheckNoToolchain  Cause = "staticcheck_no_toolchain"
+	StaticcheckTooOld       Cause = "staticcheck_too_old"
+	StaticcheckFailed       Cause = "staticcheck_failed"
+	StaticcheckNoPackage    Cause = "staticcheck_no_package"
 	// StaticcheckNoPackageMaybe is a run in which perhaps no package loaded: not
 	// StaticcheckNoPackage, so that it does not silence that later.
 	StaticcheckNoPackageMaybe Cause = "staticcheck_no_package_maybe"
 	StaticcheckListTimeout    Cause = "staticcheck_list_timeout"
 	StaticcheckListFailed     Cause = "staticcheck_list_failed"
+	StaticcheckGitFailed      Cause = "staticcheck_git_failed" // names files
 	// StaticcheckPartial, StaticcheckExcluded and StaticcheckMaybe are what a partial run leaves
 	// unchecked: they do not say that no package is known to be loaded, so they have keys of their
 	// own.
@@ -90,6 +104,16 @@ func (c Cause) why() string {
 		return "staticcheck is built with an older Go"
 	case VetFailed:
 		return "go vet failed"
+	case VetDependency:
+		return "a package it imports does not build"
+	case VetAnalyzerFailed:
+		return "an analyzer of go vet failed"
+	case VetNoGofmt:
+		return "formatting: no gofmt in this Go's GOROOT/bin, install it there"
+	case VetExcludedFile:
+		return "go vet: not in this host's build"
+	case StaticcheckExcludedFile:
+		return "not in this host's build"
 	case VetLockUnusable:
 		return "lock unusable"
 	case VetQueueFailed:
@@ -100,7 +124,7 @@ func (c Cause) why() string {
 		return "a package does not load"
 	case StaticcheckNoPackageMaybe:
 		return "perhaps not loaded: a package does not load"
-	case StaticcheckListFailed:
+	case VetGitFailed, StaticcheckListFailed, StaticcheckGitFailed:
 		return "git failed"
 	case StaticcheckPartial:
 		return "does not load, nor do packages that import it"
@@ -114,6 +138,18 @@ func (c Cause) why() string {
 		return "perhaps stopped by a staticcheck.conf that cannot be read"
 	}
 	return ""
+}
+
+// ofPlace reports whether c is something of the named folder or file itself, so that a notice for one
+// says nothing about the next. Any other cause (no go, a git that fails, a run out of time) is one of
+// the module and the machine.
+func (c Cause) ofPlace() bool {
+	switch c {
+	case VetDependency, VetAnalyzerFailed, VetExcludedFile, StaticcheckExcludedFile,
+		StaticcheckNoPackage, StaticcheckPartial, StaticcheckExcluded:
+		return true
+	}
+	return false
 }
 
 // markers are the texts of the go command (and of staticcheck's compile entries, which carry its
@@ -268,49 +304,78 @@ func Text(rel string, cause Cause, folders []string) string {
 	return fmt.Sprintf("Go checks skipped in %s: %s, then the checks resume.", where, why)
 }
 
-// Unchecked collects the package folders one run left unchecked, per module and cause. The zero
+// Unchecked collects the package folders, or files, one run left unchecked, per module and cause. The zero
 // value is empty.
 type Unchecked struct {
 	keys    []reported.Key
-	folders map[reported.Key][]string
+	folders map[reported.Key][]place
+	lines   map[reported.Key]reported.Key // the module and cause of each key, whose notices share a line
 }
 
-// Add records the folders (absolute paths) of the module at root as unchecked for cause.
+// place is a folder or file, and the part of its check that is missing ("" for all of it).
+type place struct{ path, part string }
+
+// Add records the folders, or files (absolute paths), of the module at root as unchecked for cause.
 func (u *Unchecked) Add(root string, cause Cause, folders ...string) {
-	k := Key(root, cause)
 	for _, d := range folders {
-		if slices.Contains(u.folders[k], d) {
-			continue
-		}
-		if u.folders == nil {
-			u.folders = map[reported.Key][]string{}
-		}
-		if len(u.folders[k]) == 0 {
-			u.keys = append(u.keys, k)
-		}
-		u.folders[k] = append(u.folders[k], d)
+		u.AddPart(root, cause, d, "")
 	}
 }
 
-// Keys are the notice keys of what was added, in the order first added.
+// AddPart is Add for one folder of which only part was not checked; the notice says so behind the
+// folder.
+func (u *Unchecked) AddPart(root string, cause Cause, folder, part string) {
+	line, p := Key(root, cause), place{folder, part}
+	k := line
+	if cause.ofPlace() {
+		k = Key(folder, cause)
+	}
+	if slices.Contains(u.folders[k], p) {
+		return
+	}
+	if u.folders == nil {
+		u.folders, u.lines = map[reported.Key][]place{}, map[reported.Key]reported.Key{}
+	}
+	if len(u.folders[k]) == 0 {
+		u.keys = append(u.keys, k)
+		u.lines[k] = line
+	}
+	u.folders[k] = append(u.folders[k], p)
+}
+
+// Keys are the notice keys of what was added, in the order first added: one per module and cause, or
+// one per folder or file where the cause is its own.
 func (u *Unchecked) Keys() []reported.Key { return u.keys }
 
-// Append adds to text, a line each, the notices of keys that still fit into the room env leaves,
-// the folders relative to cwd. A notice whose folders do not all fit names those that do and
+// Append adds to text the notices of keys that still fit into the room env leaves, a line for each
+// module and cause, the folders relative to cwd. A notice whose folders do not all fit names those that do and
 // counts the rest. It returns the text and the keys added.
 func (u *Unchecked) Append(env model.HookEnv, text, cwd string, keys []reported.Key) (string, []reported.Key) {
-	var added []reported.Key
+	var lines, added []reported.Key
+	of := map[reported.Key][]reported.Key{}
 	for _, k := range keys {
-		var rel []string
-		for _, d := range u.folders[k] {
-			rel = append(rel, gotool.RelTo(cwd, d))
+		line := u.lines[k]
+		if len(of[line]) == 0 {
+			lines = append(lines, line)
 		}
-		c := Cause(k.Message)
-		next, ok := notchecked.Append(env, text, c.why(), rel)
+		of[line] = append(of[line], k)
+	}
+	for _, line := range lines {
+		var rel []string
+		for _, k := range of[line] {
+			for _, p := range u.folders[k] {
+				name := gotool.RelTo(cwd, p.path)
+				if p.part != "" {
+					name += " (" + p.part + ")"
+				}
+				rel = append(rel, name)
+			}
+		}
+		next, ok := notchecked.Append(env, text, Cause(line.Message).why(), rel)
 		if !ok {
 			continue
 		}
-		text, added = next, append(added, k)
+		text, added = next, append(added, of[line]...)
 	}
 	return text, added
 }

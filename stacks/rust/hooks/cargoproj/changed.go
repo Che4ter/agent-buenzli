@@ -3,7 +3,10 @@ package cargoproj
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -37,28 +40,36 @@ func (l Lines) Touches(first, last int) bool {
 }
 
 // ChangedFiles is the Git root of dir and the .rs files changed against HEAD below it as absolute
-// paths, sorted: staged, unstaged and untracked-not-ignored, existing regular files only, none in a
-// build folder (InBuildFolder). Without a HEAD commit every tracked file counts. top is "" when dir
+// paths, sorted: staged, unstaged and untracked-not-ignored, regular files and those that are gone
+// (Gone), none in a build folder (InBuildFolder). Without a HEAD commit every tracked file counts. top is "" when dir
 // is in no Git worktree. When ctx ends first, the error wraps ctx.Err().
 func ChangedFiles(ctx context.Context, dir string) (top string, files []string, err error) {
-	top = project.GitRoot(ctx, dir, 0)
-	if top == "" {
-		// GitRoot answers "" for a call that ran out of time too, which is not "no repository".
-		return "", nil, ctx.Err()
+	return changedFiles(ctx, dir, rustFiles)
+}
+
+// ChangedNamed is ChangedFiles for the files with one of the names in any folder.
+func ChangedNamed(ctx context.Context, dir string, names ...string) (top string, files []string, err error) {
+	specs := make([]string, len(names))
+	for i, name := range names {
+		specs[i] = ":(glob)**/" + name
 	}
-	diff, err := againstHead(ctx, top)
+	return changedFiles(ctx, dir, specs...)
+}
+
+func changedFiles(ctx context.Context, dir string, specs ...string) (top string, files []string, err error) {
+	if top, err = project.WorktreeRoot(ctx, dir); top == "" {
+		return "", nil, err
+	}
+	diff, err := againstHead(ctx, top, specs)
 	if err != nil {
 		return top, nil, err
 	}
-	untracked, err := gitNames(ctx, top, "ls-files", "-z", "--others", "--exclude-standard", "--", rustFiles)
+	untracked, err := gitNames(ctx, top, slices.Concat([]string{"ls-files", "-z", "--others", "--exclude-standard", "--"}, specs)...)
 	if err != nil {
 		return top, nil, err
 	}
 	for _, rel := range slices.Concat(diff, untracked) {
-		if filepath.Ext(rel) != ".rs" {
-			continue
-		}
-		if abs := filepath.Join(top, filepath.FromSlash(rel)); fileio.IsFile(abs) && !InBuildFolder(abs, top) {
+		if abs := filepath.Join(top, filepath.FromSlash(rel)); (fileio.IsFile(abs) || Gone(abs)) && !InBuildFolder(abs, top) {
 			files = append(files, abs)
 		}
 	}
@@ -66,11 +77,26 @@ func ChangedFiles(ctx context.Context, dir string) (top string, files []string, 
 	return top, slices.Compact(files), nil
 }
 
-// againstHead is the .rs files of top that differ from the HEAD commit; without one, every tracked
-// .rs file.
-func againstHead(ctx context.Context, top string) ([]string, error) {
+// TrackedNamed is the files with the name in any folder of top that Git tracks, as absolute paths.
+func TrackedNamed(ctx context.Context, top, name string) ([]string, error) {
+	names, err := gitNames(ctx, top, "ls-files", "-z", "--cached", "--", ":(glob)**/"+name)
+	for i, rel := range names {
+		names[i] = filepath.Join(top, filepath.FromSlash(rel))
+	}
+	return names, err
+}
+
+// Gone reports whether nothing is at path, not even a link.
+func Gone(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// againstHead is the files of top that specs select and that differ from the HEAD commit; without
+// one, every such file that is tracked.
+func againstHead(ctx context.Context, top string, specs []string) ([]string, error) {
 	// --numstat, not --name-only: see gitrun.ReadOnly
-	out, errOut, code, err := gitOutput(ctx, top, "diff", "--numstat", "-z", "--no-renames", "HEAD", "--", rustFiles)
+	out, errOut, code, err := gitOutput(ctx, top, slices.Concat([]string{"diff", "--numstat", "-z", "--no-renames", "HEAD", "--"}, specs)...)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +111,7 @@ func againstHead(ctx context.Context, top string) ([]string, error) {
 	if head != 1 {
 		return nil, gitFailed("diff", code, errOut)
 	}
-	return gitNames(ctx, top, "ls-files", "-z", "--cached", "--", rustFiles)
+	return gitNames(ctx, top, slices.Concat([]string{"ls-files", "-z", "--cached", "--"}, specs)...)
 }
 
 // gitNames is the NUL-terminated names that one git call in top prints.

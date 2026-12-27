@@ -24,10 +24,16 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   # of a `<-` generator of `with` (not `for`: its elements come from an enumerable), and for an
   # `else` clause of `with` the right side of every `<-`. A `=` in the clause body that binds the
   # variable again voids this proof.
+  #
+  # `carries_values?/3` is the opposite question: whether the clause that binds the variable says
+  # that it holds an exception, an exit reason or a changeset, which carry values by their nature.
 
   alias Buenzli.Credo.Common.Calls
 
   @defs [:def, :defp, :defmacro, :defmacrop]
+
+  @doc "The names of bare variables that conventionally hold an error term."
+  def names, do: [:reason, :error, :exception, :e, :changeset]
 
   @doc """
   True when the innermost one of the `binders` (enclosing clauses, innermost first, as `reduce/3`
@@ -68,6 +74,147 @@ defmodule Buenzli.Credo.Common.ErrorReason do
         false
     end
   end
+
+  @doc """
+  True when the code says that the variable `name` holds an exception, an exit reason or a
+  changeset. The innermost one of the `binders` that binds it decides:
+
+  - a `rescue` or `catch` clause,
+  - the reason of an exit (`{:exit, name}`, `{:EXIT, _, name}`, `{:DOWN, _, _, _, name}`),
+  - `%Ecto.Changeset{} = name`, a struct whose module ends in `Error` or `Exception`,
+    `%{__exception__: true} = name` or the guard `is_exception(name)`,
+  - a clause of `case v do` that binds the whole of a `v` that holds one,
+  - `name = v` with such a `v`, or `name = Exception.normalize(...)`.
+
+  `aliases` is the file's table (`Aliases.aliases/1`).
+  """
+  @spec carries_values?([Macro.t()], atom(), map()) :: boolean()
+  def carries_values?(binders, name, aliases) when is_list(binders) and is_atom(name),
+    do: holds_value?(binders, name, {aliases, []})
+
+  # `seen` are the names already asked for: `a = b` and `b = a` would ask forever.
+  defp holds_value?([], _name, _ctx), do: false
+
+  defp holds_value?([binder | outer] = binders, name, {aliases, seen} = ctx) do
+    cond do
+      assigned_value?(binder, binders, name, {aliases, [name | seen]}) -> true
+      binds_name?(binder, name) -> binds_value?(binder, outer, name, ctx)
+      true -> holds_value?(outer, name, ctx)
+    end
+  end
+
+  @doc """
+  The sites (`{line, column}`) of the `inspect(name)` calls that NoRawErrorInLogger judges at its
+  defaults when they stand in a `Logger` call: it reports them, or knows that they hold an atom.
+  NoRawErrorNearLogger leaves out these and no other.
+  """
+  @spec judged_inspects(Macro.t(), map()) :: MapSet.t()
+  def judged_inspects(ast, aliases) do
+    reduce(ast, MapSet.new(), fn
+      {:inspect, meta, [{name, _, ctx}]}, binders, acc when is_atom(name) and is_atom(ctx) ->
+        if name in names() and judged?(binders, name, aliases),
+          do: MapSet.put(acc, site(meta)),
+          else: acc
+
+      _node, _binders, acc ->
+        acc
+    end)
+  end
+
+  @doc "Where a node stands, `{line, column}`."
+  def site(meta), do: {meta[:line], meta[:column]}
+
+  defp judged?(binders, name, aliases) do
+    name == :changeset or atom_bound?(binders, name) or
+      safe_bound?(binders, name, ["File"], aliases) or carries_values?(binders, name, aliases)
+  end
+
+  defp binds_value?({:->, meta, [args, _body]}, outer, name, {aliases, _seen} = ctx) do
+    {patterns, guard} = split_guard(args)
+
+    Keyword.has_key?(meta, :raised) or exception_guard?(guard, name) or
+      value_pattern?(patterns, name, aliases) or
+      (meta[:case_subject] != nil and Enum.any?(patterns, &whole?(&1, name)) and
+         holds_value?(outer, meta[:case_subject], ctx))
+  end
+
+  defp binds_value?({_def, _, [head, _body]}, _outer, name, {aliases, _seen}) do
+    {patterns, guard} = split_head(head)
+    exception_guard?(guard, name) or value_pattern?(patterns, name, aliases)
+  end
+
+  # `name = v` in the body of the clause, with a `v` that holds one there.
+  defp assigned_value?({_kind, _, [_head, body]}, binders, name, ctx) do
+    {_ast, found} =
+      Macro.prewalk(body, false, fn
+        {:=, _, [{^name, _, var_ctx}, value]} = node, acc when is_atom(var_ctx) ->
+          {node, acc or value?(value, binders, ctx)}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
+  end
+
+  defp value?({other, _, var_ctx}, binders, {_aliases, seen} = ctx)
+       when is_atom(other) and is_atom(var_ctx),
+       do: other not in seen and holds_value?(binders, other, ctx)
+
+  defp value?(call, _binders, {aliases, _seen}),
+    do: Calls.target(call, aliases) == {"Exception", :normalize}
+
+  # The pattern binds the whole value: `name`, `%Mod{} = name`.
+  defp whole?({:=, _, [left, right]}, name), do: whole?(left, name) or whole?(right, name)
+  defp whole?(pattern, name), do: var?(pattern, name)
+
+  defp exception_guard?({:is_exception, _, [value | _]}, name), do: var?(value, name)
+
+  defp exception_guard?({:and, _, [left, right]}, name),
+    do: exception_guard?(left, name) or exception_guard?(right, name)
+
+  defp exception_guard?(_guard, _name), do: false
+
+  defp value_pattern?(patterns, name, aliases) do
+    {_ast, found} =
+      Macro.prewalk(patterns, false, fn node, acc ->
+        {node, acc or name in value_vars(node, aliases)}
+      end)
+
+    found
+  end
+
+  defp value_vars({:exit, reason}, _aliases), do: Calls.pattern_vars(reason)
+  defp value_vars({:{}, _, [:EXIT, _pid, reason]}, _aliases), do: Calls.pattern_vars(reason)
+
+  defp value_vars({:{}, _, [:DOWN, _ref, _type, _object, reason]}, _aliases),
+    do: Calls.pattern_vars(reason)
+
+  defp value_vars({:=, _, [left, right]}, aliases) do
+    cond do
+      value_struct?(left, aliases) -> own_name(right)
+      value_struct?(right, aliases) -> own_name(left)
+      true -> []
+    end
+  end
+
+  defp value_vars(_node, _aliases), do: []
+
+  defp value_struct?({:%, _, [module, _fields]}, aliases) do
+    case Calls.module_name(module, aliases) do
+      nil -> false
+      "Ecto.Changeset" -> true
+      name -> String.ends_with?(name, ["Error", "Exception"])
+    end
+  end
+
+  defp value_struct?({:%{}, _, fields}, _aliases) when is_list(fields),
+    do: {:__exception__, true} in fields
+
+  defp value_struct?(_pattern, _aliases), do: false
+
+  defp own_name({name, _, ctx}) when is_atom(name) and is_atom(ctx), do: [name]
+  defp own_name(_pattern), do: []
 
   @doc """
   The `safe_reason_calls:` entries as full module names: a module atom (`File`) becomes its name
@@ -180,6 +327,15 @@ defmodule Buenzli.Credo.Common.ErrorReason do
 
   defp tag_case({:case, meta, [subject, [do: clauses]]}) when is_list(clauses),
     do: {:case, meta, [subject, [do: tag_clauses(clauses, [subject])]]}
+
+  # `rescue` and `catch` clauses bind what was raised, exited or thrown.
+  defp tag_case({kind, clauses}) when kind in [:rescue, :catch] and is_list(clauses) do
+    {kind,
+     Enum.map(clauses, fn
+       {:->, cmeta, [args, body]} -> {:->, [{:raised, true} | cmeta], [args, body]}
+       other -> other
+     end)}
+  end
 
   defp tag_case(node), do: node
 

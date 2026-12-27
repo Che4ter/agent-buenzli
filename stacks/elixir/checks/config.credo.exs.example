@@ -189,7 +189,14 @@ unsafe_categories = [
     name: "sql",
     id: "UNSAFE-03",
     calls: [
-      {ctx <> "Repo.query*", 0},
+      # every module whose name ends in `Repo`: a second repo too, and `Repo` alone, whose alias
+      # a `use` may inject; add a repo with another name. A module that is no Ecto repo and has
+      # such a function (`MyApp.UserRepo.query(filters)`) goes into this row's
+      # `except_calls: ["MyApp.UserRepo.*"]`
+      {"*Repo.query", 0},
+      {"*Repo.query!", 0},
+      {"*Repo.query_many", 0},
+      {"*Repo.query_many!", 0},
       {"Ecto.Adapters.SQL.query*", 1},
       {"Ecto.Adapters.SQL.stream", 1}
     ],
@@ -350,12 +357,22 @@ sobelow_categories = %{
           {Module.concat(g, CatchAllElse),
            [context_prefix: ctx, write_prefixes: writes, files: %{included: ["lib/"]}]},
           {Module.concat(g, CatchAllRescue), [files: %{included: ["lib/"]}]},
+          # Exceptions, exit reasons and changesets. `error_reasons: true` adds the reason of every
+          # other call, for a project that passes each reason through its describer; then
           # safe_reason_calls: modules whose {:error, reason} carries no row data (default ["File"]);
           # a module entry covers every function of it, `{Module, :fun}` covers one.
           # describe: what the message tells the author to use (default: the project's
           # error-kind helper); NoRawErrorInFlash takes the same param.
           {Module.concat(g, NoRawErrorInLogger),
            [describe: "MyApp.ErrorText.describe_error/1", files: %{included: ["lib/"]}]},
+          # the same through a variable or a rescued exception (FP-15); describers: the safe
+          # functions a rescued exception may go through
+          {Module.concat(g, NoRawErrorNearLogger),
+           [
+             describe: "MyApp.ErrorText.describe_error/1",
+             describers: ["MyApp.ErrorText.*"],
+             files: %{included: ["lib/"]}
+           ]},
           # clock
           {Module.concat(g, NoSystemClock),
            [

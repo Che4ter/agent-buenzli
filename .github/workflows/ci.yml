@@ -144,6 +144,9 @@ jobs:
           { command -v podman >/dev/null || { echo 'podman not on PATH (required for the gate)'; exit 1; }; } && image=$(awk '$1 == "shellcheck" {print $2 "@" $3}' harnesses/toolchains.txt) && [ -n "$image" ] && sh_files=$(scripts/lint-files sh) && [ -n "$sh_files" ] && bash_files=$(scripts/lint-files bash) && [ -n "$bash_files" ] && printf '%s\n' "$sh_files" | xargs -d '\n' podman run --rm --security-opt label=disable -v "$PWD:/mnt:ro" -w /mnt "$image" -s sh && printf '%s\n' "$bash_files" | xargs -d '\n' podman run --rm --security-opt label=disable -v "$PWD:/mnt:ro" -w /mnt "$image" -s bash
       - if: ${{ !cancelled() }}
         run: bash scripts/test/workflow-template-test.sh
+      - name: Android structure test template (JUnit in the pinned JDK image)
+        if: ${{ !cancelled() }}
+        run: bash stacks/android/test/structure_test.sh
       - name: fetch-rules driver against the binary (builds it)
         if: ${{ !cancelled() }}
         run: bash scripts/test/fetch-rules-test.sh
@@ -342,7 +345,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
       - if: ${{ !cancelled() }}
-        run: go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/...
+        run: deny=$(scripts/pinned-cargo-deny) && PATH="$deny:$PATH" go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/...
       # fetches the crates of stacks/rust/hooks/lintsetup/testdata/bans from crates.io
       - if: ${{ !cancelled() }}
         run: go test -count=1 -tags rusttools -run '^TestBanPaths$' ./stacks/rust/hooks/lintsetup/

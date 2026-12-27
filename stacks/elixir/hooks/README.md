@@ -23,7 +23,8 @@ Run-time detection: `stack.toml` declares `detect = "elixir.mix_root"` (`setupch
 | `no credo report` (exit 0 without Credo's JSON) | told |
 | `mise cannot resolve mix` | told |
 | `hook time budget` (no time left to start the run) | told |
-| `change lookup failed` (of the edited file) | told |
+| `change lookup failed` (of the edited file; Git ran out of time) | told |
+| `git failed` (Git cannot compare the file with `HEAD`; a file from the queue leaves it) | told |
 | `lock unusable` (`_build` or the lock file cannot be made or opened) | told |
 | `queue not writable` (a file that cannot go into the queue, or back into it) | told |
 | `parse timeout`, `it does not parse`, `Credo did not read it` (Credo left the file out; never said of a `.heex` file, which the package's checks read themselves) | told on every edit |

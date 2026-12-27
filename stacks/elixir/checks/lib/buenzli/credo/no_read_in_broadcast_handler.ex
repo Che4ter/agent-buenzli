@@ -253,9 +253,9 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
   # The message keys the file sends to its own process, `~H` expressions included.
   defp self_sent(source_file, ast, aliases) do
     templates =
-      for {_line, text} <- Heex.heex_texts(source_file),
-          {_offset, kind, code} <- Heex.heex_expressions(text),
-          do: Heex.expression_ast(kind, code)
+      for {first, text} <- Heex.heex_texts(source_file),
+          {offset, kind, code} <- Heex.heex_expressions(text),
+          do: Heex.expression_ast(kind, code, Heex.heex_line_at(first, text, offset))
 
     collect(Calls.unpipe([ast | templates]), MapSet.new(), fn node ->
       case self_message(node, aliases) do

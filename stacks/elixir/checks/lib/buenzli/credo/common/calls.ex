@@ -87,10 +87,16 @@ defmodule Buenzli.Credo.Common.Calls do
     end
   end
 
-  @doc "The largest line number in the AST (at least `min`)."
+  @doc """
+  The largest line number in the AST (at least `min`), the lines inside a `~H` template
+  included: it is one node, which names only the line it begins on.
+  """
   def max_line(ast, min) do
     {_ast, max} =
       Macro.prewalk(ast, min || 0, fn
+        {:sigil_H, meta, [{:<<>>, _, [text]}, _]} = node, acc when is_binary(text) ->
+          {node, max(acc, Keyword.get(meta, :line, 0) + length(:binary.matches(text, "\n")))}
+
         {_, meta, _} = node, acc when is_list(meta) ->
           {node, max3(acc, Keyword.get(meta, :line, 0), closing_line(meta))}
 
@@ -414,12 +420,15 @@ defmodule Buenzli.Credo.Common.Calls do
   def message_key({:=, _, [left, right]}), do: message_key(left) || message_key(right)
   def message_key(_), do: nil
 
-  @doc "Names of the variables bound by a pattern."
+  @doc "Names of the variables bound by a pattern (`size(n)` of a bitstring segment reads `n`)."
   def pattern_vars(pattern) do
     {_ast, acc} =
       Macro.prewalk(pattern, [], fn
         {:^, _, _}, acc ->
           {:pinned, acc}
+
+        {:"::", _, [value, _specifier]}, acc ->
+          {[value], acc}
 
         {name, _, ctx} = node, acc when is_atom(name) and is_atom(ctx) ->
           if name |> Atom.to_string() |> String.starts_with?("_"),

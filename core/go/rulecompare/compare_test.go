@@ -503,7 +503,7 @@ func TestCompareJSONShape(t *testing.T) {
 		t.Errorf("see is always a list: %v", row["see"])
 	}
 	file := raw["files"].([]any)[0].(map[string]any)
-	got, want = keys(file), []string{"covered", "edited", "file", "generated_name", "other_lines", "own", "rest", "retired", "unknown"}
+	got, want = keys(file), []string{"covered", "edited", "file", "foreign", "generated_name", "other_lines", "own", "rest", "retired", "unknown"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("file keys mismatch (-want +got):\n%s", diff)
 	}
@@ -676,7 +676,7 @@ func TestCompareTextNamesTheRest(t *testing.T) {
 	root := t.TempDir()
 	rule(t, root, "core-time.md", "# Time\n\n- **TIME-01** Use the clock. *(review: q)*\n")
 	code, out, _ := run(t, "compare", "--root", root)
-	if code != 0 || !strings.Contains(out, "core-time.md: 1 covered, 0 edited, 0 retired, 0 unknown, 0 own, 1 other lines, rest none\n") {
+	if code != 0 || !strings.Contains(out, "core-time.md: 1 covered, 0 edited, 0 foreign, 0 retired, 0 unknown, 0 own, 1 other lines, rest none\n") {
 		t.Fatalf("exit %d, text:\n%s", code, out)
 	}
 }
@@ -764,5 +764,45 @@ func TestAFileWhereARuleFolderGoesIsAnError(t *testing.T) {
 	put(t, filepath.Join(dir, "stacks", "elixir", "rules"), "not a folder")
 	if _, _, _, err := playbookIndex(dir, []string{"elixir"}, true); err == nil {
 		t.Errorf("playbookIndex(%q) with a file as stacks/elixir/rules: nil error, want one", dir)
+	}
+}
+
+// An id that the project gave a rule of its own before it knew the playbook names two rules: that
+// is no edit of the playbook's one, whose text would replace an unrelated rule.
+func TestCompareForeign(t *testing.T) {
+	const rule21 = "Compare and order times in UTC; convert to the user's zone only when a value is shown, never in a query or a stored field. *(check: NoLocalTime)*"
+	playbookOf(t, map[string]string{"core/rules/core-time.md": "# Time\n\n- **TIME-21** " + rule21 + "\n- **TIME-22** Use the clock.\n"})
+	for name, tc := range map[string]struct{ text, want string }{
+		"another rule":             {"- **TIME-21** A lint is suppressed at the narrowest place, with a reason that says why this site is right.\n", "foreign"},
+		"another, the same check":  {"- **TIME-21** A lint is suppressed at the narrowest place, with a reason that says why. *(check: NoLocalTime)*\n", "foreign"},
+		"shortened":                {"- **TIME-21** Compare and order times in UTC; convert to the user's zone only when shown.\n", "edited"},
+		"extended":                 {"- **TIME-21** " + rule21 + " Our scheduler stores the zone of the site beside each entry, because the plan of a day depends on it.\n", "edited"},
+		"shortened and extended":   {"- **TIME-21** Order times in UTC and convert to the user's zone only when shown; `Clock.now` is our one source.\n", "edited"},
+		"the same":                 {"- **TIME-21** " + rule21 + "\n", "covered"},
+		"too short to tell, local": {"- **TIME-21** No sleeps.\n", "edited"},
+		"too short to tell, both":  {"- **TIME-22** No sleeps in tests, ever, on any machine of the build farm.\n", "edited"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			rule(t, root, "core-time.md", tc.text)
+			r := report(t, root)
+			if row := r.Rows[0]; row.Verdict != tc.want || row.Playbook == "" || row.PlaybookFile == "" {
+				t.Fatalf("row %+v, want the verdict %q with the playbook's text", row, tc.want)
+			}
+			if tc.want != "foreign" {
+				return
+			}
+			// It stays in the file.
+			want := FileSummary{File: "core-time.md", GeneratedName: true, Foreign: 1, Rest: RestOwn}
+			if got := fileOf(t, r, "core-time.md"); got != want {
+				t.Errorf("summary %+v, want %+v", got, want)
+			}
+			_, out, _ := run(t, "compare", "--root", root)
+			for _, s := range []string{"TIME-21 | foreign | local: A lint", "playbook (core/rules/core-time.md): Compare", "0 edited, 1 foreign, 0 retired"} {
+				if !strings.Contains(out, s) {
+					t.Errorf("text output lacks %q:\n%s", s, out)
+				}
+			}
+		})
 	}
 }

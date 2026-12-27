@@ -1,0 +1,8 @@
+# The stack "android" of the plugin agent-buenzli. Read by harnesses/build_lib.py, the one input list of the harness
+# builds. No hooks, setup items or skills yet: with the detector the setup check of the core offers this stack's rules.
+name = "android"
+# The detector (registered in core/go/cmd/buenzli/main.go) that tells at run time whether the project is an Android
+# project: a Gradle settings file above the start folder whose build names the Android Gradle plugin. markers are the
+# files it looks for first (documentation and `buenzli explain`; the detector decides).
+detect = "android.project_root"
+markers = ["settings.gradle.kts", "settings.gradle"]

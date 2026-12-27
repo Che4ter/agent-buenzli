@@ -21,8 +21,9 @@ const Usage = `usage: buenzli rules compare --root <dir> [--ref <ref>] [--repo <
 Sorts every rule item of the hand-copied rule files in <dir>/.claude/rules (header-less .md files
 holding a rule line with a registered prefix) against the playbook at a ref. An item is the rule
 line with its list-item body (indented lines and continuation lines). Verdicts: covered (same item,
-whitespace collapsed), edited (same id, other text or body), retired (the playbook line is retired; see
-names its successors), unknown (registered prefix, id not in the playbook at that ref, or
+whitespace collapsed), edited (same id, other text or body), foreign (same id, but the two texts share
+so few words that they are two rules: the project numbered its own under a prefix of the playbook),
+retired (the playbook line is retired; see names its successors), unknown (registered prefix, id not in the playbook at that ref, or
 only in its text for the other value of [spec] ui; also every
 line of a stack the playbook at that ref lacks), own (unregistered prefix) and unreadable (the
 whole file: not UTF-8 or over the read cap). It also lists the rule ids of the generated files in
@@ -169,8 +170,8 @@ func writeText(w io.Writer, r Report) {
 			fmt.Fprintf(w, "%s: unreadable\n", f.File)
 			continue
 		}
-		fmt.Fprintf(w, "%s: %d covered, %d edited, %d retired, %d unknown, %d own, %d other lines, rest %s\n",
-			f.File, f.Covered, f.Edited, f.Retired, f.Unknown, f.Own, f.OtherLines, f.Rest)
+		fmt.Fprintf(w, "%s: %d covered, %d edited, %d foreign, %d retired, %d unknown, %d own, %d other lines, rest %s\n",
+			f.File, f.Covered, f.Edited, f.Foreign, f.Retired, f.Unknown, f.Own, f.OtherLines, f.Rest)
 	}
 }
 
@@ -185,7 +186,7 @@ func detail(row Row, ref string) string {
 	switch row.Verdict {
 	case Covered:
 		return row.PlaybookFile
-	case Edited:
+	case Edited, Foreign:
 		return fmt.Sprintf("local: %s / playbook (%s): %s", row.Local, row.PlaybookFile, row.Playbook)
 	case Retired:
 		if len(row.See) == 0 {

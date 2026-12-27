@@ -1,0 +1,82 @@
+{
+  "name": "dependency-does-not-build-told",
+  "dispatch": "go-vet.json",
+  "env": {
+    "BUENZLI_GO_LOG": "@LOG@",
+    "GOCACHE": "@GOCACHE@"
+  },
+  "steps": [
+    {
+      "symlink": "@BIN@/go",
+      "to": "@GOROOT@/bin/go"
+    },
+    {
+      "write": "go.mod",
+      "text": "module example.com/demo\n\ngo 1.22\n"
+    },
+    {
+      "write": "dep/dep.go",
+      "text": "package dep\n\n// D is a number.\nfunc D() int { return \"x\" }\n"
+    },
+    {
+      "write": "a/a.go",
+      "text": "package a\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ]
+    },
+    {
+      "write": "a/a.go",
+      "text": "package a\n\nimport \"example.com/demo/dep\"\n\n// A calls dep.\nfunc A() int { return dep.D() }\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/a/a.go",
+        "tool_response.filePath": "@PROJECT@/a/a.go"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "PostToolUse",
+          "equals": "Not checked (a package it imports does not build): a"
+        },
+        "project_unchanged": true
+      }
+    },
+    {
+      "harness": "claude",
+      "event": "post_edit",
+      "payload_file": "claude/post_tool_use_write.json",
+      "payload_set": {
+        "tool_input.file_path": "@PROJECT@/a/a.go",
+        "tool_response.filePath": "@PROJECT@/a/a.go"
+      },
+      "expect": {
+        "exit": 0,
+        "project_unchanged": true
+      }
+    }
+  ]
+}

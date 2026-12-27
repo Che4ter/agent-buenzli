@@ -16,7 +16,7 @@ paths:
 ## Theme and specs
 
 - **ANDUI-46** Pick the animation API from Google's decision tree: `AnimatedVisibility` to show or hide, `AnimatedContent` or `Crossfade` to swap content, `animate*AsState` for one value, `updateTransition` for several values from one state, `Animatable` for gesture-driven values, `Modifier.animateItem()` for lazy-list changes, `PullToRefreshBox` for refresh.
-- **ANDUI-47** Own animations take specs from `MaterialTheme.motionScheme`: `defaultSpatialSpec()` for anything that moves or changes size or shape, `defaultEffectsSpec()` for colour and alpha; no hand-made `tween(…)` or `spring(…)` outside the design system. *(planned check: NoRawAnimationSpecInUi)*
+- **ANDUI-47** Own animations take specs from `MaterialTheme.motionScheme`: `defaultSpatialSpec()` for anything that moves or changes size or shape, `defaultEffectsSpec()` for colour and alpha; no hand-made `tween(…)` or `spring(…)` outside the design system. *(check: structure test NoRawAnimationSpecInUi)*
 - **ANDUI-48** `(policy)` Set the motion scheme explicitly at the theme root: `MaterialExpressiveTheme(motionScheme = MotionScheme.expressive(), …)`; use `MotionScheme.standard()` where the app is utilitarian. These APIs are stable from material3 1.5.0; on 1.4.x they are `@ExperimentalMaterial3ExpressiveApi`: opt in once in the design-system module (`@OptIn` on the theme file, or `optIn` in its build), never per call site. *prevents* a silent change when the library default moves.
 - **ANDUI-49** `(policy)` Prefer `AnimatedVisibility` for content that appears and disappears (it leaves composition, so screen readers do not read a hidden item) over animating alpha.
 - **ANDUI-50** Retired: merged into ANDUI-29; see ANDUI-29.
@@ -30,7 +30,7 @@ paths:
 ## Accessibility and testing
 
 - **ANDA11Y-09** Respect reduced motion: add no own "animations off" setting, use no `delay`- or `Handler`-based animation (it ignores the system duration scale), and never make information depend on an animation finishing.
-- **ANDUI-54** Screenshot tests capture steady state or run with a paused `mainClock`; an animation never makes a screenshot flaky, and no indeterminate or infinite animation is on screen in a shot. *(planned check: ScreenshotStableAcrossRuns)*
+- **ANDUI-54** Screenshot tests capture steady state or run with a paused `mainClock`; an animation never makes a screenshot flaky, and no indeterminate or infinite animation is on screen in a shot. *(test: two runs of the screenshot tests give the same images)*
 
 ## Shared elements
 

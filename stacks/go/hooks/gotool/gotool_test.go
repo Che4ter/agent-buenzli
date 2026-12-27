@@ -6,7 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestRun(t *testing.T) {
@@ -72,4 +75,66 @@ func TestInModule(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLeftOut asks the installed go.
+func TestLeftOut(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go on PATH")
+	}
+	other := "windows"
+	if runtime.GOOS == "windows" {
+		other = "linux"
+	}
+	root := t.TempDir()
+	texts := map[string]string{
+		"go.mod":                 "module example.com/m\n\ngo 1.22\n",
+		"a.go":                   "package m\n",
+		"ignored.go":             "//go:build ignore\n\npackage main\n",
+		"sub/x_" + other + ".go": "package sub\n",
+		"sub/here.go":            "//go:build " + runtime.GOOS + "\n\npackage sub\n",
+		"sub/tag_test.go":        "//go:build e2e\n\npackage sub\n",
+		"sub/_x.go":              "package sub\n",
+		"cgo/c.go":               "package cgo\n\nimport \"C\"\n",
+		"broken/s.go":            "package broken\n\nfunc {\n",
+	}
+	var files []string
+	for name, text := range texts {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Ext(name) == ".go" {
+			files = append(files, path)
+		}
+	}
+	for name, tc := range map[string]struct {
+		env  []string
+		want []string
+	}{
+		"no tag, no cgo":   {[]string{"GOFLAGS=", "CGO_ENABLED=0"}, []string{"cgo/c.go", "ignored.go", "sub/_x.go", "sub/tag_test.go", "sub/x_" + other + ".go"}},
+		"a tag in GOFLAGS": {[]string{"GOFLAGS='-tags=x,e2e'", "CGO_ENABLED=0"}, []string{"cgo/c.go", "ignored.go", "sub/_x.go", "sub/x_" + other + ".go"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := LeftOut(t.Context(), root, append(Env(), tc.env...), files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range got {
+				got[i] = filepath.ToSlash(RelTo(root, got[i]))
+			}
+			slices.Sort(got)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("LeftOut (-want +got):\n%s", diff)
+			}
+		})
+	}
+	t.Run("a go that fails", func(t *testing.T) {
+		if got, err := LeftOut(t.Context(), root, append(Env(), "GOFLAGS=-nonsense"), files); err == nil || got != nil {
+			t.Errorf("LeftOut = %v, %v, want an error alone", got, err)
+		}
+	})
 }

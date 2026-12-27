@@ -517,3 +517,31 @@ def test_checks_readme_markers_name_the_ratchets():
         assert name in readers, name
     for marker in ("`order-ok:`", "`timestamps-ok:`"):
         assert marker in one_line, marker
+
+
+# A rule cites a row of the Android structure test by name; the row names its rule in the comment above it.
+def structure_test_citations(texts: list[str]) -> set[tuple[str, str]]:
+    cited = set()
+    for text in texts:
+        for rule, note in re.findall(r"^- \*\*([A-Z0-9]+-\d+)\*\*.*\*\(check: (.+?)\)\*$", text, re.M):
+            cited |= {(rule, row) for row in re.findall(r"structure test (\w+)", note)}
+    return cited
+
+
+def structure_test_rows(template: str) -> set[tuple[str, str]]:
+    rows, rule = set(), ""
+    for match in re.finditer(r"^ {4}// ([A-Z0-9]+-\d+)\b|\b(?:Ban|Shape)\(\s*\"(\w+)\"", template, re.M):
+        rule = match[1] or rule
+        if match[2]:
+            rows.add((rule, match[2]))
+    return rows
+
+
+def test_android_rules_and_structure_test_rows_agree():
+    android = ROOT / "stacks" / "android"
+    paths = [p for d in ("rules", "modules") for p in (android / d).glob("*.md") if p.name != "README.md"]
+    texts = [p.read_text(encoding="utf-8") for p in paths]
+    rows = structure_test_rows((android / "templates" / "StructureTest.kt").read_text(encoding="utf-8"))
+    assert len(rows) >= 24
+    assert structure_test_citations(texts) == rows
+    assert not [p.name for p, text in zip(paths, texts, strict=True) if "planned check: " in text]

@@ -2,6 +2,14 @@
   "plugin": "agent-buenzli",
   "stacks": [
     {
+      "name": "android",
+      "detect": "android.project_root",
+      "markers": [
+        "settings.gradle.kts",
+        "settings.gradle"
+      ]
+    },
+    {
       "name": "elixir",
       "detect": "elixir.mix_root",
       "markers": [
@@ -140,7 +148,7 @@
             "optional": false,
             "requires": [],
             "message": "This project has no buenzli.toml at its Git root: the one agent-buenzli config of a project (the core rules, its stacks, and the answers of the docs and spec format offers).",
-            "fix": "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml. Nothing detects Android: for an Android app, now or later, the user adds android to `stacks`.",
+            "fix": "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml.",
             "options": {}
           },
           {

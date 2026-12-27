@@ -94,11 +94,11 @@ func TestWireCoversDispatchNames(t *testing.T) {
 	}
 }
 
-// TestRustHandlersComeFromTheirPackages: each Rust call reaches the package of its own name. Both
+// TestRustHandlersComeFromTheirPackages: each Rust call reaches the package of its own name. All
 // handlers have one type, so a swap compiles and every name stays wired.
 func TestRustHandlersComeFromTheirPackages(t *testing.T) {
 	w := wire()
-	for call, pkg := range map[string]string{"rust.fmt_changed": "/fmtchanged.", "rust.clippy_commit": "/clippycommit."} {
+	for call, pkg := range map[string]string{"rust.fmt_changed": "/fmtchanged.", "rust.clippy_commit": "/clippycommit.", "rust.deny_commit": "/denycommit."} {
 		t.Run(call, func(t *testing.T) {
 			h, ok := w.Handlers[call]
 			if !ok {

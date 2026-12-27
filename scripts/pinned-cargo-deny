@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Prints the folder of the cargo-deny that the row of harnesses/toolchains.txt pins, to put first on the PATH of the Rust
+# suites. What is downloaded is checked against its hash and kept in ${XDG_CACHE_HOME:-~/.cache}/buenzli-rust. Linux on
+# x86_64 only, like the gate and CI's job. Needs curl, tar and, the first time, the network.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+pins=$root/harnesses/toolchains.txt
+version=$(awk '$1 == "cargo-deny" {print $2}' "$pins")
+sum=$(awk '$1 == "cargo-deny" {sub("sha256:", "", $3); print $3}' "$pins")
+[ -n "$version" ] && [ -n "$sum" ] || { echo "$pins: no cargo-deny row" >&2; exit 1; }
+[ "$(uname -sm)" = "Linux x86_64" ] || { echo "the pinned cargo-deny is for Linux on x86_64" >&2; exit 1; }
+
+name=cargo-deny-$version-x86_64-unknown-linux-musl
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/buenzli-rust
+archive=$cache/$name.tar.gz
+mkdir -p "$cache"
+tmp=$(mktemp -d "$cache/tmp.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+if [ ! -f "$archive" ]; then
+  curl -fsSL --retry 2 -o "$tmp/a.tar.gz" \
+    "https://github.com/EmbarkStudios/cargo-deny/releases/download/$version/$name.tar.gz"
+  echo "$sum  $tmp/a.tar.gz" | sha256sum -c --quiet - >&2 || { echo "$name.tar.gz: wrong hash" >&2; exit 1; }
+  mv "$tmp/a.tar.gz" "$archive"
+fi
+echo "$sum  $archive" | sha256sum -c --quiet - >&2 || { echo "$archive: wrong hash" >&2; exit 1; }
+# unpacked anew each time: only the archive is held to its hash
+tar -xzf "$archive" -C "$tmp" "$name/cargo-deny"
+mkdir -p "$cache/$name"
+mv "$tmp/$name/cargo-deny" "$cache/$name/cargo-deny"
+echo "$cache/$name"

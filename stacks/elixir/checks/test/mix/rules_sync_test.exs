@@ -376,7 +376,7 @@ defmodule Buenzli.RulesSyncTest do
 
     assert RulesSync.format_error(reason) =~
              ".claude/rules/liveview.md has no GENERATED header (a hand-written file); " <>
-               "mix buenzli.rules_sync will not overwrite or check it: rename it, or run the rules-migrate skill"
+               "mix buenzli.rules_sync will not overwrite or check it: run the rules-migrate skill if it holds rule ids of the playbook (a new name does not change them), else rename it"
 
     assert {:error, [%{kind: :build_error, reason: ^reason}]} = RulesSync.check(opts)
     assert File.read!(Path.join(root, ".claude/rules/liveview.md")) == "# team liveview rules\n"

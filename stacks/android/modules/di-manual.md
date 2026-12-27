@@ -20,7 +20,7 @@ ANDARCH-13, ANDARCH-14 and ANDARCH-15 (constructor injection, one instance per c
 
 ## Containers
 
-- **ANDARCH-16** One hand-written container per layer, in the module that owns the types: a data container in the data module builds the database, network and repositories; the app container in `:app` builds the platform pieces and owns the data container. `:app` only assembles. *(planned check: BindingsInOwningModule)*
+- **ANDARCH-16** One hand-written container per layer, in the module that owns the types: a data container in the data module builds the database, network and repositories; the app container in `:app` builds the platform pieces and owns the data container. `:app` only assembles.
 - **ANDARCH-17** The container exposes interfaces and models (repositories, use cases, the application scope), never data-layer internals (ANDARCH-06).
 - **KTTEST-15** One test builds the real container with fakes and an in-memory database and asserts that each shared value is the same instance across two reads. *prevents* a repository with a `Mutex` built twice (ANDDATA-06).
 - **ANDARCH-18** `(policy)` A container that passes about 150 lines splits into sub-containers per feature, or the project revisits its DI choice; it does not become a grab bag.
@@ -28,6 +28,6 @@ ANDARCH-13, ANDARCH-14 and ANDARCH-15 (constructor injection, one instance per c
 
 ## Entry points
 
-- **ANDARCH-20** ViewModels are created inside their navigation entry: `entry<NoteKey> { key -> NoteRoute(viewModel { NoteViewModel(key.noteId, container.noteRepository) }) }`, with `rememberViewModelStoreNavEntryDecorator()` on `NavDisplay`; the nav key's ids are plain constructor arguments. Never `val vm = viewModel { … }` inside the Route (compose:vm-injection-check flags it). *(planned check: ViewModelCreatedInEntry)*
+- **ANDARCH-20** ViewModels are created inside their navigation entry: `entry<NoteKey> { key -> NoteRoute(viewModel { NoteViewModel(key.noteId, container.noteRepository) }) }`, with `rememberViewModelStoreNavEntryDecorator()` on `NavDisplay`; the nav key's ids are plain constructor arguments. Never `val vm = viewModel { … }` inside the Route (compose:vm-injection-check flags it). *(check: ktlint compose:vm-injection-check)*
 - **ANDARCH-21** Workers get their dependencies through a custom `WorkerFactory` that reads the app container, set in the Application's `Configuration.Provider` with the default WorkManager initializer removed.
 - **KTTEST-16** Tests build the class under test, or the container, directly with fakes; no global or static graph to start and stop between tests.

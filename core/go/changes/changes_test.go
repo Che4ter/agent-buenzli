@@ -214,19 +214,65 @@ func TestPathspecCharactersAreLiteral(t *testing.T) {
 	wantLines(t, got, all, err, set(4))
 }
 
-func TestGitFailureIsWholeFile(t *testing.T) {
-	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
-	write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
-	fakegit.Install(t, fakegit.Rule{Sub: "diff", Exit: 128})
-	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
-	wantAll(t, got, all, err)
+// A git that fails says nothing about the lines: that is an error, never "the whole file".
+func TestGitFailureIsAnError(t *testing.T) {
+	for name, rules := range map[string][]fakegit.Rule{
+		"ls-files":                       {{Sub: "ls-files", Exit: 128}},
+		"diff":                           {{Sub: "diff", Exit: 128}},
+		"diff and the question for HEAD": {{Sub: "diff", Exit: 128}, {Sub: "rev-parse", Exit: 128}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
+			write(t, filepath.Join(root, "lib/a.ex"), "changed\n")
+			fakegit.Install(t, rules...)
+			got, all, err := LinesSinceHead(context.Background(), filepath.Join(root, "lib"), filepath.Join(root, "lib/a.ex"), 5*time.Second)
+			wantGitError(t, got, all, err)
+		})
+	}
 }
 
-func TestGitMissingIsWholeFile(t *testing.T) {
+func TestGitMissingInARepositoryIsAnError(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(3)})
 	t.Setenv("PATH", t.TempDir())
 	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
+	wantGitError(t, got, all, err)
+}
+
+// A project that is in no repository has no HEAD to compare with: every line counts, with git or without.
+func TestNoRepositoryIsWholeFile(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "a.ex"), numbered(3))
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
+	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "a.ex"), 5*time.Second)
 	wantAll(t, got, all, err)
+	t.Setenv("PATH", t.TempDir())
+	got, all, err = LinesSinceHead(context.Background(), root, filepath.Join(root, "a.ex"), 5*time.Second)
+	wantAll(t, got, all, err)
+}
+
+// A folder reached through a link lies in the repository of its target.
+func TestGitFailureBehindALinkIsAnError(t *testing.T) {
+	root := repo(t, map[string]string{"sub/a.go": numbered(3)})
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(root, "sub"), link); err != nil {
+		t.Skip("no symbolic links here")
+	}
+	write(t, filepath.Join(root, ".git", "index"), "no index")
+	got, all, err := LinesSinceHead(t.Context(), link, filepath.Join(link, "a.go"), 5*time.Second)
+	wantGitError(t, got, all, err)
+	if err == nil || !strings.HasPrefix(err.Error(), "git failed: ") {
+		t.Errorf("LinesSinceHead error = %v, want git's own message in it", err)
+	}
+}
+
+func wantGitError(t *testing.T, got map[int]bool, all bool, err error) {
+	t.Helper()
+	if !errors.Is(err, ErrGit) || all || got != nil {
+		t.Errorf("got %v all=%v err=%v, want ErrGit alone", got, all, err)
+	}
+	if err != nil && (!strings.HasPrefix(err.Error(), "git failed") || errkind.Of(err) != errkind.Other) {
+		t.Errorf("err %q of kind %q, want \"git failed\" and kind other", err, errkind.Of(err))
+	}
 }
 
 func TestGitTimeoutRaisesLookupError(t *testing.T) {
@@ -448,18 +494,18 @@ func TestGitWithoutADeadlineRuns(t *testing.T) {
 	}
 	root := t.TempDir()
 	gitIn(t, root, "init", "-q")
-	out, code, err := git(context.Background(), root, []string{"rev-parse", "--is-inside-work-tree"})
+	out, _, code, err := git(context.Background(), root, []string{"rev-parse", "--is-inside-work-tree"})
 	if err != nil || code != 0 || strings.TrimSpace(string(out)) != "true" {
 		t.Fatalf("no deadline: out %q, code %d, err %v", out, code, err)
 	}
 	past, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
-	if _, _, err := git(past, root, []string{"rev-parse"}); !errors.Is(err, ErrTimeout) {
+	if _, _, _, err := git(past, root, []string{"rev-parse"}); !errors.Is(err, ErrTimeout) {
 		t.Errorf("a passed deadline: err %v, want ErrTimeout", err)
 	}
 	cancelled, stop := context.WithCancel(context.Background())
 	stop()
-	if _, _, err := git(cancelled, root, []string{"rev-parse"}); !errors.Is(err, ErrTimeout) {
+	if _, _, _, err := git(cancelled, root, []string{"rev-parse"}); !errors.Is(err, ErrTimeout) {
 		t.Errorf("a cancelled ctx: err %v, want ErrTimeout", err)
 	}
 }
@@ -475,5 +521,133 @@ func TestAnEditedPathBelowAFileIsOSError(t *testing.T) {
 	var lookup *LookupError
 	if !errors.As(err, &lookup) || lookup.Detail != "OSError" || errkind.Of(err) != errkind.IO {
 		t.Errorf("ChangedLines(%q) = %v (kind %q), want LookupError OSError of kind io", path, err, errkind.Of(err))
+	}
+}
+
+// A file that moved is compared with what it was in the HEAD commit: its old lines are not changed.
+func TestLinesSinceHeadOfAMovedFile(t *testing.T) {
+	const from, to = "lib/a.ex", "app/lib/ü b.ex"
+	moved := func(t *testing.T) (root, path string) {
+		root = repo(t, map[string]string{from: numbered(20), "app/other.ex": "other\n"})
+		path = filepath.Join(root, to)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, root, "mv", from, to)
+		return root, path
+	}
+	since := func(root, path string) (map[int]bool, bool, error) {
+		return LinesSinceHead(context.Background(), root, path, 5*time.Second)
+	}
+	t.Run("nothing else", func(t *testing.T) {
+		root, path := moved(t)
+		got, all, err := since(root, path)
+		wantLines(t, got, all, err, set())
+	})
+	t.Run("and edited, staged or not", func(t *testing.T) {
+		root, path := moved(t)
+		text := strings.Replace(numbered(20), "line 3\n", "staged\n", 1)
+		write(t, path, text)
+		gitIn(t, root, "add", "-A")
+		write(t, path, text+"unstaged\n")
+		got, all, err := since(root, path)
+		wantLines(t, got, all, err, set(3, 21))
+	})
+	t.Run("seen from a subfolder, with the user's settings", func(t *testing.T) {
+		root, path := moved(t)
+		for _, kv := range [][2]string{{"diff.renames", "false"}, {"diff.relative", "true"}, {"diff.noprefix", "true"}, {"core.abbrev", "5"}} {
+			gitIn(t, root, "config", kv[0], kv[1])
+		}
+		got, all, err := since(filepath.Join(root, "app"), path)
+		wantLines(t, got, all, err, set())
+	})
+	t.Run("a new file beside a deleted one", func(t *testing.T) {
+		root := repo(t, map[string]string{from: numbered(20)})
+		path := filepath.Join(root, "lib/new.ex")
+		write(t, path, "one\ntwo\n")
+		gitIn(t, root, "rm", "-q", from)
+		gitIn(t, root, "add", "-A")
+		got, all, err := since(root, path)
+		wantLines(t, got, all, err, set(1, 2))
+	})
+	t.Run("git cannot tell what moved", func(t *testing.T) {
+		root, path := moved(t)
+		fakegit.Install(t, fakegit.Rule{Sub: "--raw", Exit: 128})
+		got, all, err := since(root, path)
+		if err != nil || all || len(got) != 20 {
+			t.Errorf("got %v all=%v err=%v, want the 20 lines of a new file", got, all, err)
+		}
+	})
+}
+
+// What moved is asked once per repository, however many files are new and from whichever folder.
+func TestLookupAsksOnceWhatMoved(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(20), "lib/b.ex": numbered(30), "app/other.ex": "other\n"})
+	gitIn(t, root, "mv", "lib/a.ex", "app/a.ex")
+	gitIn(t, root, "mv", "lib/b.ex", "app/b.ex")
+	write(t, filepath.Join(root, "app/new.ex"), "one\n")
+	gitIn(t, root, "add", "-A")
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakegit.Install(t, fakegit.Rule{Sub: "--raw", Log: calls})
+	lookup := Lookup{limit: time.Minute}
+	for _, tc := range []struct {
+		from, file string
+		want       map[int]bool
+	}{{"", "app/a.ex", set()}, {"app", "app/b.ex", set()}, {"lib", "app/new.ex", set(1)}} {
+		from := filepath.Join(root, tc.from)
+		if err := os.MkdirAll(from, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, all, err := lookup.LinesSinceHead(t.Context(), from, filepath.Join(root, tc.file), time.Minute)
+		wantLines(t, got, all, err, tc.want)
+	}
+	if n := callsIn(t, calls); n != 1 {
+		t.Errorf("git was asked %d times what moved, want once", n)
+	}
+}
+
+// A repository too large to find what moved in time costs that time once, and its new files count as new.
+func TestLookupWithoutTimeForWhatMoved(t *testing.T) {
+	root := repo(t, map[string]string{"lib/a.ex": numbered(20), "lib/b.ex": numbered(20)})
+	other := repo(t, map[string]string{"c.ex": numbered(20)})
+	gitIn(t, root, "mv", "lib/a.ex", "a.ex")
+	gitIn(t, root, "mv", "lib/b.ex", "b.ex")
+	gitIn(t, other, "mv", "c.ex", "d.ex")
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakegit.Install(t, fakegit.Rule{Sub: "--raw", Sleep: 30 * time.Second, Log: calls})
+	lookup := Lookup{limit: 200 * time.Millisecond}
+	start := time.Now() // TIME-01: test measures how long the lookups took on the wall clock
+	for _, file := range [][2]string{{root, "a.ex"}, {root, "b.ex"}, {other, "d.ex"}} {
+		got, all, err := lookup.LinesSinceHead(t.Context(), file[0], filepath.Join(file[0], file[1]), time.Minute)
+		if err != nil || all || len(got) != 20 {
+			t.Errorf("%s: got %v all=%v err=%v, want the 20 lines of a new file", file[1], got, all, err)
+		}
+	}
+	if d := time.Since(start); d > 25*time.Second { // TIME-01: same
+		t.Errorf("the lookups took %v", d)
+	}
+	if n := callsIn(t, calls); n != 1 {
+		t.Errorf("git was asked %d times what moved, want once", n)
+	}
+}
+
+func callsIn(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(data), "\n")
+}
+
+// The attribute that hides a file's diff from people does not hide its changed lines.
+func TestLinesSinceHeadOfAFileWithoutDiff(t *testing.T) {
+	root := repo(t, map[string]string{".gitattributes": "*.ex -diff\n", "lib/a.ex": numbered(5), "lib/b.ex": numbered(20)})
+	write(t, filepath.Join(root, "lib/a.ex"), numbered(5)+"added\n")
+	gitIn(t, root, "mv", "lib/b.ex", "lib/c.ex")
+	write(t, filepath.Join(root, "lib/c.ex"), numbered(20)+"added\n")
+	for file, want := range map[string]map[int]bool{"lib/a.ex": set(6), "lib/c.ex": set(21)} {
+		got, all, err := LinesSinceHead(t.Context(), root, filepath.Join(root, file), 5*time.Second)
+		wantLines(t, got, all, err, want)
 	}
 }

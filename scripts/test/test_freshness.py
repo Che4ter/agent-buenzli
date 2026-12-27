@@ -63,6 +63,41 @@ def edit(root, rel, pattern, new):
 # --- pins
 
 
+CRATE = [
+    "[[package]]",
+    'name = "libc"',
+    'version = "0.2.1"',
+    'source = "registry+https://github.com/rust-lang/crates.io-index"',
+    "dependencies = [",
+    ' "cc",',
+    "]",
+]
+
+
+def read_cargo_lock(*lines):
+    return list(freshness.KINDS["cargo-lock"].read("Cargo.lock", ["version = 4", "", *lines]))
+
+
+def test_cargo_lock_names_the_crates_of_the_registry():
+    own = ["[[package]]", 'name = "bans"', 'version = "0.0.0"', "dependencies = [", ' "libc",', "]", ""]
+    assert read_cargo_lock(*own, *CRATE) == [(10, "libc", "0.2.1")]
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["git+https://github.com/x/y#0123", "registry+https://example.test/index", "sparse+https://example.test/index/"],
+)
+def test_cargo_lock_with_another_source_is_an_error(source):
+    lines = [f'source = "{source}"' if line.startswith("source") else line for line in CRATE]
+    with pytest.raises(freshness.FreshnessError, match=r"Cargo\.lock:3"):
+        read_cargo_lock(*lines)
+
+
+def test_cargo_lock_that_is_no_toml_is_an_error():
+    with pytest.raises(freshness.FreshnessError, match=r"Cargo\.lock"):
+        read_cargo_lock("[[package]", 'name = "x"')
+
+
 def test_reads_every_pin_of_the_repo():
     pins = freshness.read_pins(ROOT)
     assert {p.kind for p in pins} == set(freshness.KINDS)
@@ -70,11 +105,15 @@ def test_reads_every_pin_of_the_repo():
     assert names["erlang"] | names["elixir"] | names["go"] == {"erlang", "elixir", "go"}
     assert names["elixir-next"] == {"elixir-next"}
     assert {"actions/checkout", "erlef/setup-beam", "actions/attest"} <= names["action"]
-    assert names["container"] == {"actionlint", "shellcheck"} and names["psscriptanalyzer"] == {"psscriptanalyzer"}
-    assert names["rust"] == {"rust"}
+    assert names["container"] == {"actionlint", "shellcheck", "jdk"} and names["psscriptanalyzer"] == {
+        "psscriptanalyzer"
+    }
+    assert names["rust"] == {"rust"} and names["kotlin"] == {"kotlin"}
+    assert names["cargo-deny"] == {"cargo-deny"}
     assert {"pytest", "ruff", "pip-audit"} <= names["python"]
     assert names["go-tool"] == {"honnef.co/go/tools", "golang.org/x/vuln"}
     assert {"credo", "phoenix", "phoenix_live_view"} <= names["hex-lock"]
+    assert {"reqwest", "tokio"} <= names["cargo-lock"] and "bans" not in names["cargo-lock"]
     assert "latest" not in {p.version for p in pins if p.kind == "runner"}
     # one pin per name and version, naming every file that holds it
     assert len({(p.kind, p.name, p.version) for p in pins}) == len(pins)
@@ -106,6 +145,7 @@ def test_elixir_next_is_the_version_of_its_own_job(repo):
         ("requirements-dev.in", r"^ruff==", "ruff>=", "ruff>="),
         ("harnesses/toolchains.txt", r"^psscriptanalyzer .*", "other 1.0.0", "other"),
         ("harnesses/toolchains.txt", r"^rust .*", "rustc 1.100.1", "rustc"),
+        ("harnesses/toolchains.txt", r"^kotlin (\S+) .*", r"kotlin \1", "kotlin"),
         ("harnesses/toolchains.txt", r" sha256:", " md5:", "actionlint"),
         ("harnesses/toolchains.txt", r"^(actionlint .*)\w$", r"\1", "actionlint"),
         (CI, r"(uses: actions/checkout@\w+) # v.*", r"\1 # main", "actions/checkout"),
@@ -181,10 +221,21 @@ def test_a_pin_file_that_is_no_utf8_is_an_error(repo):
         ("2.0.0-alpha.2", "2.0.0-beta.1"),
         ("2.0.0b2", "2.0.0rc1"),
         ("2.0.0rc2", "2.0.0"),
+        ("0.10.0-pre.4", "0.10.0"),
     ],
 )
 def test_versions_compare_by_number(older, newer):
     assert freshness.parse_version(older) < freshness.parse_version(newer)
+
+
+def test_an_image_tag_and_a_release_tag_of_the_jdk_are_one_version():
+    parse = freshness.parse_version
+    assert parse("25.0.5.1_2-jdk") == parse("jdk-25.0.5.1+2") > parse("jdk-25.0.5+8")
+
+
+def test_the_build_of_a_crate_orders_no_version():
+    parse = freshness.parse_version
+    assert parse("0.11.1+wasi-snapshot-preview1") == parse("0.11.1") and parse("0.11.1+") is None
 
 
 def test_equal_versions():
@@ -482,8 +533,8 @@ def osv(ident, ecosystem, name, *events, **more):
     return {"id": ident, "affected": [{"ranges": [git]}, affected], **more}
 
 
-def releases_url(repo):
-    return f"{GITHUB}/repos/{repo}/releases?per_page=100"
+def releases_url(repo, count=100):
+    return f"{GITHUB}/repos/{repo}/releases?per_page={count}"
 
 
 def advisories_url(repo):
@@ -598,6 +649,12 @@ ANSWERS = {
     advisories_url("koalaman/shellcheck"): [advisory("GHSA-s", ("any name", "< 0.13", "0.13.0"))],
     releases_url("rust-lang/rust"): [github_release("1.100.1", "2026-11-27T19:31:41Z")],
     advisories_url("rust-lang/rust"): [advisory("GHSA-r", ("std", "< 1.101.0", "1.101.0"))],
+    releases_url("adoptium/temurin25-binaries", 5): [github_release("jdk-25.0.5.1+2", "2026-11-18T19:34:09Z")],
+    advisories_url("adoptium/temurin25-binaries"): [],
+    releases_url("JetBrains/kotlin", 20): [github_release("v2.5.0", "2026-12-02T11:33:06Z")],
+    advisories_url("JetBrains/kotlin"): [advisory("GHSA-k", ("any name", "< 2.5.10", "2.5.10"))],
+    releases_url("EmbarkStudios/cargo-deny"): [github_release("0.22.3", "2026-12-01T00:00:00Z")],
+    advisories_url("EmbarkStudios/cargo-deny"): [],
     releases_url("PowerShell/PSScriptAnalyzer"): [github_release("1.25.0", "2026-03-20T19:39:32Z")],
     advisories_url("PowerShell/PSScriptAnalyzer"): [],
     README: README_TEXT,
@@ -650,6 +707,21 @@ ANSWERS = {
             [Release("1.100.1", at("2026-11-27T19:31:41Z"))],
             [("GHSA-r", "1.101.0")],
         ),
+        (
+            Pin("jdk", "container", "25.0.5.1_2-jdk", "harnesses/toolchains.txt"),
+            [Release("jdk-25.0.5.1+2", at("2026-11-18T19:34:09Z"))],
+            [],
+        ),
+        (
+            Pin("kotlin", "kotlin", "2.5.0", "harnesses/toolchains.txt"),
+            [Release("v2.5.0", at("2026-12-02T11:33:06Z"))],
+            [("GHSA-k", "2.5.10")],
+        ),
+        (
+            Pin("cargo-deny", "cargo-deny", "0.22.3", "harnesses/toolchains.txt"),
+            [Release("0.22.3", at("2026-12-01T00:00:00Z"))],
+            [],
+        ),
         (UBUNTU, [Release("26.04", None)], []),
         (Pin("macos", "runner", "15", CI), [Release("26", None)], []),
         (Pin("windows", "runner", "2022", CI), [Release("2025", None)], []),
@@ -669,7 +741,7 @@ def test_every_kind_names_its_sources():
         assert f"- {kind}: {releases}; {advisories}\n" in freshness.__doc__
         assert spec.releases or spec.advisories
     assert [k for k, spec in freshness.KINDS.items() if not spec.advisories] == ["runner"]
-    assert [k for k, spec in freshness.KINDS.items() if not spec.releases] == ["hex-lock"]
+    assert [k for k, spec in freshness.KINDS.items() if not spec.releases] == ["hex-lock", "cargo-lock"]
 
 
 ROWS = {
@@ -763,6 +835,8 @@ def test_advisory_ranges(ghsa, version, expected):
         # the line of a tool is the major version, and every package name counts
         ("container", "v0.12.0", "0.12.0, 0.13.0", ["0.13.0"]),
         ("psscriptanalyzer", "1.25.0", "1.25.0, 1.26.0", ["1.26.0"]),
+        ("kotlin", "2.5.0", "2.4.30, 2.5.10", ["2.5.10"]),
+        ("cargo-deny", "0.22.3", "0.22.4, 0.23.0", ["0.22.4"]),
         # the line of Rust is the minor version, and every package name counts (`std`, `rustc`)
         ("rust", "1.100.1", "1.100.1, 1.101.0", []),
         ("rust", "1.100.1", "1.101.0", ["1.101.0"]),

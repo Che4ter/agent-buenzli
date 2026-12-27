@@ -29,15 +29,16 @@ defmodule Buenzli.Credo.UnsafeApi do
       conversion of a literal (or `unquote` of one) is skipped, since the quoted code runs in
       the caller. It also skips a conversion of a variable bounded by `x in [literals]`
       (`~w[...]` or `@attr` too) in a clause guard, an enclosing `if` or a `case` clause
-      guard, until the variable is rebound.
+      guard, or by `in` a variable that the code before it binds to such a list, until the
+      name is bound again (`=`, a generator, the pattern of a clause).
 
       Every `# sobelow_skip [...]` comment line and every `@sobelow_skip [...]` module
       attribute needs the matching `unsafe-ok` marker in the same comment block (UNSAFE-19):
       the skip says that a site is exempt, the marker says why.
 
       The default `categories:` table is empty, so without it the check reads only the
-      Sobelow skips. A table still holding the `MyApp` placeholder (a call pattern or a path
-      the example config carries) reports once on line 1; `placeholders: :allow` skips that
+      Sobelow skips. A table still holding a `MyApp` placeholder (a path the example config
+      carries) reports once on line 1; `placeholders: :allow` skips that
       for an app really named `MyApp`; `config.credo.exs.example` carries a table to copy. Scope the check with
       Credo's `files:`.
 
@@ -474,6 +475,10 @@ defmodule Buenzli.Credo.UnsafeApi do
   @runtime_blocks [:test, :setup, :setup_all]
   @nested_modules [:defmodule, :defimpl, :defprotocol, :describe]
 
+  # What is known where a conversion stands: `vars` one of a literal list bounds, `lists` the
+  # variables bound to such a list.
+  @nothing_bounded %{vars: MapSet.new(), lists: MapSet.new()}
+
   # Outside a module (a script) the code is runtime; a module body is compile time except
   # for its function and test bodies.
   defp runtime_only({:defmodule, _, _} = node), do: module_body(node)
@@ -481,7 +486,7 @@ defmodule Buenzli.Credo.UnsafeApi do
   defp runtime_only({:__block__, meta, exprs}) when is_list(exprs),
     do: {:__block__, meta, Enum.map(exprs, &runtime_only/1)}
 
-  defp runtime_only(ast), do: runtime(ast, MapSet.new())
+  defp runtime_only(ast), do: runtime(ast, @nothing_bounded)
 
   defp module_body({kind, meta, args}) when kind in @nested_modules and is_list(args) do
     {kind, meta,
@@ -502,13 +507,13 @@ defmodule Buenzli.Credo.UnsafeApi do
   # A function head is compile time (`def unquote(name)(x)`); the body is runtime.
   defp module_expr({kind, meta, [{:when, _, [_head, guard]} | rest]})
        when kind in @runtime_defs,
-       do: {kind, meta, [:compile_time | runtime(rest, guard_bounded(guard))]}
+       do: {kind, meta, [:compile_time | runtime(rest, bound_by(@nothing_bounded, guard))]}
 
   defp module_expr({kind, meta, [_head | rest]}) when kind in @runtime_defs,
-    do: {kind, meta, [:compile_time | runtime(rest, MapSet.new())]}
+    do: {kind, meta, [:compile_time | runtime(rest, @nothing_bounded)]}
 
   defp module_expr({kind, _, args} = node) when kind in @runtime_blocks and is_list(args),
-    do: runtime(node, MapSet.new())
+    do: runtime(node, @nothing_bounded)
 
   # A macro body runs at expansion time; only its `quote` blocks become the caller's code.
   defp module_expr({kind, _, args}) when kind in [:defmacro, :defmacrop] and is_list(args),
@@ -558,43 +563,81 @@ defmodule Buenzli.Credo.UnsafeApi do
 
   # Function and test bodies: a `quote` is read as the caller's code (above); a conversion of
   # a variable that a guard, `if` or `case` clause bounds by `in` a literal list is bounded,
-  # until the variable is rebound.
+  # until the name is bound again: by `=` for the statements after it, by a generator of `for`
+  # or `with` or by the pattern of a clause for the code inside.
   defp runtime({:quote, _, args} = node, _bounded) when is_list(args), do: quoted(node)
 
   defp runtime({:__block__, meta, exprs}, bounded) when is_list(exprs) do
-    {exprs, _bounded} =
-      Enum.map_reduce(exprs, bounded, fn expr, acc ->
-        {runtime(expr, acc), MapSet.difference(acc, MapSet.new(rebound(expr)))}
-      end)
-
+    {exprs, _bounded} = in_order(exprs, bounded)
     {:__block__, meta, exprs}
   end
 
   defp runtime({:if, meta, [condition, clauses]}, bounded) when is_list(clauses) do
-    inner = MapSet.union(bounded, guard_bounded(condition))
+    after_condition = forget(bounded, leaking(condition))
+    inner = bound_by(after_condition, condition)
 
     {:if, meta,
      [
        runtime(condition, bounded),
        Enum.map(clauses, fn
          {:do, body} -> {:do, runtime(body, inner)}
-         {key, body} -> {key, runtime(body, bounded)}
+         {key, body} -> {key, runtime(body, after_condition)}
        end)
      ]}
   end
 
-  defp runtime({:->, meta, [[{:when, wmeta, [pattern, guard]}], body]}, bounded),
-    do:
-      {:->, meta,
-       [
-         [{:when, wmeta, [pattern, guard]}],
-         runtime(body, MapSet.union(bounded, guard_bounded(guard)))
-       ]}
+  # The clauses of `cond` hold conditions, no patterns.
+  defp runtime({:cond, meta, [[do: clauses]]}, bounded) when is_list(clauses) do
+    clauses =
+      for {:->, clause_meta, [[condition], body]} <- clauses do
+        inner = bounded |> forget(leaking(condition)) |> bound_by(condition)
+        {:->, clause_meta, [[runtime(condition, bounded)], runtime(body, inner)]}
+      end
+
+    {:cond, meta, [[do: clauses]]}
+  end
+
+  defp runtime({form, meta, [_ | _] = args}, bounded) when form in [:for, :with] do
+    {options, steps} = args |> Enum.reverse() |> Enum.split_while(&Keyword.keyword?/1)
+    {steps, inner} = steps |> Enum.reverse() |> in_order(bounded)
+
+    options =
+      for opts <- Enum.reverse(options) do
+        Enum.map(opts, fn
+          {:do, body} -> {:do, runtime(body, inner)}
+          {key, value} -> {key, runtime(value, bounded)}
+        end)
+      end
+
+    {form, meta, steps ++ options}
+  end
+
+  # `after timeout ->` holds a value, no pattern.
+  defp runtime({:receive, meta, [[_ | _] = blocks]}, bounded) do
+    blocks =
+      Enum.map(blocks, fn
+        {:after, [{:->, clause_meta, [timeout, body]}]} ->
+          {:after, [{:->, clause_meta, [runtime(timeout, bounded), runtime(body, bounded)]}]}
+
+        block ->
+          runtime(block, bounded)
+      end)
+
+    {:receive, meta, [blocks]}
+  end
+
+  # The right side runs after the left one.
+  defp runtime({op, meta, [left, right]}, bounded) when op in [:&&, :||, :and, :or],
+    do: {op, meta, [runtime(left, bounded), runtime(right, forget(bounded, leaking(left)))]}
+
+  defp runtime({:->, meta, [patterns, body]}, bounded) do
+    {:->, meta, [patterns, runtime(body, Enum.reduce(patterns, bounded, &bind(&2, &1)))]}
+  end
 
   defp runtime({form, meta, args} = node, bounded) when is_list(args) do
     if bounded_call?(node, bounded),
       do: runtime(block(tl(args)), bounded),
-      else: {runtime(form, bounded), meta, runtime(args, bounded)}
+      else: {runtime(form, bounded), meta, call_args(args, bounded)}
   end
 
   defp runtime(list, bounded) when is_list(list), do: Enum.map(list, &runtime(&1, bounded))
@@ -603,25 +646,105 @@ defmodule Buenzli.Credo.UnsafeApi do
 
   defp runtime(other, _bounded), do: other
 
-  defp rebound({:=, _, [lhs, _rhs]}), do: Calls.pattern_vars(lhs)
-  defp rebound(_expr), do: []
+  # The blocks of a call (`case subject do`) run after its other arguments.
+  defp call_args(args, bounded) do
+    {plain, last} = Enum.split(args, -1)
+
+    if plain != [] and Enum.any?(last, &(Keyword.keyword?(&1) and Keyword.has_key?(&1, :do))),
+      do: runtime(plain, bounded) ++ runtime(last, forget(bounded, leaking(plain))),
+      else: runtime(args, bounded)
+  end
+
+  # The statements of a block, or the steps of a `for` or `with`: each sees what those before it
+  # bound.
+  defp in_order(exprs, bounded),
+    do: Enum.map_reduce(exprs, bounded, &{runtime(&1, &2), after_expr(&2, &1)})
+
+  defp after_expr(bounded, {:=, _, [{name, _, ctx}, list]} = expr)
+       when is_atom(name) and is_atom(ctx) do
+    bounded = forget(bounded, leaking(expr))
+    if literal_list?(list), do: update_in(bounded.lists, &MapSet.put(&1, name)), else: bounded
+  end
+
+  defp after_expr(bounded, {:<-, _, [lhs, rhs]}),
+    do: bounded |> forget(leaking(rhs)) |> bind(lhs)
+
+  # A generator over a bitstring: `<<x::8, y::8 <- data>>`.
+  defp after_expr(bounded, {:<<>>, _, [_ | _] = segments} = expr) do
+    case List.pop_at(segments, -1) do
+      {{:<-, _, [last, data]}, others} ->
+        bounded |> forget(leaking(data)) |> forget(Calls.pattern_vars([last | others]))
+
+      _no_generator ->
+        forget(bounded, leaking(expr))
+    end
+  end
+
+  defp after_expr(bounded, expr), do: forget(bounded, leaking(expr))
+
+  # A pattern binds its names again; its guard, which may read other names, bounds.
+  defp bind(bounded, {:when, _, args}) do
+    {patterns, [guard]} = Enum.split(args, -1)
+    bounded |> forget(Calls.pattern_vars(patterns)) |> bound_by(guard)
+  end
+
+  defp bind(bounded, pattern), do: forget(bounded, Calls.pattern_vars(pattern))
+
+  # The variables that a `=` in `ast` binds for the code after it. What a clause, a block, a `for`,
+  # a `with` or a `quote` binds stays inside.
+  defp leaking(ast) do
+    {_ast, vars} =
+      Macro.prewalk(ast, [], fn
+        {form, _, args}, acc when form in [:->, :for, :with, :quote] and is_list(args) ->
+          {:own_scope, acc}
+
+        {block, _body}, acc when block in [:do, :else, :after, :rescue, :catch] ->
+          {:own_scope, acc}
+
+        {:=, _, [lhs, _rhs]} = node, acc ->
+          {node, Calls.pattern_vars(lhs) ++ acc}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    vars
+  end
+
+  defp forget(bounded, names) do
+    names = MapSet.new(names)
+
+    %{
+      vars: MapSet.difference(bounded.vars, names),
+      lists: MapSet.difference(bounded.lists, names)
+    }
+  end
 
   # A remote call whose first argument is a bounded variable.
   defp bounded_call?({{:., _, [_mod, _fun]}, _, [{var, _, ctx} | _]}, bounded)
        when is_atom(var) and is_atom(ctx),
-       do: MapSet.member?(bounded, var)
+       do: MapSet.member?(bounded.vars, var)
 
   defp bounded_call?(_node, _bounded), do: false
 
-  # Variables a guard or condition bounds: `x in [literals]`, `x in ~w[...]` or
-  # `x in @attr`, alone or joined by `and` (an `or` bounds nothing).
-  defp guard_bounded({:and, _, [left, right]}),
-    do: MapSet.union(guard_bounded(left), guard_bounded(right))
+  # `bounded` plus the variables a condition or a guard bounds: `x in [literals]`,
+  # `x in ~w[...]`, `x in @attr` or `x in list` with a list the code before it says, alone or
+  # joined by `and` (an `or` bounds nothing).
+  defp bound_by(bounded, {:and, _, [left, right]}),
+    do: bounded |> bound_by(left) |> bound_by(right)
 
-  defp guard_bounded({:in, _, [{var, _, ctx}, list]}) when is_atom(var) and is_atom(ctx),
-    do: if(literal_list?(list), do: MapSet.new([var]), else: MapSet.new())
+  defp bound_by(bounded, {:in, _, [{var, _, ctx}, list]}) when is_atom(var) and is_atom(ctx) do
+    if literal_list?(list) or known_list?(list, bounded),
+      do: update_in(bounded.vars, &MapSet.put(&1, var)),
+      else: bounded
+  end
 
-  defp guard_bounded(_guard), do: MapSet.new()
+  defp bound_by(bounded, _condition), do: bounded
+
+  defp known_list?({name, _, ctx}, bounded) when is_atom(name) and is_atom(ctx),
+    do: MapSet.member?(bounded.lists, name)
+
+  defp known_list?(_list, _bounded), do: false
 
   defp literal_list?(list) when is_list(list),
     do: Enum.all?(list, &(is_binary(&1) or is_atom(&1) or is_number(&1)))

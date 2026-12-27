@@ -17,7 +17,7 @@ paths:
 
 - **AND-01** Every user-visible string is a resource present in every shipped locale. *(check: lint MissingTranslation, ExtraTranslation)*
 - **AND-02** Build no sentence by concatenation; use format args (`%1$s`) and `plurals` for counts, resolved with `stringResource` / `pluralStringResource` in a composable. Pure formatting stays in a testable function. *(check: lint PluralsCandidate, StringFormatInvalid)*
-- **AND-03** Per-app language: `generateLocaleConfig = true` with a `res/resources.properties`. *(planned check: LocaleConfigGenerated)*
-- **AND-04** Format dates, numbers and currencies with the user's locale; no `Locale.US` or fixed pattern in UI formatting. *(planned check: NoFixedLocaleInUi)*
-- **AND-05** `(policy)` Test with the pseudolocales `en-XA` and `ar-XB` (debug `pseudoLocalesEnabled`); RTL must mirror. One screenshot per screen in `en-XA`. *(planned check: ScreenshotMatrixHasPseudolocale)*
+- **AND-03** Per-app language: `generateLocaleConfig = true` with a `res/resources.properties`. *(check: lint MissingResourcesProperties, once generateLocaleConfig is on)*
+- **AND-04** Format dates, numbers and currencies with the user's locale; no `Locale.US` or fixed pattern in UI formatting. *(check: structure test NoFixedLocaleInUi)*
+- **AND-05** `(policy)` Test with the pseudolocales `en-XA` and `ar-XB` (debug `pseudoLocalesEnabled`); RTL must mirror. One screenshot per screen in `en-XA`. *(test: the en-XA screenshots)*
 - **AND-06** Ambiguous strings carry a translator comment (`<!-- -->` or `description`).

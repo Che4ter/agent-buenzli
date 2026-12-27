@@ -5,6 +5,7 @@
   ],
   "hooks": [
     {"name": "fmt_changed", "call": "rust.fmt_changed", "stack": "rust", "events": ["post_edit", "post_shell"], "shell": true, "suffixes": [".rs"]},
-    {"name": "clippy_commit", "call": "rust.clippy_commit", "stack": "rust", "events": ["pre_shell"]}
+    {"name": "clippy_commit", "call": "rust.clippy_commit", "stack": "rust", "events": ["pre_shell"]},
+    {"name": "deny_commit", "call": "rust.deny_commit", "stack": "rust", "events": ["pre_shell"]}
   ]
 }

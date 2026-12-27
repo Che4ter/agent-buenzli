@@ -13,11 +13,11 @@ paths:
 
 `(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision. Motion on `NavDisplay`: ANDUI-51, ANDUI-52. Back: ANDUI-59.
 
-- **ANDUI-63** Keys are `@Serializable` and implement `NavKey`; the back stack comes from `rememberNavBackStack` (or a typed `rememberSerializable` wrapper). *(planned check: NavKeysSerializable)*
-- **ANDUI-64** Keys carry ids, never objects or large data. *(planned check: NavKeyPropertiesArePrimitive)*
+- **ANDUI-63** Keys are `@Serializable` and implement `NavKey`; the back stack comes from `rememberNavBackStack` (or a typed `rememberSerializable` wrapper). *(check: structure test NavKeysSerializable)*
+- **ANDUI-64** Keys carry ids, never objects or large data.
 - **ANDUI-65** `NavDisplay` gets `rememberSaveableStateHolderNavEntryDecorator()` and `rememberViewModelStoreNavEntryDecorator()`, so a ViewModel is cleared when its entry is popped.
 - **ANDARCH-22** `(policy)` Write the `entryProvider { }` as plain Kotlin, one extension function per feature, with no DI-library DSL (ViewModels in entries: ANDARCH-20).
-- **ANDUI-66** Navigation clicks call lambdas guarded by `dropUnlessResumed`, so a second tap during a transition does not push twice. *(planned check: NavLambdaDropUnlessResumed)*
+- **ANDUI-66** Navigation clicks call lambdas guarded by `dropUnlessResumed`, so a second tap during a transition does not push twice.
 - **ANDUI-67** With Navigation 3, rely on `NavDisplay`'s built-in predictive back; at the root, `onBack` does not consume the event, so the system back-to-home animation plays (ANDUI-59).
 - **ANDUI-68** `(policy)` Keep the navigation bar or rail outside `NavDisplay` (`NavigationSuiteScaffold` around it) so the chrome does not animate with the content.
 - **ANDUI-69** Retired: merged into ANDUI-67; see ANDUI-67.

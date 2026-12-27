@@ -252,10 +252,12 @@ func newTree(t *testing.T, h *harness, c *Case) *tree {
 	}
 	launcher := filepath.Join(tr.plugin, "bin", "buenzli")
 	goRoot, goCache := goToolchain(t)
+	version, err := os.ReadFile(filepath.Join(repoRoot, "VERSION"))
+	must(t, err)
 	tr.repl = strings.NewReplacer("@GOROOT@", goRoot, "@GOCACHE@", goCache, "@PROJECT_Q@", posixQuote(tr.project), "@DATA_Q@", posixQuote(tr.data),
 		"@LAUNCHER_Q@", posixQuote(launcher), "@PROJECT@", tr.project, "@DATA@", tr.data, "@HOME@", tr.home,
 		"@STATE@", tr.state, "@BIN@", tr.bin, "@LOG@", tr.log, "@RECORD@", tr.record, "@HOOKS@", tr.hooks,
-		"@PLUGIN@", tr.plugin)
+		"@PLUGIN@", tr.plugin, "@VERSION@", strings.TrimSpace(string(version)))
 	tr.buildTree()
 	if c.Project != "" {
 		tr.copyProject(c.Project)

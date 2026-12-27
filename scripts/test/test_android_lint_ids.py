@@ -2,8 +2,8 @@
 
 A withdrawn id is silent: a project that enables it gets no signal. The list is written from the
 index of Google's lint checks, https://googlesamples.github.io/android-custom-lint-rules/checks/index.md.html
-(read 2026-12-22); the ids of its group "Withdrawn or Obsolete Issues" are left out. A new id
-joins the list only after it is found in that index.
+(read 2026-12-22, the ids added since 2026-12-27); the ids of its group "Withdrawn or Obsolete
+Issues" are left out. A new id joins the list only after it is found in that index.
 Stdlib only plus pytest.
 """
 
@@ -16,16 +16,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 LIVE = frozenset(
     """
-    AcceptsUserCertificates BadHostnameVerifier ComposableNaming ConfigurationScreenWidthHeight
-    CoroutineCreationDuringComposition DataExtractionRules DiscouragedPrivateApi
-    ExportedContentProvider ExportedReceiver ExportedService ExtraTranslation
-    FlowOperatorInvokedInComposition ForegroundServiceType FrequentlyChangingValue FullBackupContent
-    GestureBackNavigation HardwareIds InsecureBaseConfiguration LockedOrientationActivity
-    MissingPermission MissingTranslation NewApi NonResizeableActivity ObsoleteSdkInt OldTargetApi
-    PluralsCandidate PrivateApi RememberInComposition SetJavaScriptEnabled
-    SourceLockedOrientationActivity StateFlowValueCalledInComposition StringFormatInvalid
-    TrustAllX509TrustManager UnrememberedMutableState UnsafeImplicitIntentLaunch
-    UnspecifiedImmutableFlag UnusedMaterial3ScaffoldPaddingParameter WorldReadableFiles
+    AcceptsUserCertificates Aligned16KB BadHostnameVerifier BadPeriodicWorkRequestEnqueue
+    ComposableNaming ConfigurationScreenWidthHeight CoroutineCreationDuringComposition
+    DataExtractionRules DiscouragedPrivateApi ExportedContentProvider ExportedReceiver
+    ExportedService ExtraTranslation FlowOperatorInvokedInComposition ForegroundServiceType
+    FrequentlyChangingValue FullBackupContent GestureBackNavigation HardwareIds
+    InsecureBaseConfiguration LockedOrientationActivity LogInfoDisclosure MissingPermission
+    MissingResourcesProperties MissingTranslation NewApi NonResizeableActivity ObsoleteSdkInt
+    OldTargetApi PackagedPrivateKey PluralsCandidate PrivateApi RememberInComposition SecretInSource
+    SetJavaScriptEnabled SourceLockedOrientationActivity StateFlowValueCalledInComposition
+    StringFormatInvalid TrustAllX509TrustManager UnrememberedMutableState UnsafeImplicitIntentLaunch
+    UnspecifiedImmutableFlag UnspecifiedRegisterReceiverFlag UnusedMaterial3ScaffoldPaddingParameter
+    UseTomlInstead WorldReadableFiles
     """.split()
 )
 

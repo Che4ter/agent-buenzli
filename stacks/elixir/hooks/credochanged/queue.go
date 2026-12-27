@@ -107,7 +107,7 @@ func (h hook) drainQueue(ctx context.Context, p projectRun, skip []string) (out 
 // checkQueued checks one drained file on its lines changed since HEAD; a file that has less than
 // a second of Credo budget left once its lines are known is queued again. retry reports
 // that the change lookup failed: the caller queues the file again (a file with no changed lines
-// is dropped).
+// is dropped, and so is one for which git fails, which is added to p.missed).
 func (h hook) checkQueued(ctx context.Context, p projectRun, path string) (res *fileResult, retry bool, err error) {
 	t0 := h.now()
 	edited := model.EditedFile{Path: path, ByDiff: true}
@@ -116,6 +116,9 @@ func (h hook) checkQueued(ctx context.Context, p projectRun, path string) (res *
 	switch status {
 	case lookupFailed:
 		return nil, true, nil
+	case lookupGitFailed:
+		p.missed.add(p.root, whyGit, rel)
+		return nil, false, nil
 	case lookupNoChange:
 		return nil, false, nil
 	}

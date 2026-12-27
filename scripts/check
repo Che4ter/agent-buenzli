@@ -100,7 +100,8 @@ SUITES=(
   "go: test|CGO_ENABLED=1 go test -race -count=1 ./... && CGO_ENABLED=1 go test -race -count=1 -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/"
   # The Rust hooks, setup items and README blocks on the real cargo, Clippy and rustfmt: the toolchain of the rust row
   # of harnesses/toolchains.txt, first on PATH. A missing tool or another version fails, never skips (build tag rusttools).
-  "rust: hooks on the real tools|go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/..."
+  # scripts/pinned-cargo-deny downloads the pinned cargo-deny once (needs the network then).
+  "rust: hooks on the real tools|deny=\$(scripts/pinned-cargo-deny) && PATH=\"\$deny:\$PATH\" go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/..."
   # every ban path of stacks/rust/README.md against the real crates; needs the same toolchain and the network
   "rust: ban paths|go test -count=1 -tags rusttools -run '^TestBanPaths\$' ./stacks/rust/hooks/lintsetup/"
   # the repo's own docs/ in docs format 1 (the binary of the build prelude)
@@ -114,6 +115,9 @@ SUITES=(
   # The pinned shellcheck image (config .shellcheckrc) on scripts/lint-files sh with -s sh and bash with -s bash; a failing
   # or empty list fails the suite. label=disable instead of a :Z mount: the tree keeps its SELinux labels.
   "shell: shellcheck|{ command -v podman >/dev/null || { echo 'podman not on PATH (required for the gate)'; exit 1; }; } && image=\$(awk '\$1 == \"shellcheck\" {print \$2 \"@\" \$3}' harnesses/toolchains.txt) && [ -n \"\$image\" ] && sh_files=\$(scripts/lint-files sh) && [ -n \"\$sh_files\" ] && bash_files=\$(scripts/lint-files bash) && [ -n \"\$bash_files\" ] && printf '%s\\n' \"\$sh_files\" | xargs -d '\\n' podman run --rm --security-opt label=disable -v \"\$PWD:/mnt:ro\" -w /mnt \"\$image\" -s sh && printf '%s\\n' \"\$bash_files\" | xargs -d '\\n' podman run --rm --security-opt label=disable -v \"\$PWD:/mnt:ro\" -w /mnt \"\$image\" -s bash"
+  # the Android template StructureTest.kt with its cases on JUnit (the jdk and kotlin rows of harnesses/toolchains.txt;
+  # needs podman and, the first time, the network)
+  "android: structure test|bash stacks/android/test/structure_test.sh"
   "ci: actionlint|{ command -v podman >/dev/null || { echo 'podman not on PATH (required for the gate)'; exit 1; }; } && image=\$(awk '\$1 == \"actionlint\" {print \$2 \"@\" \$3}' harnesses/toolchains.txt) && podman run --rm -v \"\$PWD/.github:/w:ro,Z\" \"\$image\" -color=false -config-file /w/actionlint.yaml /w/workflows/ci.yml /w/workflows/release.yml"
 )
 [ -d evidence ] && SUITES+=("tree: denylist scan|out=\$(scripts/denylist-scan --tree) && [ -z \"\$out\" ]")
@@ -161,6 +165,7 @@ SUITE_GROUPS=(
   # the container storage of podman
   "shell: shellcheck|podman"
   "ci: actionlint|podman"
+  "android: structure test|podman"
   # each of these writes only its own temp folder and caches that are safe for several processes
   "scripts: public-release|public-release"
   "scripts: build and verify binaries|binaries"

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,7 +15,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
-	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 )
 
 // LogVariable names the environment variable that holds the log file of the Rust hooks.
@@ -34,7 +32,7 @@ const manifestName = "Cargo.toml"
 // the working folder or that of a commit, rely on this.
 func PackageRoot(ctx context.Context, start, top string) (string, error) {
 	var firstErr error
-	for dir := range ancestors(start, top) {
+	for dir := range project.Ancestors(start, top) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
@@ -59,7 +57,7 @@ func NearestManifest(dir, top string) (manifest string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	for d := range ancestors(abs, top) {
+	for d := range project.Ancestors(abs, top) {
 		if m := filepath.Join(d, manifestName); fileio.IsFile(m) {
 			return m, true
 		}
@@ -112,7 +110,7 @@ func (c *Manifests) WorkspaceRoot(manifest, top string) string {
 			return resolve(own, to)
 		}
 	}
-	for dir := range ancestors(own, top) {
+	for dir := range project.Ancestors(own, top) {
 		if dir == own {
 			continue
 		}
@@ -159,7 +157,7 @@ func resolve(dir, path string) string {
 // looking no higher than top (bounds as in PackageRoot). path need not exist.
 func InBuildFolder(path, top string) bool {
 	below := ""
-	for dir := range ancestors(filepath.Dir(path), top) {
+	for dir := range project.Ancestors(filepath.Dir(path), top) {
 		if below == "target" && fileio.IsFile(filepath.Join(dir, manifestName)) {
 			return true
 		}
@@ -180,29 +178,6 @@ func Vendored(path, top string) bool {
 	}
 	dir := filepath.Dir(manifest)
 	return !project.SameDir(top)(dir) && fileio.IsFile(filepath.Join(dir, ".cargo-checksum.json"))
-}
-
-// ancestors yields start and the folders above it, up to and including top. Without Git (top "")
-// it stops below the home folder and before the file-system root. top and the home folder are
-// matched as the same folder (os.SameFile), whatever their spelling.
-func ancestors(start, top string) iter.Seq[string] {
-	return func(yield func(string) bool) {
-		nogit := top == ""
-		bound := top
-		if nogit {
-			bound = userdirs.Home()
-		}
-		isBound := project.SameDir(bound)
-		for dir := start; ; dir = filepath.Dir(dir) {
-			atRoot := filepath.Dir(dir) == dir
-			if nogit && (atRoot || isBound(dir)) {
-				return
-			}
-			if !yield(dir) || atRoot || isBound(dir) {
-				return
-			}
-		}
-	}
 }
 
 // configListsRust reports whether the stacks list of <top>/buenzli.toml holds "rust"; a config

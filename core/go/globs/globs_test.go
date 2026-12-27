@@ -195,6 +195,12 @@ var cases = []triple{
 	{"**/src/**/*{client,http,api,fetch,download}*.rs", "src/net/server.rs", false},
 	{"**/src/**/{client,http,api}/**/*.rs", "crates/a/src/api/v1/mod.rs", true},
 	{"**/src/**/{client,http,api}/**/*.rs", "crates/a/src/apis/mod.rs", false},
+	{"**/src/**/*{updater,autostart,credential,credentials,dirs,keyring,keychain,paths}*.rs", "src/app/self_updater.rs", true},
+	{"**/src/**/*{updater,autostart,credential,credentials,dirs,keyring,keychain,paths}*.rs", "src/app/update.rs", false},
+	{"**/src/**/{a,b,c,d,e,f,g,h,keyring}/**/*.rs", "src/keyring/linux.rs", true},
+	{"**/src/**/{a,b,c,d,e,f,g,h,keyring}/**/*.rs", "src/keyrings/linux.rs", false},
+	{"**/src/**/{paths,dirs}.rs", "crates/a/src/x/dirs.rs", true},
+	{"**/src/**/{paths,dirs}.rs", "src/user_dirs.rs", false},
 	{"apps/*/lib/**", "apps/shop/lib/shop/a.ex", true}, // an Elixir umbrella app (core-structure.md)
 	{"apps/*/lib/**", "apps/shop/test/a_test.exs", false},
 	{"apps/*/lib/**", "apps/a/b/lib/c.ex", false}, // * is one segment
@@ -227,6 +233,10 @@ var cases = []triple{
 	{"**/{data,domain,network,database}/src/{main,*Main}/**/*.kt", "core/data/src/main/AndroidManifest.xml", false},
 	{"**/feature/**/src/{main,*Main}/**/*.kt", "feature/notes/src/main/kotlin/A.kt", true},
 	{"**/feature/**/src/{main,*Main}/**/*.kt", "feature/notes/src/main/res/values/strings.xml", false},
+	{"**/src/{main,*Main}/**/{auth,login,lock,unlock,vault}/**/*.kt", "app/src/main/kotlin/a/lock/LockGate.kt", true},
+	{"**/src/{main,*Main}/**/{auth,login,lock,unlock,vault}/**/*.kt", "app/src/test/kotlin/a/lock/LockGateTest.kt", false},
+	{"**/*{Pin,Password,Passphrase,Lock,Unlock,Recovery}{Screen,Route,Dialog,Sheet,ViewModel}.kt", "app/src/main/kotlin/a/settings/ChangePinDialog.kt", true},
+	{"**/*{Pin,Password,Passphrase,Lock,Unlock,Recovery}{Screen,Route,Dialog,Sheet,ViewModel}.kt", "app/src/main/kotlin/a/PinnedNotes.kt", false},
 	{"**/{model,domain}/src/main/**/*.kt", "core/model/src/main/kotlin/Note.kt", true},
 	{"**/{model,domain}/src/main/**/*.kt", "core/model/src/test/kotlin/NoteTest.kt", false},
 	{"**/src/*Test/**", "app/src/androidTest/A.kt", true},

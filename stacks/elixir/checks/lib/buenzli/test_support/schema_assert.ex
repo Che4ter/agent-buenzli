@@ -83,7 +83,7 @@ defmodule Buenzli.SchemaAssert do
   The foreign keys of the database that no index serves. An index serves a key when it starts
   with the key's columns, in any order, and holds every row that has a key. It may stop at a
   column that references a unique one: an index on `post_id` serves the key `(post_id, org_id)`
-  on `posts (id, org_id)`. That is less than MIG-08 asks for, but no delete scans the table.
+  on `posts (id, org_id)`.
   Raises when the database has no foreign key at all: then nothing was checked (an empty
   database, or the wrong repo).
   """

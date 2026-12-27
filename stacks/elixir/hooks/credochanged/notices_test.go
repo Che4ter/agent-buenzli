@@ -104,6 +104,11 @@ exit 1`)
 			}
 		}},
 		{"lookup", "change lookup failed", func(_ *testing.T, s *sandbox) { lookupError(s) }},
+		{"git", "git failed", func(_ *testing.T, s *sandbox) {
+			s.hook.lookup = func(context.Context, string, model.EditedFile, time.Duration) (map[int]bool, bool, error) {
+				return nil, false, changes.ErrGit
+			}
+		}},
 		{"_build a file", "lock unusable", func(t *testing.T, s *sandbox) {
 			if err := os.WriteFile(filepath.Join(s.root, "_build"), nil, 0o644); err != nil {
 				t.Fatal(err)

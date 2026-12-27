@@ -4,7 +4,9 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"path"
 	"path/filepath"
@@ -37,6 +39,29 @@ func SameDir(path string) func(dir string) bool {
 		}
 		got, err := os.Stat(dir)
 		return err == nil && os.SameFile(want, got)
+	}
+}
+
+// Ancestors yields start and the folders above it, up to and including top. Without Git (top "")
+// it stops below the home folder and before the file-system root. top and the home folder are
+// matched as the same folder (os.SameFile), whatever their spelling.
+func Ancestors(start, top string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		nogit := top == ""
+		bound := top
+		if nogit {
+			bound = userdirs.Home()
+		}
+		isBound := SameDir(bound)
+		for dir := start; ; dir = filepath.Dir(dir) {
+			atRoot := filepath.Dir(dir) == dir
+			if nogit && (atRoot || isBound(dir)) {
+				return
+			}
+			if !yield(dir) || atRoot || isBound(dir) {
+				return
+			}
+		}
 	}
 }
 
@@ -88,6 +113,48 @@ func GitRoot(ctx context.Context, path string, timeout time.Duration) string {
 		return ""
 	}
 	return fileio.Lenient(userdirs.Expand(top))
+}
+
+// errNoRoot is what a git that fails in a repository leaves of the root.
+var errNoRoot = errors.New("git failed: it does not name the root of the worktree")
+
+// WorktreeRoot is GitRoot of dir within ctx that tells a failure: "" without an error stands for a
+// dir outside every repository, or one that is not there. When ctx ends first, the error is ctx.Err().
+func WorktreeRoot(ctx context.Context, dir string) (string, error) {
+	top := GitRoot(ctx, dir, 0)
+	switch info, err := os.Stat(dir); {
+	case top != "":
+		return top, nil
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil || !info.IsDir() || RepositoryAbove(dir) == "":
+		return "", nil
+	}
+	return "", errNoRoot
+}
+
+// RepositoryAbove is the folder that holds the repository of dir as far as the file system tells: dir
+// or the nearest one above it with a .git, or what GIT_DIR names; "" without one. It starts no git,
+// whose exit code is the same for "no repository" and for one it cannot read.
+func RepositoryAbove(dir string) string {
+	if named := os.Getenv("GIT_DIR"); named != "" {
+		return named
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real // git starts in the folder itself, whose parents a link does not name
+	}
+	for ; ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		if filepath.Dir(dir) == dir {
+			return ""
+		}
+	}
 }
 
 // maxGitFile is the largest `.git` file read (unit: bytes; policy): it holds one path.

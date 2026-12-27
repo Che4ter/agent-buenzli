@@ -151,8 +151,8 @@ func needConfigHooks(t *testing.T, repo string) {
 func TestUnreadableHookSettings(t *testing.T) {
 	repo := refreshtest.Fixture(t)
 	fakegit.Install(t, fakegit.Rule{Sub: "config", Exit: 3})
-	if out, err := git(t.Context(), repo, "rev-parse", "HEAD"); err == nil || !strings.HasPrefix(err.Error(), "git rev-parse: look for hooks in Git's configuration: ") {
-		t.Errorf("git = %q, %v, want an error that names the look for hooks", out, err)
+	if out, err := git(t.Context(), repo, "rev-parse", "HEAD"); err == nil || !strings.HasPrefix(err.Error(), "git rev-parse: git cannot read its configuration: ") {
+		t.Errorf("git = %q, %v, want an error that names the configuration", out, err)
 	}
 }
 

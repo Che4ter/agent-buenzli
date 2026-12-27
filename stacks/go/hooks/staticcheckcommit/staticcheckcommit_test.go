@@ -1493,6 +1493,75 @@ func TestListingFailureIsTold(t *testing.T) {
 	}
 }
 
+// TestUnknownRootIsTold: a repository whose root git cannot name is not a folder outside Git.
+func TestUnknownRootIsTold(t *testing.T) {
+	unixOnly(t)
+	bin(t, map[string]string{"staticcheck": fakeFinding})
+	root := commitRepo(t)
+	if err := os.Remove(filepath.Join(root, ".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	toldOnce(t, hook{}, root, "Not checked (git failed): .", nil)
+}
+
+// failingGit puts a git first on PATH that ends with exit 128 when arg is one of its arguments.
+func failingGit(t *testing.T, arg string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake git is a shell script")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \" $* \" in *\" " + arg + " \"*) exit 128;; esac\nexec '" + git + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
+}
+
+// TestGitFailureIsTold: a file that git cannot compare with HEAD is named, not read as unchanged or
+// as changed in every line.
+func TestGitFailureIsTold(t *testing.T) {
+	unixOnly(t)
+	bin(t, map[string]string{"staticcheck": fakeFinding})
+	root := commitRepo(t)
+	failingGit(t, "-U0")
+	toldOnce(t, hook{}, root, "Not checked (git failed): a.go", nil)
+}
+
+// TestExcludedFileIsTold: staticcheck does not see a file that this host does not build. When the
+// whole folder is excluded, the folder is named and not the file too.
+func TestExcludedFileIsTold(t *testing.T) {
+	unixOnly(t)
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go on PATH")
+	}
+	for _, tc := range []struct{ name, file, output, want string }{
+		{"beside a file that is built", "b.go", "exit 0\n", "Not checked (not in this host's build): b.go"},
+		// as when staticcheck used up the time: go list no longer answers after it
+		{"whatever happens during the run", "b.go", "echo broken > go.mod\nexit 0\n", "Not checked (not in this host's build): b.go"},
+		{"alone in its folder", "p1/b.go", excluded("p1"), excludedLine + "p1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := commitRepo(t)
+			writeIn(t, root, map[string]string{"a.go": "package m\n\nvar z = 1\n", tc.file: "//go:build ignore\n\npackage p\n"})
+			staticcheck := tc.output
+			if strings.HasPrefix(tc.output, "{") {
+				staticcheck = printEntries(strings.ReplaceAll(tc.output, "ROOT", root))
+			}
+			bin(t, map[string]string{
+				"go":          "exec '" + goTool + "' \"$@\"\n",
+				"staticcheck": staticcheck,
+			})
+			toldOnce(t, hook{}, root, tc.want, nil)
+		})
+	}
+}
+
 // TestListingTimeoutIsTold: the budget ends in the listing, or before git has named the root.
 func TestListingTimeoutIsTold(t *testing.T) {
 	unixOnly(t)
@@ -1540,6 +1609,7 @@ func TestListingCause(t *testing.T) {
 		{"no root in time", true, "", nil, gonotice.StaticcheckListTimeout},
 		{"diff out of time", true, "/r", errGit, gonotice.StaticcheckListTimeout},
 		{"diff fails", false, "/r", errGit, gonotice.StaticcheckListFailed},
+		{"no root in a repository", false, "", errGit, gonotice.StaticcheckListFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := listingCause(tc.ended, tc.top, tc.err); got != tc.want {

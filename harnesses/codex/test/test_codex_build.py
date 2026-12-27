@@ -76,9 +76,9 @@ def test_the_one_dispatch_runs_core_hooks_then_the_stacks(packages):
         [("core", name) for name in CORE_HOOKS]
         + [("elixir", name) for name in ELIXIR_HOOKS]
         + [("go", "vet_changed"), ("go", "staticcheck_commit")]
-        + [("rust", "fmt_changed"), ("rust", "clippy_commit")]
+        + [("rust", "fmt_changed"), ("rust", "clippy_commit"), ("rust", "deny_commit")]
     )
-    assert [stack["name"] for stack in dispatch["stacks"]] == ["elixir", "go", "rust"]
+    assert [stack["name"] for stack in dispatch["stacks"]] == ["android", "elixir", "go", "rust"]
 
 
 def test_the_registrations_of_the_merged_plugin(packages):
@@ -149,7 +149,9 @@ def test_registration_timeout_is_the_sum_of_the_entries_on_the_event(packages):
         185,
         155,
     ]  # path rules 10, spec phase 10, Credo 90, flow reminder 10, Go vet 45, Rust fmt 20
-    assert timeouts("PreToolUse") == [245]  # snapshots Credo 90, Go vet 45, Rust fmt 20 + staticcheck 45 + Clippy 45
+    assert timeouts("PreToolUse") == [
+        275
+    ]  # snapshots Credo 90, Go vet 45, Rust fmt 20 + staticcheck 45 + Clippy 45 + cargo-deny 30
     # the number that the Rust hooks README states is the one of the build
     readme = (REPO / "stacks/rust/hooks/README.md").read_text("utf-8")
     assert re.findall(r"It is (\d+) s:", readme) == [str(timeouts("PreToolUse")[0])]

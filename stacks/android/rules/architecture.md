@@ -19,24 +19,24 @@ paths:
 
 ## Layers
 
-- **ANDARCH-01** Layers are UI, an optional domain layer, and data; dependencies point downward only (UI → domain → data). *(check: modules-graph-assert allowed/restricted)*
-- **ANDARCH-02** Data is exposed through repositories, even with a single source; the repository interface and its implementation both live in the data layer. *(planned check: RepositoryInDataLayer)*
-- **ANDARCH-03** UI types (composables, ViewModels) never touch a data source: no DAO, database, DataStore, HTTP client, location or connectivity API. *(planned check: NoDataSourceInUi)*
-- **ANDARCH-04** `(policy)` No use-case classes until two ViewModels share the logic or one ViewModel grows too complex; put pure logic first as plain functions in the model module. A use case sits above data and has one public `operator fun invoke`. *(planned check: UseCaseSingleInvoke)*
+- **ANDARCH-01** Layers are UI, an optional domain layer, and data; dependencies point downward only (UI → domain → data). *(check: modules-graph-assert allowed/restricted; between packages of one module the structure test LayersPointDown)*
+- **ANDARCH-02** Data is exposed through repositories, even with a single source; the repository interface and its implementation both live in the data layer.
+- **ANDARCH-03** UI types (composables, ViewModels) never touch a data source: no DAO, database, DataStore, HTTP client, location or connectivity API. *(check: structure test NoDataSourceInUi)*
+- **ANDARCH-04** `(policy)` No use-case classes until two ViewModels share the logic or one ViewModel grows too complex; put pure logic first as plain functions in the model module. A use case sits above data and has one public `operator fun invoke`.
 - **ANDARCH-05** `(policy)` Pure types (models, value classes, pure functions on them) live in a model module that depends on no other app module. *(check: modules-graph-assert restricted)*
 
 ## Boundaries
 
-- **ANDARCH-06** Data-layer internals (entities, DAOs, network models, mappers) are `internal` to the data module; it exposes only repository interfaces, their factory or container, and model types. *(planned check: DataInternalsAreInternal)*
-- **ANDARCH-07** In a non-trivial app each layer has its own model (network model → entity → model → UiState rows), mapped in the layer that owns the source type. *(planned check: NoDtoInUi)*
-- **ANDARCH-08** The app has a single activity. *(planned check: SingleActivity)*
+- **ANDARCH-06** Data-layer internals (entities, DAOs, network models, mappers) are `internal` to the data module; it exposes only repository interfaces, their factory or container, and model types.
+- **ANDARCH-07** In a non-trivial app each layer has its own model (network model → entity → model → UiState rows), mapped in the layer that owns the source type.
+- **ANDARCH-08** The app has a single activity.
 - **ANDARCH-09** Feature modules talk through navigation keys and ids, never by sharing objects or ViewModels; no feature depends on another feature. *(check: modules-graph-assert restricted)*
-- **ANDARCH-10** Pure-Kotlin modules (model, domain) import no `android.*` and no Android-only `androidx.*`; allow-list KMP-ready androidx artifacts by name. *(planned check: NoAndroidInPureModules)*
+- **ANDARCH-10** Pure-Kotlin modules (model, domain) import no `android.*` and no Android-only `androidx.*`; allow-list KMP-ready androidx artifacts by name. *(check: structure test NoAndroidInPureModules)*
 - **ANDARCH-11** `(policy)` The module graph height stays under the project's stated limit, so it stays a tree and not a chain. *(check: modules-graph-assert maxHeight)*
-- **ANDARCH-12** Name implementations by what makes them different (`OfflineFirstNoteRepository`); a `Default` prefix only when nothing else fits; test doubles start with `Fake` (KTTEST-10). *(planned check: FakePrefixInTestSources)*
+- **ANDARCH-12** Name implementations by what makes them different (`OfflineFirstNoteRepository`); a `Default` prefix only when nothing else fits; test doubles start with `Fake` (KTTEST-10).
 
 ## Dependency injection (any DI choice)
 
-- **ANDARCH-13** Constructor injection everywhere; a class never fetches its own dependencies (no service locator, no `LocalContext` reach into the container). Only composition roots read a container: the Application, the activity before `setContent`, navigation entries, and the `WorkerFactory`. *(planned check: NoServiceLocatorOutsideRoots)*
+- **ANDARCH-13** Constructor injection everywhere; a class never fetches its own dependencies (no service locator, no `LocalContext` reach into the container). Only composition roots read a container: the Application, the activity before `setContent`, navigation entries, and the `WorkerFactory`.
 - **ANDARCH-14** A type that holds shared mutable state or is expensive to build exists once per container (a `val`, or `by lazy` when it is costly or rarely used); everything else is built fresh where it is needed.
-- **ANDARCH-15** `(policy)` Library and core modules are DI-free: no DI framework imports or annotations, only constructors. A container in a shared module is plain Kotlin and takes platform objects (driver, file paths, `Context`-built pieces) as constructor parameters. *(planned check: NoDiFrameworkInLibraries)*
+- **ANDARCH-15** `(policy)` Library and core modules are DI-free: no DI framework imports or annotations, only constructors. A container in a shared module is plain Kotlin and takes platform objects (driver, file paths, `Context`-built pieces) as constructor parameters. *(check: structure test NoDiFrameworkInLibraries)*

@@ -304,7 +304,8 @@ defmodule Buenzli.RulesSync do
 
   def format_error({:hand_written, path}) do
     "buenzli.rules_sync: #{path} has no GENERATED header (a hand-written file); " <>
-      "#{@generator} will not overwrite or check it: rename it, or run the rules-migrate skill. " <>
+      "#{@generator} will not overwrite or check it: run the rules-migrate skill if it holds " <>
+      "rule ids of the playbook (a new name does not change them), else rename it. " <>
       "Nothing was written."
   end
 

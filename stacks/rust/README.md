@@ -1,11 +1,11 @@
 # stacks/rust (Rust)
 
-Support for agent-written Rust: lint profile, rule files by kind of file, four modules, two advisory hooks and two setup items. Status: **early**: the rules rest on research and public sources, not yet on use in a project. There is no `checks/` package: the checks the rules name are rustc, Clippy, rustfmt, cargo and cargo-deny, or planned ones.
+Support for agent-written Rust: lint profile, rule files by kind of file, five modules, three advisory hooks and two setup items. Status: **early**: the rules rest on research and public sources, not yet on use in a project. There is no `checks/` package: the checks the rules name are rustc, Clippy, rustfmt, cargo and cargo-deny, or planned ones.
 
 | Folder | What |
 |---|---|
 | `rules/` | path-scoped rule files (`paths:` frontmatter) and `digest.md`, always loaded; the file table with every file's globs is in [rules/README.md](rules/README.md) |
-| `modules/` | opt-in rule files, each with a **Use when** paragraph (libraries, command-line tools, async code, HTTP clients): [modules/README.md](modules/README.md) |
+| `modules/` | opt-in rule files, each with a **Use when** paragraph (libraries, command-line tools, async code, HTTP clients, desktop programs): [modules/README.md](modules/README.md) |
 | `hooks/` | Go packages of the Rust hooks and setup items: [hooks/README.md](hooks/README.md) |
 
 Changes are recorded in the root [CHANGELOG.md](../../CHANGELOG.md) under `### rust`.
@@ -456,7 +456,7 @@ CARGO_BUILD_WARNINGS=deny cargo doc --workspace --no-deps
 - A gate must not use `--message-format=json`: Clippy then exits 0 although warnings are denied. With the normal format it exits 101.
 - `cargo test --all-targets` and nextest skip doc tests: where one of them runs the tests, add `cargo test --workspace --doc` if the workspace has a library.
 - In CI, Clippy, test and doc also take `--locked` (SUPPLY-01).
-- With cargo-deny: `cargo deny --offline check bans licenses sources` in the local gate, `cargo deny check advisories` in CI. `cargo deny --offline` needs `cargo fetch` first: it also reads crates of other platforms.
+- With cargo-deny: `cargo deny --offline check bans licenses sources` in the local gate, `cargo deny check advisories` in CI. `cargo deny --offline` needs `cargo fetch` first: it also reads crates of other platforms. In a project with a `deny.toml` the plugin runs the same three checks when a commit changes a manifest, `Cargo.lock` or `deny.toml` ([hooks/README.md](hooks/README.md#rustdeny_commit)).
 
 ## Setup items
 
@@ -538,10 +538,12 @@ Remove those `#[expect]` attributes, run Clippy again, and put back only what an
 
 **4. After the generated files are committed.** Read your own rules that stay beside the generated ones on the same subject. Where yours contradicts one on purpose, write the id it replaces and the reason into your rule (`replaces TIME-01 here: …`); otherwise an agent gets two orders and picks one.
 
+**5. Your own hooks.** The plugin tells the agent about unformatted lines after an edit and about Clippy findings and cargo-deny errors at `git commit`; it changes no file and blocks nothing ([hooks/README.md](hooks/README.md)). A hook of your own that only reports the same tells the agent each finding twice: remove it. Keep one that formats the file or stops the commit. The plugin's Rust hooks have no switch of their own: only `stacks = []` in `buenzli.toml` turns them off, and with them the hooks and rules of every stack of the project.
+
 ## Adopt
 
 1. Pick the opt-in modules from [modules/README.md](modules/README.md). Write `buenzli.toml` at the project root (`repo`, `ref` = the pinned full SHA or a tag, `stacks = ["rust"]`, `[modules] rust = [...]`, optional `[overrides."rust-<file>.md"] paths = [...]` where the layout differs; the format is in [core/process/rule-delivery.md](../../core/process/rule-delivery.md), section 5), or let `buenzli fetch-rules --init --root <project> --stack rust` write a first one. Then run `buenzli fetch-rules --root <project>`. It writes `.claude/rules/rust-<file>.md`, the `core-*` rules and `glob-table.json`; run it with `--check` (same `--root`) in CI. Fallback: the hand copy in [rules/README.md](rules/README.md).
-2. Install the plugin `agent-buenzli` ([root README](../../README.md#install)) for the rule-delivery log, the digest injection, the two Rust hooks ([hooks/README.md](hooks/README.md)) and the Rust setup items ([Setup items](#setup-items)).
+2. Install the plugin `agent-buenzli` ([root README](../../README.md#install)) for the rule-delivery log, the digest injection, the three Rust hooks ([hooks/README.md](hooks/README.md)) and the Rust setup items ([Setup items](#setup-items)).
 3. Set the [Lint profile](#lint-profile) and run [the gate](#the-gate) in CI.
 4. Verify: start a fresh session, edit one file per role (a source file, a test below `tests/`, `Cargo.toml`), and check with the `instructions-log` hook that each role's rule file loaded ([core/process/rule-delivery.md](../../core/process/rule-delivery.md), section 3).
 
@@ -564,6 +566,7 @@ The public sources each file rests on. STD, BOOK, CARGO and the Edition Guide ar
 | `modules/cli.md` | STD, BOOK, CARGO, clap, tokio |
 | `modules/async.md` | <https://docs.rs/tokio>, <https://tokio.rs>, tracing, AG, MS |
 | `modules/http-client.md` | reqwest, MS |
+| `modules/desktop.md` | STD, TUF, self_update, self-replace, tauri-plugin-updater, keyring, auto-launch, directories, interprocess, the XDG specifications (base directory, autostart, desktop entry), Microsoft Learn (Run keys, `CREDENTIALW`, named pipes), Apple Developer (updating Mac software, `SMAppService`, TN2206), the AppImage documentation |
 
 ## Exemptions
 

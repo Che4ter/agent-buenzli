@@ -16,7 +16,7 @@ paths:
 
 ## Screens and parameters
 
-- **ANDUI-13** Each screen is a stateful `XRoute` that receives its ViewModel (built in the navigation entry, by the project's DI choice; manual DI: ANDARCH-20) and calls a stateless `XScreen(uiState, onX…)`; previews and screenshots render the stateless one. *(planned check: RouteScreenSplit)*
+- **ANDUI-13** Each screen is a stateful `XRoute` that receives its ViewModel (built in the navigation entry, by the project's DI choice; manual DI: ANDARCH-20) and calls a stateless `XScreen(uiState, onX…)`; previews and screenshots render the stateless one.
 - **ANDUI-14** Never pass a ViewModel below the route; pass state and individual lambdas. *(check: ktlint compose:vm-forwarding-check)*
 - **ANDUI-15** Every UI-emitting composable has `modifier: Modifier = Modifier` as its first optional parameter, applied once at the root. *(check: ktlint compose:modifier-missing-check, compose:modifier-without-default-check, compose:modifier-reused-check)*
 - **ANDUI-16** Parameter order: required, `modifier`, optional, trailing content lambda. *(check: ktlint compose:param-order-check)*
@@ -37,9 +37,9 @@ paths:
 ## Performance
 
 - **ANDUI-27** Wrap expensive work (sorting, formatter creation) in `remember(keys)` or move it to the ViewModel; do not `remember` trivial reads.
-- **ANDUI-28** Lazy lists use stable, Bundle-saveable `key`s (never the index or `hashCode`) and `contentType` for mixed items. *(planned check: LazyItemsHaveKey)*
+- **ANDUI-28** Lazy lists use stable, Bundle-saveable `key`s (never the index or `hashCode`) and `contentType` for mixed items. *(check: structure test LazyItemsHaveKey)*
 - **ANDUI-29** Read fast-changing state and animated values in lambda modifiers (`offset {}`, `drawBehind {}`, `graphicsLayer {}`) or through `derivedStateOf`, so they skip composition. *(check: lint FrequentlyChangingValue, annotated APIs only)*
-- **ANDUI-30** Add no `@Immutable`, `@Stable`, `ImmutableList` or stability-config entry without a benchmark showing the gain; strong skipping is on by default. *(planned check: StabilityAnnotationNeedsMarker)*
+- **ANDUI-30** Add no `@Immutable`, `@Stable`, `ImmutableList` or stability-config entry without a benchmark showing the gain; strong skipping is on by default.
 - **AND-10** Run Compose compiler reports only when diagnosing; do no stability work without a measurement.
 
 ## Previews

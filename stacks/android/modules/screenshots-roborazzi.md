@@ -12,7 +12,7 @@ paths:
 
 `(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision. Matrix rules also appear as ANDUI-42, ANDA11Y-06 and ANDUI-36.
 
-- **KTTEST-19** Screenshot tests render the stateless screen with a hand-built `UiState`; no container, no ViewModel, no fakes wired through the app graph. *(planned check: ScreenshotTestNoDi)*
+- **KTTEST-19** Screenshot tests render the stateless screen with a hand-built `UiState`; no container, no ViewModel, no fakes wired through the app graph.
 - **KTTEST-20** `(policy)` Matrix per screen: light and dark at compact width, plus expanded width and a large font scale for screens with layout branches. Keep the matrix small enough for CI time.
 - **KTTEST-21** Recorded images change only in a commit that explains why; `verifyRoborazziDebug` runs in the gate. *(check: Gradle verifyRoborazziDebug)*
 - **KTTEST-22** Enable the Roborazzi accessibility (ATF) check at `Error` level for new screens; start existing screens at warning level. See ANDA11Y-07.

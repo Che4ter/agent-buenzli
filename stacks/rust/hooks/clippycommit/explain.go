@@ -33,7 +33,7 @@ func explainRun(ctx context.Context, env model.HookEnv, ev model.Event, dirs []s
 		}
 		switch {
 		case err != nil:
-			rep.Line(2, "decision: skip, the changed files cannot be listed (%s)", err.Error())
+			rep.Line(2, "decision: not checked, told once per agent of a session: the changed files cannot be listed (%s)", err.Error())
 			continue
 		case top == "":
 			rep.Line(2, "decision: skip, not in a Git worktree")
@@ -64,17 +64,18 @@ func explainFiles(ctx context.Context, rep *explain.Report, ev model.Event, top 
 			ok = !errors.Is(err, cargoproj.ErrNoPackage)
 		}
 		switch {
-		case err != nil:
-			rep.Line(2, "file: %s: the changed lines cannot be read (%s)", name, err.Error())
-			continue
-		case !all && len(set) == 0:
-			rep.Line(2, "file: %s: skipped, no changed lines", name)
-			continue
 		case !ok:
 			rep.Line(2, "file: %s: skipped, no_package", name)
 			continue
+		case cargoproj.Gone(file):
+			rep.Line(2, "file: %s, deleted", name)
+		case err != nil:
+			rep.Line(2, "file: %s: the changed lines cannot be read (%s)", name, err.Error())
+			continue
 		case all:
-			rep.Line(2, "file: %s, every line (untracked file, no HEAD commit or git failed)", name)
+			rep.Line(2, "file: %s, every line (untracked file, no HEAD commit or no Git repository)", name)
+		case len(set) == 0:
+			rep.Line(2, "file: %s, no new line (lines were only deleted, or its mode changed)", name)
 		case len(set) == 1:
 			rep.Line(2, "file: %s, 1 changed line", name)
 		default:
@@ -87,6 +88,7 @@ func explainFiles(ctx context.Context, rep *explain.Report, ev model.Event, top 
 	for _, root := range roots {
 		rep.Line(2, "workspace: %s (as the manifests tell it; the hook asks cargo metadata, not run by explain)", root)
 		rep.Line(2, "would run: cargo %s, with -p for each package of the files and --lib when one has a library (not run by explain)", strings.Join(args(nil), " "))
-		rep.Line(2, "decision: report the findings on the changed lines and what was not checked, each once per session and agent; what there was no time for at every commit")
+		rep.Line(2, "would then run, in the time left: the same with --workspace for -p, when other packages use one of these whose library may have changed, or a compile error stopped one of these alone (not run by explain)")
+		rep.Line(2, "decision: report the findings on the changed lines and what was not checked, each once per session and agent; the changed packages there was no time for at every commit")
 	}
 }

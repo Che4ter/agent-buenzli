@@ -330,3 +330,34 @@ func TestLinkedWorktree(t *testing.T) {
 		})
 	}
 }
+
+// A folder in a repository whose root git cannot name is not one outside Git.
+func TestWorktreeRoot(t *testing.T) {
+	gitEnv(t, "")
+	root, outside := realTemp(t), realTemp(t)
+	initRepo(t, root)
+	damaged := realTemp(t)
+	initRepo(t, damaged)
+	if err := os.Remove(filepath.Join(damaged, ".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name, dir, want string
+		ctx             context.Context
+		fails           bool
+	}{
+		{"a worktree", root, root, t.Context(), false},
+		{"outside Git", outside, "", t.Context(), false},
+		{"a folder that the command makes first", filepath.Join(root, "new"), "", t.Context(), false},
+		{"a damaged repository", damaged, "", t.Context(), true},
+		{"no time", outside, "", ended, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := WorktreeRoot(tc.ctx, tc.dir); got != tc.want || (err != nil) != tc.fails {
+				t.Errorf("WorktreeRoot(%q) = %q, %v, want %q and an error: %v", tc.dir, got, err, tc.want, tc.fails)
+			}
+		})
+	}
+}

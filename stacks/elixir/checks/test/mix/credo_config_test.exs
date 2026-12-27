@@ -26,7 +26,6 @@ defmodule Buenzli.CredoConfigTest do
     Buenzli.Credo.StreamResetPlacement,
     Buenzli.Credo.StreamRowsInAssigns,
     Buenzli.Credo.NoCatchAllWithElse,
-    Buenzli.Credo.NoRawErrorNearLogger,
     # new in 0.8.0: fewer than 5 classified hits on public apps
     Buenzli.Credo.GenericLogRefuteInAsync,
     # new in 0.9.0: fewer than 5 classified hits on public apps
@@ -179,16 +178,11 @@ defmodule Buenzli.CredoConfigTest do
              Enum.join(missing, "; ")
   end
 
-  test "the example's ForbiddenCall rules and UnsafeApi categories carry the placeholder" do
+  test "the example's ForbiddenCall rules carry the placeholder" do
     configured = Map.new(CredoConfig.checks("config.credo.exs.example"))
 
-    for {check, param} <- [
-          {Buenzli.Credo.ForbiddenCall, :rules},
-          {Buenzli.Credo.UnsafeApi, :categories}
-        ] do
-      assert Common.placeholder?(configured[check][param]),
-             "#{inspect(check)} #{inspect(param)} must be built from the ctx/web variables"
-    end
+    assert Common.placeholder?(configured[Buenzli.Credo.ForbiddenCall][:rules]),
+           "the rules must be built from the ctx/web variables"
   end
 
   test "the example names the web path once, in its variable" do

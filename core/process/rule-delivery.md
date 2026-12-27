@@ -181,6 +181,7 @@ The neutral event is the name the hooks see; the native event is what the harnes
 | claude | `post_edit` | `fmt_changed` | `PostToolUse` |
 | claude | `post_shell` | `fmt_changed` | `PostToolUse` |
 | claude | `pre_shell` | `clippy_commit` | `PreToolUse` |
+| claude | `pre_shell` | `deny_commit` | `PreToolUse` |
 | codex | `session_start` | `digest_session` | `SessionStart` |
 | codex | `session_start` | `setup_check` | `SessionStart` |
 | codex | `session_start` | `bundled_digest` | `SessionStart` |
@@ -201,6 +202,7 @@ The neutral event is the name the hooks see; the native event is what the harnes
 | codex | `post_edit` | `fmt_changed` | `PostToolUse` |
 | codex | `post_shell` | `fmt_changed` | `PostToolUse` |
 | codex | `pre_shell` | `clippy_commit` | `PreToolUse` |
+| codex | `pre_shell` | `deny_commit` | `PreToolUse` |
 
 Limits. Claude Code caps each `additionalContext` string at 10,000 characters (a longer one is saved
 to a file and replaced by its path and a 2,000-character preview; no setting raises it,

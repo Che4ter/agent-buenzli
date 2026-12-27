@@ -1,0 +1,54 @@
+{
+  "name": "stack-not-listed-android",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/settings.gradle.kts",
+      "text": "include(\":app\")\n"
+    },
+    {
+      "write": "@PROJECT@/app/build.gradle.kts",
+      "text": "plugins {\n    id(\"com.android.application\") version \"9.5.3\"\n}\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.9.0-rc.8\"\nstacks = []\n"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "stack that `stacks` of the buenzli.toml at @PROJECT_Q@ does not list (\"android\"), so that stack's rules are not delivered. The empty list also switches off any hooks of that stack. Fix: Ask the user; on a yes edit the buenzli.toml at @PROJECT_Q@, keeping every other line (a new top-level line goes above the first table): add \"android\" to `stacks`; set `ref` to \"v@VERSION@\". Then run @LAUNCHER_Q@ fetch-rules --root @PROJECT_Q@ and propose the commit. Decline: @LAUNCHER_Q@ setup decline core.stacks_off --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ]
+        }
+      }
+    }
+  ]
+}

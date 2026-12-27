@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,7 +43,6 @@ const (
 	unwrapText = "used `unwrap()` on an `Option` value"
 	seeError   = "Run the command there to see the whole error"
 	afterTime  = " The first build in a new worktree is slower than this hook's budget; run once there: "
-	continues  = ". The next commit continues from what is built."
 )
 
 // stillOpen is the line of a commit whose one finding was told before.
@@ -96,7 +96,14 @@ func metadataOf(t *testing.T, m cargoproj.Metadata) []byte {
 			}
 			targets = append(targets, target)
 		}
-		packages = append(packages, map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "edition": p.Edition, "manifest_path": p.Manifest, "targets": targets})
+		var dependencies []map[string]any
+		for _, dir := range p.DependsOn {
+			dependencies = append(dependencies, map[string]any{"name": filepath.Base(dir), "path": dir, "kind": nil})
+		}
+		for _, dir := range p.TestsDependOn {
+			dependencies = append(dependencies, map[string]any{"name": filepath.Base(dir), "path": dir, "kind": "dev"})
+		}
+		packages = append(packages, map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "edition": p.Edition, "manifest_path": p.Manifest, "targets": targets, "dependencies": dependencies})
 	}
 	return jsonLine(t, map[string]any{"workspace_root": m.Root, "packages": packages})
 }
@@ -1103,12 +1110,9 @@ func TestCommitNoRustChange(t *testing.T) {
 	outside := t.TempDir()
 	clean := repo(t, map[string]string{"Cargo.toml": pkg})
 	write(t, clean, "notes.txt", "x")
-	shorter := repo(t, map[string]string{"Cargo.toml": pkg, "src/lib.rs": old + old})
-	write(t, shorter, "src/lib.rs", old) // lines are gone, none is new
 	bare := repo(t, map[string]string{"x.rs": old})
 	for name, tc := range map[string]struct{ dir, reason string }{
 		"no Rust file":     {clean, "no changed Rust files"},
-		"only lines gone":  {shorter, "no changed lines"},
 		"no package":       {bare, "no_package"},
 		"not in a Git one": {outside, "not in a Git worktree"},
 	} {
@@ -1123,13 +1127,26 @@ func TestCommitNoRustChange(t *testing.T) {
 	}
 }
 
+// Lines that are gone cannot hold a finding, but the package may not compile without them.
+func TestCommitOnlyLinesGone(t *testing.T) {
+	root, p, s := single(t, "lib")
+	write(t, root, "src/lib.rs", "")
+	s.clippy = always(printed{lines: [][]byte{lint(t, p, "warning", unwrap, unwrapText, "src/lib.rs", 1),
+		lint(t, p, "error", "E0425", "cannot find function `old`", "src/a.rs", 3), ended(false)}, out: cargoproj.Output{Code: 101}})
+	want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked (does not compile): app (src/a.rs:3: cannot find function `old`)")
+}
+
 func TestCommitFailsOpen(t *testing.T) {
-	root, _, s := single(t, "lib")
-	logs := logLines(t)
-	write(t, root, ".git/index", "no index")
-	want(t, "commit", handle(t, s, root, model.HookEnv{}))
-	if recs := logs(); len(s.calls) != 0 || !hasRecord(recs, "outcome", "error") {
-		t.Errorf("calls %v, log %v; want none and an error", s.calls, recs)
+	for name, file := range map[string]string{"no list of the changes": ".git/index", "no root": ".git/HEAD"} {
+		t.Run(name, func(t *testing.T) {
+			root, _, s := single(t, "lib")
+			logs := logLines(t)
+			write(t, root, file, "damaged")
+			want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked (git failed): the changed Rust files in the project root.")
+			if recs := logs(); len(s.calls) != 0 || !hasRecord(recs, "outcome", "error") {
+				t.Errorf("calls %v, log %v; want none and an error", s.calls, recs)
+			}
+		})
 	}
 }
 
@@ -1543,7 +1560,7 @@ func TestCheckTargetsSharedRootsAndLinks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := cargoproj.Package{ID: "p", Name: "app", Targets: tc.targets}
 			r := &run{ev: model.Event{Cwd: root}, packages: map[cargoproj.Reason][]item{}}
-			r.checkTargets(t.Context(), unit{meta: cargoproj.Metadata{Root: root}, pkgs: []cargoproj.Package{p}, files: []string{tc.file}}, result{}, nil)
+			r.checkTargets(t.Context(), unit{meta: cargoproj.Metadata{Root: root}, pkgs: []cargoproj.Package{p}, files: []string{tc.file}}, answer{})
 			var got []string
 			for _, i := range r.packages[targetNotBuilt] {
 				got = append(got, filepath.Base(i.text))
@@ -1572,6 +1589,44 @@ func TestCommitBudgetAtTheSecondFile(t *testing.T) {
 	}}}
 	got := handleEvent(t.Context(), t, h, commit(root, "git commit"), model.HookEnv{})
 	want(t, "commit", got, "Not checked (time): 1 changed Rust file in the project root.")
+}
+
+// failingGit puts a git first on PATH that ends with exit 128 when arg is one of its arguments.
+func failingGit(t *testing.T, arg string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake git is a shell script")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \" $* \" in *\" " + arg + " \"*) exit 128;; esac\nexec '" + git + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
+}
+
+// A git that fails is told once per agent, with the files it failed for, or with the worktree when it
+// could not list them.
+func TestCommitGitFails(t *testing.T) {
+	for name, tc := range map[string]struct{ sub, want string }{
+		"on the lines": {"-U0", "Not checked (git failed): src/lib.rs"},
+		"on the list":  {"--numstat", "Not checked (git failed): the changed Rust files in the project root."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, _, s := single(t, "lib")
+			failingGit(t, tc.sub)
+			env := model.HookEnv{DataDir: t.TempDir()}
+			want(t, "first commit", handle(t, s, root, env), tc.want)
+			want(t, "second commit", handle(t, s, root, env))
+			if len(s.calls) != 0 {
+				t.Errorf("cargo ran: %v", s.calls)
+			}
+		})
+	}
 }
 
 // Crates that `cargo vendor` copied are not the project's: nothing of them is looked up or

@@ -92,15 +92,21 @@ func runGit(ctx context.Context, dir string, env []string, args ...string) (stdo
 // runGitWithin is runGit bounded by timeout instead of gitTimeout.
 func runGitWithin(ctx context.Context, timeout time.Duration, dir string, env []string, args ...string) (stdout, stderr string, code int, err error) {
 	out, errOut, code, runErr := gitrun.RunEnv(ctx, dir, env, args, timeout)
-	switch {
-	case runErr == nil:
-		return string(out), string(errOut), code, nil
-	case errors.Is(runErr, context.DeadlineExceeded), errors.Is(runErr, context.Canceled):
-		return "", "", -1, errf("git %s timed out after %s", gitrun.Subcommand(args), timeout)
-	case errors.Is(runErr, exec.ErrNotFound) || errors.Is(runErr, syscall.ENOENT):
-		return "", "", -1, osCallFailed("git", "", syscall.ENOENT)
+	if runErr != nil {
+		return "", "", -1, gitDidNotRun(runErr, timeout, args)
 	}
-	return "", "", -1, osCallFailed("git", "", runErr)
+	return string(out), string(errOut), code, nil
+}
+
+// gitDidNotRun is the error of the git call args that did not run to its end.
+func gitDidNotRun(err error, timeout time.Duration, args []string) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return errf("git %s timed out after %s", gitrun.Subcommand(args), timeout)
+	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, syscall.ENOENT):
+		return osCallFailed("git", "", syscall.ENOENT)
+	}
+	return osCallFailed("git", "", err)
 }
 
 // gitEnv is the environment of git(): GIT_ALLOW_PROTOCOL is set to the allowed transports unless
@@ -119,9 +125,17 @@ func git(ctx context.Context, cwd string, args ...string) (string, error) {
 	return gitWithin(ctx, gitTimeout, cwd, args...)
 }
 
-// gitWithin is git with each call bounded by timeout instead of gitTimeout.
+// gitWithin is git bounded by timeout instead of gitTimeout. No hook of the user runs: the
+// repository is the program's own, and a global hook is meant for the user's.
 func gitWithin(ctx context.Context, timeout time.Duration, cwd string, args ...string) (string, error) {
-	out, errOut, code, err := runGitWithin(ctx, timeout, cwd, gitEnv(), args...)
+	hooksOff, env, err := gitrun.HooksOff(ctx, cwd, gitEnv(), timeout)
+	if errors.Is(err, gitrun.ErrConfig) {
+		return "", errf("git %s failed: %v", strings.Join(args[:min(2, len(args))], " "), err)
+	}
+	if err != nil {
+		return "", gitDidNotRun(err, timeout, args)
+	}
+	out, errOut, code, err := runGitWithin(ctx, timeout, cwd, env, append(hooksOff, args...)...)
 	if err != nil {
 		return "", err
 	}
@@ -213,30 +227,38 @@ func treeSHAOf(ctx context.Context, dest, p string) (string, error) {
 	}
 	defer func() { _ = os.RemoveAll(tmp) }() // best-effort removal of our own temp folder; the result is already decided
 	gd := filepath.Join(tmp, "g.git")
-	if _, err := git(ctx, "", "init", "--bare", "-q", gd); err != nil {
+	if _, err := git(ctx, tmp, "init", "--bare", "-q", gd); err != nil {
 		return "", err
 	}
 	env := append(gitrun.ForeignEnv(os.Environ()), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"), "GIT_DIR="+gd,
 		"GIT_WORK_TREE="+dest, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
+	hooksOff, env, err := gitrun.HooksOff(ctx, tmp, env, gitTimeout)
+	if err != nil {
+		return "", gitDidNotRun(err, gitTimeout, []string{"config"})
+	}
+	run := func(args ...string) (string, int, error) {
+		out, _, code, err := runGit(ctx, dest, env, append(hooksOff, args...)...)
+		return pyStrip(out), code, err
+	}
 	var tree string
 	for _, args := range [][]string{{"-c", "core.autocrlf=false", "add", "-A", "-f", "--", p}, {"write-tree"}} {
-		out, _, code, err := runGit(ctx, dest, env, args...)
+		out, code, err := run(args...)
 		if err != nil {
 			return "", err
 		}
 		if code != 0 {
 			return "", nil
 		}
-		tree = pyStrip(out)
+		tree = out
 	}
-	out, _, code, err := runGit(ctx, dest, env, "rev-parse", tree+":"+p)
+	out, code, err := run("rev-parse", tree+":"+p)
 	if err != nil {
 		return "", err
 	}
 	if code != 0 {
 		return "", nil
 	}
-	return pyStrip(out), nil
+	return out, nil
 }
 
 // cacheOK is true when dest/p is complete: its stamp holds the tree sha and the files hash to it.
@@ -361,7 +383,8 @@ func uncached(ctx context.Context, dest string, paths []string) ([]string, error
 // fetchCommit creates the bare repository bare and fetches commit sha of repo into it (by sha,
 // else every branch and tag), then checks that the commit is there.
 func fetchCommit(ctx context.Context, bare, repo, sha string) error {
-	if _, err := git(ctx, "", "init", "--bare", "-q", bare); err != nil {
+	// in our own folder: a repository of the user that git cannot read has no part in this
+	if _, err := git(ctx, filepath.Dir(bare), "init", "--bare", "-q", bare); err != nil {
 		return err
 	}
 	if _, err := git(ctx, bare, "fetch", "-q", "--depth", "1", "--", repo, sha); err != nil {

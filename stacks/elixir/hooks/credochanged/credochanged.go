@@ -88,7 +88,7 @@ const (
 type hook struct {
 	clock    func() time.Time // nil = time.Now
 	runCredo credoRunner      // nil = runCredo
-	lookup   lineLookup       // nil = changes.ChangedLines
+	lookup   lineLookup       // nil = ChangedLines of one changes.Lookup per run
 	total    time.Duration    // the time for all files; 0 = totalBudget
 	margin   time.Duration    // the time kept free at the end; 0 = margin
 	acquire  lockAcquirer     // nil = projlock.Acquire
@@ -112,15 +112,8 @@ func (h hook) now() time.Time {
 	return time.Now() // TIME-01: deadlines and elapsed times of a process run are wall-clock durations, not session time
 }
 
-// lineLookup finds the changed lines of one file (changes.ChangedLines in the binary).
+// lineLookup finds the changed lines of one file.
 type lineLookup func(ctx context.Context, root string, f model.EditedFile, timeout time.Duration) (map[int]bool, bool, error)
-
-func (h hook) changesOf() lineLookup {
-	if h.lookup != nil {
-		return h.lookup
-	}
-	return changes.ChangedLines
-}
 
 func (h hook) credo() credoRunner {
 	if h.runCredo != nil {
@@ -246,8 +239,11 @@ func (h hook) checkFile(ctx context.Context, c callShared, root string, edited m
 		return nil, nil
 	}
 	lines, all, status := h.changedLines(ctx, root, rel, edited, stop)
-	if status == lookupFailed {
+	switch status {
+	case lookupFailed:
 		c.missed.add(root, whyLookup, rel)
+	case lookupGitFailed:
+		c.missed.add(root, whyGit, rel)
 	}
 	if status != lookupFound {
 		return nil, nil
@@ -375,16 +371,17 @@ func (h hook) run(ctx context.Context, p projectRun, f fileRun, budget time.Dura
 type lookupStatus int
 
 const (
-	lookupFound    lookupStatus = iota // changed lines (or the whole file) to check
-	lookupNoChange                     // nothing changed since HEAD
-	lookupFailed                       // the lookup failed (a git timeout); the file was not looked at
+	lookupFound     lookupStatus = iota // changed lines (or the whole file) to check
+	lookupNoChange                      // nothing changed since HEAD
+	lookupFailed                        // the lookup failed (a git timeout); the file was not looked at
+	lookupGitFailed                     // git failed, which a later run does not change by itself
 )
 
 // changedLines is the changed lines of the edited file (all: the whole file counts), looked up
 // with what is left before stop (at most lookupCap). A status other than lookupFound is logged.
 func (h hook) changedLines(ctx context.Context, root, rel string, edited model.EditedFile, stop time.Time) (lines map[int]bool, all bool, status lookupStatus) {
 	lookup := min(lookupCap, stop.Sub(h.now()))
-	lines, all, err := h.changesOf()(ctx, root, edited, max(0, lookup))
+	lines, all, err := h.lookup(ctx, root, edited, max(0, lookup))
 	if err != nil {
 		var le *changes.LookupError
 		detail := err.Error()
@@ -392,6 +389,9 @@ func (h hook) changedLines(ctx context.Context, root, rel string, edited model.E
 			detail = le.Detail
 		}
 		logEvent(ctx, map[string]any{"file": rel, "outcome": "error", "error": string(errkind.Of(err)), "detail": detail})
+		if errors.Is(err, changes.ErrGit) {
+			return nil, false, lookupGitFailed
+		}
 		return nil, false, lookupFailed
 	}
 	if !all && len(lines) == 0 {
@@ -435,6 +435,9 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decis
 func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
 	if ev.Kind != model.PostEdit && ev.Kind != model.PostShell {
 		return model.Decision{}, nil
+	}
+	if h.lookup == nil {
+		h.lookup = new(changes.Lookup).ChangedLines
 	}
 	rep := env.Explain
 	var d model.Decision

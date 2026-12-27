@@ -2,6 +2,7 @@ package cargoproj
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"os/exec"
@@ -15,7 +16,7 @@ const (
 	// waitDelay is how long a child's pipes are waited for after it ended or was killed (unit:
 	// time.Duration).
 	waitDelay = 2 * time.Second
-	// maxStderr is what is kept of a child's stderr (unit: bytes).
+	// maxStderr is what is kept of a child's stderr without a Call.MaxErr (unit: bytes).
 	maxStderr = 256 << 10
 	// maxLine is the longest line a Call.Line gets (unit: bytes).
 	maxLine = 1 << 20
@@ -27,6 +28,7 @@ type Call struct {
 	Args      []string
 	Stdin     []byte
 	MaxOut    int64 // cap of Output.Stdout in bytes
+	MaxErr    int64 // cap of Output.Stderr in bytes; 0 is 256 KiB
 	// Line, when set, gets stdout line by line, without the newline, and Output.Stdout stays
 	// empty. The slice is only valid during the call. A line over 1 MiB is dropped. It is called
 	// from another goroutine than the caller's (the last line, without a newline, from Run's own),
@@ -37,7 +39,7 @@ type Call struct {
 
 // Output is what a child printed and how it ended.
 type Output struct {
-	Stdout, Stderr []byte // the first bytes of each: Stdout up to Call.MaxOut, Stderr up to 256 KiB
+	Stdout, Stderr []byte // the first bytes of each: Stdout up to Call.MaxOut, Stderr up to Call.MaxErr
 	// Code is the exit code. It is -1 when there is none, which is never a clean run: with an
 	// error, and with a nil error for a child that a signal killed.
 	Code int
@@ -73,7 +75,7 @@ func Run(ctx context.Context, c Call) (Output, error) {
 	if c.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
-	stdout, stderr := capbuf.New(int(c.MaxOut)), capbuf.New(maxStderr)
+	stdout, stderr := capbuf.New(int(c.MaxOut)), capbuf.New(int(cmp.Or(c.MaxErr, maxStderr)))
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	var lines *lineWriter
 	if c.Line != nil {

@@ -15,6 +15,6 @@ paths:
 Pure modules: ANDARCH-10. Containers in shared code: ANDARCH-15.
 
 - **KT-13** `commonMain` and KMP-ready modules use no `android.*`, no `java.*` beyond an allow-list, and no Android-only androidx artifact. *(check: Kotlin compiler, in a module with a non-JVM target)*
-- **KT-14** `expect`/`actual` only for small platform primitives (such as the database file's path); anything bigger is an interface in common code with a platform implementation passed in through a constructor. *(planned check: ExpectActualAllowList)*
-- **GRADLE-19** A KMP-ready module depends only on libraries that publish KMP artifacts (for example Room 3, kotlinx-coroutines, kotlinx-serialization, kotlinx-datetime). *(planned check: KmpDependencyAllowList)*
-- **KTTEST-17** Tests of shared logic live in `commonTest` and use `kotlin.test`, not JUnit-specific APIs. *(planned check: CommonTestNoJUnit)*
+- **KT-14** `expect`/`actual` only for small platform primitives (such as the database file's path); anything bigger is an interface in common code with a platform implementation passed in through a constructor.
+- **GRADLE-19** A KMP-ready module depends only on libraries that publish KMP artifacts (for example Room 3, kotlinx-coroutines, kotlinx-serialization, kotlinx-datetime).
+- **KTTEST-17** Tests of shared logic live in `commonTest` and use `kotlin.test`, not JUnit-specific APIs. *(check: structure test CommonTestNoJUnit)*

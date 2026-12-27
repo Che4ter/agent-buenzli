@@ -14,17 +14,20 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = {
     "cargoproj": "TestRealTextsClassify",
     "clippycommit": "TestRealCommit",
+    "denycommit": "TestRealDeny",
     "fmtchanged": "TestRealFmt",
     "lintsetup": "TestRealSetup",
 }
 
 
-def stand_ins(folder, cargo, clippy):
-    """cargo, cargo-clippy and rustfmt that only say a version."""
+def stand_ins(folder, cargo, clippy, deny="0.0.1"):
+    """cargo, cargo-clippy, rustfmt and cargo-deny that only say a version."""
     body = f'#!/bin/sh\ncase "$*" in\n--version) echo "cargo {cargo} (x)";;\n"clippy --version") echo "clippy {clippy} (x)";;\n*) exit 9;;\nesac\n'
     for tool in ("cargo", "cargo-clippy", "rustfmt"):
         (folder / tool).write_text(body, encoding="utf-8")
         (folder / tool).chmod(0o755)
+    (folder / "cargo-deny").write_text(f"#!/bin/sh\necho cargo-deny {deny}\n", encoding="utf-8")
+    (folder / "cargo-deny").chmod(0o755)
 
 
 @pytest.mark.parametrize("package", PACKAGES)
@@ -42,3 +45,21 @@ def test_another_version_than_the_pin_fails(tmp_path, package):
             [*command, f"./stacks/rust/hooks/{package}"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=600
         )
         assert r.returncode != 0 and want in r.stdout, r.stdout + r.stderr
+
+
+def test_another_cargo_deny_than_the_pin_fails(tmp_path):
+    rust, deny = toolchain_rows()["rust"][0], toolchain_rows()["cargo-deny"][0]
+    stand_ins(tmp_path, rust, "0.1." + rust.split(".")[1])
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "GOTOOLCHAIN": "local"}
+    command = [
+        "go",
+        "test",
+        "-count=1",
+        "-tags",
+        "rusttools",
+        "-run",
+        "^TestRealDeny$",
+        "./stacks/rust/hooks/denycommit",
+    ]
+    r = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
+    assert r.returncode != 0 and f"needs cargo-deny --version: {deny}," in r.stdout, r.stdout + r.stderr

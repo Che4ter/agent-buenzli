@@ -80,6 +80,14 @@ defmodule Buenzli.Credo.Common.EmbeddedPatternsTest do
     end
   end
 
+  test "globs/2 reads a wildcard character in the name of the module's folder as written",
+       %{tmp_dir: tmp} do
+    globs = globs(Path.join(tmp, "a*[b]"), "parts/*")
+    assert ControllerTemplates.embeds?(globs, Path.join(tmp, "a*[b]/parts/x.html.heex"))
+    refute ControllerTemplates.embeds?(globs, Path.join(tmp, "axb/parts/x.html.heex"))
+    refute ControllerTemplates.embeds?(globs, Path.join(tmp, "a-sibling[b]/parts/x.html.heex"))
+  end
+
   # Path.wildcard/1 raises on these, so such a module does not compile; the check must not end the run.
   test "globs/2 of a pattern that is none does not raise", %{tmp_dir: dir} do
     for pattern <- [

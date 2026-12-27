@@ -55,7 +55,7 @@ defmodule Buenzli.Credo.ModuleMatchTest do
      "alias Exception, as: Ex\nalias Logger, as: L\ndef a(e) do\nx = Ex.message(e)\nL.error(x)\nend",
      1},
     {"near rescued", NoRawErrorNearLogger,
-     "alias Logger, as: L\ndef a do\nb()\nrescue\ne -> L.error(inspect(e))\nend", 1},
+     "alias Logger, as: L\ndef a do\nb()\nrescue\nx -> L.error(inspect(x))\nend", 1},
     {"near logger shadow", NoRawErrorNearLogger,
      "alias MyApp.Logger\ndef a(e) do\nx = Exception.message(e)\nLogger.error(x)\nend", 0},
     {"near message shadow", NoRawErrorNearLogger,

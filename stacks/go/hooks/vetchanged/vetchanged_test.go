@@ -28,7 +28,9 @@ type stubTools struct {
 	rootErr     error
 	unformatted bool
 	gofmtErr    error
-	listErr     error // go list's error
+	listErr     error    // go list's error
+	left        []string // the names of the files that the build leaves out
+	leftErr     error    // the error of the question for them
 	vetOut      string
 	vetStderr   string // go vet's stderr; with vetCode the run of a package that does not load
 	vetCode     int
@@ -67,6 +69,16 @@ func (s stubTools) gofmt(_ context.Context, _, file string) (bool, error) {
 
 func (s stubTools) importPath(_ context.Context, mod, dir string) (string, error) {
 	return "example.com/m/" + filepath.ToSlash(gotool.RelTo(mod, dir)), s.listErr
+}
+
+func (s stubTools) leftOut(_ context.Context, _ string, files []string) ([]string, error) {
+	var out []string
+	for _, f := range files {
+		if slices.Contains(s.left, filepath.Base(f)) {
+			out = append(out, f)
+		}
+	}
+	return out, s.leftErr
 }
 
 func (s stubTools) vet(ctx context.Context, _, ip string) (vetRun, error) {
@@ -162,20 +174,15 @@ func TestHandleReportsVetAndGofmt(t *testing.T) {
 // TestGofmtOnOtherPlatformFile: a file this host does not build is formatted all the same; only
 // go vet leaves it out.
 func TestGofmtOnOtherPlatformFile(t *testing.T) {
-	other := "x_windows.go"
-	if runtime.GOOS == "windows" {
-		other = "x_linux.go"
-	}
+	const other = "x_other.go" // the tools of the test leave it out
 	tests := []struct {
 		name  string
 		files map[string]string
 		edits []string
 		want  []string // the tool calls
 	}{
-		{"name of another platform", map[string]string{other: "package m\n"}, []string{other},
+		{"alone", map[string]string{other: "package m\n"}, []string{other},
 			[]string{"goroot", "gofmt " + other}},
-		{"build tag not set", map[string]string{"i_test.go": "//go:build integration\n\npackage m\n"}, []string{"i_test.go"},
-			[]string{"goroot", "gofmt i_test.go"}},
 		{"beside a file of this host", map[string]string{other: "package m\n", "a.go": "package m\n"}, []string{other, "a.go"},
 			[]string{"goroot", "gofmt " + other, "gofmt a.go", "vet example.com/m/."}},
 	}
@@ -184,7 +191,7 @@ func TestGofmtOnOtherPlatformFile(t *testing.T) {
 			logs := logLines(t)
 			root := module(t, tc.files)
 			var calls []string
-			h := hook{tools: stubTools{unformatted: true, vetOut: "{}", calls: &calls}}
+			h := hook{tools: stubTools{unformatted: true, vetOut: "{}", calls: &calls, left: []string{other}}}
 			ev := edit(root, tc.edits[0])
 			for _, rel := range tc.edits[1:] {
 				ev.Edits = append(ev.Edits, edit(root, rel).Edits...)
@@ -197,6 +204,7 @@ func TestGofmtOnOtherPlatformFile(t *testing.T) {
 			for _, rel := range tc.edits {
 				want += "\n" + rel + " is not gofmt-formatted; run gofmt -w " + rel
 			}
+			want += "\nNot checked (go vet: not in this host's build): " + tc.edits[0]
 			if diff := cmp.Diff([]string{want}, d.Context); diff != "" {
 				t.Errorf("context (-want +got):\n%s", diff)
 			}
@@ -427,6 +435,51 @@ func TestLookupTimeoutIsTold(t *testing.T) {
 	}
 	if want := map[string]any{"tool": "gofmt", "file": "a.go", "outcome": "skipped", "reason": "time"}; !hasRecord(logs(), want) {
 		t.Errorf("log = %v, want a record %v", logs(), want)
+	}
+}
+
+// failingGit puts a git first on PATH that ends with exit 128 when arg is one of its arguments.
+func failingGit(t *testing.T, arg string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake git is a shell script")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \" $* \" in *\" " + arg + " \"*) exit 128;; esac\nexec '" + git + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
+}
+
+// TestGitFailureIsTold: a file that git cannot compare with HEAD is named once, and the other files
+// of its folder are checked.
+func TestGitFailureIsTold(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n", "b.go": "package m\n"})
+	vet := `{"m":{"printf":[{"posn":"a.go:1:1","message":"in a"},{"posn":"b.go:1:1","message":"in b"}]}}`
+	h := hook{tools: stubTools{vetOut: vet}}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	failingGit(t, "a.go")
+	env := model.HookEnv{DataDir: t.TempDir()}
+	want := header + "\nb.go:1: in b\nNot checked (git failed): a.go"
+	both := edit(root, "a.go")
+	both.Edits = append(both.Edits, edit(root, "b.go").Edits...)
+	d := mustHandle(t, h, both, env)
+	if diff := cmp.Diff([]string{want}, d.Context); diff != "" {
+		t.Errorf("handle (-want +got):\n%s", diff)
+	}
+	if d := mustHandle(t, h, edit(root, "a.go"), env); len(d.Context) != 0 {
+		t.Errorf("second handle = %q, want silence", d.Context)
 	}
 }
 
@@ -1064,6 +1117,72 @@ func toldOnce(t *testing.T, h hook, root, rel, data, want string) {
 	}
 }
 
+// TestPackageStoppedByAnotherIsTold: the package of the edited file was not checked since one that it
+// imports does not build. The outputs are those of go 1.27.5; {root} is the module's folder.
+func TestPackageStoppedByAnotherIsTold(t *testing.T) {
+	const told = "Not checked (a package it imports does not build): sub"
+	for _, tc := range []struct{ name, stderr, want string }{
+		{"a compile error there", "# example.com/m/dep\ndep/dep.go:3:23: cannot use \"x\" (untyped string constant) as int value in return statement\n", told},
+		{"excluded there", "package example.com/m/sub\n\timports example.com/m/exc: build constraints exclude all Go files in {root}/exc\n", told},
+		{"two packages there", "sub/a.go:3:8: found packages two (a.go) and other (b.go) in {root}/two\n", told},
+		{"its own error", "# example.com/m/sub\nvet: sub/a.go:3:23: cannot use \"x\" (untyped string constant) as int value in return statement\n", ""},
+		{"both", "# example.com/m/dep\ndep/dep.go:3:23: undefined: x\n# example.com/m/sub\nsub/a.go:3:1: undefined: y\n", ""},
+		{"two packages in its folder", "found packages m (a.go) and other (b.go) in {root}/sub\n", ""},
+		{"an import cycle", "package example.com/m/sub\n\timports example.com/m/b from a.go\n\timports example.com/m/sub from b.go: import cycle not allowed\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := module(t, map[string]string{"sub/a.go": "package m\n"})
+			stderr := strings.ReplaceAll(tc.stderr, "{root}/", root+string(filepath.Separator))
+			toldOnce(t, hook{tools: stubTools{vetStderr: stderr, vetCode: 1}}, root, "sub/a.go", t.TempDir(), tc.want)
+		})
+	}
+}
+
+// TestFailedAnalyzerIsTold: go vet goes on without an analyzer that fails, whose object then says why.
+func TestFailedAnalyzerIsTold(t *testing.T) {
+	logs := logLines(t)
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	out := `{"example.com/m": {"printf": {"error": "boom"}, "copylocks": {"error": "failed prerequisites: printf"}, "nilfunc": [{"posn": "a.go:1:1", "message": "in a"}]}}`
+	toldOnce(t, hook{tools: stubTools{vetOut: out}}, root, "a.go", t.TempDir(),
+		header+"\na.go:1: in a\nNot checked (an analyzer of go vet failed): . (copylocks, printf)")
+	if !hasRecord(logs(), map[string]any{"tool": "vet", "outcome": "checked", "analyzers_failed": "copylocks: failed prerequisites: printf; printf: boom"}) {
+		t.Errorf("log = %v, want the analyzers' errors", logs())
+	}
+}
+
+// TestMissingGofmtIsTold: a Go without gofmt still vets.
+func TestMissingGofmtIsTold(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	tools := stubTools{gofmtErr: fmt.Errorf("%w in /go/bin", errNoGofmt), vetOut: vetJSON("a.go:1:1")}
+	d := mustHandle(t, hook{tools: tools}, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()})
+	want := "Not checked (formatting: no gofmt in this Go's GOROOT/bin, install it there): a.go"
+	if len(d.Context) != 1 || !strings.HasPrefix(d.Context[0], header+"\na.go:1: ") || !strings.HasSuffix(d.Context[0], "\n"+want) {
+		t.Errorf("handle = %q, want the vet finding and %q", d.Context, want)
+	}
+	toldOnce(t, hook{tools: stubTools{gofmtErr: errNoGofmt, vetOut: "{}"}}, root, "a.go", t.TempDir(), want)
+	if _, err := (goTools{}).gofmt(t.Context(), t.TempDir(), filepath.Join(root, "a.go")); !errors.Is(err, errNoGofmt) {
+		t.Errorf("gofmt(a GOROOT without one) = %v, want errNoGofmt", err)
+	}
+}
+
+// TestEachExcludedFileIsTold: one file that this host does not build says nothing about the next.
+func TestEachExcludedFileIsTold(t *testing.T) {
+	root, data := module(t, map[string]string{"b.go": "package m\n", "c.go": "package m\n"}), t.TempDir()
+	h := hook{tools: stubTools{vetOut: "{}", left: []string{"b.go", "c.go"}}}
+	toldOnce(t, h, root, "b.go", data, "Not checked (go vet: not in this host's build): b.go")
+	toldOnce(t, h, root, "c.go", data, "Not checked (go vet: not in this host's build): c.go")
+}
+
+// TestUnknownBuildIsVetted: without an answer to what the build leaves out, go vet runs on every folder.
+func TestUnknownBuildIsVetted(t *testing.T) {
+	logs := logLines(t)
+	root := module(t, map[string]string{"a.go": "package m\n"})
+	toldOnce(t, hook{tools: stubTools{vetOut: vetJSON("a.go:1:1"), leftErr: errFailed}}, root, "a.go", t.TempDir(), header+"\na.go:1: fmt.Printf format %d has arg \"x\" of wrong type string")
+	if !hasRecord(logs(), map[string]any{"tool": "go list", "outcome": "error"}) {
+		t.Errorf("log = %v, want the failed go list", logs())
+	}
+}
+
 // TestFailedVetIsTold: a go vet, go list or go env that fails for another reason than code that
 // does not load or parse left the package unchecked.
 func TestFailedVetIsTold(t *testing.T) {
@@ -1111,26 +1230,23 @@ func TestCompileErrorStaysSilent(t *testing.T) {
 		"import cycle not allowed\n",
 		"case-insensitive import collision: \"a\" and \"A\"\n",
 	}
-	cases := []struct {
-		name  string
-		tools stubTools
-	}{
-		{"gofmt", stubTools{gofmtErr: fmt.Errorf("%w: gofmt: a.go:3:1: expected declaration", errFailed), vetOut: "{}"}},
-		{"go env", stubTools{rootErr: fmt.Errorf("%w: go env GOROOT: go: errors parsing go.mod:", errFailed)}},
+	cases := map[string]stubTools{
+		"gofmt":  {gofmtErr: fmt.Errorf("%w: gofmt: a.go:3:1: expected declaration", errFailed), vetOut: "{}"},
+		"go env": {rootErr: fmt.Errorf("%w: go env GOROOT: go: errors parsing go.mod:", errFailed)},
 	}
 	for _, out := range outputs {
-		cases = append(cases, struct {
-			name  string
-			tools stubTools
-		}{"vet " + out, stubTools{vetStderr: out, vetCode: 1}}, struct {
-			name  string
-			tools stubTools
-		}{"list " + out, stubTools{listErr: &loadError{stderr: out}}})
+		cases["vet "+out] = stubTools{vetStderr: out, vetCode: 1}
+		cases["list "+out] = stubTools{listErr: &loadError{stderr: out}}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for name, tools := range cases {
+		t.Run(name, func(t *testing.T) {
 			root := module(t, map[string]string{"a.go": "package m\n"})
-			toldOnce(t, hook{tools: tc.tools}, root, "a.go", t.TempDir(), "")
+			own := func(out string) string { return strings.ReplaceAll(out, " in /m\n", " in "+root+"\n") }
+			tools.vetStderr = own(tools.vetStderr)
+			if le, ok := tools.listErr.(*loadError); ok {
+				tools.listErr = &loadError{stderr: own(le.stderr)}
+			}
+			toldOnce(t, hook{tools: tools}, root, "a.go", t.TempDir(), "")
 		})
 	}
 }

@@ -131,6 +131,17 @@ defmodule Buenzli.Credo.ControllerParamGuardsTest do
     {"Member", "index", "id", false},
     {"Splat", "show", "path", true},
     {"Interp", "show", "id", true},
+    {"Prefix", "index", "org_id", true},
+    {"Prefix", "show", "repo", true},
+    {"Prefix", "show", "id", true},
+    {"Prefix", "show", "org", false},
+    {"PrefixWord", "index", "team", true},
+    {"PrefixData", "index", "org_id", false},
+    {"PrefixAgain", "index", "org_id", true},
+    {"PrefixAgain", "show", "org_id", false},
+    {"PrefixFn", "show", "org_id", false},
+    {"Renamed", "show", "user_id", true},
+    {"Renamed", "show", "users_id", false},
     {"InterpScope", "index", "org", true},
     {"InterpMember", "show", "id", true},
     {"InterpMember", "show", "kind", true},
@@ -152,6 +163,8 @@ defmodule Buenzli.Credo.ControllerParamGuardsTest do
   @router ~S"""
   defmodule MyAppWeb.Router do
     use MyAppWeb, :router
+
+    alias MyAppWeb.UserController, as: Users
 
     scope "/", MyAppWeb do
       get("/paren/:id", ParenController, :show)
@@ -188,6 +201,34 @@ defmodule Buenzli.Credo.ControllerParamGuardsTest do
 
       get "/splat/*path", SplatController, :show
       get "#{@api}/x/:id", InterpController, :show
+
+      for prefix <- ["/", "/orgs/:org_id", "/repos/:repo"] do
+        scope prefix do
+          get "/", PrefixController, :index
+          get "/prefixed/:id", PrefixController, :show
+        end
+
+        for prefix <- prefixes() do
+          scope prefix, do: get("/", PrefixDataController, :index)
+        end
+      end
+
+      for prefix <- ~w(/ /teams/:team), do: get(prefix, PrefixWordController, :index)
+
+      for prefix <- ["/orgs/:org_id"] do
+        get prefix, PrefixAgainController, :index
+        prefix = path(prefix)
+        get prefix, PrefixAgainController, :show
+        Enum.each(paths(), fn prefix -> get prefix, PrefixFnController, :index end)
+      end
+
+      for prefix <- ["/orgs/:org_id"] do
+        Enum.each(paths(), fn prefix -> get prefix, PrefixFnController, :show end)
+      end
+
+      resources "/renamed", Users, only: [] do
+        resources "/posts", RenamedController
+      end
 
       scope "#{@api}/:org" do
         get "/", InterpScopeController, :index

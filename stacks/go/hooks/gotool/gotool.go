@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,9 @@ import (
 
 // waitDelay is how long a killed child is waited for before its pipes are closed (unit: time.Duration).
 const waitDelay = 2 * time.Second
+
+// leftOutCap bounds the output that LeftOut reads (unit: bytes; unmeasured).
+const leftOutCap = 1 << 20
 
 // ErrToolchain is the go command refusing for want of the module's toolchain.
 var ErrToolchain = errors.New("the module's Go toolchain is not available")
@@ -94,4 +98,47 @@ func RelTo(base, path string) string {
 		return path
 	}
 	return rel
+}
+
+// leftOutFormat prints a package folder and, an indented line each, its files that the build leaves
+// out.
+const leftOutFormat = `{{.Dir}}{{range .IgnoredGoFiles}}{{"\n\t"}}{{.}}{{end}}`
+
+// LeftOut is those of files (Go files, absolute paths below the module root mod) that a build of the
+// module on this host leaves out, so that go vet and staticcheck do not see them: for a build
+// constraint, for an import of "C" while cgo is off, or for a name that starts with "_" or ".". It
+// asks `go list` with the environment env, since only the go command knows the tags, cgo and
+// release that count there; with an error, which says that this is not known, it is nil.
+func LeftOut(ctx context.Context, mod string, env, files []string) ([]string, error) {
+	argv := []string{"go", "list", "-e", "-find", "-f", leftOutFormat}
+	for _, f := range files {
+		if arg := "./" + filepath.ToSlash(RelTo(mod, filepath.Dir(f))); !slices.Contains(argv, arg) {
+			argv = append(argv, arg)
+		}
+	}
+	res, err := Run(ctx, Child{Dir: mod, Env: env, Argv: argv, OutputCap: leftOutCap})
+	switch {
+	case res.Toolchain != nil:
+		return nil, res.Toolchain
+	case err != nil:
+		return nil, fmt.Errorf("go list: %w: %s", err, FirstLine(res.Stderr))
+	case res.Cut:
+		return nil, errors.New("go list: output over the cap")
+	}
+	ignored, dir := map[string]bool{}, ""
+	for line := range strings.Lines(res.Stdout) {
+		line = strings.TrimRight(line, "\r\n")
+		if name, ok := strings.CutPrefix(line, "\t"); ok {
+			ignored[filepath.Join(dir, name)] = true
+		} else {
+			dir = InModule(mod, line)
+		}
+	}
+	var out []string
+	for _, f := range files {
+		if name := filepath.Base(f); ignored[f] || name[0] == '_' || name[0] == '.' {
+			out = append(out, f)
+		}
+	}
+	return out, nil
 }

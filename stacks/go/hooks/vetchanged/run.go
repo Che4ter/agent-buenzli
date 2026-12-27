@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,8 @@ type tools interface {
 	gofmt(ctx context.Context, goroot, file string) (bool, error)
 	// importPath is `go list -f {{.ImportPath}}` of the folder dir, run in the module root.
 	importPath(ctx context.Context, modRoot, dir string) (string, error)
+	// leftOut is gotool.LeftOut of files, run in the module root.
+	leftOut(ctx context.Context, modRoot string, files []string) ([]string, error)
 	// vet is the run of `go vet -json` on the package.
 	vet(ctx context.Context, modRoot, importPath string) (vetRun, error)
 }
@@ -34,6 +37,7 @@ var (
 	errTimeout = errors.New("timed out")
 	errFailed  = errors.New("failed")
 	errCut     = errors.New("output over the cap")
+	errNoGofmt = errors.New("no gofmt")
 )
 
 const (
@@ -108,10 +112,11 @@ func (t goTools) goroot(ctx context.Context, modRoot string) (string, error) {
 }
 
 func (t goTools) gofmt(ctx context.Context, goroot, file string) (bool, error) {
-	out, stderr, code, err := t.run(ctx, filepath.Dir(file), filepath.Join(goroot, "bin", "gofmt"), "-l", file)
-	if errors.Is(err, errNoGo) {
-		return false, fmt.Errorf("%w: no gofmt in %s", errFailed, goroot)
+	tool := filepath.Join(goroot, "bin", "gofmt")
+	if _, err := exec.LookPath(tool); errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("%w in %s", errNoGofmt, filepath.Dir(tool))
 	}
+	out, stderr, code, err := t.run(ctx, filepath.Dir(file), tool, "-l", file)
 	if err != nil {
 		return false, err
 	}
@@ -141,6 +146,17 @@ func (t goTools) importPath(ctx context.Context, modRoot, dir string) (string, e
 		return "", &loadError{stderr: stderr}
 	}
 	return path, nil
+}
+
+func (t goTools) leftOut(ctx context.Context, modRoot string, files []string) ([]string, error) {
+	out, err := gotool.LeftOut(ctx, modRoot, t.env(), files)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return nil, errTimeout
+	case errors.Is(err, exec.ErrNotFound):
+		return nil, errNoGo
+	}
+	return out, err
 }
 
 func (t goTools) vet(ctx context.Context, modRoot, importPath string) (vetRun, error) {

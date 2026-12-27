@@ -83,7 +83,8 @@ const (
 
 // hook is the clock of one run; the unit tests set it.
 type hook struct {
-	clock func() time.Time // nil = time.Now
+	clock  func() time.Time // nil = time.Now
+	lookup *changes.Lookup  // set by handle: one for all files of a run
 }
 
 func (h hook) now() time.Time {
@@ -117,6 +118,7 @@ func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (mo
 	if ev.Kind != model.PreShell {
 		return model.Decision{}, nil
 	}
+	h.lookup = new(changes.Lookup)
 	rep := env.Explain
 	dirs := gitcmd.CommitDirs(ev.Command, ev.Cwd)
 	if len(dirs) == 0 {
@@ -260,10 +262,14 @@ func (h hook) checkModule(ctx context.Context, top string, m module, unchecked *
 		logEvent(ctx, map[string]any{"module": rel, "outcome": "timeout", "packages": len(m.dirs), "step": "not started"})
 		return nil, m.dirs, ""
 	}
-	lines, ok := h.lookups(ctx, m)
+	lines, failed, ok := h.lookups(ctx, m)
 	if !ok {
 		logEvent(ctx, map[string]any{"module": rel, "outcome": "timeout", "packages": len(m.dirs), "step": "changed lines"})
 		return nil, m.dirs, ""
+	}
+	unchecked.Add(m.root, gonotice.StaticcheckGitFailed, failed...)
+	if len(failed) == len(m.files) {
+		return nil, nil, ""
 	}
 	argv, source, err := ResolveTool(ctx, m.root)
 	if err != nil {
@@ -278,6 +284,11 @@ func (h hook) checkModule(ctx context.Context, top string, m module, unchecked *
 	}
 	if err != nil && ctx.Err() == nil {
 		logEvent(ctx, map[string]any{"module": rel, "outcome": "error", "step": "go.work", "detail": err.Error(), "error": string(errkind.Of(err))})
+	}
+	// before staticcheck, which may take all the time there is
+	leftOut, err := gotool.LeftOut(ctx, m.root, env, m.files)
+	if err != nil {
+		logEvent(ctx, map[string]any{"module": rel, "outcome": "error", "step": "go list", "detail": err.Error(), "error": string(errkind.Of(err))})
 	}
 	res, err := runStaticcheck(ctx, m.root, env, argv, m.patterns())
 	if errors.Is(err, errTimeout) {
@@ -302,7 +313,7 @@ func (h hook) checkModule(ctx context.Context, top string, m module, unchecked *
 		addNotLoaded(unchecked, m, res)
 		return nil, nil, ""
 	}
-	addPartlyLoaded(unchecked, m, res)
+	addPartlyLoaded(unchecked, m, res, leftOut)
 	for _, d := range res.findings {
 		file := gotool.InModule(m.root, filepath.FromSlash(d.Location.File))
 		if !slices.Contains(m.files, file) || !lines[file].has(d.Location.Line) {
@@ -351,8 +362,9 @@ func addNotLoaded(unchecked *gonotice.Unchecked, m module, res result) {
 // addPartlyLoaded records what a run that may have checked some packages left unchecked: the
 // folders below an unreadable staticcheck.conf, those that an entry names, and, when such a file or
 // an entry naming another package or none may have stopped others, the rest without a finding
-// outside test files (such a finding shows that its package loaded).
-func addPartlyLoaded(unchecked *gonotice.Unchecked, m module, res result) {
+// outside test files (such a finding shows that its package loaded). A changed file of leftOut, which
+// this host does not build, is named when its folder is not.
+func addPartlyLoaded(unchecked *gonotice.Unchecked, m module, res result, leftOut []string) {
 	found := map[string]bool{}
 	for _, d := range res.findings {
 		if file := gotool.InModule(m.root, filepath.FromSlash(d.Location.File)); !strings.HasSuffix(file, "_test.go") {
@@ -375,6 +387,11 @@ func addPartlyLoaded(unchecked *gonotice.Unchecked, m module, res result) {
 			unchecked.Add(m.root, gonotice.StaticcheckConfigMaybe, dir)
 		case res.failed.unclear:
 			unchecked.Add(m.root, gonotice.StaticcheckMaybe, dir)
+		}
+	}
+	for _, file := range leftOut {
+		if !slices.Contains(slices.Concat(below, broken, excluded), filepath.Dir(file)) {
+			unchecked.Add(m.root, gonotice.StaticcheckExcludedFile, file)
 		}
 	}
 }
@@ -432,25 +449,26 @@ type lineSet struct {
 func (s lineSet) has(line int) bool { return s.all || s.lines[line] }
 
 // lookups is the changed lines of each file of m, looked up before staticcheck runs so that a run
-// ending near the deadline still has them. A lookup that fails counts as no change (logged); ok is
-// false when a lookup timed out, and the module is then unchecked.
-func (h hook) lookups(ctx context.Context, m module) (lines map[string]lineSet, ok bool) {
+// ending near the deadline still has them. failed is the files for which git failed (logged), which
+// have no lines; ok is false when a lookup timed out, and the module is then unchecked.
+func (h hook) lookups(ctx context.Context, m module) (lines map[string]lineSet, failed []string, ok bool) {
 	lines = make(map[string]lineSet, len(m.files))
 	for _, file := range m.files {
 		timeout := lookupCap
 		if dl, has := ctx.Deadline(); has {
 			timeout = max(0, min(timeout, dl.Sub(h.now())))
 		}
-		got, all, err := changes.LinesSinceHead(ctx, m.root, file, timeout)
+		got, all, err := h.lookup.LinesSinceHead(ctx, m.root, file, timeout)
 		if err != nil {
 			if errors.Is(err, changes.ErrTimeout) {
-				return nil, false
+				return nil, nil, false
 			}
-			logEvent(ctx, map[string]any{"file": gotool.RelTo(m.root, file), "outcome": "error", "step": "changed lines", "error": string(errkind.Of(err))})
+			failed = append(failed, file)
+			logEvent(ctx, map[string]any{"file": gotool.RelTo(m.root, file), "outcome": "error", "step": "changed lines", "detail": err.Error(), "error": string(errkind.Of(err))})
 		}
 		lines[file] = lineSet{lines: got, all: all && err == nil}
 	}
-	return lines, true
+	return lines, failed, true
 }
 
 // keys is the findings as reported-set keys, each once, in their order; the message carries the

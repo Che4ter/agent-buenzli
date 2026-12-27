@@ -45,7 +45,7 @@ func explainFile(ctx context.Context, rep *explain.Report, root string, edited m
 	}
 	switch {
 	case all:
-		rep.Line(2, "changed lines: whole file (%s gives none: untracked file, no HEAD commit or git failed)", source)
+		rep.Line(2, "changed lines: whole file (%s gives none: untracked file, no HEAD commit or no Git repository)", source)
 	case len(lines) == 0:
 		rep.Line(2, "changed lines: none (of %s)", source)
 		rep.Line(2, "decision: skip, no changed lines")

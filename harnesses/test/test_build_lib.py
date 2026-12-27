@@ -203,9 +203,9 @@ def test_hooks_json_from_entries():
         {"matcher": "Edit|Write|MultiEdit", "hooks": [{**command(root, "post_edit"), "timeout": 175}]},
         {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "post_shell"), "timeout": 155}]},
     ]
-    # PreToolUse: the Credo (90), Go vet (45) and Rust format (20) snapshots, staticcheck (45) and Clippy (45) before a commit
+    # PreToolUse: the Credo (90), Go vet (45) and Rust format (20) snapshots, staticcheck (45), Clippy (45) and cargo-deny (30) before a commit
     assert merged["PreToolUse"] == [
-        {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "pre_shell"), "timeout": 245}]}
+        {"matcher": "Bash|PowerShell", "hooks": [{**command(root, "pre_shell"), "timeout": 275}]}
     ]
 
 
@@ -912,6 +912,7 @@ def test_rust_hooks_get_the_rust_files():
     assert [(h.name, h.call, list(h.suffixes)) for h in stack.hooks] == [
         ("fmt_changed", "rust.fmt_changed", [".rs"]),
         ("clippy_commit", "rust.clippy_commit", []),
+        ("deny_commit", "rust.deny_commit", []),
     ]
 
 

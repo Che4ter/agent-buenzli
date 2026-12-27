@@ -10,7 +10,7 @@
 // once per workspace.
 //
 // The hook is advisory (context, never a block). A check that did not happen (no rustfmt, a
-// toolchain that is not installed, a syntax error, a broken rustfmt.toml, output of an unknown
+// toolchain that is not installed, a git that fails, a syntax error, a broken rustfmt.toml, output of an unknown
 // form, a file over 4 MiB or too large to compare, ...) is told once per agent of a session; running out of the budget
 // (option budget_ms, default 10000) or of the time of the git lookup is told at every run it
 // happens. Files outside the project root, in a build folder, in a crate that `cargo vendor`
@@ -38,6 +38,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
@@ -92,20 +93,13 @@ var syntaxAt = regexp.MustCompile(`(?m)^ *--> <stdin>:[0-9]+:[0-9]+\r?$`)
 // hook is the seams of one run. The zero hook is the binary's.
 type hook struct {
 	cargoproj.Seams
-	// changed is the lookup of a file's changed lines; nil = changes.ChangedLines.
+	// changed is the lookup of a file's changed lines; nil = ChangedLines of one changes.Lookup per run.
 	changed func(context.Context, string, model.EditedFile, time.Duration) (map[int]bool, bool, error)
 }
 
 // Handler is the hook: rustfmt on every Rust file the event edited, inside the project root,
 // reported where it touches a line changed since HEAD, as advisory context.
 func Handler() model.Handler { return hook{}.handle }
-
-func (h hook) changedLines() func(context.Context, string, model.EditedFile, time.Duration) (map[int]bool, bool, error) {
-	if h.changed != nil {
-		return h.changed
-	}
-	return changes.ChangedLines
-}
 
 // The reasons for a file that is only logged.
 const (
@@ -183,6 +177,13 @@ type run struct {
 	texts    map[reported.Key]bool // the keys of notices
 	findings []finding
 	left     []string // the workspace folder of each file there was no time for
+	unread   []unread // the files that git could not compare with HEAD
+}
+
+// unread is the files of one workspace folder.
+type unread struct {
+	root  string
+	files []string
 }
 
 // A notice is a line telling a check that did not happen.
@@ -208,6 +209,9 @@ type metadata struct {
 func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
 	if ev.Kind != model.PostEdit && ev.Kind != model.PostShell {
 		return model.Decision{}, nil
+	}
+	if h.changed == nil {
+		h.changed = new(changes.Lookup).ChangedLines
 	}
 	budget := time.Duration(env.Options.Int("budget_ms", defaultBudget)) * time.Millisecond
 	if env.Explain.Enabled() {
@@ -285,13 +289,16 @@ func (r *run) check(ctx context.Context, s target) {
 	if dl, has := ctx.Deadline(); has {
 		timeout = max(0, min(timeout, dl.Sub(r.Now())))
 	}
-	set, all, err := r.changedLines()(ctx, filepath.Dir(s.manifest), s.edit, timeout)
+	set, all, err := r.changed(ctx, filepath.Dir(s.manifest), s.edit, timeout)
 	if err != nil {
 		if errors.Is(err, changes.ErrTimeout) {
 			r.timeUp(ctx, s, "changed lines")
 			return
 		}
 		cargoproj.LogEvent(ctx, hookName, map[string]any{"file": path, "outcome": "error", "step": "changed lines", "error": string(errkind.Of(err))})
+		if errors.Is(err, changes.ErrGit) {
+			r.gitFailed(s)
+		}
 		return
 	}
 	lines := cargoproj.Lines{Set: set, All: all}
@@ -318,6 +325,18 @@ func (r *run) check(ctx context.Context, s target) {
 		return
 	}
 	r.rustfmt(ctx, s, root, edition, data, lines)
+}
+
+// gitFailed notes that git could not compare the file of s with HEAD.
+func (r *run) gitFailed(s target) {
+	root := cargoproj.WorkspaceRoot(s.manifest, r.ev.Root)
+	name := cargoproj.OneLine(cargoproj.RelativeTo(r.ev.Cwd, s.edit.Path), 200)
+	i := slices.IndexFunc(r.unread, func(u unread) bool { return u.root == root })
+	if i < 0 {
+		i = len(r.unread)
+		r.unread = append(r.unread, unread{root: root})
+	}
+	r.unread[i].files = append(r.unread[i].files, name)
 }
 
 // skipTooLarge notes that the file path was not checked because it passes a limit, which limit
@@ -548,6 +567,11 @@ func (r *run) timeLine() string {
 // decision builds the message of the run from what this agent was not told yet, and records what
 // the message holds: what does not fit in the room of env is told by a later run.
 func (r *run) decision(ctx context.Context, env model.HookEnv) model.Decision {
+	for _, u := range r.unread {
+		if text, ok := notchecked.Append(env, "", "git failed", u.files); ok {
+			r.notices = append(r.notices, notice{key: cargoproj.NoticeKey(u.root, cargoproj.GitFailed, hookName), text: text})
+		}
+	}
 	keys := make([]reported.Key, 0, len(r.notices)+len(r.findings))
 	for _, n := range r.notices {
 		keys = append(keys, n.key)

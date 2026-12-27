@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
 )
@@ -190,6 +192,13 @@ func TestNoticeOfUncheckedFolders(t *testing.T) {
 		StaticcheckMaybe:          "perhaps stopped by a package that does not load",
 		StaticcheckListTimeout:    "time",
 		StaticcheckListFailed:     "git failed",
+		StaticcheckGitFailed:      "git failed",
+		VetGitFailed:              "git failed",
+		VetDependency:             "a package it imports does not build",
+		VetAnalyzerFailed:         "an analyzer of go vet failed",
+		VetNoGofmt:                "formatting: no gofmt in this Go's GOROOT/bin, install it there",
+		VetExcludedFile:           "go vet: not in this host's build",
+		StaticcheckExcludedFile:   "not in this host's build",
 	} {
 		t.Run(string(cause), func(t *testing.T) {
 			want := "Not checked (" + why + "): a, b/c"
@@ -234,6 +243,35 @@ func TestUncheckedAppend(t *testing.T) {
 			got, added := u.Append(tc.env, tc.text, cwd, keys)
 			if got != tc.want || !slices.Equal(added, tc.added) {
 				t.Errorf("Append = %q, %v, want %q, %v", got, added, tc.want, tc.added)
+			}
+		})
+	}
+}
+
+// TestCauseOfAPlaceHasAKeyPerPlace: a cause that is the folder's or file's own is told for each, on
+// one line; a cause of the module once for all.
+func TestCauseOfAPlaceHasAKeyPerPlace(t *testing.T) {
+	cwd := t.TempDir()
+	a, b := filepath.Join(cwd, "a"), filepath.Join(cwd, "b")
+	u := &Unchecked{}
+	u.Add("/p/m", VetDependency, a, b)
+	u.Add("/p/m", VetGitFailed, a, b)
+	keys := u.Keys()
+	if diff := cmp.Diff([]reported.Key{Key(a, VetDependency), Key(b, VetDependency), Key("/p/m", VetGitFailed)}, keys); diff != "" {
+		t.Errorf("Keys (-want +got):\n%s", diff)
+	}
+	for _, tc := range []struct {
+		name string
+		keys []reported.Key
+		want string
+	}{
+		{"all", keys, "Not checked (a package it imports does not build): a, b\nNot checked (git failed): a, b"},
+		{"one told before", keys[1:2], "Not checked (a package it imports does not build): b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, added := u.Append(model.HookEnv{}, "", cwd, tc.keys)
+			if got != tc.want || !slices.Equal(added, tc.keys) {
+				t.Errorf("Append = %q, %v, want %q, %v", got, added, tc.want, tc.keys)
 			}
 		})
 	}

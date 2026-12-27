@@ -20,7 +20,7 @@ defmodule Buenzli.Credo.ControllerParamGuards do
       present and it is always a binary. Read are the verb macros and `match`, `resources`
       (`only:`, `except:`, `param:`, `name:`, `singleton:`, nested blocks) and `scope`
       paths, written as literal or interpolated strings (the segments of the literal
-      parts). A route counts for the controller of its full module name: the router's
+      parts), or as a variable of a `for` over literal paths. A route counts for the controller of its full module name: the router's
       `alias` lines and the alias of every enclosing `scope` (`alias: false` resets it, on a
       route it leaves the scope's alias out). Where the file does not say the full name (a
       route inside a macro or inside the block of an unknown call, a scope alias that is no
@@ -192,7 +192,7 @@ defmodule Buenzli.Credo.ControllerParamGuards do
          # `string_to_quoted` raises on text that is not UTF-8.
          true <- String.valid?(text),
          {:ok, ast} <- Code.string_to_quoted(text) do
-      context = %{path: [], scope: [], aliases: Aliases.aliases(ast)}
+      context = %{path: [], scope: [], paths: %{}, aliases: Aliases.aliases(ast)}
       {:ok, routes_in(ast, context)}
     else
       {:error, reason} when is_atom(reason) -> {:error, "cannot be read (#{reason})"}
@@ -201,7 +201,8 @@ defmodule Buenzli.Credo.ControllerParamGuards do
   end
 
   # The routes below `ast`. `context` holds what the enclosing scopes add: `path` their path
-  # segments, `scope` their controller aliases (:unknown when the file does not say them).
+  # segments, `scope` their controller aliases (:unknown when the file does not say them),
+  # `paths` the literal paths a variable of an enclosing `for` stands for.
   defp routes_in({:scope, _, args}, context) when is_list(args) do
     {positional, opts} = arguments(args)
 
@@ -212,16 +213,17 @@ defmodule Buenzli.Credo.ControllerParamGuards do
         [path, scope | _] -> {path, join_scope(context, scope)}
       end
 
-    routes_in(opts[:do], %{context | path: context.path ++ segments(path), scope: scope})
+    routes_in(opts[:do], %{context | path: context.path ++ segments(path, context), scope: scope})
   end
 
   defp routes_in({:resources, _, [path, {:__aliases__, _, _} = plug | rest]}, context) do
     {_positional, opts} = arguments(rest)
-    ctrl = last_name(plug)
+    # Phoenix names the parameter after the module, not after an alias of it.
+    ctrl = (module_name(context, plug) || last_name(plug)) |> String.split(".") |> List.last()
     name = controller(context, plug, true)
     singleton? = opts[:singleton] == true
     param = string_option(opts, :param, "id")
-    base = context.path ++ segments(path)
+    base = context.path ++ segments(path, context)
 
     routes =
       for action <- resource_actions(opts, singleton?) do
@@ -244,6 +246,32 @@ defmodule Buenzli.Credo.ControllerParamGuards do
   defp routes_in({verb, _, args}, context) when verb in @verbs and is_list(args),
     do: route(args, context)
 
+  defp routes_in({:for, _, args}, context) when is_list(args) do
+    {_ast, context} =
+      Macro.prewalk(args |> arguments() |> elem(0), context, fn
+        {op, _, [lhs, rhs]} = node, acc when op in [:<-, :=] ->
+          {node, %{acc | paths: bind_paths(acc.paths, op, lhs, rhs)}}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    routes_in(args, context)
+  end
+
+  # What a statement binds holds for those after it, what a clause binds for its body.
+  defp routes_in({:__block__, _, statements}, context) when is_list(statements) do
+    {routes, _context} =
+      Enum.flat_map_reduce(statements, context, fn statement, acc ->
+        {routes_in(statement, acc), after_statement(acc, statement)}
+      end)
+
+    routes
+  end
+
+  defp routes_in({:->, _, [patterns, body]}, context),
+    do: routes_in(body, %{context | paths: Map.drop(context.paths, Calls.pattern_vars(patterns))})
+
   # A `quote` too: its routes land where the macro is called.
   defp routes_in({form, _, args}, context) do
     context =
@@ -262,13 +290,37 @@ defmodule Buenzli.Credo.ControllerParamGuards do
 
   defp routes_in(_literal, _context), do: []
 
+  defp after_statement(context, {:=, _, [lhs, rhs]}),
+    do: %{context | paths: bind_paths(context.paths, :=, lhs, rhs)}
+
+  defp after_statement(context, _statement), do: context
+
+  # `prefix <- ["/", "/orgs/:org"]`; any other binding of a name ends what it stood for.
+  defp bind_paths(paths, :<-, {name, _, ctx}, list) when is_atom(name) and is_atom(ctx) do
+    case literal_strings(list) do
+      nil -> Map.delete(paths, name)
+      strings -> Map.put(paths, name, strings)
+    end
+  end
+
+  defp bind_paths(paths, _op, lhs, _rhs), do: Map.drop(paths, Calls.pattern_vars(lhs))
+
+  defp literal_strings(list) when is_list(list),
+    do: if(Enum.all?(list, &is_binary/1), do: list)
+
+  defp literal_strings({sigil, _, [{:<<>>, _, [text]}, []]})
+       when sigil in [:sigil_w, :sigil_W] and is_binary(text),
+       do: String.split(text)
+
+  defp literal_strings(_list), do: nil
+
   defp block_call?(args) when is_list(args), do: Keyword.has_key?(arguments(args) |> elem(1), :do)
   defp block_call?(_context), do: false
 
   defp route([path, {:__aliases__, _, _} = plug, action | rest], context) when is_atom(action) do
     {_positional, opts} = arguments(rest)
     name = controller(context, plug, Keyword.get(opts, :alias, true))
-    [{name, action, context.path ++ segments(path)}]
+    [{name, action, context.path ++ segments(path, context)}]
   end
 
   defp route(_args, _context), do: []
@@ -300,7 +352,7 @@ defmodule Buenzli.Credo.ControllerParamGuards do
 
   # `scope x do`: a literal path keeps the scope; anything else may hold the options.
   defp path_scope(context, path, opts) do
-    if path?(path) or Keyword.keys(opts) != [:do],
+    if path?(path, context) or Keyword.keys(opts) != [:do],
       do: option_scope(context, opts),
       else: :unknown
   end
@@ -325,8 +377,16 @@ defmodule Buenzli.Credo.ControllerParamGuards do
     {positional, Enum.concat(keywords)}
   end
 
-  defp path?({:<<>>, _, _}), do: true
-  defp path?(path), do: is_binary(path)
+  defp path?({:<<>>, _, _}, _context), do: true
+  defp path?({name, _, ctx}, context) when is_atom(ctx), do: is_map_key(context.paths, name)
+  defp path?(path, _context), do: is_binary(path)
+
+  # A variable of a `for` over literal paths has the segments of each: which of the routes was
+  # taken is not known, as for two routes to one action.
+  defp segments({name, _, ctx}, context) when is_atom(name) and is_atom(ctx),
+    do: context.paths |> Map.get(name, []) |> Enum.flat_map(&segments/1) |> Enum.uniq()
+
+  defp segments(path, _context), do: segments(path)
 
   defp segments(path) when is_binary(path),
     do: for([_, segment] <- Regex.scan(~r/[:*](\w+)/, path), do: segment)

@@ -21,7 +21,7 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTests do
       The undo of a write is not reported: inside `on_exit/1,2` or an `after` block, a
       `put_env`/`put_all_env` of a variable that the same test or setup bound directly from a `get_env`,
       `fetch_env` or `fetch_env!` call of the same app and key, and a `delete_env` of an app and key (literal atoms) that
-      the same test or setup (or any test of the module) put. A call from there into a local `def`/`defp` is followed one step (a `delete_env` of a key the module puts; a `put_env` of a parameter under a key the module reads, when every call of that helper in the module sits in an undo block and passes a variable its own test or setup saved from a read of the same app and key), a `case saved do {:ok, old} -> ...` unwrap of a saved `fetch_env` counts, and a key may be a literal module alias. A put of a literal default is not proven a restore and takes the marker. The put itself is reported. A deliberate write in an
+      the same test or setup (or any test of the module) put. A call from there into a local `def`/`defp` is followed one step (a `delete_env` of a key the module puts; a `put_env` of a parameter under a key the module reads, when every call of that helper in the module sits in an undo block and passes a variable its own test or setup saved from a read of the same app and key; the key may be a parameter as well, then every call must be such an undo and pass a literal key), a `case saved do {:ok, old} -> ...` unwrap of a saved `fetch_env` counts, and a key may be a literal module alias, or `unquote(key)` within one macro. A put of a literal default is not proven a restore and takes the marker. The put itself is reported. A deliberate write in an
       `async: false` module takes `# app-env-ok: <reason>` on the line or above it.
 
       `test/test_helper.exs` is suite setup that runs before any test: not reported.
@@ -240,15 +240,26 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTests do
     with name when is_binary(name) <- Calls.module_name(key, aliases), do: {:alias, name}
   end
 
+  # `unquote(key)` in the quote of a macro: the same key within that macro only.
+  defp key_term({:unquote, _, [{name, _, ctx}]}, _aliases) when is_atom(name) and is_atom(ctx),
+    do: {:unquote, name}
+
   defp key_term(_key, _aliases), do: nil
+
+  # A key that means the same everywhere in the module.
+  defp module_key?({_app, {:unquote, _name}}), do: false
+  defp module_key?(key), do: key != nil
 
   # What the statements of one module know: the keys it puts (outside undo blocks) and reads, and
   # the sites of the local-helper restores (see `helper_undo_sites/3`).
   defp module_ctx(statements, aliases) do
     block = {:__block__, [], statements}
     {_in_undo, outside} = split_calls(block, aliases)
-    puts = for {n, key} <- outside, key != nil, put?(n, aliases), do: key
-    reads = for {n, key} <- env_calls(block, aliases), key != nil, read?(n, aliases), do: key
+    puts = for {n, key} <- outside, module_key?(key), put?(n, aliases), do: key
+
+    reads =
+      for {n, key} <- env_calls(block, aliases), module_key?(key), read?(n, aliases), do: key
+
     funs = statements |> Enum.filter(&definition?/1) |> Calls.functions()
     ctx = %{undo: MapSet.new(), puts: puts, reads: reads, funs: funs, aliases: aliases}
     %{ctx | undo: helper_undo_sites(statements, ctx)}
@@ -263,7 +274,9 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTests do
   # helper's clauses a `delete_env` of a key the module puts is a restore, and a `put_env` of a
   # parameter is one only when every call of that helper in the module sits in an undo block and
   # passes, for that parameter, a variable its own test or setup saved from a read of the same app
-  # and key. A literal default, or one call from a test body, keeps the put reported.
+  # and key. A literal default, or one call from a test body, keeps the put reported. The key may
+  # be a parameter too: then it is the one each call passes, and every call of the helper has to
+  # sit in an undo block for the delete as well.
   defp helper_undo_sites(statements, ctx) do
     units = units(statements)
     total = statements |> Enum.flat_map(&all_calls(&1, ctx)) |> Enum.frequencies()
@@ -271,18 +284,61 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTests do
     undo_calls =
       for unit <- units,
           saved = saved_vars(unit, ctx.aliases),
-          {key, args} <- undo_local_calls(unit, ctx),
+          {key, args, _site} <- undo_local_calls(unit, ctx),
           do: {key, args, saved}
 
     undo_by_key = Enum.group_by(undo_calls, &elem(&1, 0))
 
     for {key, _calls} <- undo_by_key,
         clause <- Map.fetch!(ctx.funs, key),
+        # a parameter the body binds again no longer holds what the call passed
+        params = clause.args |> Enum.map(&kept_param(&1, bound_in(clause.body))),
+        calls = {params, Map.fetch!(undo_by_key, key), total[key]},
         {n, k} <- env_calls(clause.body, ctx.aliases),
-        helper_restore?(n, k, {clause.args, Map.fetch!(undo_by_key, key), total[key]}, ctx),
+        helper_restore?(n, k || key_param(n, params), calls, ctx),
         into: MapSet.new(),
         do: site(n)
   end
+
+  defp kept_param(arg, bound), do: if(Enum.any?(vars_in(arg), &(&1 in bound)), do: nil, else: arg)
+
+  # The names a `=`, a generator or a clause in `body` binds; the clauses of `cond` hold conditions.
+  defp bound_in(body) do
+    {_ast, names} =
+      Macro.prewalk(body, [], fn
+        {:cond, _, [[do: clauses]]}, acc when is_list(clauses) ->
+          {for({:->, _, [conditions, clause_body]} <- clauses, do: {conditions, clause_body}),
+           acc}
+
+        {op, _, [lhs, _rhs]} = n, acc when op in [:=, :<-] ->
+          {n, Calls.pattern_vars(lhs) ++ acc}
+
+        # `case old do old ->` is the same value
+        {:case, meta, [{name, _, ctx} = subject, [do: clauses]]}, acc
+        when is_atom(name) and is_atom(ctx) and is_list(clauses) ->
+          {{:case, meta, [subject, [do: Enum.map(clauses, &without_subject(&1, name))]]}, acc}
+
+        {:->, _, [patterns, _body]} = n, acc ->
+          {n, patterns |> without_guard() |> Calls.pattern_vars() |> Kernel.++(acc)}
+
+        n, acc ->
+          {n, acc}
+      end)
+
+    names
+  end
+
+  defp without_subject({:->, meta, [patterns, body]}, name) do
+    case without_guard(patterns) do
+      [{^name, _, ctx}] when is_atom(ctx) -> {:->, meta, [[], body]}
+      _other -> {:->, meta, [patterns, body]}
+    end
+  end
+
+  defp without_subject(other, _name), do: other
+
+  defp without_guard([{:when, _, parts}]), do: Enum.drop(parts, -1)
+  defp without_guard(patterns), do: patterns
 
   # The statements that are one test, setup or free-standing block (a `describe` is opened, a
   # `def`/`defp` and a nested module are not units).
@@ -307,11 +363,17 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTests do
           {n, acc}
       end)
 
-    found
+    # a call in an `after` inside `on_exit` was found twice
+    Enum.uniq_by(found, fn {key, _args, site} -> {key, site} end)
   end
 
   defp helper_restore?(node, key, calls, ctx),
     do: helper_restore?(env_fun(node, ctx.aliases), env_call(node, ctx.aliases), key, calls, ctx)
+
+  defp helper_restore?(:delete_env, _call, {:param, _, _} = key, calls, ctx) do
+    {_head_args, undo_calls, total} = calls
+    total == length(undo_calls) and Enum.all?(undo_calls, &(passed_key(key, &1, ctx) in ctx.puts))
+  end
 
   defp helper_restore?(:delete_env, _call, key, _calls, ctx), do: key != nil and key in ctx.puts
 
@@ -319,16 +381,39 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTests do
     {head_args, undo_calls, total} = calls
 
     with {:var, name} <- saved_arg(:put_env, args),
-         true <- key != nil and key in ctx.reads,
          true <- total == length(undo_calls),
          [_ | _] = positions <- positions_of(head_args, name) do
-      Enum.all?(undo_calls, &passes_saved?(&1, positions, key))
+      Enum.all?(undo_calls, fn call ->
+        key = passed_key(key, call, ctx)
+        key != nil and key in ctx.reads and passes_saved?(call, positions, key)
+      end)
     else
       _ -> false
     end
   end
 
   defp helper_restore?(_fun, _call, _key, _calls, _ctx), do: false
+
+  # `{:param, app, position}` of a key that is a plain parameter of the helper.
+  defp key_param({{:., _, _}, _, [app, {name, _, ctx} | _]}, head_args)
+       when is_atom(app) and is_atom(name) and is_atom(ctx) do
+    case Enum.find_index(head_args, &(var(&1) == {:var, name})) do
+      nil -> nil
+      position -> {:param, app, position}
+    end
+  end
+
+  defp key_param(_call, _head_args), do: nil
+
+  # The key a call of the helper writes, nil when the call does not say it.
+  defp passed_key({:param, app, position}, {_name, call_args, _saved}, ctx) do
+    with key when key != nil <- call_args |> Enum.at(position) |> key_term(ctx.aliases),
+         true <- module_key?({app, key}),
+         do: {app, key},
+         else: (_ -> nil)
+  end
+
+  defp passed_key(key, _call, _ctx), do: key
 
   # The call passes, at every position of the parameter, a variable saved from `key`.
   defp passes_saved?({_name, call_args, saved}, positions, key) do
@@ -347,11 +432,11 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTests do
   # The module's own functions the statement calls, one `{name, arity}` per call (a `def`'s head
   # is not a call).
   defp all_calls({kind, _, [_head | rest]}, ctx) when kind in [:def, :defp],
-    do: for({key, _args} <- local_calls(rest, ctx), do: key)
+    do: for({key, _args, _site} <- local_calls(rest, ctx), do: key)
 
-  defp all_calls(stmt, ctx), do: for({key, _args} <- local_calls(stmt, ctx), do: key)
+  defp all_calls(stmt, ctx), do: for({key, _args, _site} <- local_calls(stmt, ctx), do: key)
 
-  # `{{name, arity} of the definition, args as written}` per call of an own function; the
+  # `{{name, arity} of the definition, args as written, site}` per call of an own function; the
   # argument of a capture is its `fun/arity`, never a saved variable.
   defp local_calls(ast, ctx) do
     {_ast, found} =
@@ -360,10 +445,11 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTests do
     found
   end
 
-  defp own_calls({_, _, args} = node, ctx) when is_list(args) do
+  defp own_calls({_, meta, args} = node, ctx) when is_list(args) do
     case Calls.call_of(node, ctx.aliases) do
       {:local, name, arity, _line} ->
-        for key <- Calls.reachable(ctx.funs, name, arity), do: {key, args}
+        for key <- Calls.reachable(ctx.funs, name, arity),
+            do: {key, args, {meta[:line], meta[:column]}}
 
       _ ->
         []

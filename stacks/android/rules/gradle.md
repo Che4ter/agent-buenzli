@@ -10,11 +10,11 @@ paths:
 
 `(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision. Release and code shrinking: `android-release.md`.
 
-- **GRADLE-01** Every version lives in `gradle/libs.versions.toml`; no inline versions. *(planned check: NoInlineVersions)*
+- **GRADLE-01** Every version lives in `gradle/libs.versions.toml`; no inline versions. *(check: lint UseTomlInstead)*
 - **GRADLE-02** No unused or misdeclared dependencies (`api` versus `implementation`). *(check: Dependency Analysis Gradle Plugin `buildHealth`)*
 - **GRADLE-03** No debug-only libraries in release: tooling goes in `debugImplementation`. *(check: Dependency Analysis Gradle Plugin `buildHealth`)*
 - **GRADLE-04** Keep `targetSdk` and `compileSdk` at the latest available; guard newer APIs with version checks. `OldTargetApi` reports once Lint knows a newer platform: set it to `informational`, so that GRADLE-05 does not turn a new release into a build break, and raise the target as a planned change (policy). *(check: lint NewApi, ObsoleteSdkInt, OldTargetApi)*
-- **GRADLE-05** Lint runs with `warningsAsErrors`, `abortOnError` and `checkDependencies = true` in the app module. A baseline carries its reason in the build conventions, and baselines only shrink. *(planned check: LintBaselineOnlyShrinks)*
+- **GRADLE-05** Lint runs with `warningsAsErrors`, `abortOnError` and `checkDependencies = true` in the app module. A baseline carries its reason in the build conventions, and baselines only shrink.
 - **GRADLE-06** `(policy)` Dependency updates come from a scheduled versions report, never from a mid-task bump and never as a build break.
 - **GRADLE-07** Use no non-SDK interfaces. *(check: lint DiscouragedPrivateApi, PrivateApi)*
 - **GRADLE-08** Declare repositories once in `settings.gradle.kts` with content filters and `RepositoriesMode.FAIL_ON_PROJECT_REPOS`.
@@ -25,4 +25,4 @@ paths:
 ## Test set (project level)
 
 - **KTTEST-01** Minimum test set: ViewModels (including their flows), repositories and data sources, a navigation regression test, and a Macrobenchmark for startup.
-- **KTTEST-02** `(policy)` Enforce a coverage floor per module (Kover or JaCoCo). *(planned check: CoverageFloor)*
+- **KTTEST-02** `(policy)` Enforce a coverage floor per module (Kover or JaCoCo). *(check: Kover koverVerify)*

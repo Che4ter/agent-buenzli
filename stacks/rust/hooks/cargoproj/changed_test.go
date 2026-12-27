@@ -107,7 +107,7 @@ func TestChangedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkChanged(t, root, filepath.Join(root, "src"),
-		"src/a b ü.rs", "src/new.rs", "src/staged.rs", "src/target/mod.rs", "src/unstaged.rs")
+		"src/a b ü.rs", "src/gone.rs", "src/new.rs", "src/old.rs", "src/staged.rs", "src/target/mod.rs", "src/unstaged.rs")
 }
 
 // Without a HEAD commit every tracked file counts, and an untracked one too.
@@ -195,5 +195,29 @@ func TestChangedFilesWithoutAnAnswer(t *testing.T) {
 	writeFiles(t, root, map[string]string{".git/index": "not an index"})
 	if _, _, err := ChangedFiles(t.Context(), root); err == nil {
 		t.Error("ChangedFiles(broken index) = nil error")
+	}
+}
+
+// TestChangedNamed: files of the names in any folder, changed, new and deleted ones alike.
+func TestChangedNamed(t *testing.T) {
+	root := gitRepo(t)
+	writeFiles(t, root, map[string]string{"Cargo.toml": "a", "sub/Cargo.toml": "a", "sub/Cargo.lock": "a", "gone/Cargo.toml": "a", "other.toml": "a"})
+	rusttest.Git(t, root, "add", ".")
+	rusttest.Git(t, root, "commit", "-qm", "c")
+	writeFiles(t, root, map[string]string{"sub/Cargo.toml": "b", "new/Cargo.lock": "a", "other.toml": "b", "myCargo.toml": "a"})
+	if err := os.Remove(filepath.Join(root, "gone", "Cargo.toml")); err != nil {
+		t.Fatal(err)
+	}
+	top, files, err := ChangedNamed(t.Context(), filepath.Join(root, "sub"), "Cargo.toml", "Cargo.lock")
+	slices.Sort(files)
+	want := []string{filepath.Join(root, "gone", "Cargo.toml"), filepath.Join(root, "new", "Cargo.lock"), filepath.Join(root, "sub", "Cargo.toml")}
+	if err != nil || top != root || !slices.Equal(files, want) {
+		t.Errorf("ChangedNamed = %q, %q, %v, want %q, %q", top, files, err, root, want)
+	}
+	tracked, err := TrackedNamed(t.Context(), root, "Cargo.toml")
+	slices.Sort(tracked)
+	want = []string{filepath.Join(root, "Cargo.toml"), filepath.Join(root, "gone", "Cargo.toml"), filepath.Join(root, "sub", "Cargo.toml")}
+	if err != nil || !slices.Equal(tracked, want) {
+		t.Errorf("TrackedNamed = %q, %v, want %q", tracked, err, want)
 	}
 }

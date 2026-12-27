@@ -42,8 +42,10 @@ IN_CI = {
     "go: staticcheck": "go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...",
     "go: govulncheck": "go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...",
     "go: test": "CGO_ENABLED=1 go test -race ./... && CGO_ENABLED=1 go test -race -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/",
-    "rust: hooks on the real tools": "go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/...",
+    "rust: hooks on the real tools": 'deny=$(scripts/pinned-cargo-deny) && PATH="$deny:$PATH"'
+    " go test -count=1 -tags rusttools -run '^TestReal' ./stacks/rust/...",
     "rust: ban paths": "go test -count=1 -tags rusttools -run '^TestBanPaths$' ./stacks/rust/hooks/lintsetup/",
+    "android: structure test": "bash stacks/android/test/structure_test.sh",
     "docs: check": "go run ./core/go/cmd/buenzli docs check --root .",
     "rules: fetch-rules check": "go run ./core/go/cmd/buenzli fetch-rules --check",
     "python: pytest": ".venv/bin/python -m pytest -q",

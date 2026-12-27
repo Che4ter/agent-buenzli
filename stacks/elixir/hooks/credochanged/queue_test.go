@@ -270,6 +270,30 @@ func TestQueuedLookupFailureRequeues(t *testing.T) {
 	}
 }
 
+// TestQueuedFileThatGitCannotCompareIsTold: a drained file for which git fails does not wait in the
+// queue, where it would fail at every run without a word.
+func TestQueuedFileThatGitCannotCompareIsTold(t *testing.T) {
+	s := newSandbox(t)
+	stubRun(s, func(context.Context, string, string, time.Duration, mixrun.Command) ([]credoIssue, error) {
+		return nil, nil
+	})
+	b := filepath.Join(s.root, "lib", "b.ex")
+	s.hook.lookup = func(_ context.Context, _ string, f model.EditedFile, _ time.Duration) (map[int]bool, bool, error) {
+		if f.Path == b {
+			return nil, false, changes.ErrGit
+		}
+		return nil, true, nil
+	}
+	fill(t, s, b)
+	got := handleIn(s, model.HookEnv{DataDir: t.TempDir()})
+	if diff := cmp.Diff(model.Decision{Context: []string{"Not checked (git failed): lib/b.ex"}}, got); diff != "" {
+		t.Errorf("handle (-want +got):\n%s", diff)
+	}
+	if got := queued(t, s); len(got) != 0 {
+		t.Errorf("queue after the run = %v, want it empty", got)
+	}
+}
+
 // TestCutIssuesComeLater: only the issues the text names count as told; the ones past the cap
 // are named by the next run.
 func TestCutIssuesComeLater(t *testing.T) {

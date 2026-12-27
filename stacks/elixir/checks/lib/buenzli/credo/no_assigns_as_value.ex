@@ -74,10 +74,10 @@ defmodule Buenzli.Credo.NoAssignsAsValue do
     tags = Heex.attr_tag_offsets(text, expressions)
 
     for {offset, kind, code} <- expressions,
-        ast = Heex.expression_ast(kind, code),
+        line = Heex.heex_line_at(first, text, offset),
+        ast = Heex.expression_ast(kind, code, line),
         ast != nil,
         whole_assigns?(kind, ast, aliases) do
-      line = Heex.heex_line_at(first, text, offset)
       {Heex.heex_line_at(first, text, Map.get(tags, offset, offset)), line, shown(kind, code)}
     end
   end
@@ -109,11 +109,9 @@ defmodule Buenzli.Credo.NoAssignsAsValue do
 
   # The arguments of a call node, [] for a one-key read and for anything that is not a
   # call (`assigns.x` is a call on the variable, with no argument).
-  # A template expression is parsed on its own, so its lines are not the file's: a module
-  # name is read through the file-wide alias table.
-  defp call_args({{:., _, [{:__aliases__, _, parts}, fun]}, _, args}, aliases)
+  defp call_args({{:., _, [{:__aliases__, meta, parts}, fun]}, _, args}, aliases)
        when is_list(args),
-       do: key_read_args(Aliases.full_name(parts, aliases), fun, args)
+       do: key_read_args(Aliases.full_name(parts, aliases, meta[:line]), fun, args)
 
   defp call_args({{:., _, [mod, fun]}, _, args}, _aliases) when is_atom(mod) and is_list(args),
     do: key_read_args(inspect(mod), fun, args)

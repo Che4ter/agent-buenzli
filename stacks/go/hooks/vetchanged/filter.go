@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
@@ -26,7 +25,7 @@ type reason string
 const (
 	reasonVendored     reason = "under testdata or vendor"
 	reasonGenerated    reason = "generated code"
-	reasonBuildIgnored reason = "excluded by build constraints for this host"
+	reasonBuildIgnored reason = "not in this host's build"
 	reasonUnreadable   reason = "unreadable"
 	reasonOutside      reason = "outside the project root"
 	reasonMissing      reason = "the file does not exist"
@@ -59,14 +58,6 @@ func skipReason(modRoot, path string) reason {
 	return ""
 }
 
-// buildsForHost reports whether the build constraints of the Go file path (its name suffix and
-// `//go:build` line) include it on this host, so that go vet sees it; a file that cannot be read
-// counts as included. gofmt reads no build constraints.
-func buildsForHost(path string) bool {
-	ok, err := build.Default.MatchFile(filepath.Dir(path), filepath.Base(path))
-	return err != nil || ok
-}
-
 // finding is one gofmt or vet finding: file (as vet printed it, later the absolute path), line
 // (0 for "not gofmt-formatted": the whole file) and message.
 type finding struct {
@@ -97,10 +88,11 @@ type vetDiagnostic struct {
 // Then there are no findings, so code that does not compile yet adds no noise. The JSON is read
 // from stdout, or from stderr when stdout is empty (older toolchains), with the `# package`
 // header lines skipped. Findings are sorted by file, line and message; paths are as vet printed
-// them. err is JSON that cannot be decoded.
-func parseVet(r vetRun) (findings []finding, notCompiling bool, err error) {
+// them. failed is the analyzers that ended with an error, by name; go vet goes on without them. err is
+// JSON that cannot be decoded.
+func parseVet(r vetRun) (findings []finding, failed map[string]string, notCompiling bool, err error) {
 	if r.code != 0 {
-		return nil, true, nil
+		return nil, nil, true, nil
 	}
 	text := r.stdout
 	if strings.TrimSpace(text) == "" {
@@ -118,13 +110,24 @@ func parseVet(r vetRun) (findings []finding, notCompiling bool, err error) {
 		if err := dec.Decode(&tree); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return nil, false, fmt.Errorf("decode go vet -json: %w", err)
+			return nil, nil, false, fmt.Errorf("decode go vet -json: %w", err)
 		}
 		for _, analyzers := range tree {
-			for _, raw := range analyzers {
+			for name, raw := range analyzers {
 				var diags []vetDiagnostic
 				if json.Unmarshal(raw, &diags) != nil {
-					continue // an analyzer's own error object, no finding
+					// JSONTree.Add of golang.org/x/tools (internal/analysis/driverutil) writes it.
+					var own struct {
+						Error string `json:"error"`
+					}
+					if json.Unmarshal(raw, &own) != nil || own.Error == "" {
+						own.Error = "output of an unknown form"
+					}
+					if failed == nil {
+						failed = map[string]string{}
+					}
+					failed[name] = own.Error
+					continue
 				}
 				for _, d := range diags {
 					m := posnLine.FindStringSubmatch(d.Posn)
@@ -143,7 +146,7 @@ func parseVet(r vetRun) (findings []finding, notCompiling bool, err error) {
 	slices.SortFunc(findings, func(a, b finding) int {
 		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.line, b.line), cmp.Compare(a.message, b.message))
 	})
-	return findings, false, nil
+	return findings, failed, false, nil
 }
 
 // lineSet is the changed lines of one file: all = every line (an untracked file, no HEAD commit).
@@ -151,6 +154,7 @@ type lineSet struct {
 	lines map[int]bool
 	all   bool
 	late  bool // the lookup ran out of time
+	git   bool // git failed
 }
 
 // empty reports whether nothing of the file changed.

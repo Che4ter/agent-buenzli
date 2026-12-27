@@ -201,20 +201,23 @@ defmodule Buenzli.Credo.Common.Heex do
 
   @doc """
   The AST of one `heex_expressions/2` entry, `nil` when its code does not parse. An EEx tag
-  that opens a block (`<%= if ok? do %>`) parses once closed with `end`.
+  that opens a block (`<%= if ok? do %>`) parses once closed with `end`. `line` is the file's
+  line of the expression (`heex_line_at/3`), which its nodes carry: an alias lookup
+  (`Calls.call_of/2`, `Aliases.full_name/3`) goes by line.
   """
-  @spec expression_ast(:body | :eex | :attr | :spread, String.t()) :: Macro.t() | nil
-  def expression_ast(kind, code) do
-    case parse(code) do
-      nil when kind == :eex -> parse(code <> "\nend")
+  @spec expression_ast(:body | :eex | :attr | :spread, String.t(), pos_integer()) ::
+          Macro.t() | nil
+  def expression_ast(kind, code, line \\ 1) do
+    case parse(code, line) do
+      nil when kind == :eex -> parse(code <> "\nend", line)
       ast -> ast
     end
   end
 
   # Parser warnings (an empty `fn f ->` clause once closed) would reach the consumer's Credo
   # output, once per check that parses the expression.
-  defp parse(code) do
-    case Code.string_to_quoted(code, emit_warnings: false) do
+  defp parse(code, line) do
+    case Code.string_to_quoted(code, line: line, emit_warnings: false) do
       {:ok, ast} -> ast
       {:error, _} -> nil
     end

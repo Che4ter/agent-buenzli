@@ -11,4 +11,4 @@ func MissingTool(t *testing.T, tool string, err error) {
 }
 
 // checkPin accepts any version: only the tagged run holds the tools to the pin.
-func checkPin(*testing.T) {}
+func checkPin(*testing.T, []string) {}

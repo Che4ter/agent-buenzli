@@ -249,7 +249,7 @@ RM_NEVER = [
     "- Never push.",
     "- Never merge.",
     "- Never work on the main branch: every change is a commit on the branch `buenzli/rules-migrate` in its own worktree.",
-    "- Never remove or change a line whose verdict is `own`, `unknown`, `unreadable` or `retired`, or any line outside a rule item (headings, prose, front matter); deleting a file that step 2 leaves empty or holding only playbook lines (its `rest` is `playbook`) and dropping one of two blank lines that step 2 puts next to each other are not such changes.",
+    "- Never remove or change a line whose verdict is `own`, `foreign`, `unknown`, `unreadable` or `retired`, or any line outside a rule item (headings, prose, front matter); a `foreign` row that the owner called the same rule counts as `edited` here and in every step; deleting a file that step 2 leaves empty or holding only playbook lines (its `rest` is `playbook`) and dropping one of two blank lines that step 2 puts next to each other are no such changes either.",
     "- Never remove or change anything before the owner's yes on the comparison table.",
     "- Never overwrite a hand-written rule file: the generators refuse it, and a refusal stops the skill.",
 ]
@@ -322,6 +322,7 @@ def test_rules_migrate_removes_only_approved_items_by_their_extent():
         "bottom-up",
         "`covered`",
         "`edited`",
+        "`foreign`",
         "`retired`",
         "`unknown`",
         "`own`",
@@ -463,11 +464,12 @@ def test_rules_migrate_file_is_a_path_under_the_rules_folder():
 
 def test_rules_migrate_deletes_a_file_whose_rest_is_playbook_text():
     body = text(RM)
-    assert "and the counts `covered`, `edited`, `retired`, `unknown`, `own` and `other_lines`" in body
+    assert "and the counts `covered`, `edited`, `foreign`, `retired`, `unknown`, `own` and `other_lines`" in body
     assert "`rest`: what the file keeps once every `covered` and `edited` item is removed" in _step(body, 0)
     step2 = _step(body, 2)
     sentence = (
-        "- Its `rest` is `none` or `playbook` and every one of its rows was removed: delete it (`git rm`); "
+        "- Its `rest` is `none` or `playbook` (or would be without the removed `foreign` rows) and every one of its rows "
+        "was removed: delete it (`git rm`); "
         "the playbook lines left in it (the playbook's source comment and notes) are text the generated file carries."
     )
     assert sentence in step2

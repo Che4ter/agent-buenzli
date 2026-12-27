@@ -702,7 +702,7 @@ func TestOlderGeneratorFileRefused(t *testing.T) {
 
 func assertRefusedHandWritten(t *testing.T, root, rules string, content []byte) {
 	t.Helper()
-	const want = ".claude/rules/core-time.md has no GENERATED header (a hand-written file); fetch-rules will not overwrite or check it: rename it, or run the rules-migrate skill"
+	const want = ".claude/rules/core-time.md has no GENERATED header (a hand-written file); fetch-rules will not overwrite or check it: run the rules-migrate skill if it holds rule ids of the playbook (a new name does not change them), else rename it"
 	for _, args := range [][]string{nil, {"--check"}} {
 		code, out, errs := runMain(t, root, args...)
 		if code != 2 || out != "" || !strings.Contains(errs, want) {
@@ -967,5 +967,18 @@ func TestCodeTwoStacksOnACoreFile(t *testing.T) {
 	wantNote := "note: [overrides.\"core-a.md\"] paths replaces the globs; [code] go, android is not added to it\n"
 	if code != 0 || errs != wantNote {
 		t.Errorf("%d %q, want 0 and %q", code, errs, wantNote)
+	}
+}
+
+// Every hand-written file in the way is named at once, not one per run.
+func TestGenerateNamesEveryHandWrittenFile(t *testing.T) {
+	root, rules := handWrittenRoot(t, []byte("# mine\n"))
+	if err := os.WriteFile(filepath.Join(rules, "android-b.md"), []byte("# ours\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const want = " has no GENERATED header (a hand-written file); fetch-rules will not overwrite or check it: run the rules-migrate skill if it holds rule ids of the playbook (a new name does not change them), else rename it (the same holds for .claude/rules/"
+	code, _, errs := runMain(t, root)
+	if code != 2 || !strings.Contains(errs, want) || !strings.Contains(errs, "core-time.md") || !strings.Contains(errs, "android-b.md") {
+		t.Errorf("fetch-rules = %d %q, want 2 and both files", code, errs)
 	}
 }

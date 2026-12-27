@@ -299,7 +299,7 @@ defmodule Buenzli.Package.BaselineContractTest do
      ~S'''
      defmodule Sample do
        require Logger
-       def run(e), do: Logger.error("failed", detail: inspect(e))
+       def run(e), do: Logger.error("failed", detail: Exception.message(e))
      end
      ''', []},
     {Buenzli.Credo.NoRawErrorInFlash, "lib/sample.ex",

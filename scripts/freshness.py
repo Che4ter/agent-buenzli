@@ -14,9 +14,12 @@ files that hold them and where their releases and advisories are read:
 - container: GitHub releases of the tool; GitHub security advisories of the tool
 - psscriptanalyzer: GitHub releases of the tool; GitHub security advisories of the tool
 - rust: GitHub releases of rust-lang/rust; GitHub security advisories of rust-lang/rust
+- kotlin: GitHub releases of the tool; GitHub security advisories of the tool
+- cargo-deny: GitHub releases of the tool; GitHub security advisories of the tool
 - python: PyPI index; OSV (PyPI)
 - go-tool: Go proxy; OSV (Go)
 - hex-lock: none; OSV (Hex)
+- cargo-lock: none; OSV (crates.io)
 
 The advisories of rust-lang/cargo count cargo's own crate versions (0.97.0), not the pin's, and are not read.
 
@@ -34,6 +37,7 @@ import os
 import re
 import subprocess
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -52,6 +56,7 @@ RELEASE = ".github/workflows/release.yml"
 TOOL_VERSIONS = ".tool-versions"
 TOOLCHAINS = "harnesses/toolchains.txt"
 EXEMPTIONS = "harnesses/toolchain-exemptions.txt"
+BANS_LOCK = "stacks/rust/hooks/lintsetup/testdata/bans/Cargo.lock"  # of the crates that `rust: ban paths` compiles
 
 
 class FreshnessError(Exception):
@@ -113,9 +118,12 @@ class Verdict:
 # --- versions
 
 FINAL, POST = 4, 5
-STAGES = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "rc": 3, "post": POST}
+STAGES = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "pre": 3, "rc": 3, "post": POST}
 VERSION = re.compile(
-    r"(?:v|OTP-|go)?(\d{1,9}(?:\.\d{1,9})*)(?:[-.]?(dev|alpha|beta|a|b|rc|post)[-.]?(\d{0,9}))?(?:-otp-\d+)?", re.ASCII
+    r"(?:v|OTP-|go|jdk-)?(\d{1,9}(?:\.\d{1,9})*)(?:[-.]?(dev|alpha|beta|a|b|pre|rc|post)[-.]?(\d{0,9}))?"
+    # `25.0.5.1_2-jdk` is the image tag of the release `jdk-25.0.5.1+2`; `0.11.1+wasi` is a crate's
+    r"(?:-otp-\d+)?(?:\+[\w.-]+|_\d+(?:-jdk)?)?",
+    re.ASCII,
 )
 
 
@@ -236,10 +244,11 @@ def _toolchains(kind) -> Callable[[str, list[str]], Found]:
         for n, line in _rows(lines):
             image = re.fullmatch(r"([\w-]+) [\w./-]+:([\w.-]+) sha256:[0-9a-f]{64}", line.rstrip())
             module = re.fullmatch(r"(psscriptanalyzer|rust) (\S+)", line.rstrip())
-            row = image or module
+            hashed = re.fullmatch(r"(kotlin|cargo-deny) (\S+) sha256:[0-9a-f]{64}", line.rstrip())
+            row = image or module or hashed
             if not row:
                 raise _unknown(rel, n, line)
-            if kind == ("container" if image else module[1]):
+            if kind == ("container" if image else row[1]):
                 yield n, row[1], row[2]
 
     return read
@@ -277,6 +286,26 @@ def _mix_lock(rel, lines) -> Found:
         if not m:
             raise _unknown(rel, n, line[:80])
         yield n, m[1], m[2]
+
+
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"  # as cargo writes it in every lock file
+
+
+def _cargo_lock(rel, lines) -> Found:
+    """The crates of the registry; the package without a source is the fixture's own."""
+    text = "\n".join(lines)
+    try:
+        packages = tomllib.loads(text).get("package", [])
+    except tomllib.TOMLDecodeError as err:
+        raise FreshnessError(f"{rel}: {err}") from None
+    starts = [n for n, line in enumerate(lines, 1) if line.strip() == "[[package]]"]
+    for n, package in zip(starts, packages, strict=True):
+        source = package.get("source")
+        if source is None:
+            continue
+        if source != CRATES_IO:
+            raise _unknown(rel, n, f"{package['name']} from {source}")
+        yield n, package["name"], package["version"]
 
 
 # --- fetch
@@ -387,15 +416,16 @@ def _time(text) -> datetime:
     return when
 
 
-def _github_pages(fetch: Fetch, path) -> list:
+def _github_pages(fetch: Fetch, path, pages=MAX_PAGES) -> list:
+    """All pages, and an error when there are more than MAX_PAGES; with `pages=1` the first one only."""
     url, out = f"https://{GITHUB_API}/{path}", []
-    for _ in range(MAX_PAGES):
+    for _ in range(pages):
         answer = fetch(url)
         page = json.loads(answer.text)
         if not isinstance(page, list):
             raise LookupFailed(f"{url}: not a list")
         out += page
-        if answer.next_url is None:
+        if answer.next_url is None or pages == 1:
             return out
         url = answer.next_url
         if urlsplit(url)[:2] != ("https", GITHUB_API):
@@ -407,7 +437,15 @@ TOOL_REPOS = {
     "actionlint": "rhysd/actionlint",
     "shellcheck": "koalaman/shellcheck",
     "psscriptanalyzer": "PowerShell/PSScriptAnalyzer",
+    "jdk": "adoptium/temurin25-binaries",
+    "kotlin": "JetBrains/kotlin",
+    "cargo-deny": "EmbarkStudios/cargo-deny",
 }
+
+
+# Repositories whose full release list is too big to read (hundreds of files per release): only the newest so many are
+# read, one answer below MAX_BYTES. The judging asks for newer versions only, never for the pin itself.
+NEWEST_ONLY = {"adoptium/temurin25-binaries": 5, "JetBrains/kotlin": 20}
 
 
 def _tool_repo(pin):
@@ -418,7 +456,9 @@ def _tool_repo(pin):
 
 def _github_releases(repo_of) -> Callable[[Pin, Fetch], list[Release]]:
     def read(pin, fetch):
-        found = _github_pages(fetch, f"repos/{repo_of(pin)}/releases?per_page=100")
+        repo = repo_of(pin)
+        count = NEWEST_ONLY.get(repo)
+        found = _github_pages(fetch, f"repos/{repo}/releases?per_page={count or 100}", pages=1 if count else MAX_PAGES)
         return [
             Release(r["tag_name"], _time(r["published_at"]) if r["published_at"] else None)
             for r in found
@@ -529,6 +569,8 @@ COUNTING: dict[str, tuple[tuple[str, ...] | None, int]] = {
     "elixir-next": (("elixir", "mix"), 2),
     "container": (None, 1),
     "psscriptanalyzer": (None, 1),
+    "kotlin": (None, 1),
+    "cargo-deny": (None, 2),  # below 1.0 the minor version names the line
     "rust": (None, 2),  # the rows name `std` and `rustc`, both numbered like the toolchain
 }
 
@@ -693,6 +735,8 @@ KINDS: dict[str, Kind] = {
     "container": Kind((TOOLCHAINS,), _toolchains("container"), *TOOL_SOURCES),
     "psscriptanalyzer": Kind((TOOLCHAINS,), _toolchains("psscriptanalyzer"), *TOOL_SOURCES),
     "rust": Kind((TOOLCHAINS,), _toolchains("rust"), *RUST_SOURCES),
+    "kotlin": Kind((TOOLCHAINS,), _toolchains("kotlin"), *TOOL_SOURCES),
+    "cargo-deny": Kind((TOOLCHAINS,), _toolchains("cargo-deny"), *TOOL_SOURCES),
     "python": Kind(
         ("requirements-dev.in",),
         _requirements,
@@ -706,6 +750,7 @@ KINDS: dict[str, Kind] = {
         Source("OSV (Go)", _osv_advisories("Go")),
     ),
     "hex-lock": Kind(("stacks/elixir/checks/mix.lock",), _mix_lock, None, Source("OSV (Hex)", _osv_advisories("Hex"))),
+    "cargo-lock": Kind((BANS_LOCK,), _cargo_lock, None, Source("OSV (crates.io)", _osv_advisories("crates.io"))),
 }
 
 

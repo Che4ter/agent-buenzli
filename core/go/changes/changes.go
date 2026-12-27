@@ -2,14 +2,18 @@
 // stack hook uses (spec I14; Credo now, PHPCS and clippy JSON later).
 //
 // A result is a set of 1-based line numbers and a flag "all" for "every line" (the whole file).
-// A new text that is no longer in the file, an untracked file, a
-// repository without a HEAD commit, a git that fails or is missing all give "all". Only a git call that runs past its timeout returns ErrTimeout, so the caller
-// skips the file and logs it (fail open) instead of reading "no changes" (OQ 45).
+// A new text that is no longer in the file, an untracked file, a repository without a HEAD commit and a
+// folder in no repository give "all". A git call that runs past its timeout returns ErrTimeout and one
+// that fails ErrGit, so the caller skips the file and says so (fail open) instead of reading "no
+// changes" or "every line".
 package changes
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,11 +27,12 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
-// LookupError says the changed lines could not be looked up in time, or the file could not be read.
-// Detail is the hook log's "detail" value: a git timeout, or the name of a read error. The names
+// LookupError says the changed lines could not be looked up, or the file could not be read.
+// Detail is the hook log's "detail" value: a git timeout, a failed git, or the name of a read error. The names
 // (IsADirectoryError, UnicodeDecodeError, FileNotFoundError, ...) are kept byte-identical with
 // 0.4.0 output; tests pin them, so they never take Go names. Kind is the Go side of the same failure.
 type LookupError struct {
@@ -49,6 +54,22 @@ func (e *LookupError) Kind() errkind.Kind {
 var ErrTimeout error = &LookupError{Detail: gitTimedOut, kind: errkind.Timeout}
 
 const gitTimedOut = "git timed out"
+
+// ErrGit is the lookup error of a git call that failed in a repository, or could not start there
+// (compare with errors.Is); the text of an error that wraps it names git's own message.
+var ErrGit error = &LookupError{Detail: "git failed", kind: errkind.Other}
+
+// gitFailed is ErrGit with what git wrote to stderr, or with err when git did not run.
+func gitFailed(stderr []byte, err error) error {
+	why, _, _ := strings.Cut(strings.TrimSpace(string(stderr)), "\n")
+	if err != nil {
+		why = err.Error()
+	}
+	if why == "" {
+		return ErrGit
+	}
+	return fmt.Errorf("%w: %s", ErrGit, why)
+}
 
 var hunk = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
@@ -107,45 +128,148 @@ func relativeTo(root, path string) string {
 // left (or ctx cancelled) is not started; a deadline or a cancellation during the call is ErrTimeout.
 // A ctx without a deadline has no wall-clock pre-check and no bound but ctx (LinesSinceHead always
 // sets one).
-func git(ctx context.Context, root string, args []string) (out []byte, code int, err error) {
+func git(ctx context.Context, root string, args []string) (out, stderr []byte, code int, err error) {
 	if ctx.Err() != nil {
-		return nil, 0, ErrTimeout
+		return nil, nil, 0, ErrTimeout
 	}
 	var remaining time.Duration // 0: gitrun.Run adds no bound of its own
 	if deadline, ok := ctx.Deadline(); ok {
 		remaining = time.Until(deadline) // TIME-01: a git timeout is a wall-clock deadline, not session time
 		if remaining <= 0 {
-			return nil, 0, ErrTimeout
+			return nil, nil, 0, ErrTimeout
 		}
 	}
-	out, _, code, err = gitrun.Run(ctx, root, args, remaining, true)
+	out, stderr, code, err = gitrun.Run(ctx, root, args, remaining, true)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return nil, 0, ErrTimeout
+		return nil, nil, 0, ErrTimeout
 	}
-	return out, code, err
+	return out, stderr, code, err
+}
+
+// A Lookup finds the changed lines of files. It asks once per repository which files moved, so one
+// Lookup serves all files of a hook run, and no longer: it does not see a later move. The zero value is
+// ready to use; it is not safe for concurrent use.
+type Lookup struct {
+	moved map[string]map[string]string // by repository: the new path and the object of what it was
+	spent time.Duration                // the time that finding it took
+	limit time.Duration                // of spent; 0 = movedBudget
+}
+
+// LinesSinceHead is Lookup.LinesSinceHead for one file.
+func LinesSinceHead(ctx context.Context, root, path string, timeout time.Duration) (map[int]bool, bool, error) {
+	return new(Lookup).LinesSinceHead(ctx, root, path, timeout)
 }
 
 // LinesSinceHead returns the added lines of path in `git diff -U0 HEAD` (staged and unstaged edits), at
-// most timeout for both git calls together. all (the whole file) for an untracked file, no HEAD commit,
-// a non-zero git exit or a git that cannot run; ErrTimeout on a timeout or when ctx is cancelled.
-func LinesSinceHead(ctx context.Context, root, path string, timeout time.Duration) (map[int]bool, bool, error) {
-	ctx, cancel := context.WithDeadline(ctx, time.Now().Add(timeout)) // TIME-01: wall-clock deadline of two git calls
+// most timeout for all git calls together. A file that moved, as far as git's rename detection tells, is
+// compared with what it was: only the lines that differ count; when git cannot tell in time what moved,
+// each of its lines is an added one. all (the whole file) for an untracked file, no HEAD commit or a root in no
+// repository; ErrTimeout on a timeout or when ctx is cancelled; ErrGit for a git that fails or cannot run.
+func (l *Lookup) LinesSinceHead(ctx context.Context, root, path string, timeout time.Duration) (map[int]bool, bool, error) {
+	ctx, cancel := context.WithDeadline(ctx, time.Now().Add(timeout)) // TIME-01: wall-clock deadline of the git calls
 	defer cancel()
 	rel := relativeTo(root, path)
-	_, code, err := git(ctx, root, []string{"ls-files", "--error-unmatch", "--", rel})
+	tracked, stderr, code, err := git(ctx, root, []string{"ls-files", "--error-unmatch", "--full-name", "-z", "--", rel})
 	if errors.Is(err, ErrTimeout) {
 		return nil, false, ErrTimeout
 	}
+	switch {
+	case (err != nil || code > 1) && project.RepositoryAbove(root) == "":
+		return nil, true, nil
+	case err != nil || code > 1:
+		return nil, false, gitFailed(stderr, err)
+	case code == 1: // git does not know the file
+		return nil, true, nil
+	}
+	diff, stderr, code, err := git(ctx, root, linesOf("HEAD", rel))
+	if errors.Is(err, ErrTimeout) {
+		return nil, false, ErrTimeout
+	}
+	if err != nil {
+		return nil, false, gitFailed(nil, err)
+	}
+	if code != 0 {
+		// Only without a commit is that the normal answer: rev-parse then exits with 1.
+		_, _, head, err := git(ctx, root, []string{"rev-parse", "-q", "--verify", "HEAD"})
+		switch {
+		case errors.Is(err, ErrTimeout):
+			return nil, false, ErrTimeout
+		case err != nil || head != 1:
+			return nil, false, gitFailed(stderr, err)
+		}
+		return nil, true, nil
+	}
+	if isNew(diff) {
+		name, _, _ := strings.Cut(string(tracked), "\x00")
+		if blob := l.movedFrom(ctx, root, name); blob != "" {
+			since, _, code, err := git(ctx, root, linesOf(blob, rel))
+			if errors.Is(err, ErrTimeout) {
+				return nil, false, ErrTimeout
+			}
+			if err == nil && code == 0 {
+				diff = since
+			}
+		}
+	}
+	return addedLines(diff), false, nil
+}
+
+// linesOf is the git call for the hunks of rel since old. --text: an attribute that keeps the diff of
+// a file from people (-diff) does not keep its lines from the hooks.
+func linesOf(old, rel string) []string {
+	return []string{"diff", "--no-color", "--no-ext-diff", "--text", "-U0", old, "--", rel}
+}
+
+// isNew reports whether the diff of one file says that HEAD does not have it.
+func isNew(diff []byte) bool {
+	header, _, _ := bytes.Cut(diff, []byte("\n@@ "))
+	return bytes.Contains(header, []byte("\nnew file mode "))
+}
+
+// movedBudget is the time that a Lookup has to find out what moved, over all repositories (unit:
+// time.Duration; policy). Git answered in 0.02 s for 300 moved files, and in 4.5 s for 900
+// files of 30 KB that replaced 900 others (measured 2026-12-27).
+const movedBudget = 2 * time.Second
+
+// movedFrom is the object name of the HEAD file that became the file name (a path from the top of the
+// repository of root), "" when git finds none, fails or has no time left.
+func (l *Lookup) movedFrom(ctx context.Context, root, name string) string {
+	top := project.RepositoryAbove(root)
+	moved, asked := l.moved[top]
+	if !asked {
+		start := time.Now() // TIME-01: wall-clock time of a git call
+		moved = renames(ctx, root, cmp.Or(l.limit, movedBudget)-l.spent)
+		l.spent += time.Since(start) // TIME-01: same
+		if l.moved == nil {
+			l.moved = map[string]map[string]string{}
+		}
+		l.moved[top] = moved
+	}
+	return moved[name]
+}
+
+// renames is the object names of the HEAD files that moved, by their new path from the top of the
+// repository of root; empty when git fails or takes longer than timeout.
+func renames(ctx context.Context, root string, timeout time.Duration) map[string]string {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out, _, code, err := git(ctx, root, []string{"diff", "--raw", "-z", "--no-abbrev", "--no-relative", "-M", "--diff-filter=R", "HEAD"})
 	if err != nil || code != 0 {
-		return nil, true, nil
+		return nil
 	}
-	diff, code, err := git(ctx, root, []string{"diff", "--no-color", "--no-ext-diff", "-U0", "HEAD", "--", rel})
-	if errors.Is(err, ErrTimeout) {
-		return nil, false, ErrTimeout
+	moved := map[string]string{}
+	// each file is ":<mode> <mode> <old object> <new object> R<score>", the old and the new path
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+2 < len(fields); i += 3 {
+		if info := strings.Fields(fields[i]); len(info) == 5 {
+			moved[fields[i+2]] = info[2]
+		}
 	}
-	if err != nil || code != 0 { // e.g. no commit yet
-		return nil, true, nil
-	}
+	return moved
+}
+
+// addedLines is the lines of the new file that the hunks of diff cover.
+func addedLines(diff []byte) map[int]bool {
 	lines := map[int]bool{}
 	for _, line := range pycompat.SplitLinesBytes(diff) {
 		m := hunk.FindSubmatch(line)
@@ -166,7 +290,7 @@ func LinesSinceHead(ctx context.Context, root, path string, timeout time.Duratio
 			lines[n] = true
 		}
 	}
-	return lines, false, nil
+	return lines
 }
 
 // MaxTextBytes caps the edited file readText reads (rule INPUT-03): a larger file is skipped like an
@@ -210,12 +334,17 @@ func pythonErrorName(err error, path string) (string, errkind.Kind) {
 	return "OSError", errkind.IO
 }
 
+// ChangedLines is Lookup.ChangedLines for one file.
+func ChangedLines(ctx context.Context, root string, f model.EditedFile, timeout time.Duration) (map[int]bool, bool, error) {
+	return new(Lookup).ChangedLines(ctx, root, f, timeout)
+}
+
 // ChangedLines returns the changed lines of one edited file: from its new texts when the harness gave
 // them (Claude Edit/MultiEdit), else from the diff against HEAD (at most timeout). A file that cannot be
 // read as UTF-8 returns a *LookupError (the caller skips it).
-func ChangedLines(ctx context.Context, root string, f model.EditedFile, timeout time.Duration) (map[int]bool, bool, error) {
+func (l *Lookup) ChangedLines(ctx context.Context, root string, f model.EditedFile, timeout time.Duration) (map[int]bool, bool, error) {
 	if f.ByDiff {
-		return LinesSinceHead(ctx, root, f.Path, timeout)
+		return l.LinesSinceHead(ctx, root, f.Path, timeout)
 	}
 	text, err := readText(f.Path)
 	if err != nil {

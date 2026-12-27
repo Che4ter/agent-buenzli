@@ -20,6 +20,8 @@ const (
 	maxName = 100
 	// header starts the list of findings.
 	header = "cargo clippy on the Rust lines this commit changes:"
+	// continues ends a line about time that names a command.
+	continues = ". The next commit continues from what is built."
 )
 
 // packageLines is the lines that list packages, in their order.
@@ -27,6 +29,7 @@ var packageLines = []struct {
 	reason cargoproj.Reason
 	start  string
 }{
+	{brokenTogether, "Does not compile with the whole workspace (this commit changes it or a package it uses; it may have been broken before): "},
 	{cargoproj.DoesNotCompile, "Not checked (does not compile): "},
 	{cargoproj.DeniedLint, "Not checked (a denied lint stopped the build): "},
 	{cargoproj.DependencyNotBuilt, "Not checked (a crate it depends on was not built): "},
@@ -64,12 +67,21 @@ func (r *run) latePackages(u unit, late, buildable []cargoproj.Package, waited b
 	}
 	where := r.where(u.meta.Root)
 	full := "Not checked (time): " + list(names, min(len(names), maxShown)) + " in " + where +
-		". The first build in a new worktree is slower than this hook's budget; run once there: " + handCommand(buildable) +
-		". The next commit continues from what is built."
+		". The first build in a new worktree is slower than this hook's budget; run once there: " + handCommand(buildable) + continues
 	if waited {
 		full += " Another cargo run held the build lock."
 	}
 	return lateLine{full: full, short: lateFiles(len(u.files), where)}
+}
+
+// usersLine is the line for the packages of m that use a changed one and were not built.
+func (r *run) usersLine(m cargoproj.Metadata, names []string, late bool) string {
+	reason, command := "not built", ""
+	if late {
+		reason = "time"
+		command = " in " + r.where(m.Root) + ". To build them once, run there: " + workspaceCommand(m) + continues
+	}
+	return "Not checked (" + reason + "), though they use a package this commit changes: " + list(names, min(len(names), maxShown)) + command
 }
 
 // list is the first shown of items on one line, and how many more there are.

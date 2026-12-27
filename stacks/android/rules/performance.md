@@ -11,9 +11,9 @@ paths:
 
 Skills: `jetpack-compose-performance` (recomposition), `android-profiler` (traces), `anr-audit-and-fix` (`android-agent.md`). Compose compiler reports: AND-10 in `android-compose.md`.
 
-- **GRADLE-17** Release builds run the Android code shrinker in full mode: on AGP 9.3 and later `optimization { enable = true }` with keep rules in `src/<variant>/keepRules/*.keep`; before 9.3, `isMinifyEnabled = true` and `isShrinkResources = true` with `proguard-android-optimize.txt`. *(planned check: ReleaseMinifyEnabled)*
+- **GRADLE-17** Release builds run the Android code shrinker in full mode: on AGP 9.3 and later `optimization { enable = true }` with keep rules in `src/<variant>/keepRules/*.keep`; before 9.3, `isMinifyEnabled = true` and `isShrinkResources = true` with `proguard-android-optimize.txt`.
 - **GRADLE-18** Generate baseline and startup profiles with the Baseline Profile Gradle plugin from Macrobenchmark critical user journeys.
-- **KTTEST-13** A Macrobenchmark guards startup and one main scroll against regressions. *(planned check: StartupBenchmarkBudget)*
+- **KTTEST-13** A Macrobenchmark guards startup and one main scroll against regressions. *(test: the startup and scroll Macrobenchmark)*
 - **AND-09** No disk or network I/O on the main thread; StrictMode is on in debug builds.
-- **AND-11** Startup shows content or a progress cue within 2 seconds. *(planned check: StartupTtidBudget)*
+- **AND-11** Startup shows content or a progress cue within 2 seconds. *(test: timeToInitialDisplay in the startup benchmark of KTTEST-13)*
 - **AND-17** `Application.onCreate` does no I/O and builds no expensive object eagerly; heavy initializers are lazy, or run through `androidx.startup` with their `dependencies()` stated.

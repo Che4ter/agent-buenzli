@@ -27,6 +27,7 @@ import (
 const (
 	Covered    = "covered"    // the playbook has the id with the same list item (ruleids.Line.Item)
 	Edited     = "edited"     // the playbook has the id with another item text or body
+	Foreign    = "foreign"    // the playbook has the id for a rule about something else (alike)
 	Retired    = "retired"    // the playbook line of the id is retired; See names its successors
 	Unknown    = "unknown"    // a registered prefix whose id the playbook at that ref does not have for this project ([spec] ui)
 	Own        = "own"        // an unregistered prefix: the project's own rule
@@ -57,6 +58,7 @@ type FileSummary struct {
 	GeneratedName bool   `json:"generated_name"`
 	Covered       int    `json:"covered"`
 	Edited        int    `json:"edited"`
+	Foreign       int    `json:"foreign"`
 	Retired       int    `json:"retired"`
 	Unknown       int    `json:"unknown"`
 	Own           int    `json:"own"`
@@ -67,7 +69,7 @@ type FileSummary struct {
 // The values of FileSummary.Rest: what a hand copy keeps once every covered and edited item is
 // removed. RestNone: only front matter, Markdown headings and blank lines; RestPlaybook: also lines
 // that are, whitespace collapsed, a line of the playbook's rule files (its source comment, its
-// notes); RestOwn: any other line, the items of own, unknown and retired rows included, and an
+// notes); RestOwn: any other line, the items of own, foreign, unknown and retired rows included, and an
 // unreadable file.
 const (
 	RestNone     = "none"
@@ -218,6 +220,8 @@ func judgeFile(lf localFile, generatedName bool, index map[string]entry, pbLines
 			sum.Covered++
 		case Edited:
 			sum.Edited++
+		case Foreign:
+			sum.Foreign++
 		case Retired:
 			sum.Retired++
 		case Unknown:
@@ -282,6 +286,8 @@ func judge(l ruleids.Line, index map[string]entry) Row {
 		row.See = append(row.See, e.line.See...)
 	case e.line.Item() == l.Item(): // the whole list item, body lines included
 		row.Verdict = Covered
+	case !alike(l.Item(), e.line.Item()):
+		row.Verdict = Foreign
 	default:
 		row.Verdict = Edited
 	}

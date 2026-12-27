@@ -3,7 +3,6 @@ package vetchanged
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -64,34 +63,11 @@ func TestSkipTestdataVendor(t *testing.T) {
 	}
 }
 
-func TestBuildsForHost(t *testing.T) {
-	other := "_windows.go"
-	if runtime.GOOS == "windows" {
-		other = "_linux.go"
+func TestExcludedFilesAreNotSkipped(t *testing.T) {
+	root := write(t, map[string]string{"ignored.go": "//go:build ignore\n\npackage main\n"})
+	if got := skipReason(root, filepath.Join(root, "ignored.go")); got != "" {
+		t.Errorf("skipReason(ignored.go) = %q, want it checked (gofmt reads no build constraints)", got)
 	}
-	root := write(t, map[string]string{
-		"ignored.go": "//go:build ignore\n\npackage main\n",
-		"x" + other:  "package a\n",
-		"plain.go":   "package a\n",
-		"tagged.go":  "//go:build " + runtime.GOOS + "\n\npackage a\n",
-	})
-	tests := map[string]bool{"ignored.go": false, "x" + other: false, "plain.go": true, "tagged.go": true}
-	for name, want := range tests {
-		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(root, name)
-			if got := buildsForHost(path); got != want {
-				t.Errorf("buildsForHost(%s) = %v, want %v", name, got, want)
-			}
-			if got := skipReason(root, path); got != "" {
-				t.Errorf("skipReason(%s) = %q, want it checked (gofmt reads no build constraints)", name, got)
-			}
-		})
-	}
-	t.Run("cannot be read", func(t *testing.T) {
-		if got := buildsForHost(filepath.Join(root, "missing.go")); !got {
-			t.Errorf("buildsForHost(missing.go) = %v, want true", got)
-		}
-	})
 }
 
 func TestParseVetOutput(t *testing.T) {
@@ -119,19 +95,22 @@ func TestParseVetOutput(t *testing.T) {
 		"stderr": {stderr: "# example.com/m\n# [example.com/m]\n" + out},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, notCompiling, err := parseVet(r)
+			got, failed, notCompiling, err := parseVet(r)
 			if err != nil || notCompiling {
 				t.Errorf("parseVet: notCompiling = %v, err = %v; want false, nil", notCompiling, err)
 			}
 			if diff := cmp.Diff(want, got, cmp.AllowUnexported(finding{})); diff != "" {
 				t.Errorf("parseVet (-want +got):\n%s", diff)
 			}
+			if diff := cmp.Diff(map[string]string{"broken": "an analyzer's own error"}, failed); diff != "" {
+				t.Errorf("parseVet: failed analyzers (-want +got):\n%s", diff)
+			}
 		})
 	}
 }
 
 func TestParseVetNoFindings(t *testing.T) {
-	got, notCompiling, err := parseVet(vetRun{stdout: "{}\n"})
+	got, _, notCompiling, err := parseVet(vetRun{stdout: "{}\n"})
 	if len(got) != 0 || notCompiling || err != nil {
 		t.Errorf("parseVet({}) = %v, %v, %v; want nothing", got, notCompiling, err)
 	}
@@ -151,7 +130,7 @@ func TestNotCompilingMeansSilent(t *testing.T) {
 	}
 	for name, stderr := range tests {
 		t.Run(name, func(t *testing.T) {
-			got, notCompiling, err := parseVet(vetRun{stderr: stderr, code: 1})
+			got, _, notCompiling, err := parseVet(vetRun{stderr: stderr, code: 1})
 			if !notCompiling || len(got) != 0 || err != nil {
 				t.Errorf("parseVet(%q, exit 1) = %v, %v, %v; want no findings, notCompiling", stderr, got, notCompiling, err)
 			}
@@ -160,7 +139,7 @@ func TestNotCompilingMeansSilent(t *testing.T) {
 }
 
 func TestParseVetBadJSON(t *testing.T) {
-	if _, _, err := parseVet(vetRun{stdout: "a.go:1:1: not json\n"}); err == nil {
+	if _, _, _, err := parseVet(vetRun{stdout: "a.go:1:1: not json\n"}); err == nil {
 		t.Errorf("parseVet(text, exit 0): err = nil, want a decode error")
 	}
 }

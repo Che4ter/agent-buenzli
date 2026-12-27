@@ -280,7 +280,7 @@ defmodule Buenzli.Credo.CommonCallsTest do
        "def render(assigns), do: M.load(assigns)", [2], []},
       {Buenzli.Credo.NoContextCallInComponent, [context_prefix: "Acme."],
        "def rows(x), do: M.load(x)", [2], []},
-      {Buenzli.Credo.NoRawErrorInLogger, [safe_reason_calls: ["Acme.Clock"]],
+      {Buenzli.Credo.NoRawErrorInLogger, [error_reasons: true, safe_reason_calls: ["Acme.Clock"]],
        "def run(x) do\n    case M.read(x) do\n      {:error, reason} -> Logger.error(inspect(reason))\n    end\n  end",
        [], [4]},
       {Buenzli.Credo.OneWritePerEvent, [context_prefix: "Acme."],

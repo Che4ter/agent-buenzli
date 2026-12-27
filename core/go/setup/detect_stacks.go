@@ -58,7 +58,7 @@ func detectStacks(ctx context.Context, p Probe) (Result, error) {
 		res.Vars = missingStacks(cfg, missing)
 		if cfg.stacksSet && len(cfg.stacks) == 0 {
 			// More than the rules is missing then, so a no to the rules alone does not cover it.
-			res.Vars["problem"] += " The empty list also switches that stack's hooks off."
+			res.Vars["problem"] += " The empty list also switches off any hooks of that stack."
 			res.DeclineAs = "core.stacks_off"
 		}
 		res.Vars["fix"] = olderPinFix(ctx, p, root, cfg, missing, res.Vars["fix"])

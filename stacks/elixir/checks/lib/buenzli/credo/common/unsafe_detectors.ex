@@ -71,23 +71,17 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
     {_ast, spans} =
       Macro.prewalk(ast, [], fn
         {:defmodule, meta, [_name, [do: body]]} = n, acc ->
-          {n, [{meta[:line], last_line(n), defines_raw?(top_statements(body))} | acc]}
+          {n,
+           [
+             {meta[:line], Calls.max_line(n, meta[:line]), defines_raw?(top_statements(body))}
+             | acc
+           ]}
 
         n, acc ->
           {n, acc}
       end)
 
     spans
-  end
-
-  defp last_line(ast) do
-    {_ast, max} =
-      Macro.prewalk(ast, 0, fn
-        {_, meta, _} = n, acc when is_list(meta) -> {n, max(acc, meta[:line] || 0)}
-        n, acc -> {n, acc}
-      end)
-
-    max
   end
 
   defp top_statements({:__block__, _, list}) when is_list(list), do: list
@@ -639,12 +633,10 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
   defp heex_hits(source_file, detectors, aliases) do
     for {first, text} <- Heex.heex_texts(source_file),
         {offset, kind, code} <- Heex.heex_expressions(text),
-        ast = Heex.expression_ast(kind, code),
+        ast = Heex.expression_ast(kind, code, Heex.heex_line_at(first, text, offset)),
         ast != nil,
-        base = Heex.heex_line_at(first, text, offset),
-        {cat, line, trigger} <-
-          walk(heex_ast(ast), detectors, aliases, %{attrs: %{}, fixed_vars: []}),
-        do: {cat, base + line - 1, trigger}
+        hit <- walk(heex_ast(ast), detectors, aliases, %{attrs: %{}, fixed_vars: []}),
+        do: hit
   end
 
   defp heex_ast(ast) do

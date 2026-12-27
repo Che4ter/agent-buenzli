@@ -6,10 +6,16 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
       check: """
       A database exception or error term can carry the offending row (a
       constraint `detail`, changeset values, call arguments). A `Logger` call
-      must not print `Exception.message/1` or `inspect/1` of a bare error
-      variable (`reason`, `error`, `exception`, `e`, `changeset`); use
-      the project's error-kind helper (the `describe:` param names it in the
+      must not print `Exception.message/1`, or `inspect/1` of a bare variable named `reason`,
+      `error`, `exception`, `e` or `changeset` that holds such a term: what a `rescue` or `catch`
+      clause binds, the reason of an exit (`{:exit, reason}`, an `:EXIT` or `:DOWN` message) and a
+      changeset. Use the project's error-kind helper (the `describe:` param names it in the
       message), which prints names and constraints only.
+
+      The reason of any other call (`{:error, reason} ->`, a function's argument) is reported with
+      `error_reasons: true` only. It can hold a response body or a changeset just as well as a
+      plain `:timeout`, and the file alone does not say which: on public apps about half of these
+      reports were right.
 
       A reason proven to be an atom by its clause passes (`{:error, reason} when
       is_atom(reason)`, `reason in [:enoent, :eacces]`, `reason = :timeout`): an atom
@@ -19,6 +25,9 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
       such a module): their reasons carry no row data (`File`: posix atoms).
       """,
       params: [
+        error_reasons:
+          "Report `inspect/1` of every error variable, also of the `{:error, reason}` of a call " <>
+            "(default `false`). For a project that passes each reason through its describer.",
         describe:
           "What the message tells the author to use instead (default: the project's error-kind helper); name your own describer, such as `MyApp.ErrorText.describe_error/1`.",
         safe_reason_calls:
@@ -28,7 +37,11 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
             "can return a changeset or a database error is rarely a valid entry."
       ]
     ],
-    param_defaults: [describe: "the project's error-kind helper", safe_reason_calls: ["File"]]
+    param_defaults: [
+      error_reasons: false,
+      describe: "the project's error-kind helper",
+      safe_reason_calls: ["File"]
+    ]
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
@@ -36,8 +49,7 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
   alias Buenzli.Credo.Common.ErrorReason
   alias Credo.IssueMeta
 
-  # Bare variables that conventionally hold an error term.
-  @error_names [:reason, :error, :exception, :e, :changeset]
+  @error_names ErrorReason.names()
 
   @levels [:debug, :info, :notice, :warning, :warn, :error, :critical, :alert, :emergency, :log]
 
@@ -47,7 +59,8 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
     ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
     describe = Params.get(params, :describe, __MODULE__)
     modules = params |> Params.get(:safe_reason_calls, __MODULE__) |> ErrorReason.safe_modules!()
-    safe = {modules, Aliases.aliases(ast)}
+    all? = Params.get(params, :error_reasons, __MODULE__)
+    safe = {modules, Aliases.aliases(ast), all?}
 
     ast
     |> ErrorReason.reduce([], &walk(&1, &2, &3, {issue_meta, safe, describe}))
@@ -83,12 +96,12 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
 
   defp raw_error({:inspect, meta, [{name, _, vctx} = arg]} = ast, acc, ctx)
        when name in @error_names and is_atom(vctx) do
-    if atom_var?(arg, ctx),
+    if atom_var?(arg, ctx) or not reported?(name, ctx),
       do: {ast, acc},
       else: {ast, [{"inspect(#{name})", meta[:line]} | acc]}
   end
 
-  defp raw_error({_, meta, args} = ast, acc, {_binders, {_modules, aliases}} = ctx) do
+  defp raw_error({_, meta, args} = ast, acc, {_binders, {_modules, aliases, _all?}} = ctx) do
     with {"Exception", :message} <- Calls.target(ast, aliases),
          false <- match?([_], args) and atom_var?(hd(args), ctx) do
       {ast, [{"Exception.message", meta[:line]} | acc]}
@@ -99,7 +112,12 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
 
   defp raw_error(ast, acc, _ctx), do: {ast, acc}
 
-  defp atom_var?({name, _, vctx}, {binders, {modules, aliases}})
+  defp reported?(:changeset, _ctx), do: true
+
+  defp reported?(name, {binders, {_modules, aliases, all?}}),
+    do: all? or ErrorReason.carries_values?(binders, name, aliases)
+
+  defp atom_var?({name, _, vctx}, {binders, {modules, aliases, _all?}})
        when is_atom(name) and is_atom(vctx),
        do:
          ErrorReason.atom_bound?(binders, name) or

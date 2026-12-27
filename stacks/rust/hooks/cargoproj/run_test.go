@@ -206,6 +206,14 @@ func TestRunCapOfStderrAlone(t *testing.T) {
 	}
 }
 
+func TestRunCapOfStderrFromTheCall(t *testing.T) {
+	c := self(t, "errflood:"+strconv.Itoa(256<<10+1))
+	c.MaxErr = 256<<10 + 1
+	if out := run(t, c); out.StderrTruncated || len(out.Stderr) != 256<<10+1 {
+		t.Errorf("Run kept %d bytes of stderr, truncated %v, want %d, false", len(out.Stderr), out.StderrTruncated, c.MaxErr)
+	}
+}
+
 // TestRunCaps: a child that writes far more than the caps writes all of it and ends, and only the
 // caps are kept.
 func TestRunCaps(t *testing.T) {

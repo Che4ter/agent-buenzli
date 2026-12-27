@@ -18,6 +18,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
+	"github.com/Che4ter/agent-buenzli/stacks/android/hooks/gradleproj"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/credochanged"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/flowreminder"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrefresh"
@@ -29,6 +30,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/vetchanged"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/clippycommit"
+	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/denycommit"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/fmtchanged"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/lintsetup"
 )
@@ -69,12 +71,14 @@ func wire() cli.Wiring {
 			"go.staticcheck_commit": staticcheckcommit.Handle,
 			"rust.fmt_changed":      fmtchanged.Handler(),
 			"rust.clippy_commit":    clippycommit.Handler(),
+			"rust.deny_commit":      denycommit.Handler(),
 		},
 		// Stack detectors (stack.toml `detect`): a stack's hooks run only where its detector finds a root.
 		StackDetectors: map[string]stacks.Detector{
-			"elixir.mix_root":   setupcheck.MixRoot,
-			"go.module_root":    golayout.ModuleRoot,
-			"rust.package_root": cargoproj.PackageRoot,
+			"android.project_root": gradleproj.ProjectRoot,
+			"elixir.mix_root":      setupcheck.MixRoot,
+			"go.module_root":       golayout.ModuleRoot,
+			"rust.package_root":    cargoproj.PackageRoot,
 		},
 		// Setup detectors of the stacks' items (the core items' detectors are built into package setup).
 		SetupDetectors: setupDetectors(setupcheck.Detectors(), golayout.Detectors(), staticcheckcommit.Detectors(), lintsetup.Detectors()),

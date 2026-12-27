@@ -20,6 +20,7 @@ const (
 	CargoMissing       Reason = "cargo_missing"
 	RustfmtMissing     Reason = "rustfmt_missing"
 	ClippyMissing      Reason = "clippy_missing"
+	DenyMissing        Reason = "cargo_deny_missing"
 	ToolchainMissing   Reason = "toolchain_missing"
 	NotAMember         Reason = "not_a_member"
 	LockMissing        Reason = "lock_missing"
@@ -30,6 +31,7 @@ const (
 	DoesNotCompile     Reason = "does_not_compile"
 	DeniedLint         Reason = "denied_lint"
 	DependencyNotBuilt Reason = "dependency_not_built"
+	GitFailed          Reason = "git_failed"
 	Unknown            Reason = "unknown"
 )
 
@@ -174,6 +176,8 @@ func reasonOf(text string) Reason {
 	// "for the toolchain" and "for the custom toolchain".
 	case has("no such command: `clippy`"), has("'cargo-clippy' is not installed for the"):
 		return ClippyMissing
+	case has("no such command: `deny`"):
+		return DenyMissing
 	case has("'rustfmt' is not installed for the"):
 		return RustfmtMissing
 	case has("is not installed"):
@@ -194,7 +198,8 @@ func reasonOf(text string) Reason {
 // root, so both hooks tell a reason once between them. root is taken with its symbolic links
 // resolved, or cleaned when it cannot be (it may be missing or a file). detail is the error line
 // for Unknown, the file for SyntaxError, the path of the package's Cargo.toml relative to root for
-// NotAMember and EditionUnknown, the package name for DoesNotCompile, DeniedLint and DependencyNotBuilt, else "".
+// NotAMember and EditionUnknown, the package name for DoesNotCompile, DeniedLint and DependencyNotBuilt, the hook
+// for GitFailed (each names its own files), else "".
 func NoticeKey(root string, r Reason, detail string) reported.Key {
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -209,7 +214,7 @@ func NoticeKey(root string, r Reason, detail string) reported.Key {
 
 // Notice is the line that tells a reason once: where the check was skipped (see Where), why, and
 // the fix. detail is as for NoticeKey. It is "" for SyntaxError (see SyntaxNotice) and for
-// DoesNotCompile, DeniedLint and DependencyNotBuilt, which are not told in this form.
+// DoesNotCompile, DeniedLint, DependencyNotBuilt and GitFailed, which are not told in this form.
 func Notice(where string, r Reason, detail string) string {
 	why, fix := explanation(r, OneLine(detail, maxText))
 	if why == "" {
@@ -242,6 +247,8 @@ func explanation(r Reason, detail string) (why, fix string) {
 		return "rustfmt is not installed", "Run rustup component add rustfmt, or install the system's rustfmt package" + customToolchain
 	case ClippyMissing:
 		return "Clippy is not installed", "Run rustup component add clippy, or install the system's clippy package" + customToolchain
+	case DenyMissing:
+		return "cargo-deny is not installed", "Run cargo install --locked cargo-deny, or put its release binary on PATH"
 	case ToolchainMissing:
 		return "the toolchain rust-toolchain.toml names is not installed (the hooks never download)", "Run rustup toolchain install"
 	case NotAMember:
@@ -257,7 +264,7 @@ func explanation(r Reason, detail string) (why, fix string) {
 	case Unknown:
 		return cmp.Or(strings.TrimRight(detail, ".:; "), "the command failed without an error line"),
 			"Run the command there to see the whole error"
-	case SyntaxError, DoesNotCompile, DeniedLint, DependencyNotBuilt:
+	case SyntaxError, DoesNotCompile, DeniedLint, DependencyNotBuilt, GitFailed:
 	}
 	return "", ""
 }

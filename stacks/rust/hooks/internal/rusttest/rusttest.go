@@ -35,7 +35,7 @@ func ToolsAnswer(t *testing.T, tools ...string) {
 			MissingTool(t, tool, fmt.Errorf("%v: %s", err, out))
 		}
 	}
-	checkPin(t)
+	checkPin(t, tools)
 }
 
 // UnsetMachineSettings unsets the variables that change what Cargo builds or where.

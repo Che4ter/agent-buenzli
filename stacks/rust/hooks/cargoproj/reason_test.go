@@ -148,6 +148,7 @@ func TestClassify(t *testing.T) {
 		{"lock missing before offline", gitNotFetched + lockMissing, LockMissing, "error: failed to get `foo` as a dependency of package `gitdep v0.1.0 (/w/gitdep)` Caused by: can't checkout from 'https://example.invalid/foo.git': you are in the offline mode (--offline)"},
 		{"lock outdated before offline", gitNotFetched + lockOutdated, LockOutdated, "error: failed to get `foo` as a dependency of package `gitdep v0.1.0 (/w/gitdep)` Caused by: can't checkout from 'https://example.invalid/foo.git': you are in the offline mode (--offline)"},
 		{"not a member", notAMember, NotAMember, "error: current package believes it's in a workspace when it's not:"},
+		{"no cargo-deny", strings.ReplaceAll(noClippy, "clippy", "deny"), DenyMissing, "error: no such command: `deny`"},
 		{"no clippy", noClippy, ClippyMissing, "error: no such command: `clippy`"},
 		{"no clippy, rustup", noClippyRustup, ClippyMissing, "error: 'cargo-clippy' is not installed for the toolchain '1.100.1-x86_64-unknown-linux-gnu'."},
 		{"no rustfmt, rustup", noRustfmtRustup, RustfmtMissing, "error: 'rustfmt' is not installed for the toolchain '1.100.1-x86_64-unknown-linux-gnu'."},
@@ -389,6 +390,7 @@ func TestNoticeTexts(t *testing.T) {
 	}{
 		{CargoMissing, "", "cargo is not on PATH. Put cargo on PATH"},
 		{RustfmtMissing, "", "rustfmt is not installed. Run rustup component add rustfmt, or install the system's rustfmt package (a custom toolchain needs its own)"},
+		{DenyMissing, "", "cargo-deny is not installed. Run cargo install --locked cargo-deny, or put its release binary on PATH"},
 		{ClippyMissing, "", "Clippy is not installed. Run rustup component add clippy, or install the system's clippy package (a custom toolchain needs its own)"},
 		{ToolchainMissing, "", "the toolchain rust-toolchain.toml names is not installed (the hooks never download). Run rustup toolchain install"},
 		{NotAMember, "tools/gen/Cargo.toml", "tools/gen/Cargo.toml is below a workspace that does not list it. Add its folder to members or exclude of that workspace"},

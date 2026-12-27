@@ -403,7 +403,7 @@ defmodule Buenzli.Credo.UnsafeApiTest do
       assert [_] = scan(source)
     end
 
-    test "known limit: a rebinding nested in a call argument does not end the bound" do
+    test "a rebinding nested in a call argument ends the bound" do
       source = """
       defmodule A do
         def f(x) when x in ["a"] do
@@ -413,21 +413,118 @@ defmodule Buenzli.Credo.UnsafeApiTest do
       end
       """
 
-      assert [] == scan(source)
+      assert [_] = scan(source)
     end
 
-    test "known limit: a for clause that binds the bounded name again keeps it bounded" do
-      source = """
-      defmodule A do
-        def f(x) when x in ["a"] do
-          for x <- g() do
-            String.to_atom(x)
-          end
-        end
+    test "a clause that binds the bounded name again ends the bound inside it" do
+      for body <- [
+            "for x <- g(), do: String.to_atom(x)",
+            "for {x, 1} when x != 2 <- g(), do: String.to_atom(x)",
+            "for <<x::binary-size(2) <- g()>>, do: String.to_atom(x)",
+            "for y <- g(), x = h(y), do: String.to_atom(x)",
+            "for y <- g(), reduce: 0 do x -> String.to_atom(x) end",
+            "with {:ok, x} <- g(), do: String.to_atom(x)",
+            "with x = g(), do: String.to_atom(x)",
+            "with :ok <- g() do 1 else x -> String.to_atom(x) end",
+            "Enum.map(g(), fn x -> String.to_atom(x) end)",
+            "Enum.reduce(g(), 0, fn x, _ -> String.to_atom(x) end)",
+            "Enum.reduce(g(), 0, fn x, y when y > 1 -> String.to_atom(x) end)",
+            "case g() do %{a: x} -> String.to_atom(x) end",
+            "case g() do x when x != 1 -> String.to_atom(x) end",
+            "receive do {:go, x} -> String.to_atom(x) end",
+            "if x = g(), do: String.to_atom(x)"
+          ] do
+        assert [_] =
+                 scan(
+                   "defmodule A do\n  def f(x) when x in [\"a\"] do\n    #{body}\n  end\nend\n"
+                 ),
+               body
       end
-      """
+    end
 
-      assert [] == scan(source)
+    test "a clause that does not bind the name again, and what follows one that does, stay bounded" do
+      for body <- [
+            "for y <- g(x), do: {y, String.to_atom(x)}",
+            "for x <- String.to_atom(x), do: x",
+            "with {:ok, y} <- g(), do: {y, String.to_atom(x)}",
+            "with {:ok, x} <- g(), do: x, else: (_ -> String.to_atom(x))",
+            "Enum.map(g(), fn y -> {y, String.to_atom(x)} end)",
+            "case g() do ^x -> String.to_atom(x) end",
+            "cond do h(x) -> String.to_atom(x) end",
+            "(Enum.each(g(), fn x -> h(x) end); String.to_atom(x))"
+          ] do
+        assert [] ==
+                 scan(
+                   "defmodule A do\n  def f(x) when x in [\"a\"] do\n    #{body}\n  end\nend\n"
+                 ),
+               body
+      end
+    end
+
+    test "a variable bound to a literal list bounds like the list, until it is bound again" do
+      function = fn body -> "defmodule A do\n  def f(x) do\n    #{body}\n  end\nend\n" end
+
+      for body <- [
+            "levels = ~w(a b); if x in levels, do: String.to_atom(x)",
+            "levels = [\"a\"]; if y = g(x) do if y in levels do String.to_atom(y) end end",
+            "levels = [\"a\"]; case x do y when y in levels -> String.to_atom(y) end"
+          ],
+          do: assert([] == scan(function.(body)), body)
+
+      for body <- [
+            "levels = g(); if x in levels, do: String.to_atom(x)",
+            "levels = [\"a\"]; levels = g(levels); if x in levels, do: String.to_atom(x)",
+            "levels = [\"a\"]; for levels <- g(), do: if(x in levels, do: String.to_atom(x))",
+            "if x in levels, do: String.to_atom(x)"
+          ],
+          do: assert([_] = scan(function.(body)), body)
+    end
+
+    test "a bound ends wherever the code before a conversion binds its name or its list again" do
+      function = fn body -> "defmodule A do\n  def f(x) do\n    #{body}\n  end\nend\n" end
+      use_it = "if x in levels, do: String.to_atom(x)"
+
+      for body <- [
+            "prev = levels = g(); #{use_it}",
+            "assert({:ok, levels} = g()); #{use_it}",
+            "if levels = g(), do: log(levels); #{use_it}",
+            "case (levels = g()) do _ -> :ok end; #{use_it}",
+            "{a, b} = {1, levels = g()}; #{use_it}",
+            "if is_nil(levels = g()), do: 1, else: (#{use_it})",
+            "case levels = g() do _ -> #{use_it} end",
+            "with {:ok, _} <- h(levels = g()), do: (#{use_it})",
+            "(levels = g()) && (#{use_it})"
+          ],
+          do: assert([_] = scan(function.("levels = ~w(a b); " <> body)), body)
+
+      for body <- [
+            "run(fn -> levels = g() end); #{use_it}",
+            "if x, do: (levels = g()); #{use_it}",
+            "for y <- (levels = g()), do: y; #{use_it}"
+          ],
+          do: assert([] == scan(function.("levels = ~w(a b); " <> body)), body)
+    end
+
+    test "the bound of a converted name ends in the same places" do
+      function = fn body ->
+        "defmodule A do\n  def f(x) when x in [\"a\"] do\n    #{body}\n  end\nend\n"
+      end
+
+      for body <- [
+            "y = x = g(); String.to_atom(x)",
+            "case x = g() do _ -> String.to_atom(x) end",
+            "log(x = g()); String.to_atom(x)",
+            "for <<x::binary-size(4), _::8 <- g()>>, do: String.to_atom(x)",
+            "with [a: 1], x <- g(), do: String.to_atom(x)",
+            "with [], x <- g(), do: String.to_atom(x)"
+          ],
+          do: assert([_] = scan(function.(body)), body)
+
+      for body <- [
+            "receive do :go -> 1 after x -> String.to_atom(x) end",
+            "case g() do <<_::size(x), _::bits>> -> String.to_atom(x) end"
+          ],
+          do: assert([] == scan(function.(body)), body)
     end
 
     test "a conversion at module-body level or in a module-level for over literals is skipped" do
@@ -810,6 +907,34 @@ defmodule Buenzli.Credo.UnsafeApiTest do
 
       assert [issue] = scan_policy(source)
       assert issue.message =~ "UNSAFE-04"
+    end
+
+    # A second repo, and a repo named by its last segment: a `use` may inject that alias.
+    for call <- ~w[MyApp.Repo MyApp.ReadRepo MyApp.Repo.Replica.Repo Repo IngestRepo] do
+      test "raw SQL through #{call} reports, and takes its marker as a literal" do
+        source = in_fun(~s|    #{unquote(call)}.query!("SELECT 1")|)
+        assert [issue] = scan_example(source)
+        assert issue.message =~ "UNSAFE-03"
+
+        marker = "    # unsafe-ok: sql: the planner needs it\n"
+        assert [] == scan_example(in_fun(marker <> ~s|    #{unquote(call)}.query!("SELECT 1")|))
+
+        assert [hard] =
+                 scan_example(in_fun(marker <> ~s|    #{unquote(call)}.query!("SELECT \#{x}")|))
+
+        assert hard.message =~ "no marker exempts it"
+      end
+    end
+
+    for call <- [
+          "MyApp.Repo.all(q)",
+          "MyApp.Reports.query(q)",
+          "Repository.query(q)",
+          "MyApp.UserRepo.query_active(q)"
+        ] do
+      test "#{call} is no raw SQL" do
+        assert [] == scan_example(in_fun("    #{unquote(call)}"))
+      end
     end
 
     test "dynamic SQL is still reported under the policy" do
@@ -1392,6 +1517,49 @@ defmodule Buenzli.Credo.UnsafeApiTest do
       assert [%{line_no: 6} = issue] = detect(source, [:html])
       assert category(issue) == "html"
       assert [] == detect(source, [:redirect])
+    end
+
+    test "a call in a ~H template is resolved through the aliases in force at its line" do
+      source = """
+      defmodule MyAppWeb.Other do
+        alias MyApp.Text, as: H
+        def note(assigns), do: ~H"{H.raw(@note)}"
+      end
+
+      defmodule MyAppWeb.Sample do
+        alias Phoenix.HTML, as: H
+
+        def card(assigns) do
+          ~H\"\"\"
+          <div>{H.raw(@body)}</div>
+          <p>
+            {
+              H.raw(@note)
+            }
+          </p>
+          \"\"\"
+        end
+      end
+      """
+
+      assert [%{line_no: 11}, %{line_no: 14}] = detect(source, [:html])
+    end
+
+    test "a module's own raw/1 shadows Phoenix's in a ~H template that ends the module" do
+      source = """
+      defmodule MyAppWeb.Sample do
+        defp raw(text), do: text
+
+        def card(assigns) do
+          ~H\"\"\"
+          <p>a</p>
+          <div>{raw(@body)}</div>
+          \"\"\"
+        end
+      end
+      """
+
+      assert [] == detect(source, [:html])
     end
 
     test "an attribute value of a multi-line tag takes the HEEx marker above the tag" do

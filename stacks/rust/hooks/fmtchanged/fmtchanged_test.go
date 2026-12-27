@@ -794,6 +794,7 @@ func TestFmtLookup(t *testing.T) {
 		want []string
 	}{
 		{"git ran out of time", changes.ErrTimeout, []string{"Not checked (time): 1 changed Rust file in the project root."}},
+		{"git failed", changes.ErrGit, []string{"Not checked (git failed): src/a.rs"}},
 		{"another error is only logged", errors.New("boom"), nil},
 	}
 	for _, tc := range tests {
@@ -811,6 +812,20 @@ func TestFmtLookup(t *testing.T) {
 				t.Errorf("log = %v, want the lookup", recs)
 			}
 		})
+	}
+}
+
+// TestFmtGitFailureToldOnce: the files that git cannot compare with HEAD are one line, once per agent.
+func TestFmtGitFailureToldOnce(t *testing.T) {
+	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source, "src/b.rs": source})
+	ev := edit(root, "x", "src/a.rs")
+	ev.Edits = append(ev.Edits, edit(root, "x", "src/b.rs").Edits...)
+	env := model.HookEnv{DataDir: t.TempDir()}
+	for _, want := range [][]string{{"Not checked (git failed): src/a.rs, src/b.rs"}, nil} {
+		d, err := lookupAnswering(changes.ErrGit, &fake{}, nil, nil).handle(t.Context(), ev, env)
+		if diff := cmp.Diff(want, d.Context); err != nil || diff != "" {
+			t.Errorf("handle error %v, context (-want +got):\n%s", err, diff)
+		}
 	}
 }
 

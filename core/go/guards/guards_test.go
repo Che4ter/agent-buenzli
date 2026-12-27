@@ -597,6 +597,7 @@ func TestGitEnvironmentIsChosen(t *testing.T) {
 	only(t, "RunEnv", hits(t, root, files, regexp.MustCompile(`\bRunEnv\(|gitrun\.Output\(`)), map[string]string{
 		"core/go/gitrun/gitrun.go":                        "the runner itself, and Run with Env",
 		"core/go/fetchrules/fetch.go":                     "the playbook's repositories, with ForeignEnv",
+		"core/go/gitrun/hooks.go":                         "HooksOff: asks for the hooks with the environment of the call it prepares",
 		"core/go/refresh/git.go":                          "the writing calls of a refresh: ForeignEnv, so a hook's variables never name another repository",
 		"core/go/refresh/refreshtest/snapshot.go":         "the Git of the refresh tests, with ForeignEnv",
 		"core/go/refreshbranch/refreshbranch.go":          "the branch lookup of a refresh, with ForeignEnv",

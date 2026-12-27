@@ -39,6 +39,10 @@ type Target struct {
 type Package struct {
 	ID, Name, Version, Edition, Manifest string // Edition is resolved; Manifest is the path of Cargo.toml
 	Targets                              []Target
+	// DependsOn is the folders of the dependencies that lie on this machine or have the name of a
+	// member, for any platform and whether they are optional or not; TestsDependOn is those of its
+	// dev-dependencies, which no package that uses this one is built with.
+	DependsOn, TestsDependOn []string
 }
 
 // HasLib reports whether the package has a library target, of any library kind.
@@ -114,6 +118,7 @@ type dependency struct {
 	Rename   string   `json:"rename"` // the name the package calls it by, "" for Name
 	Target   string   `json:"target"` // the platform it is for, "" for all
 	Path     string   `json:"path"`   // its folder, for a path dependency
+	Kind     string   `json:"kind"`   // "dev", "build", or "" for a normal one
 	Optional bool     `json:"optional"`
 	Features []string `json:"features"`
 }
@@ -228,12 +233,29 @@ func parseMetadata(data []byte) (Metadata, error) {
 		return Metadata{}, err
 	}
 	m := Metadata{Root: doc.WorkspaceRoot}
+	folders := map[string]string{} // of the members, by name
+	for _, p := range doc.Packages {
+		folders[p.Name] = filepath.Dir(p.Manifest)
+	}
 	for _, p := range doc.Packages {
 		pkg := Package{ID: p.ID, Name: p.Name, Version: p.Version, Edition: p.Edition, Manifest: p.Manifest}
 		on := defaultFeatures(filepath.Dir(p.Manifest), p.Features, p.Dependencies)
 		for _, t := range p.Targets {
 			needs := slices.ContainsFunc(t.Required, func(f string) bool { return !on[f] })
 			pkg.Targets = append(pkg.Targets, Target{Name: t.Name, Kinds: t.Kinds, SrcPath: t.SrcPath, Test: t.Test, NeedsFeatures: needs})
+		}
+		for _, d := range p.Dependencies {
+			folder := d.Path
+			if folder == "" && d.Name != p.Name {
+				folder = folders[d.Name] // [patch] may put the member in the registry's place
+			}
+			switch {
+			case folder == "":
+			case d.Kind == "dev":
+				pkg.TestsDependOn = append(pkg.TestsDependOn, filepath.Clean(folder))
+			default:
+				pkg.DependsOn = append(pkg.DependsOn, filepath.Clean(folder))
+			}
 		}
 		m.Packages = append(m.Packages, pkg)
 	}

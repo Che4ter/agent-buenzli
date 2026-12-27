@@ -24,6 +24,7 @@ const (
 	whyNoMix    notCheckedReason = "mise cannot resolve mix"
 	whyBudget   notCheckedReason = "hook time budget"
 	whyLookup   notCheckedReason = "change lookup failed"
+	whyGit      notCheckedReason = "git failed"
 	whyLock     notCheckedReason = "lock unusable"
 	whyQueue    notCheckedReason = "queue not writable"
 )

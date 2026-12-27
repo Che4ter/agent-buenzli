@@ -11,7 +11,7 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
     end
     """
     |> to_source_file()
-    |> run_check(NoRawErrorInLogger)
+    |> run_check(NoRawErrorInLogger, error_reasons: true)
     |> assert_issue()
   end
 
@@ -23,7 +23,7 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
     end
     """
     |> to_source_file()
-    |> run_check(NoRawErrorInLogger)
+    |> run_check(NoRawErrorInLogger, error_reasons: true)
     |> assert_issue()
   end
 
@@ -36,7 +36,7 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
       end
       """
       |> to_source_file()
-      |> run_check(NoRawErrorInLogger)
+      |> run_check(NoRawErrorInLogger, error_reasons: true)
       |> assert_issue(fn issue -> assert issue.trigger == "inspect(#{unquote(name)})" end)
     end
   end
@@ -49,7 +49,7 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
     end
     """
     |> to_source_file()
-    |> run_check(NoRawErrorInLogger)
+    |> run_check(NoRawErrorInLogger, error_reasons: true)
     |> refute_issues()
   end
 
@@ -62,11 +62,12 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
     end
     """
     |> to_source_file()
-    |> run_check(NoRawErrorInLogger)
+    |> run_check(NoRawErrorInLogger, error_reasons: true)
     |> refute_issues()
   end
 
-  defp check(code), do: code |> to_source_file() |> run_check(NoRawErrorInLogger)
+  defp check(code),
+    do: code |> to_source_file() |> run_check(NoRawErrorInLogger, error_reasons: true)
 
   test "atom-guarded reason passes" do
     """
@@ -250,7 +251,8 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
 
   describe "safe_reason_calls" do
     defp logger(code, params \\ []),
-      do: code |> to_source_file() |> run_check(NoRawErrorInLogger, params)
+      do:
+        code |> to_source_file() |> run_check(NoRawErrorInLogger, [error_reasons: true] ++ params)
 
     test "a File call's error reason passes by default (case and with else)" do
       """
@@ -522,7 +524,7 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
     """
 
     test "the default message is neutral, with no MyApp placeholder" do
-      [issue] = run_check(to_source_file(@code), NoRawErrorInLogger)
+      [issue] = run_check(to_source_file(@code), NoRawErrorInLogger, error_reasons: true)
 
       assert issue.message ==
                "inspect(reason) in a Logger call: use the project's error-kind helper."
@@ -533,6 +535,7 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
     test "the describe param is the message's helper" do
       [issue] =
         run_check(to_source_file(@code), NoRawErrorInLogger,
+          error_reasons: true,
           describe: "MyApp.ErrorText.describe_error/1"
         )
 
@@ -562,13 +565,17 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
     test "a {Module, :fun} entry covers that function only, in atom and string form" do
       for entry <- [{Doc.Editor, :apply}, {"Doc.Editor", :apply}] do
         [issue] =
-          run_check(to_source_file(@tuple_code), NoRawErrorInLogger, safe_reason_calls: [entry])
+          run_check(to_source_file(@tuple_code), NoRawErrorInLogger,
+            error_reasons: true,
+            safe_reason_calls: [entry]
+          )
 
         assert issue.line_no == 13
       end
 
       assert [] ==
                run_check(to_source_file(@tuple_code), NoRawErrorInLogger,
+                 error_reasons: true,
                  safe_reason_calls: [Doc.Editor]
                )
     end
@@ -587,7 +594,7 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
         ] do
       "defmodule Sample do\n  require Logger\n  def run(error), do: #{body}\nend\n"
       |> to_source_file()
-      |> run_check(NoRawErrorInLogger)
+      |> run_check(NoRawErrorInLogger, error_reasons: true)
       |> assert_issue()
     end
   end
@@ -606,7 +613,99 @@ defmodule Buenzli.Credo.NoRawErrorInLoggerTest do
     end
     """
     |> to_source_file()
-    |> run_check(NoRawErrorInLogger)
+    |> run_check(NoRawErrorInLogger, error_reasons: true)
     |> refute_issues()
+  end
+
+  describe "error_reasons: false (the default)" do
+    defp lines(body, params \\ []) do
+      ("defmodule Sample do\n" <> body <> "\nend\n")
+      |> to_source_file()
+      |> run_check(NoRawErrorInLogger, params)
+      |> List.wrap()
+      |> Enum.map(& &1.line_no)
+      |> Enum.sort()
+    end
+
+    for {name, head} <- [
+          {"the reason of any call", "def a(x), do: (case M.get(x) do {:error, reason} ->"},
+          {"a reason beside an exit clause",
+           "def a(x), do: (case M.get(x) do {:exit, _} -> 1; {:error, reason} ->"},
+          {"a name bound again below a rescue",
+           "def a(x), do: (try do M.go(x) rescue reason -> case f(reason) do {:error, reason} ->"}
+        ] do
+      test "#{name} needs error_reasons: true" do
+        ends = if unquote(head) =~ "rescue", do: " end end)", else: " end)"
+        code = unquote(head) <> " Logger.error(inspect(reason))" <> ends
+
+        assert lines(code) == []
+        assert lines(code, error_reasons: true) == [2]
+      end
+    end
+
+    test "a function's own argument needs error_reasons: true" do
+      code = "def a(reason), do: Logger.error(inspect(reason))"
+
+      assert lines(code) == []
+      assert lines(code, error_reasons: true) == [2]
+    end
+
+    for {name, code} <- [
+          {"Exception.message", "def a(x), do: Logger.error(Exception.message(x))"},
+          {"a changeset", "def a(changeset), do: Logger.error(inspect(changeset))"},
+          {"a changeset under another name",
+           "def a({:error, %Ecto.Changeset{} = reason}), do: Logger.error(inspect(reason))"},
+          {"an exception by its struct",
+           "def a({:error, %Postgrex.Error{} = error}), do: Logger.error(inspect(error))"},
+          {"an exception by its field",
+           "def a({:error, %{__exception__: true} = error}), do: Logger.error(inspect(error))"},
+          {"an exception by its guard",
+           "def a({:error, error}) when is_exception(error), do: Logger.error(inspect(error))"},
+          {"an exception by its guard and more",
+           "def a(error, n) when n > 1 and is_exception(error, KeyError), do: Logger.error(inspect(error))"},
+          {"a rescued exception",
+           "def a, do: (try do b() rescue error -> Logger.error(inspect(error)) end)"},
+          {"a rescued exception of a named type",
+           "def a, do: (try do b() rescue e in [KeyError] -> Logger.error(inspect(e)) end)"},
+          {"a rescued exception inside a fn",
+           "def a, do: (try do b() rescue e -> run(fn -> Logger.error(inspect(e)) end) end)"},
+          {"a function's own rescue",
+           "def a do b() rescue error -> Logger.error(inspect(error)) end"},
+          {"a caught reason",
+           "def a, do: (try do b() catch _kind, reason -> Logger.error(inspect(reason)) end)"},
+          {"the exit of a task",
+           "def a(t), do: (case Task.yield(t) do {:exit, reason} -> Logger.error(inspect(reason)) end)"},
+          {"the exit of an async result",
+           "def handle_async(:x, {:exit, reason}, s), do: Logger.error(inspect(reason) <> s)"},
+          {"the exception in an exit",
+           "def a({:exit, {error, _stack}}), do: Logger.error(inspect(error))"},
+          {"an EXIT message",
+           "def handle_info({:EXIT, _pid, reason}, s), do: Logger.error(inspect(reason) <> s)"},
+          {"a DOWN message",
+           "def handle_info({:DOWN, _, :process, _, reason}, s), do: Logger.error(inspect(reason) <> s)"}
+        ] do
+      test "#{name} is reported" do
+        assert lines(unquote(code)) == [2]
+      end
+    end
+
+    test "a changeset struct is known by its alias, and a namesake is none" do
+      code = "def a({:error, %Changeset{} = reason}), do: Logger.error(inspect(reason))"
+
+      assert lines("alias Ecto.Changeset\n" <> code) == [3]
+      assert lines("alias MyApp.Changeset\n" <> code) == []
+    end
+
+    @tag timeout: 5_000
+    test "names that are bound to each other end the search" do
+      assert lines("def a(x) do e = x; x = e; error = e; e = error; Logger.error(inspect(e)) end") ==
+               []
+    end
+
+    test "an exit proven an atom passes" do
+      assert lines(
+               "def a({:exit, reason}) when reason in [:normal, :shutdown], do: Logger.info(inspect(reason))"
+             ) == []
+    end
   end
 end

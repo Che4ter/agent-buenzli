@@ -450,8 +450,10 @@ func nonElixirConfig(p Probe, root string) (bool, error) {
 // missing; the item's message and fix are the detector's vars, so the ignored variant can differ.
 const (
 	rulesMissingText = "buenzli.toml configures the rules of this project but the generated rule files in .claude/rules (or glob-table.json) are missing."
-	rulesMissingFix  = "Run {buenzli} fetch-rules --root {root}, then propose the commit of the generated .claude/rules files."
-	rulesIgnoredFix  = "Ask the user; on a yes " + fetchrules.UnignoreAdvice + ", then propose the commit."
+	// Which names fetch-rules writes only the playbook at the ref tells, so the item cannot name the
+	// hand-written files in its way; fetch-rules names them all.
+	rulesMissingFix = "Run {buenzli} fetch-rules --root {root}. If it refuses hand-written files, it wrote nothing: show the user which files, do what its message says for each after a yes, then run it again. Then propose the commit of the generated .claude/rules files."
+	rulesIgnoredFix = "Ask the user; on a yes " + fetchrules.UnignoreAdvice + ", then propose the commit."
 )
 
 // ignoredRules returns the generated rule files under root that git ignores (paths relative to

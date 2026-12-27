@@ -693,3 +693,90 @@ func TestNoHome(t *testing.T) {
 		t.Errorf("working folder = %v, %v, want empty", entries, err)
 	}
 }
+
+// A hook of the user is for the user's repositories: the calls in the cache clone run none, however
+// the hook is set, up to the hash of the files.
+func TestFetchRunsNoHookOfTheUser(t *testing.T) {
+	const script = "#!/bin/sh\necho \"$0 $1\" >> '%s'\n"
+	events := []string{"reference-transaction", "post-index-change"}
+	hooksIn := func(t *testing.T, dir, marker string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if err := os.WriteFile(filepath.Join(dir, event), fmt.Appendf(nil, script, marker), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, set := range map[string]func(t *testing.T, dir, marker string){
+		"a hooks folder": func(t *testing.T, dir, marker string) {
+			hooksIn(t, filepath.Join(dir, "hooks"), marker)
+			mustGit(t, dir, "config", "--global", "core.hooksPath", filepath.ToSlash(filepath.Join(dir, "hooks")))
+		},
+		"the template of new repositories": func(t *testing.T, dir, marker string) {
+			hooksIn(t, filepath.Join(dir, "template", "hooks"), marker)
+			mustGit(t, dir, "config", "--global", "init.templateDir", filepath.ToSlash(filepath.Join(dir, "template")))
+		},
+		"the configuration": func(t *testing.T, dir, marker string) {
+			mustGit(t, dir, "config", "--global", "hook.g.command", "echo g >> '"+marker+"'; true")
+			for _, event := range events {
+				mustGit(t, dir, "config", "--global", "--add", "hook.g.event", event)
+			}
+		},
+		"the environment, with a = in the name": func(t *testing.T, _, marker string) {
+			t.Setenv("GIT_CONFIG_COUNT", "3")
+			for i, kv := range [][2]string{{"hook.a=b.command", "echo e >> '" + marker + "'; true"}, {"hook.a=b.event", events[0]}, {"hook.a=b.event", events[1]}} {
+				t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), kv[0])
+				t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), kv[1])
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gitEnvForTest(t)
+			repo, sha := tinyRepo(t)
+			cacheEnv(t)
+			dir := t.TempDir()
+			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig"))
+			marker := filepath.ToSlash(filepath.Join(dir, "ran"))
+			set(t, dir, marker)
+			control := filepath.Join(dir, "control")
+			mustGit(t, dir, "init", "-q", control)
+			mustGit(t, control, "add", "-A")
+			mustGit(t, control, "commit", "-q", "--allow-empty", "-m", "c")
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatalf("the control: no hook ran for a plain git: %v", err)
+			}
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fetch(t.Context(), repo, sha, []string{"core"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if ran, err := os.ReadFile(marker); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("hooks ran in the cache clone: %q (%v)", ran, err)
+			}
+		})
+	}
+}
+
+// A project whose repository git cannot read (a linked worktree mounted into a container) has its
+// rules fetched all the same.
+func TestFetchInAProjectWithABrokenRepository(t *testing.T) {
+	gitEnvForTest(t)
+	repo, sha := tinyRepo(t)
+	cacheEnv(t)
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".git"), []byte("gitdir: /no/such/folder\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	if _, err := fetch(t.Context(), repo, sha, []string{"core"}, nil); err != nil {
+		t.Errorf("fetch = %v, want the folder", err)
+	}
+	var refused *Error
+	if _, err := git(t.Context(), "", "ls-remote", "--", repo); !errors.As(err, &refused) || !strings.HasPrefix(err.Error(), "git ls-remote -- failed: git cannot read its configuration: ") {
+		t.Errorf("git ls-remote = %v, want an *Error that names git's configuration", err)
+	}
+}

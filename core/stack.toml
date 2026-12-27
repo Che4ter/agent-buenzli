@@ -164,7 +164,7 @@ id = "config"
 detect = "core.config"
 scope = "project"
 message = "This project has no buenzli.toml at its Git root: the one agent-buenzli config of a project (the core rules, its stacks, and the answers of the docs and spec format offers)."
-fix = "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml. Nothing detects Android: for an Android app, now or later, the user adds android to `stacks`."
+fix = "Ask the user; on a yes run {buenzli} fetch-rules --init --root {root}, adding one --stack <name> for each language whose code sits at the Git root and that has a row in the table Globs per stack (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#globs-per-stack), except Elixir (its config lives at the Mix root, offered by the Elixir setup item), then propose the commit of buenzli.toml."
 
 # A stack that appears after buenzli.toml was written (a project that started empty), or a file without `stacks`
 # that fetch-rules refuses. The detector fills problem and fix (what to add and remove, then the run that writes

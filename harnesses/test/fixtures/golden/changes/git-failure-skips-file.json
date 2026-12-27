@@ -1,5 +1,5 @@
 {
-  "name": "git-failure-is-whole-file",
+  "name": "git-failure-skips-file",
   "from": [
     "core/test/hooks/test_changes.py::test_git_failure_is_whole_file"
   ],
@@ -12,10 +12,13 @@
       "payload_file": "claude/post_tool_use_write.json",
       "expect": {
         "exit": 0,
-        "context": {
-          "event": "PostToolUse",
-          "equals": "lib/demo_app/a.ex: whole file"
-        }
+        "log": [
+          {
+            "hook": "dispatch",
+            "name": "ln",
+            "outcome": "error"
+          }
+        ]
       }
     }
   ],

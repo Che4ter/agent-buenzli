@@ -58,6 +58,28 @@ func TestReadMetadata(t *testing.T) {
 	}
 }
 
+func TestPathDependencies(t *testing.T) {
+	data := `{"workspace_root": "/w", "packages": [{"id": "a", "name": "a", "manifest_path": "/w/a/Cargo.toml", "targets": [], "dependencies": [
+		{"name": "normal", "kind": null, "path": "/w/normal"},
+		{"name": "built", "kind": "build", "path": "/w/built", "optional": true, "target": "cfg(windows)"},
+		{"name": "tested", "kind": "dev", "path": "/w/tested"},
+		{"name": "patched", "kind": null},
+		{"name": "a", "kind": "dev"},
+		{"name": "serde", "kind": null}]},
+		{"id": "p", "name": "patched", "manifest_path": "/w/libs/p/Cargo.toml", "targets": []}]}`
+	m, _, err := ReadMetadata(t.Context(), answer(Output{Stdout: []byte(data)}, nil), "/w/a")
+	if err != nil {
+		t.Fatalf("ReadMetadata = %v", err)
+	}
+	got := m.Packages[0]
+	if want := []string{filepath.FromSlash("/w/normal"), filepath.FromSlash("/w/built"), filepath.FromSlash("/w/libs/p")}; !reflect.DeepEqual(got.DependsOn, want) {
+		t.Errorf("DependsOn = %q, want %q", got.DependsOn, want)
+	}
+	if want := []string{filepath.FromSlash("/w/tested")}; !reflect.DeepEqual(got.TestsDependOn, want) {
+		t.Errorf("TestsDependOn = %q, want %q", got.TestsDependOn, want)
+	}
+}
+
 func TestReadMetadataFailures(t *testing.T) {
 	const stderr = "error: current package believes it's in a workspace when it's not:\n"
 	boom := errors.New("boom")

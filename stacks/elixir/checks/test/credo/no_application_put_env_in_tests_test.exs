@@ -469,6 +469,159 @@ defmodule Buenzli.Credo.NoApplicationPutEnvInTestsTest do
                """)
     end
 
+    test "a helper that takes the key restores what each call from an undo block names" do
+      source = fn call ->
+        """
+        defmodule MyApp.ThingTest do
+          setup do
+            saved = Application.get_env(:my_app, :mode)
+            Application.put_env(:my_app, :mode, :fast)
+            on_exit(fn -> #{call} end)
+          end
+
+          test "more" do
+            other = Application.get_env(:my_app, :other)
+            try do
+              go()
+            after
+              restore(:mode, nil)
+            end
+          end
+
+          defp restore(key, nil), do: Application.delete_env(:my_app, key)
+          defp restore(key, value), do: Application.put_env(:my_app, key, value)
+        end
+        """
+      end
+
+      lines = fn call -> source.(call) |> run() |> Enum.map(& &1.line_no) |> Enum.sort() end
+
+      # `nil` in the other test is no saved value, so the put stays; the delete is an undo.
+      assert lines.("restore(:mode, saved)") == [4, 18]
+      # a key the module does not put, or one the call does not say
+      assert lines.("restore(:unput, saved)") == [4, 17, 18]
+      assert lines.("restore(key(), saved)") == [4, 17, 18]
+    end
+
+    test "a call in an after block inside on_exit counts once" do
+      source = fn body_call ->
+        """
+        defmodule MyApp.ThingTest do
+          test "a" do
+            old = Application.get_env(:my_app, :k)
+            Application.put_env(:my_app, :k, 1)
+            #{body_call}
+            on_exit(fn ->
+              try do
+                stop()
+              after
+                restore(:k, old)
+              end
+            end)
+          end
+
+          defp restore(key, old), do: Application.put_env(:my_app, key, old)
+        end
+        """
+      end
+
+      lines = fn call -> source.(call) |> run() |> Enum.map(& &1.line_no) |> Enum.sort() end
+
+      assert lines.("go()") == [4]
+      assert lines.("restore(:k, old)") == [4, 15]
+    end
+
+    test "a helper that binds its key or its value again is no restore" do
+      lines = fn body ->
+        """
+        defmodule MyApp.ThingTest do
+          test "a" do
+            old = Application.get_env(:my_app, :k)
+            Application.put_env(:my_app, :k, 1)
+            on_exit(fn -> restore(:k, old) end)
+          end
+
+          defp restore(key, old) do
+            #{body}
+          end
+        end
+        """
+        |> run()
+        |> Enum.map(& &1.line_no)
+        |> Enum.sort()
+      end
+
+      put = "Application.put_env(:my_app, key, old)"
+
+      for body <- [
+            "key = other(key); #{put}",
+            "old = 1; #{put}",
+            "for key <- keys(), do: #{put}",
+            "Enum.each(keys(), fn key -> Application.delete_env(:my_app, key) end)",
+            "case load() do {:ok, old} when is_map(old) -> #{put} end"
+          ],
+          do: assert(lines.(body) == [4, 9], body)
+
+      # conditions and guards read the names, they do not bind them
+      for body <- [
+            "cond do is_nil(old) -> Application.delete_env(:my_app, key); true -> #{put} end",
+            "case mode() do m when m != old -> #{put} end",
+            "case mode() do ^old -> #{put} end",
+            "case old do nil -> Application.delete_env(:my_app, key); old -> #{put} end"
+          ],
+          do: assert(lines.(body) == [4], body)
+    end
+
+    test "a helper that takes the key and a saved value of that key is a restore" do
+      source = fn saved_from, extra ->
+        """
+        defmodule MyApp.ThingTest do
+          setup do
+            saved = Application.get_env(:my_app, #{saved_from})
+            Application.put_env(:my_app, :mode, :fast)
+            on_exit(fn -> restore(:mode, saved) end)
+          end
+
+          test "t", do: #{extra}
+
+          defp restore(key, value), do: Application.put_env(:my_app, key, value)
+        end
+        """
+      end
+
+      lines = fn a, b -> source.(a, b) |> run() |> Enum.map(& &1.line_no) |> Enum.sort() end
+      assert lines.(":mode", "go()") == [4]
+      assert lines.(":other", "go()") == [4, 10]
+      assert lines.(":mode", "restore(:mode, 1)") == [4, 10]
+    end
+
+    test "an unquoted key of one quote is a key like a literal one" do
+      source = fn key ->
+        """
+        defmodule MyApp.EnvCase do
+          defmacro patch_env(key, other, value) do
+            quote do
+              saved = Application.get_env(:my_app, unquote(key))
+              Application.put_env(:my_app, unquote(key), unquote(value))
+              on_exit(fn -> Application.put_env(:my_app, unquote(#{key}), saved) end)
+            end
+          end
+
+          defmacro drop_env(key) do
+            quote do
+              on_exit(fn -> Application.delete_env(:my_app, unquote(key)) end)
+            end
+          end
+        end
+        """
+      end
+
+      lines = fn key -> source.(key) |> run() |> Enum.map(& &1.line_no) |> Enum.sort() end
+      # the `key` of another macro is another key
+      assert lines.("key") == [5, 12]
+      assert lines.("other") == [5, 6, 12]
+    end
+
     test "a helper restore of a key the module never reads is reported" do
       assert [_] =
                run("""

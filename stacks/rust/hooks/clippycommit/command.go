@@ -8,14 +8,27 @@ import (
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
+// options is what every cargo call of the hook starts with.
+var options = []string{"clippy", "--offline", "--locked", "--keep-going", "--message-format=json"}
+
 // args is the arguments of the cargo call that checks pkgs, run in their workspace's folder. The
 // packages are named by id, which stays one package when a dependency has the same name.
 func args(pkgs []cargoproj.Package) []string {
-	out := []string{"clippy", "--offline", "--locked", "--keep-going", "--message-format=json"}
+	out := slices.Clone(options)
 	for _, p := range pkgs {
 		out = append(out, "-p", spec(p.ID))
 	}
 	return append(out, targetFlags(pkgs)...)
+}
+
+// workspaceArgs is the arguments of the cargo call that checks every package of m.
+func workspaceArgs(m cargoproj.Metadata) []string {
+	return append(append(slices.Clone(options), "--workspace"), targetFlags(m.Packages)...)
+}
+
+// workspaceCommand is handCommand for workspaceArgs.
+func workspaceCommand(m cargoproj.Metadata) string {
+	return "cargo clippy --locked --workspace " + strings.Join(targetFlags(m.Packages), " ")
 }
 
 // oldID is a package id as cargo 1.76 and older print it: name version (source).

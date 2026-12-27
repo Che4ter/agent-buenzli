@@ -187,13 +187,14 @@ func TestRealCommit(t *testing.T) {
 	})
 	t.Run("a function that grows", func(t *testing.T) {
 		long := "#![warn(clippy::too_many_lines)]\npub fn long() {\n    let _a = 1;\n    let _b = 2;\n    let _c = 3;\n    let _d = 4;\n"
-		change(t, map[string]string{"base/src/lib.rs": long + "}\n"})
+		old := realFiles["base/src/lib.rs"] // app uses it
+		change(t, map[string]string{"base/src/lib.rs": long + "}\n" + old})
 		rusttest.Git(t, p.root, "commit", "-qam", "long")
 		defer rusttest.Git(t, p.root, "reset", "-q", "--hard", "HEAD~1")
 		// The lint points at the signature, which the change does not touch.
-		write(t, p.root, "base/src/lib.rs", long+"    let _e = 5;\n}\n")
+		write(t, p.root, "base/src/lib.rs", long+"    let _e = 5;\n}\n"+old)
 		p.expect(t, p.run(t), nil)
-		write(t, p.root, "base/src/lib.rs", strings.Replace(long, "long()", "longer()", 1)+"}\n")
+		write(t, p.root, "base/src/lib.rs", strings.Replace(long, "long()", "longer()", 1)+"}\n"+old)
 		p.expect(t, p.run(t), joined(header, "- base/src/lib.rs:2: clippy::too_many_lines: this function has too many lines (4/3)"))
 	})
 	t.Run("no lock file", func(t *testing.T) {
@@ -235,6 +236,61 @@ func TestRealCommit(t *testing.T) {
 		p.expect(t, p.run(t), joined(header, inTool,
 			"Not checked (does not compile): base (failed to run custom build command: no such library)",
 			"Not checked (a crate it depends on was not built): app"))
+	})
+	t.Run("a library whose users no longer compile", func(t *testing.T) {
+		change(t, map[string]string{"base/src/lib.rs": function("renamed")})
+		data := t.TempDir()
+		p.expect(t, p.hook(t, data, time.Minute), joined(wholeBroken+"app (app/src/main.rs:3: cannot find function `old` in crate `base`)"))
+	})
+	t.Run("a test that needs what a user switches on", func(t *testing.T) {
+		change(t, map[string]string{
+			"base/Cargo.toml":  pkgManifest("base", "[features]\nmore = []\n"),
+			"base/src/lib.rs":  realFiles["base/src/lib.rs"] + "#[cfg(feature = \"more\")]\npub fn more() {}\n",
+			"base/tests/it.rs": "#[test]\nfn t() {\n    base::more();\n}\n" + local("new"),
+			"app/Cargo.toml":   strings.Replace(realFiles["app/Cargo.toml"], "../base\"", "../base\", features = [\"more\"]", 1),
+		})
+		p.expect(t, p.run(t), joined(header, "- base/tests/it.rs:7: "+returns))
+	})
+	t.Run("a function that is only deleted", func(t *testing.T) {
+		p.reset(t)
+		write(t, p.root, "base/src/lib.rs", realFiles["base/src/lib.rs"]+"pub fn kept() {}\n")
+		rusttest.Git(t, p.root, "commit", "-qam", "kept")
+		defer rusttest.Git(t, p.root, "reset", "-q", "--hard", "HEAD~1")
+		write(t, p.root, "base/src/lib.rs", "pub fn kept() {}\n")
+		p.expect(t, p.run(t), joined(wholeBroken+"app (app/src/main.rs:3: cannot find function `old` in crate `base`)"))
+	})
+	t.Run("a module file that is only deleted", func(t *testing.T) {
+		p.reset(t)
+		write(t, p.root, "base/src/lib.rs", realFiles["base/src/lib.rs"]+"mod gone;\n")
+		write(t, p.root, "base/src/gone.rs", "")
+		rusttest.Git(t, p.root, "add", "-A")
+		rusttest.Git(t, p.root, "commit", "-qm", "gone")
+		defer rusttest.Git(t, p.root, "reset", "-q", "--hard", "HEAD~1")
+		if err := os.Remove(filepath.Join(p.root, "base/src/gone.rs")); err != nil {
+			t.Fatal(err)
+		}
+		got := p.run(t)
+		if len(got) != 1 || !strings.HasPrefix(got[0], "Not checked (does not compile): base (base/src/lib.rs:") {
+			t.Errorf("got %q, want that base does not compile", got)
+		}
+	})
+	// Neither package's fault: the workspace compiles.
+	t.Run("a feature that an unrelated member switches on", func(t *testing.T) {
+		change(t, map[string]string{
+			"tool/Cargo.toml":  pkgManifest("tool", "[features]\nmore = []\n"),
+			"tool/src/main.rs": "fn main() {}\n",
+			"tool/src/lib.rs":  "#[cfg(feature = \"more\")]\npub fn more() {}\n",
+			"extra/Cargo.toml": pkgManifest("extra", "[dependencies]\ntool = { path = \"../tool\", features = [\"more\"] }\n"),
+			"extra/src/lib.rs": "",
+			"Cargo.toml":       "[workspace]\nmembers = [\"app\", \"base\", \"extra\", \"tool\"]\nresolver = \"2\"\n",
+			"app/Cargo.toml":   realFiles["app/Cargo.toml"] + "tool = { path = \"../tool\" }\n",
+			"app/src/main.rs":  realFiles["app/src/main.rs"] + "#[allow(dead_code)]\nfn needs() {\n    tool::more();\n}\n",
+			"base/src/lib.rs":  baseNew,
+		})
+		if out, err := p.cargo(t, "generate-lockfile", "--offline"); err != nil || out.Code != 0 {
+			t.Fatalf("cargo generate-lockfile: %v: %s", err, out.Stderr)
+		}
+		p.expect(t, p.run(t), joined(header, inBase))
 	})
 	// cargo 1.100.1 names no failed command then.
 	t.Run("a build script that logs an error", func(t *testing.T) {

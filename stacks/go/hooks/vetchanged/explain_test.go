@@ -37,21 +37,14 @@ func TestExplainRunsNoToolAndWritesNothing(t *testing.T) {
 	}
 }
 
-func TestExplainOtherPlatformFile(t *testing.T) {
-	root := module(t, map[string]string{"i_test.go": "//go:build integration\n\npackage m\n"})
+// TestExplainFailedGit: explain says that the hook tells a file git cannot compare, and with git's words.
+func TestExplainFailedGit(t *testing.T) {
+	root := module(t, map[string]string{"a.go": "package m\n", ".git": "gitdir: /no/such/folder\n"})
 	rep := explain.New()
-	if _, err := (hook{tools: stubTools{}}).handle(t.Context(), edit(root, "i_test.go"), model.HookEnv{DataDir: t.TempDir(), Explain: rep}); err != nil {
+	if _, err := (hook{tools: stubTools{}}).handle(t.Context(), edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir(), Explain: rep}); err != nil {
 		t.Fatal(err)
 	}
-	text := rep.String()
-	for _, want := range []string{"would run: gofmt -l i_test.go", "go vet: not on this file, excluded by build constraints for this host", "decision: report the gofmt findings"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("explain report lacks %q:\n%s", want, text)
-		}
-	}
-	for _, unwanted := range []string{"would run: go vet", "workspace:", "vet findings", "module cache:", "not checked:"} {
-		if strings.Contains(text, unwanted) {
-			t.Errorf("explain report has %q for a file this host does not build:\n%s", unwanted, text)
-		}
+	if want := "decision: not checked, and told as `git failed` (git failed: fatal: "; !strings.Contains(rep.String(), want) {
+		t.Errorf("explain report lacks %q:\n%s", want, rep)
 	}
 }

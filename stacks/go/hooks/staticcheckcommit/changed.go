@@ -28,9 +28,8 @@ const goFiles = ":(glob)**/*.go"
 // none below a testdata or vendor folder. Without a HEAD commit every tracked file counts. top is
 // "" when dir is in no Git worktree.
 func changedGoFiles(ctx context.Context, dir string) (top string, files []string, err error) {
-	top = project.GitRoot(ctx, dir, 0)
-	if top == "" {
-		return "", nil, nil
+	if top, err = project.WorktreeRoot(ctx, dir); top == "" {
+		return "", nil, err
 	}
 	// --numstat, not --name-only: see gitrun.ReadOnly
 	out, _, err := gitOutput(ctx, top, "diff", "--numstat", "-z", "--no-renames", "HEAD", "--", goFiles)

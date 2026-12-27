@@ -142,6 +142,21 @@ def test_container_rows_are_tag_and_digest():
         assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest), name
 
 
+def test_cargo_deny_row_is_pinned_by_hash():
+    """What scripts/pinned-cargo-deny downloads."""
+    version, digest = toolchain_rows()["cargo-deny"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+
+
+def test_kotlin_and_jdk_rows_are_pinned_by_hash():
+    """What stacks/android/test/structure_test.sh downloads and runs."""
+    rows = toolchain_rows()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", rows["kotlin"][0]) and re.fullmatch(r"sha256:[0-9a-f]{64}", rows["kotlin"][1])
+    image, digest = rows["jdk"]
+    assert re.fullmatch(r"docker\.io/library/eclipse-temurin:[\d.]+_\d+-jdk", image)
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+
+
 def test_psscriptanalyzer_row_is_a_version():
     assert re.fullmatch(r"\d+\.\d+\.\d+", toolchain_rows()["psscriptanalyzer"][0])
     assert len(toolchain_rows()["psscriptanalyzer"]) == 1
