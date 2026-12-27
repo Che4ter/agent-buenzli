@@ -230,6 +230,16 @@ func TestMoveMakesTheBranch(t *testing.T) {
 	}
 }
 
+func TestUnknownChecksAreANote(t *testing.T) {
+	r := newRepo(t, ".", map[string]string{"config/.credo.exs": "# Buenzli.Credo\n"})
+	t.Setenv("FAKE_DO", `[ "$1" = deps.get ] && mkdir -p deps/buenzli_elixir/stacks/elixir/checks && `+
+		`echo '{Module.concat(g, NewCheck), []}' >deps/buenzli_elixir/stacks/elixir/checks/config.credo.exs.example`)
+	got, _, err := r.run(t, t.Context(), r.options())
+	if err != nil || len(got.Notes) != 2 || !strings.Contains(got.Notes[1], "config/.credo.exs does not name: NewCheck. ") {
+		t.Errorf("Run notes = %q, %v, want one that names NewCheck", got.Notes, err)
+	}
+}
+
 func TestNoChangelogIsANote(t *testing.T) {
 	r := newRepo(t, ".", nil)
 	t.Setenv("FAKE_DO", `[ "$1" = buenzli.rules_sync ] && rm deps/buenzli_elixir/CHANGELOG.md`)

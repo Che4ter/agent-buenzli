@@ -447,6 +447,12 @@ This was tried on four old states of two applications against what was rebuilt i
 
 For an area that keeps producing small bugs, the skill `find-faults` starts from the faults instead.
 
+**For one kind of structural fault there is a question that finds it without a known bug:** a rule of the domain that is decided in several places. Ask a fresh session about one area:
+
+> Which limit, deadline or condition of the domain is written in more than one place, and do the places still agree? Search for them; give file and line, the difference, and what a user would see.
+
+Tried on two applications beside the brief of `find-faults` on the same area: of 18 places it named as drifted apart, 16 were confirmed in the code; twelve of them the other brief had not named. Many are small, so you decide which are worth one owner (STRUCT-07).
+
 ## Sources
 
 The lessons above were distilled from real runs; the run reports are project-specific and stay private.

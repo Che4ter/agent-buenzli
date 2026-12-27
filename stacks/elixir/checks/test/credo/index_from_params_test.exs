@@ -117,6 +117,98 @@ defmodule Buenzli.Credo.IndexFromParamsTest do
     assert source |> to_source_file() |> run_check(IndexFromParams) == []
   end
 
+  # `helper` stands beside the callback in the module.
+  defp with_helper(body, helper) do
+    """
+    defmodule MyAppWeb.PickLive do
+      def handle_event("pick", %{"index" => index}, socket) do
+        #{body}
+      end
+
+      #{helper}
+    end
+    """
+    |> to_source_file()
+    |> run_check(IndexFromParams)
+    |> Enum.map(& &1.line_no)
+  end
+
+  test "a function of the same file that only parses hands the param on" do
+    int = "defp int(raw), do: String.to_integer(raw)"
+
+    parse = """
+    defp parse_id(raw) when is_binary(raw) do
+      case Integer.parse(raw) do
+        {i, ""} -> {:ok, i}
+        _ -> :error
+      end
+    end
+
+    defp parse_id(_raw), do: :error
+    """
+
+    for {body, helper} <- [
+          {"Enum.at(items, int(index))", int},
+          {"i = int(index); Enum.at(items, i)", int},
+          {"Enum.at(items, int(index) \|\| -1)", int},
+          {"index |> int() |> then(& &1); Enum.at(items, index |> int())", int},
+          {"case parse_id(index) do {:ok, i} -> Enum.at(items, i); _ -> nil end", parse},
+          {"with {:ok, i} <- parse_id(index), do: Enum.at(items, i)", parse},
+          {"Enum.at(items, int(index, 0))",
+           "defp int(raw, default), do: raw |> Integer.parse() |> elem(0) || default"}
+        ] do
+      assert with_helper(body, helper) == [3], body
+    end
+  end
+
+  test "a function of the same file that knows a bound, or parses nothing, does not" do
+    for {body, helper} <- [
+          {"with {:ok, i} <- index(index, items), do: Enum.at(items, i)",
+           "defp index(raw, list) do\n i = String.to_integer(raw)\n if i in 0..(length(list) - 1), do: {:ok, i}, else: :error\n end"},
+          {"Enum.at(items, pick(index))",
+           "defp pick(raw), do: raw |> String.to_integer() |> max(0)"},
+          {"Enum.at(items, pick(index))",
+           "defp pick(raw) do\n case Integer.parse(raw) do\n {i, _} when i >= 0 -> i\n _ -> 0\n end\n end"},
+          {"Enum.at(items, pick(index))",
+           "defp pick(raw) do\n i = String.to_integer(raw)\n if valid?(i), do: i, else: 0\n end"},
+          {"Enum.at(items, place(index))",
+           "defp place(id), do: Enum.find_index([], &(&1.id == id))"},
+          {"Enum.at(items, int(index))", "defp int(raw, _), do: String.to_integer(raw)"},
+          {"Enum.at(items, int(socket.assigns.x))", "defp int(raw), do: String.to_integer(raw)"},
+          {"if int(index) in 0..3, do: Enum.at(items, int(index))",
+           "defp int(raw), do: String.to_integer(raw)"}
+        ] do
+      assert with_helper(body, helper) == [], body
+    end
+  end
+
+  test "a function of the same file that does more with the number than hand it on does not" do
+    for helper <- [
+          "defp pick(id) do\n id = String.to_integer(id)\n Enum.find_index([], &(&1.id == id))\n end",
+          "defp pick(raw), do: raw |> String.to_integer() |> Integer.mod(4)",
+          "defp pick(raw), do: raw |> String.to_integer() |> rem(4)",
+          "defp pick(raw), do: raw |> String.to_integer() |> bounded(4)",
+          "defp pick(raw) do\n with {i, \"\"} <- Integer.parse(raw), {:ok, _} <- Enum.fetch([], i), do: i\n end",
+          "defp pick(raw), do: Map.fetch!(%{}, String.to_integer(raw))",
+          "defp pick(raw) do\n case Integer.parse(raw) do\n {1, _} -> 1\n _ -> 0\n end\n end",
+          "defp pick(raw), do: raw |> String.to_integer() |> MyApp.clamp_index()",
+          "defp pick(raw) do\n i = String.to_integer(raw)\n if i == 0, do: 0, else: first()\n end"
+        ] do
+      assert with_helper("Enum.at(items, pick(index))", helper) == [], helper
+    end
+  end
+
+  test "a function of the same file that hands the number on in some branch still counts" do
+    for helper <- [
+          "defp pick(raw) do\n case Integer.parse(raw) do\n {i, _} -> i\n :error -> 0\n end\n end",
+          "defp pick(raw) do\n if raw == \"\", do: 0, else: String.to_integer(raw)\n end",
+          "defp pick(raw) do\n i = String.to_integer(raw)\n i - 1\n end",
+          "defp pick(\"\"), do: 0\n  defp pick(raw), do: raw |> String.trim() |> String.to_integer()"
+        ] do
+      assert with_helper("Enum.at(items, pick(index))", helper) == [3], helper
+    end
+  end
+
   test "a name that is bound again is no param any more" do
     for body <- [
           "with {:ok, index} <- parse_index(index, items), do: Enum.at(items, index)",

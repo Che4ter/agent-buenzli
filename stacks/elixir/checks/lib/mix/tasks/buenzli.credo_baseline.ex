@@ -207,8 +207,9 @@ defmodule Mix.Tasks.Buenzli.CredoBaseline do
 
   defp write(counts, allow_rise) do
     path = Baseline.path()
-    # With the flag the old file is not read, so one that does not evaluate is replaced too.
+    # With the flag a file that does not evaluate is replaced too.
     if !allow_rise and File.exists?(path), do: refuse_rises(current(), counts, path)
+    if allow_rise && File.exists?(path), do: tell_rises(counts)
 
     header = """
     # Guardrail Credo baseline: allowed issue count per check and file (a ratchet).
@@ -228,16 +229,27 @@ defmodule Mix.Tasks.Buenzli.CredoBaseline do
     print(counts)
   end
 
-  # Raises when a check's counts rose by more than its entries of files that are gone allowed,
-  # which is the room a rename has.
+  defp tell_rises(counts) do
+    committed = current()
+
+    Enum.each(rises(committed, counts), &Mix.shell().info("rose: " <> &1))
+  rescue
+    ArgumentError -> Mix.shell().info("the old file could not be read, so no rise is named")
+  end
+
+  # The counts of a check that rose by more than its entries of files that are gone allowed, which
+  # is the room a rename has.
+  defp rises(committed, counts) do
+    for {check, files} <- Enum.sort(counts),
+        before <- [Map.get(committed, check, %{})],
+        risen <- [risen(before, files)],
+        Enum.sum(for {_file, had, now} <- risen, do: now - had) > freed(before),
+        {file, had, now} <- risen,
+        do: "#{check} #{file}: baseline #{had}, now #{now}"
+  end
+
   defp refuse_rises(committed, counts, path) do
-    rises =
-      for {check, files} <- Enum.sort(counts),
-          before <- [Map.get(committed, check, %{})],
-          risen <- [risen(before, files)],
-          Enum.sum(for {_file, had, now} <- risen, do: now - had) > freed(before),
-          {file, had, now} <- risen,
-          do: "#{check} #{file}: baseline #{had}, now #{now}"
+    rises = rises(committed, counts)
 
     if rises != [] do
       Enum.each(rises, &Mix.shell().error("rose: " <> &1))

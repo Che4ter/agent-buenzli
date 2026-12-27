@@ -225,7 +225,8 @@ def test_setup_scripts_job_lints_powershell_on_linux_and_windows():
 
 def test_macos_and_windows_jobs_skip_pushes_to_a_private_repo():
     """A private repo pays for its minutes (macOS and Windows at a multiple of Linux): there the jobs on those
-    runners start only by hand. The public repo runs them on every push. No other job carries a job-level `if:`."""
+    runners start only by hand. The public repo runs them on every push. A run by hand with `only=windows` leaves
+    every other job out."""
     text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     want = "${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}"
     costly, conditions = set(), {}
@@ -237,7 +238,23 @@ def test_macos_and_windows_jobs_skip_pushes_to_a_private_repo():
             if m:
                 conditions[name] = m.group(1)
     assert costly == {"setup-scripts", "go-windows"}
-    assert conditions == dict.fromkeys(costly, want)
+    assert {name: conditions.pop(name, None) for name in costly} == dict.fromkeys(costly, want)
+    rest = {name for name, _ in job_blocks(text)} - costly
+    assert conditions == dict.fromkeys(rest, "${{ inputs.only != 'windows' }}")
+
+
+def test_a_run_by_hand_can_ask_for_the_windows_jobs_only():
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    m = re.search(r"^  workflow_dispatch:\n((?:    .*\n)+)", text, re.M)
+    assert m, "workflow_dispatch has no inputs"
+    assert re.search(r"^      only:$", m[1], re.M)
+    assert re.search(r"^        type: choice$", m[1], re.M)
+    assert re.search(r"^        default: all$", m[1], re.M)
+    assert re.search(r"^        options: \[all, windows\]$", m[1], re.M)
+    release = (ROOT / "core/process/public-release.md").read_text(encoding="utf-8")
+    script = (ROOT / "scripts/public-release").read_text(encoding="utf-8")
+    for where in (release, script):
+        assert "gh workflow run ci.yml -f only=windows --ref" in where
 
 
 # the steps a check needs; they come first and stop the job when they fail

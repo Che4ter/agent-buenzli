@@ -97,6 +97,9 @@ func (p pin) move(ctx context.Context, m refresh.Move, stderr io.Writer) (refres
 		Paths: []string{p.File, mixLock, rulesDir}, // rules_sync always writes glob-table.json there
 		Notes: []refresh.Note{{Text: "Rule files changed by hand are rewritten on this branch, and the command cannot name them: read the diff of " + rulesDir}},
 	}
+	if note, ok := checksNote(ctx, m.Root, p.File); ok {
+		out.Notes = append(out.Notes, note)
+	}
 	out.Changelog, err = fileio.Read(filepath.Join(m.Root, "deps", mixscan.Dependency, "CHANGELOG.md"), fetchrules.MaxChangelog)
 	if err != nil {
 		out.Notes = append(out.Notes, refresh.Note{Text: "The upgrading sections could not be read", Err: err})

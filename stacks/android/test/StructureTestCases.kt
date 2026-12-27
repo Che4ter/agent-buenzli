@@ -537,6 +537,7 @@ class StructureTestCases {
     fun long_files_are_read_at_once() {
         assertEquals(lines(), row("NarrowKeepRules", "# a comment\n".repeat(50_000), "app/proguard-rules.pro"))
         assertEquals(lines(), row("NavKeysSerializable", "word ".repeat(50_000) + "\n" + "word\n".repeat(50_000)))
+        assertEquals(lines(), row("NoEventStreamInViewModel", "val x" + "\n".repeat(50_000) + "val y: T" + " \n".repeat(50_000)))
     }
 
     @Test
@@ -587,6 +588,49 @@ class StructureTestCases {
     }
 
     @Test
+    fun a_stream_of_events_in_a_view_model_is_a_hit() {
+        val streams = "    val a = MutableSharedFlow<Unit>()\n    private val _b = MutableSharedFlow<Event>(extraBufferCapacity = 1)\n" +
+            "    private val c: Channel<Event> = Channel(Channel.BUFFERED)\n    val d =\n        MutableSharedFlow<Int>()\n" +
+            "    val e: SharedFlow<Int>\n        field = MutableSharedFlow()\n    val f by lazy { Channel<List<Event>>() }\n" +
+            "    val g = kotlinx.coroutines.channels.Channel<Unit>()\n    val h: Flow<Int> field = MutableSharedFlow<Int>()\n"
+        assertEquals(lines(1, 2, 3, 4, 6, 8, 9, 10), row("NoEventStreamInViewModel", streams))
+        val other = "    val a = MutableStateFlow(1)\n    val b = NotificationChannel(id, name, 3)\n    val c = _c.asSharedFlow()\n" +
+            "    fun d(e: Channel<Int>) = e.receiveAsFlow()\n    // val f = Channel<Unit>()\n    val g = repository.shareIn(scope, started)\n"
+        assertEquals(lines(), row("NoEventStreamInViewModel", other))
+    }
+
+    @Test
+    fun a_private_stream_into_the_view_model_is_no_event() {
+        val inputs = "    private val refreshRequests = MutableSharedFlow<Unit>()\n    private val retryTrigger = MutableSharedFlow<Unit>(replay = 1)\n" +
+            "    private val inputFlow =\n        MutableSharedFlow<Mode>()\n    private val internalActionChannel: Channel<A> = Channel(1)\n"
+        assertEquals(lines(), row("NoEventStreamInViewModel", inputs))
+        val shown = "    val refreshFinished = MutableSharedFlow<Unit>()\n    internal val actionFeedback = MutableSharedFlow<String>()\n" +
+            "    private val _refresh = MutableSharedFlow<Unit>()\n    val f =\n        MutableSharedFlow<(Int) -> Unit>()\n" +
+            "    @Suppress(\"NoEventStreamInViewModel\") // reason: y\n    private val gestures = MutableSharedFlow<G>()\n"
+        assertEquals(lines(1, 2, 3, 4), row("NoEventStreamInViewModel", shown))
+    }
+
+    @Test
+    fun a_private_stream_is_judged_by_the_words_of_its_name() {
+        fun streams(vararg names: String) = names.joinToString("") { "    private val $it = Channel<A>()\n" }
+        val inputs = streams("userIntents", "intentChannel", "searchQuery", "reloadRequests", "loadMore", "uiAction", "refresh", "inputs")
+        assertEquals(lines(), row("NoEventStreamInViewModel", inputs))
+        val events = streams(
+            "transactionEvents", "interactions", "navigationActionChannel", "refreshFailedEvents", "retryFailedChannel", "loading",
+        )
+        assertEquals(lines(1, 2, 3, 4, 5, 6), row("NoEventStreamInViewModel", events))
+    }
+
+    @Test
+    fun an_event_stream_is_found_in_the_other_forms_of_a_property() {
+        val text = "    val a: SharedFlow<E>\n        field: MutableSharedFlow<E> = MutableSharedFlow()\n" +
+            "    val b by lazy(LazyThreadSafetyMode.NONE) { Channel<E>() }\n    val c: Channel<E> by lazy { Channel() }\n" +
+            "    val d: SharedFlow<E>\n        = MutableSharedFlow()\n    val e\n        by lazy { Channel<E>() }\n" +
+            "    val f:\n        Channel<E> = Channel()\n    val g: Int\n    val h = x.Channel\n"
+        assertEquals(lines(1, 3, 4, 5, 7, 9), row("NoEventStreamInViewModel", text))
+    }
+
+    @Test
     fun a_key_is_serializable_in_any_order_of_its_annotations() {
         val keys = "@Serializable\n@Deprecated(\"x\", ReplaceWith(\"y\"))\ndata class A(val id: String) : NavKey\n\n" +
             "@Serializable\n@SerialName(\n    \"home\",\n)\ndata object B : NavKey\n\n" +
@@ -622,5 +666,58 @@ class StructureTestCases {
         val permissions = "<m>\n<uses-permission android:name=\"android.permission.INTERNET\" />\n" +
             "<uses-permission\n  android:name=\"android.permission.CAMERA\" />\n<!-- <uses-permission /> -->\n</m>\n"
         assertEquals(lines(3), row("ManifestPermissionAllowList", permissions, "app/src/main/AndroidManifest.xml"))
+    }
+
+    @Test
+    fun the_names_of_source_sets_cover_variants_and_multiplatform() {
+        val main = listOf("main", "commonMain", "androidMain", "iosMain")
+        val tests = listOf(
+            "test", "testDebug", "testFixtures", "androidTest", "androidTestDebug", "commonTest", "androidUnitTest",
+        )
+        (main + tests).forEach { file("core/src/$it/kotlin/A.kt", "") }
+        assertEquals(emptyList<String>(), unreadSourceSets(root, listOf(MAIN, TESTS)))
+        assertEquals(main.map { "core/src/$it" }.sorted(), unreadSourceSets(root, listOf(TESTS)).map { it.substringBefore(":") })
+    }
+
+    @Test
+    fun a_source_set_that_nobody_named_is_told_once() {
+        file("app/src/demo/kotlin/a/src/A.kt", "")
+        file("app/src/demo/kotlin/B.kt", "")
+        file("app/src/debug/res/values/strings.xml", "<resources/>")
+        file("app/src/main/kotlin/C.kt", "")
+        file("app/build/src/x/D.kt", "")
+        file("tool/src/E.kt", "")
+        assertEquals(
+            listOf("app/src/demo: neither MAIN nor TESTS covers it. Add it there or, with a reason, to LEFT_OUT"),
+            unreadSourceSets(root, listOf(MAIN, TESTS)),
+        )
+        assertEquals(emptyList<String>(), unreadSourceSets(root, listOf(MAIN, TESTS, "demo")))
+    }
+
+    @Test
+    fun a_flavour_with_only_a_manifest_is_told_and_a_folder_src_above_the_modules_is_no_source_set() {
+        file("app/src/demo/AndroidManifest.xml", "<manifest/>")
+        file("app/src/main/AndroidManifest.xml", "<manifest/>")
+        file("src/app/src/main/kotlin/A.kt", "")
+        file("src/lib/src/demo/kotlin/B.kt", "")
+        assertEquals(
+            listOf("app/src/demo", "src/lib/src/demo"),
+            unreadSourceSets(root, listOf(MAIN, TESTS)).map { it.substringBefore(":") },
+        )
+    }
+
+    @Test
+    fun the_rows_of_the_template_read_every_main_and_test_source_set() {
+        file("core/src/commonMain/kotlin/Db.kt", "val d = b.fallbackToDestructiveMigration(true)\n")
+        file("core/src/androidMain/kotlin/HomeViewModel.kt", "import android.app.Activity\n")
+        file("core/src/commonTest/kotlin/T.kt", "val s = java.lang.Thread.sleep(1)\n")
+        val hits = problems(root, BANS, SHAPES).filter { it.startsWith("core/") }.map { it.split(": ")[1] }
+        assertEquals(listOf("NoDestructiveMigrationInMain", "NoSleepInTests", "ViewModelNoAndroidTypes"), hits.sorted())
+    }
+
+    @Test
+    fun no_row_of_the_template_names_a_source_set_by_hand() {
+        val globs = (BANS + SHAPES).flatMap { it.inside }
+        assertEquals(emptyList<String>(), globs.filter { MAIN !in it && TESTS !in it && Regex("""/src/\w""").containsMatchIn(it) })
     }
 }

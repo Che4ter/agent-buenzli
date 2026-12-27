@@ -1,23 +1,33 @@
-// From agent-buenzli, stacks/android/templates/StructureTest.kt. The tables BANS and SHAPES are the project's own; a
-// newer version of the template replaces the part below them.
+// From agent-buenzli, stacks/android/templates/StructureTest.kt. The source sets and the tables BANS and SHAPES are the
+// project's own; a newer version of the template replaces the part below them.
 package com.example.app
 
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/** The folders below `src` that hold the app's code. Add your flavours and build types: `{main,*Main,demo,debug}`. */
+internal const val MAIN = "{main,*Main}"
+
+/** The folders below `src` that hold tests and what only tests use. */
+internal const val TESTS = "{test*,*Test*}"
+
+/** Folders below `src` that no row reads, each with its reason. */
+internal val LEFT_OUT = listOf<String>()
+
 /** Which files do not name what. Take the rows that fit, with the folders and packages of the project. */
 internal val BANS = listOf(
     // ANDARCH-01: the data layer knows nothing of the UI.
-    Ban("LayersPointDown", inside = listOf("app/src/main/**/data/**.kt"), packages = listOf("com.example.app.ui")),
+    Ban("LayersPointDown", inside = listOf("app/src/$MAIN/**/data/**.kt"), packages = listOf("com.example.app.ui")),
     // ANDARCH-03: the UI takes its data from repositories.
     Ban(
         "NoDataSourceInUi",
-        inside = listOf("app/src/main/**/ui/**.kt"),
+        inside = listOf("app/src/$MAIN/**/ui/**.kt"),
         packages = listOf("com.example.app.data.db"),
         names = listOf("androidx.room", "androidx.room3", "androidx.datastore", "okhttp3", "io.ktor.client"),
     ),
-    // ANDARCH-10: a pure module stays free of Android.
+    // ANDARCH-10: a pure module stays free of Android. Name only modules such as model and domain: one that holds Room
+    // in `commonMain` is not pure.
     Ban(
         "NoAndroidInPureModules",
         inside = listOf("model/src/**.kt"),
@@ -27,7 +37,7 @@ internal val BANS = listOf(
     // KT-15: domain time comes from an injected clock.
     Ban(
         "NoClockSystemOutsideContainer",
-        inside = listOf("app/src/main/**/data/**.kt", "model/src/**.kt"),
+        inside = listOf("app/src/$MAIN/**/data/**.kt", "model/src/**.kt"),
         names = listOf(
             "kotlin.time.Clock.System",
             "kotlinx.datetime.Clock.System",
@@ -38,13 +48,13 @@ internal val BANS = listOf(
     // ANDDATA-18: no release build throws the user's data away.
     Ban(
         "NoDestructiveMigrationInMain",
-        inside = listOf("**/src/main/**.kt"),
+        inside = listOf("**/src/$MAIN/**.kt"),
         names = listOf("", "From", "OnDowngrade").map { "*.fallbackToDestructiveMigration$it" },
     ),
     // ANDSEC-17: one wrapper logs. The calls, since a level such as Log.ERROR is no log line.
     Ban(
         "NoDirectAndroidLog",
-        inside = listOf("**/src/main/**.kt"),
+        inside = listOf("**/src/$MAIN/**.kt"),
         names = listOf("v", "d", "i", "w", "e", "wtf", "println").map { "android.util.Log.$it" },
         owners = listOf("app/src/main/kotlin/com/example/app/AppLog.kt"),
     ),
@@ -53,13 +63,13 @@ internal val BANS = listOf(
     // KTTEST-05: a test waits for a condition, not for a time.
     Ban(
         "NoSleepInTests",
-        inside = listOf("**/src/{test,androidTest}/**.kt"),
+        inside = listOf("**/src/$TESTS/**.kt"),
         names = listOf("java.lang.Thread.sleep", "android.os.SystemClock.sleep"),
     ),
     // ANDUI-08: a ViewModel outlives the activity. The Context has its row in SHAPES.
     Ban(
         "ViewModelNoAndroidTypes",
-        inside = listOf("**/src/main/**ViewModel.kt"),
+        inside = listOf("**/src/$MAIN/**ViewModel.kt"),
         names = listOf(
             "android.app.Activity",
             "android.app.Application",
@@ -72,19 +82,19 @@ internal val BANS = listOf(
     // ANDUI-02: a stream stops when nobody looks.
     Ban(
         "StateInWhileSubscribed",
-        inside = listOf("**/src/main/**ViewModel.kt"),
+        inside = listOf("**/src/$MAIN/**ViewModel.kt"),
         names = listOf("Eagerly", "Lazily").map { "kotlinx.coroutines.flow.SharingStarted.$it" },
     ),
     // ANDUI-47: motion comes from the theme. The folder of the design system stays out of `inside`.
     Ban(
         "NoRawAnimationSpecInUi",
-        inside = listOf("app/src/main/**/ui/**.kt"),
+        inside = listOf("app/src/$MAIN/**/ui/**.kt"),
         names = listOf("androidx.compose.animation.core.tween", "androidx.compose.animation.core.spring"),
     ),
     // AND-04: the user's locale formats what the user reads.
     Ban(
         "NoFixedLocaleInUi",
-        inside = listOf("app/src/main/**/ui/**.kt"),
+        inside = listOf("app/src/$MAIN/**/ui/**.kt"),
         names = listOf("US", "UK", "ENGLISH", "GERMANY", "GERMAN", "FRANCE", "FRENCH").map { "java.util.Locale.$it" },
     ),
     // ANDDATA-12: no reflection in serialization.
@@ -103,13 +113,13 @@ internal val SHAPES = listOf(
     // ANDUI-08: a Context that is held; the parameter of one call is not.
     Shape(
         "ViewModelNoAndroidTypes",
-        inside = listOf("**/src/main/**ViewModel.kt"),
+        inside = listOf("**/src/$MAIN/**ViewModel.kt"),
         finds = Regex("""\bva[lr]\s+\w+\s*:\s*(?:[\w.]+\.)?Context\b"""),
     ),
     // ANDUI-28: a list of data has keys, by name or as the second argument. A fixed number of items needs none.
     Shape(
         "LazyItemsHaveKey",
-        inside = listOf("**/src/main/**.kt"),
+        inside = listOf("**/src/$MAIN/**.kt"),
         finds = Regex("""(?<![\w.])(?<!fun )(?<!fun <[^>\n]{1,60}> )items(?:Indexed)?\s*\("""),
         unless = Regex(
             """\bkey\s*=\s*+(?!null\b)|^\w+\s*\([^,]*,\s*+(?!\w+\s*=(?!=)|null\b)[\w:({]|""" +
@@ -120,7 +130,7 @@ internal val SHAPES = listOf(
     // argument of BackHandler; that of NavigationBackHandler is the state.
     Shape(
         "BackHandlerHasEnabledArg",
-        inside = listOf("**/src/main/**.kt"),
+        inside = listOf("**/src/$MAIN/**.kt"),
         finds = Regex("""(?<![\w.])(?<!fun )(?:BackHandler\s*[({]|NavigationBackHandler\s*\()"""),
         unless = Regex(
             """\b(?:enabled|isBackEnabled)\s*=\s*+(?!true\s*(?:,|$))|""" +
@@ -131,7 +141,7 @@ internal val SHAPES = listOf(
     // ANDUI-40: colours live in the theme.
     Shape(
         "NoRawColorOutsideTheme",
-        inside = listOf("**/src/main/**.kt"),
+        inside = listOf("**/src/$MAIN/**.kt"),
         finds = Regex("""(?<![\w.])Color\(\s*(?:\w+\s*=\s*)?0x\w+"""),
         owners = listOf("app/src/main/kotlin/com/example/app/ui/theme/Color.kt"),
     ),
@@ -139,18 +149,34 @@ internal val SHAPES = listOf(
     // function outside a class looks like a member; a project that indents by two spaces writes {0,2}.
     Shape(
         "NoPublicMutableFlow",
-        inside = listOf("**/src/main/**{ViewModel,Repository}.kt"),
+        inside = listOf("**/src/$MAIN/**{ViewModel,Repository}.kt"),
         finds = Regex(
             """(?m)^(?: {0,4}|\t)(?:@[\w.:]+(?:\([^()\n]*\))?[ \t]+)*+""" +
                 """(?:(?:public|protected|internal|override|open|final)\s+)*+va[lr]\s+\w+\s*""" +
                 """(?:[:=]|by\s+lazy\s*\{)\s*Mutable(?:State|Shared)Flow\b""",
         ),
     ),
+    // ANDUI-04: a result is state that the UI consumes. A private stream into the ViewModel is none; only its name
+    // tells it (`refreshRequests`, `userIntents`), and `_refresh` is the name of one that the UI sees.
+    Shape(
+        "NoEventStreamInViewModel",
+        inside = listOf("**/src/$MAIN/**ViewModel.kt"),
+        finds = Regex(
+            """(?:\bprivate\s+)?\bva[lr]\s+\w++\s*+(?::\s*+[^=\n]+)?\s*+(?:field\b\s*+(?::[^=\n]+)?\s*+)?""" +
+                """(?:=|\bby\s+lazy\s*(?:\([^()\n]*\)\s*)?\{)\s*""" +
+                """(?:[\w.]+\.)?(?:MutableSharedFlow|Channel)\s*(?:<[^={};]{1,200}?>)?\s*\(""",
+        ),
+        unless = Regex(
+            """^private\s+va[lr]\s+(?!_)(?!\w*(?i:event|effect|fail|error|navigat|feedback|result|finish|message))""" +
+                """(?:(?:refresh|reload|retry|load|input|action|intent|query|trigger)|""" +
+                """\w*(?:Refresh|Reload|Retry|Load|Input|Action|Intent|Query|Trigger))s?(?![a-z])""",
+        ),
+    ),
     // ANDUI-63: a key that is not serializable breaks when the back stack is saved. Keys below a type of your own:
     // put its name beside NavKey.
     Shape(
         "NavKeysSerializable",
-        inside = listOf("**/src/main/**.kt"),
+        inside = listOf("**/src/$MAIN/**.kt"),
         finds = Regex(
             """(?m)^(?:[ \t]*+@[\w.]+(?:\((?:[^()]++|\((?:[^()]++|\([^()]*+\))*+\))*+\))?\s+)*+[ \t]*+""" +
                 """((?:(?:data|internal|private|public|open|final)\s+)*+(?:class|object)\s+\w+(?:\s*<[^>\n]*>)?""" +
@@ -161,7 +187,7 @@ internal val SHAPES = listOf(
         unless = Regex("""@(?:[\w.]+\.)?Serializable\b"""),
     ),
     // KTTEST-12: names that every device accepts.
-    Shape("NoBacktickTestNames", inside = listOf("**/src/{test,androidTest}/**.kt"), finds = Regex("""\bfun\s+`""")),
+    Shape("NoBacktickTestNames", inside = listOf("**/src/$TESTS/**.kt"), finds = Regex("""\bfun\s+`""")),
     // KT-11: no exemption without a reason.
     Shape(
         "SuppressionHasReason",
@@ -187,7 +213,7 @@ internal val SHAPES = listOf(
     // ANDSEC-01: a new permission is a decision; the reviewed ones stand here.
     Shape(
         "ManifestPermissionAllowList",
-        inside = listOf("**/src/main/AndroidManifest.xml"),
+        inside = listOf("**/src/$MAIN/AndroidManifest.xml"),
         finds = Regex("""<uses-permission\b"""),
         unless = Regex(
             """["']android\.permission\.(?:INTERNET|POST_NOTIFICATIONS)["']|""" +
@@ -197,11 +223,17 @@ internal val SHAPES = listOf(
 )
 
 class StructureTest {
+    private val root = generateSequence(File("").absoluteFile) { it.parentFile }
+        .first { File(it, "settings.gradle.kts").exists() || File(it, "settings.gradle").exists() }
+
     @Test
     fun files_name_nothing_that_is_banned_there() {
-        val root = generateSequence(File("").absoluteFile) { it.parentFile }
-            .first { File(it, "settings.gradle.kts").exists() || File(it, "settings.gradle").exists() }
         assertEquals("", problems(root, BANS, SHAPES).joinToString("\n"))
+    }
+
+    @Test
+    fun every_source_set_is_main_or_test() {
+        assertEquals("", unreadSourceSets(root, listOf(MAIN, TESTS) + LEFT_OUT).joinToString("\n"))
     }
 }
 
@@ -274,9 +306,7 @@ internal sealed interface Row {
 
 /** Every place that breaks a row, and every glob, package and owner that no longer fits the project. */
 internal fun problems(root: File, bans: List<Ban>, shapes: List<Shape> = emptyList()): List<String> {
-    val files = root.walkTopDown()
-        .onEnter { it == root || !it.name.startsWith(".") && !it.isBuildOutput(root) }
-        .filter { it.isFile && it.extension in READERS }
+    val files = root.sources()
         .associate { it.pathIn(root) to lazy { READERS.getValue(it.extension)(it.readText().removePrefix("\uFEFF")) } }
         .toSortedMap()
     val packages by lazy { files.values.mapNotNull { (it.value as? KotlinFile)?.itsPackage }.toSet() }
@@ -294,6 +324,27 @@ internal fun problems(root: File, bans: List<Ban>, shapes: List<Shape> = emptyLi
             }
     }
 }
+
+/** The folders `src/<name>` with Kotlin files or a manifest whose name none of [sets] covers, so that rows can miss them. */
+internal fun unreadSourceSets(root: File, sets: List<String>): List<String> {
+    val known = sets.map { it.asGlob() }
+    return root.sources().filter { it.extension == "kt" || it.name == "AndroidManifest.xml" }
+        .mapNotNull { file ->
+            val folders = file.pathIn(root).split('/').dropLast(1)
+            // the modules, or a package, can lie below a folder `src` of their own
+            val sets = folders.indices.filter { folders[it] == "src" && it + 1 < folders.size }.map { folders.take(it + 2) }
+            sets.lastOrNull()?.takeIf { sets.none { path -> known.any { it.matches(path.last()) } } }
+        }
+        .distinct()
+        .map { set -> set.joinToString("/") +
+            ": neither MAIN nor TESTS covers it. Add it there or, with a reason, to LEFT_OUT" }
+        .sorted().toList()
+}
+
+/** The files that a row can read, without hidden folders and build output. */
+private fun File.sources() = walkTopDown()
+    .onEnter { it == this || !it.name.startsWith(".") && !it.isBuildOutput(this) }
+    .filter { it.isFile && it.extension in READERS }
 
 private fun File.pathIn(root: File) = relativeTo(root).invariantSeparatorsPath
 

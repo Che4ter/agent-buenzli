@@ -1,10 +1,11 @@
-"""Markdown code fences as the export reads them: scripts/export-stage strips no private marker inside one,
-and the dead-link rule of scripts/denylist-scan --export reads no link there.
+"""The one reader of Markdown code fences: scripts/export-stage strips no private marker inside one, the
+dead-link rule of scripts/denylist-scan --export reads no link there, and scripts/changelog_sections.py no heading.
 """
 
 import re
 
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# After a backtick run no further backtick: such a line is inline code (CommonMark 0.31.2, section 4.5).
+FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
 
 
 def fence_step(fence, line):

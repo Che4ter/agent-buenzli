@@ -205,7 +205,7 @@ defmodule Buenzli.Ratchets do
   def write(opts \\ []) do
     counts = measure(opts)
     # With the flag the old file is not read, so one that does not evaluate is replaced too.
-    rises = if opts[:allow_rise], do: [], else: rises(counts, opts)
+    rises = if opts[:allow_rise], do: [], else: rises(counts, committed(opts), opts)
 
     if rises == [] do
       file = ratchet_file(opts)
@@ -217,8 +217,9 @@ defmodule Buenzli.Ratchets do
     end
   end
 
-  defp rises(counts, opts) do
-    committed = committed(opts)
+  @doc "One line per count of `counts` that is above its count in `committed`."
+  @spec rises(map(), map(), keyword()) :: [String.t()]
+  def rises(counts, committed, opts \\ []) do
     file = options(opts)[:ratchet_file]
 
     for {key, now} <- Enum.sort(counts),

@@ -1,4 +1,4 @@
-<!-- checked: v0.10.0 -->
+<!-- checked: v0.11.0 -->
 
 <p align="center"><img src="docs/assets/buenzli/buenzli.svg" alt="Agent Bünzli" width="128"></p>
 
@@ -92,7 +92,7 @@ The check itself only reads: it writes no file and runs no installer, `mix` or n
 - For a review of the architecture no skill is needed: one sentence worked better than a skill, see [Review of the architecture](core/process/working-with-agents.md#10-review-of-the-architecture-on-request).
 - One skill runs only on request: `find-faults` searches one area for what a user can meet that is wrong, brings the faults together by the structural cause that let them happen, and changes nothing.
 - The decline command writes the plugin's data folder, outside the workspace: a sandboxed shell (Codex workspace-write, Claude Code's sandbox) may refuse it or ask first. Two decline calls at the same moment may lose one record; run the command again.
-- The plugin reads projects pinned within the last two minor releases (0.9 to 0.10); outside that range the item names the fix (`buenzli refresh` for a pin it can move, else bump the pin by hand; or update the plugin) ([ADR 0009](docs/decisions/0009-supported-version-range.md)). Inside it an optional item asks whether to refresh a pin of an older minor version; a no holds for the plugin's current minor version ([ADR 0011](docs/decisions/0011-rule-refresh-on-a-branch.md)). With `[refresh] auto = true` every older final pin is refreshed without a question ([Move a project's rules](#install)).
+- The plugin reads projects pinned within the last two minor releases (0.10 to 0.11); outside that range the item names the fix (`buenzli refresh` for a pin it can move, else bump the pin by hand; or update the plugin) ([ADR 0009](docs/decisions/0009-supported-version-range.md)). Inside it an optional item asks whether to refresh a pin of an older minor version; a no holds for the plugin's current minor version ([ADR 0011](docs/decisions/0011-rule-refresh-on-a-branch.md)). With `[refresh] auto = true` every older final pin is refreshed without a question ([Move a project's rules](#install)).
 - The Adopt section of each stack README ([Elixir](stacks/elixir/README.md#adopt), [Android](stacks/android/README.md#adopt), [Go](stacks/go/README.md#adopt), [Rust](stacks/rust/README.md#adopt)) lists the same steps for doing them by hand.
 
 Steps that stay manual, each with its reason:

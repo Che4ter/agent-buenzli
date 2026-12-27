@@ -96,6 +96,7 @@ func wire() cli.Wiring {
 	// The two handlers built from tables take them after the goldentest additions.
 	o := setupOptions()
 	o.Detectors, o.PinnedVersions, o.PinRefreshes = w.SetupDetectors, w.PinnedVersions, w.PinRefreshes
+	o.RefreshRefusal = refresh.Options{Movers: w.Movers}.Refusal
 	w.Handlers["core.setup_check"] = setup.Handler(o)
 	w.Handlers["core.spec_phase"] = speccheck.NewHandler(w.StackDetectors, w.Resolvers)
 	return w

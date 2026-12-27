@@ -184,6 +184,17 @@ func TestNoGlobOverAPath(t *testing.T) {
 	only(t, "filepath.Glob", hits(t, root, files, regexp.MustCompile(`filepath\.Glob\(`)), nil)
 }
 
+// TestNoNanosecondDeadline: a test that wants a deadline in the past takes one that is, as
+// context.WithDeadline with an old time. A deadline 1 ns ahead has not passed yet when the next
+// lines run on a coarse clock (Windows), so the code under test takes the other way now and then.
+func TestNoNanosecondDeadline(t *testing.T) {
+	root := repoRoot(t)
+	files := goFiles(t, root, true, "core", "stacks", "harnesses", "scripts")
+	for _, h := range hits(t, root, files, regexp.MustCompile(`\btime\.Nanosecond\b`)) {
+		t.Errorf("a 1 ns deadline: %s (use one that has passed)", h)
+	}
+}
+
 // TestProjectFilesReadThroughFileio: a file is opened through core/go/fileio (non-blocking, regular
 // files only, capped); the listed sites open something else.
 func TestProjectFilesReadThroughFileio(t *testing.T) {

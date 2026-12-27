@@ -16,7 +16,7 @@ paths:
 - **ANDUI-01** A ViewModel exposes its screen state as one `val uiState: StateFlow<XUiState>` (immutable, KT-02); add a second stream only for unrelated data.
 - **ANDUI-02** Stream-derived state is built with `combine(…).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), XUiState.Loading)`; the initial value is an explicit `Loading` state, never an empty `Ready`. *prevents* a cold start that flashes "nothing here". *(check: structure test StateInWhileSubscribed)*
 - **ANDUI-03** The UI collects with `collectAsStateWithLifecycle()`, never `collectAsState()`, and never reads `StateFlow.value` in composition. *(check: lint StateFlowValueCalledInComposition)*
-- **ANDUI-04** No one-off events from ViewModel to UI: no `Channel` or `SharedFlow` event streams. A result (saved, failed, navigate) becomes state that the UI consumes and then reports back with an action. *(review)*
+- **ANDUI-04** No one-off events from ViewModel to UI: no `Channel` or `SharedFlow` event streams. A result (saved, failed, navigate) becomes state that the UI consumes and then reports back with an action. *(check: structure test NoEventStreamInViewModel)*
 - **ANDUI-05** UiState holds data, not strings that need `Resources`; resolution in the composable: AND-02.
 - **ANDUI-06** An error shown to the user is a string resource chosen from the error kind in one mapping (WRITE-05), never `exception.message`. *prevents* untranslated text and leaked internals.
 

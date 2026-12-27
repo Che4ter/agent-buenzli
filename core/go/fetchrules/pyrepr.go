@@ -13,13 +13,33 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
+// maxReprRunes bounds a value in a refusal message (policy): a longer one ends in " ...".
+const maxReprRunes = 2000
+
 // pyRepr is the text of a decoded TOML value in refusal messages, in Python repr form (kept
-// byte-identical with 0.4.0 output; tests pin it); a table's keys come out sorted.
+// byte-identical with 0.4.0 output up to maxReprRunes; tests pin it); a table's keys come out sorted.
 func pyRepr(v any) string { return reprValue(v, nil) }
 
 // reprValue is pyRepr with the keys of a table in document order: a key is placed by the first
 // position of its name in the decoder's key list (a table's own order is not kept past the decoder).
 func reprValue(v any, keys []toml.Key) string {
+	pos := make(map[string]int, len(keys))
+	for i, k := range keys {
+		if len(k) > 0 {
+			if _, seen := pos[k[len(k)-1]]; !seen {
+				pos[k[len(k)-1]] = i
+			}
+		}
+	}
+	text := reprAt(v, pos)
+	if r := []rune(text); len(r) > maxReprRunes {
+		return string(r[:maxReprRunes]) + " ..."
+	}
+	return text
+}
+
+// reprAt is the whole text of reprValue; pos places the keys of a table.
+func reprAt(v any, pos map[string]int) string {
 	switch t := v.(type) {
 	case nil:
 		return "None"
@@ -39,18 +59,10 @@ func reprValue(v any, keys []toml.Key) string {
 	case []any:
 		parts := make([]string, len(t))
 		for i, x := range t {
-			parts[i] = reprValue(x, keys)
+			parts[i] = reprAt(x, pos)
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	case map[string]any:
-		pos := map[string]int{}
-		for i, k := range keys {
-			if len(k) > 0 {
-				if _, seen := pos[k[len(k)-1]]; !seen {
-					pos[k[len(k)-1]] = i
-				}
-			}
-		}
 		names := sortedKeys(t)
 		slices.SortStableFunc(names, func(a, b string) int {
 			pa, okA := pos[a]
@@ -67,7 +79,7 @@ func reprValue(v any, keys []toml.Key) string {
 		})
 		parts := make([]string, 0, len(names))
 		for _, k := range names {
-			parts = append(parts, pyReprStr(k)+": "+reprValue(t[k], keys))
+			parts = append(parts, pyReprStr(k)+": "+reprAt(t[k], pos))
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	}

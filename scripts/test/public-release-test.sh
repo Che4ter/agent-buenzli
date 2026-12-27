@@ -89,7 +89,8 @@ use() {
   git -C "$pub" remote set-url origin "$remote" 2>/dev/null
   BUENZLI_EXPORT_LOG="$d/exports.log"; export BUENZLI_EXPORT_LOG
 }
-rel() { "$repo/scripts/public-release" "$@"; }
+# every run names HEAD as the commit whose Windows run was green; the cases of windows-green call the script itself
+rel() { "$repo/scripts/public-release" --windows-green HEAD "$@"; }
 state() { # refs, status, files and log rows: equal before and after = untouched
   git -C "$pub" for-each-ref --format='%(refname) %(objectname)'
   git -C "$pub" status --porcelain --ignored -uall
@@ -634,6 +635,28 @@ J
 commit placeholder; regen placeholder
 out=$(rel "$pub" 2>&1); rc=$?
 if [ "$rc" = 2 ] && echo "$out" | grep -q 'placeholder pin and the public clone has no' && [ "$(ncommits)" = 0 ]; then ok "a clone without a catalogue is refused"; else bad "$rc $out"; fi
+)
+# --- the Windows run of the commit, asked for before every export --------------
+( use windows-green released
+echo 'doc 2' > "$repo/docs/a.md"; commit doc2; tested=$(git -C "$repo" rev-parse HEAD)
+before=$(state)
+out=$("$repo/scripts/public-release" "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'gh workflow run ci.yml -f only=windows --ref' && echo "$out" | grep -q -e "--windows-green $tested" && [ "$before" = "$(state)" ]; then ok "a run without --windows-green stops, names the command and the commit, and touches nothing"; else bad "$rc $out"; fi
+out=$("$repo/scripts/public-release" --dry-run "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ] && echo "$out" | grep -q 'gh workflow run ci.yml -f only=windows --ref'; then ok "a dry run only prints the command"; else bad "$rc $out"; fi
+out=$("$repo/scripts/public-release" --windows-green no-such-rev "$pub" 2>&1); rc=$?
+if [ "$rc" = 2 ] && echo "$out" | grep -q 'no-such-rev is not a commit here'; then ok "an unknown commit is refused"; else bad "$rc $out"; fi
+echo 'doc 3' > "$repo/docs/a.md"; commit doc3
+out=$("$repo/scripts/public-release" --windows-green "$tested" "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && echo "$out" | grep -q 'docs/a.md' && [ "$before" = "$(state)" ]; then ok "a commit that changed since the green run is refused, the file is named"; else bad "$rc $out"; fi
+git -C "$repo" checkout -q -b side "$tested"; echo 'side' > "$repo/docs/a.md"; commit side; side=$(git -C "$repo" rev-parse HEAD); git -C "$repo" checkout -q -
+out=$("$repo/scripts/public-release" --windows-green "$side" "$pub" 2>&1); rc=$?
+if [ "$rc" = 1 ] && [ "$before" = "$(state)" ]; then ok "the green run of another line of history does not count"; else bad "$rc $out"; fi
+tested=$(git -C "$repo" rev-parse HEAD)
+echo note > "$repo/$ev/note.txt"; mkdir -p "$repo/harnesses"; echo x >> "$repo/harnesses/toolchain-exemptions.txt"; printf 'sums-two\n' > "$repo/SHA256SUMS"; commit pin
+cp "$repo/SHA256SUMS" "$repo/binaries-src"; git -C "$repo" update-index --assume-unchanged binaries-src
+out=$("$repo/scripts/public-release" --windows-green "$tested" "$pub" 2>&1); rc=$?
+if [ "$rc" = 0 ]; then ok "what no Windows job reads (the stamp of the binaries, private notes) may change after the run"; else bad "$rc $out"; fi
 )
 ( use untracked-go base
 mkdir -p "$repo/core"; echo 'package x' > "$repo/core/x.go"

@@ -62,16 +62,17 @@ func writeReport(w io.Writer, r Result) {
 	fmt.Fprintf(w, "\nNext: read the diff with `git diff HEAD...%s`, run the project's checks on that branch, then merge it.\n", r.Branch)
 }
 
-// writeCI lists the workflow lines that install another version. With none, a project that pins by
+// writeCI lists the workflow lines that install another version or do not say which. With none and every
+// workflow read, a project that pins by
 // `ref`, and so installs the binary itself, hears where the refresh looked.
 func writeCI(w io.Writer, r Result) {
 	switch {
 	case len(r.CI) > 0:
-		fmt.Fprintln(w, "\nCI lines that install another version, or do not say which (not edited; correct them before you merge):")
+		fmt.Fprintln(w, "\nCI lines that install another version, or do not say which (not edited; correct them before you merge, with any checksum beside them):")
 		for _, l := range r.CI {
 			fmt.Fprintln(w, "  "+l)
 		}
-	case r.ByRef:
+	case r.ByRef && !r.CIUnread:
 		fmt.Fprintln(w, "\nCI: no line found that installs another version; only .github/workflows was read.")
 	}
 }

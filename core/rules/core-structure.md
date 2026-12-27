@@ -21,3 +21,4 @@ code: true
 
 - **STRUCT-05** `(policy)` Code that only tests reach is wired into a production path or not merged. *prevents* a feature that passes review and tests but no user can run.
 - **STRUCT-06** `(policy)` A cap (a list size, a batch length, a retry count, a cut-off) states the measurement it rests on, or is marked unmeasured in a comment. *prevents* a guessed limit silently losing data as input grows.
+- **STRUCT-07** `(policy)` A limit, deadline or condition of the domain has one named definition; every screen, job and message calls it. *prevents* two places that disagree once one changes.

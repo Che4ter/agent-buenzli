@@ -1,6 +1,6 @@
 # CI for the public repo: runs on pushes to main (the export) and release/** branches, and by hand.
 # In a private repo the jobs on macOS and Windows runners (setup-scripts, go-windows) start only by hand: their minutes
-# are billed at a multiple of Linux minutes. By hand: gh workflow run ci.yml --ref <branch>.
+# are billed at a multiple of Linux minutes. By hand, only these two: gh workflow run ci.yml -f only=windows --ref <branch>.
 # Every check step has `if: !cancelled()`: one run reports all failures, so they are fixed together with one push.
 # No pull_request_target, no secrets, read-only token. Runner pinned (not ubuntu-latest):
 # setup-beam maps the image to prebuilt OTP builds, and a new image can lack them. The repo accepts issues, not pull requests.
@@ -21,6 +21,12 @@ on:
   push:
     branches: [main, "release/**"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "windows: only go-windows and setup-scripts, what a release needs"
+        type: choice
+        default: all
+        options: [all, windows]
 
 permissions:
   contents: read
@@ -31,6 +37,7 @@ env:
 jobs:
   elixir-checks:
     name: Elixir package (test, format, compile, credo)
+    if: ${{ inputs.only != 'windows' }}
     runs-on: ubuntu-26.04
     defaults:
       run:
@@ -74,6 +81,7 @@ jobs:
   elixir-next:
     # allowed to fail: shows the new narrowing warnings of 1.21 early (C-8)
     name: Elixir 1.21 pre-release (allowed to fail)
+    if: ${{ inputs.only != 'windows' }}
     runs-on: ubuntu-26.04
     continue-on-error: true
     defaults:
@@ -114,6 +122,7 @@ jobs:
 
   shell-tests:
     name: Shell tests (scripts, shellcheck, plugin hooks, skills)
+    if: ${{ inputs.only != 'windows' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -266,6 +275,7 @@ jobs:
 
   python-tests:
     name: Python tests (pytest, markdown links, ruff, pip-audit)
+    if: ${{ inputs.only != 'windows' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -286,6 +296,7 @@ jobs:
 
   go-checks:
     name: Go (gofmt, vet, staticcheck, govulncheck, test)
+    if: ${{ inputs.only != 'windows' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -329,6 +340,7 @@ jobs:
   # The go-checks and go-windows jobs run ./stacks/rust/... untagged, where a missing tool skips.
   rust-checks:
     name: Rust (hooks on the real tools, ban paths)
+    if: ${{ inputs.only != 'windows' }}
     runs-on: ubuntu-26.04
     env:
       RUSTUP_TOOLCHAIN: "1.101.0"

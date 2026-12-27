@@ -215,7 +215,7 @@ func walkRoot(ctx context.Context, start, top string, isFile func(string) bool) 
 }
 
 // mixFiles are the root mix.exs and those its apps can have. The apps folder's children are those a
-// glob "*" matches: hidden folders are skipped.
+// glob "*" matches: hidden folders are skipped, and so are plain files.
 func mixFiles(ctx context.Context, root string) []string {
 	apps := appsDir(ctx, filepath.Join(root, "mix.exs"))
 	if apps == "" {
@@ -227,7 +227,7 @@ func mixFiles(ctx context.Context, root string) []string {
 		mixscan.LogSkipped(ctx, root+"/"+apps, err)
 	}
 	for _, e := range entries { // ReadDir sorts by name, like sorted(glob)
-		if !strings.HasPrefix(e.Name(), ".") {
+		if !strings.HasPrefix(e.Name(), ".") && !e.Type().IsRegular() {
 			files = append(files, root+"/"+apps+"/"+e.Name()+"/mix.exs")
 		}
 	}

@@ -54,6 +54,10 @@ type Options struct {
 	// with the stack's own filters; false for no offer. For a stack whose pin PinnedVersions reads,
 	// core.stacks asks it in place of Probe.Refresh and offers no refresh without it.
 	PinRefreshes map[string]func(ctx context.Context, p Probe, root string) (Refresh, bool)
+	// RefreshRefusal says why `buenzli refresh` would refuse the pin at root, with the steps by
+	// hand; "" when it would not. Probe.Refresh asks it, so an item never names a command that is
+	// sure to refuse; nil (tests) means nothing is refused.
+	RefreshRefusal func(root string) (reason string, steps []string, err error)
 
 	goos     string                            // the OS the commands are rendered for; "" = runtime.GOOS (tests)
 	exePath  func() string                     // the running binary; nil = runningBinary (tests)
@@ -125,6 +129,8 @@ type Probe struct {
 	pinned map[string]func(root string) (string, error)
 	// pinRefresh are the run's pin refreshes by stack (Options.PinRefreshes).
 	pinRefresh map[string]func(ctx context.Context, p Probe, root string) (Refresh, bool)
+	// refreshRefusal is the run's Options.RefreshRefusal.
+	refreshRefusal func(root string) (reason string, steps []string, err error)
 	// binary is the binary's version ("" = version.String()).
 	binary string
 }
@@ -369,7 +375,7 @@ func (o Options) evaluate(ctx context.Context, log hooklog.Logger, ev model.Even
 		declines.minor = v.MinorTag()
 	}
 	base := Probe{Harness: ev.Harness, Start: ev.Start, Top: ev.Root, DataDir: env.DataDir, PluginRoot: pluginRoot(env),
-		Stacks: env.Stacks, StackRoots: env.StackRoots, Declined: declines.Has, configs: newConfigCache(o.readFile), memo: &runMemo{keys: map[string]*memoEntry{}}, log: log, goos: o.targetOS(), pinned: o.PinnedVersions, pinRefresh: o.PinRefreshes, binary: o.binary}
+		Stacks: env.Stacks, StackRoots: env.StackRoots, Declined: declines.Has, configs: newConfigCache(o.readFile), memo: &runMemo{keys: map[string]*memoEntry{}}, log: log, goos: o.targetOS(), pinned: o.PinnedVersions, pinRefresh: o.PinRefreshes, refreshRefusal: o.RefreshRefusal, binary: o.binary}
 	dctx, cancel := context.WithTimeout(ctx, o.deadline())
 	defer cancel()
 	chans := o.startDetectors(dctx, base, items, present)

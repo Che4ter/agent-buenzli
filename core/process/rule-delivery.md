@@ -386,9 +386,10 @@ never merges or pushes, and no hook runs it. Exit 0 the branch is made or there 
 refused with the steps by hand, 2 usage, Git, network or generator failure
 ([ADR 0011](../../docs/decisions/0011-rule-refresh-on-a-branch.md)). Read the diff with
 `git diff HEAD...<branch>`, then merge. CI installs `buenzli` from a version line of its own, which
-the command never edits. It reports only the lines of `.github/workflows` it can judge: a use of
-the setup action, or an install script with the version written out. Check other CI files, and a
-version that comes from a variable, by hand.
+the command never edits. It reads only `.github/workflows`, there the lines that name `buenzli` or
+the install script, and reports those with another version and those that install it and do not say
+which; a version set under a name in the same file is followed. Check other CI files, and a script
+whose name and arguments do not name `buenzli`, by hand.
 
 A run that ends before its clean-up (`SIGKILL`, a power cut, a second Ctrl-C or `SIGTERM` after
 the first, which ends the binary at once, or a closed terminal, whose `SIGHUP` it does not handle)

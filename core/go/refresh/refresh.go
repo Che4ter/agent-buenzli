@@ -94,7 +94,8 @@ type Result struct {
 	Notes       []string // what the user should know, the mover's notes first
 	Changelog   []byte   // see Moved
 	Rules       RuleChanges
-	CI          []string // lines of the project's workflows that install another version
+	CI          []string // lines of the project's workflows that install another version, or do not say which
+	CIUnread    bool     // a workflow could not be read, so CI may lack lines; Notes says so
 	Auto        bool     // [refresh] auto is set
 }
 
@@ -271,7 +272,8 @@ func (o Options) commit(ctx context.Context, at place, to goal, branch string, s
 	} else {
 		res.Rules = compareRules(before, after)
 	}
-	ci, ciNotes := ciLines(wt.dir, to.New)
+	ci, ciNotes, unread := ciLines(wt.dir, to.New)
+	res.CIUnread = unread
 	res.CI, res.Notes = ci, append(res.Notes, ciNotes...)
 	res.Auto = autoSet(root)
 	if err := o.passed(ctx, StepMoved); err != nil {
@@ -313,6 +315,21 @@ func autoSet(root string) bool {
 	}
 	auto, err := cfg.RefreshAuto()
 	return err == nil && auto
+}
+
+// Refusal says why Run would refuse the pin of the project at root, with the steps by hand; "" when
+// it would not. It reads the files at root, where Run reads HEAD, and only what the pin needs: a
+// link below deps, a changed branch or a missing commit is still Run's to refuse.
+func (o Options) Refusal(root string) (reason string, steps []string, err error) {
+	to, err := o.target()
+	if err == nil {
+		_, _, err = o.findPin(root, to)
+	}
+	var r *Refused
+	if errors.As(err, &r) {
+		return r.Reason, r.Steps, nil
+	}
+	return "", nil, err
 }
 
 // findPin returns the mover of the one pin at root and the pin, or a nil mover when the pin is at

@@ -4,6 +4,51 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release says 
 and lists its changes in one subsection per area (core, elixir, android, go, rust, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.11.0 (2026-12-27)
+
+### Upgrading from 0.10.0
+
+Update the plugin and the binary first, then the pins. One rule is new for every stack (STRUCT-07), four say more; no id is retired and no marker changes.
+
+- **Plugin:** Claude Code `claude plugin marketplace update agent-buenzli`, then `claude plugin update agent-buenzli@agent-buenzli` (in each project that has a project- or local-scope install); Codex `codex plugin marketplace upgrade`.
+- **Projects that run `buenzli fetch-rules`** (Go, Android, Rust): first move the binary CI installs to 0.11.0, then run `buenzli refresh` with the updated plugin's binary and merge its branch (by hand: set `ref = "v0.11.0"` in `buenzli.toml`, run `buenzli fetch-rules --root .` and commit the result).
+- **Elixir:** run `buenzli refresh` with the updated plugin's binary, merge its branch and run `mix deps.get` (by hand: set `tag: "v0.11.0"` on `:buenzli_elixir`, run `mix deps.update buenzli_elixir` and `mix buenzli.rules_sync`, and commit `mix.exs`, `mix.lock` and `.claude/rules/`). Then run `mix credo --strict`: IndexFromParams can have new hits. Fix them, or record them once with `mix buenzli.credo_baseline --write --allow-rise`.
+- **Android, a copied structure test:** copy the template again and carry your rows over. The three names at its top, `MAIN`, `TESTS` and `LEFT_OUT`, take the place of `main`, `test` and `androidTest` in the rows. The row NoEventStreamInViewModel is new. In a KMP app, and in one with flavours of its own, expect new hits, since those folders were not read before.
+- **Scripts that read our output:** `buenzli setup reset` prints one more line for each file it changed (`removed <path>`, `changed <path>`), and `--write --allow-rise` of the two Mix tasks one line `rose: …` for each count that rose.
+- A project still pinned at 0.9 is outside the supported range and is told so at session start; follow the 0.10.0 steps below as well.
+
+### core
+
+- Supported range: 0.10 to 0.11 (package pins and generated-header version 1); outside it the setup check names the fix.
+- **`buenzli refresh` says which CI lines it could not read.** It looked for the known ways to install the binary and said "all clear" when it met none that differs, also when a workflow installs it in a way it does not know. Now it reads each line that names `buenzli`: one with another version, and one that installs or fetches it and shows no version, is told with its file, and the all-clear comes only when nothing is left.
+- **The setup check no longer offers a refresh that cannot run.** Where the pin stands in two places, or in a line the command does not edit, it now gives the reason and the steps by hand, still as one question.
+- **New rule STRUCT-07:** a limit, deadline or condition of the domain has one named definition, and every screen, job and message calls it. An edit of a source file loads about 200 characters more with it.
+- **A question that finds rules decided in several places,** in the skill `find-faults` and in [working with agents, section 10](core/process/working-with-agents.md#10-review-of-the-architecture-on-request). It needs no known bug. Of 18 differences it named in two applications 16 were confirmed in the code.
+- **A project that pins the playbook in `buenzli.toml` and in `mix.lock`,** both too old, is told by the Elixir item too that both move in one change. It said to bump the tag and did not name `ref`. While a refresh branch waits for its merge, that item too says to merge it first.
+- `buenzli setup reset` names each file it removed or changed.
+- `buenzli fetch-rules` cuts a value it refuses at 2,000 characters in its message, and a `buenzli.toml` with very many keys no longer makes the message slow.
+
+### elixir
+
+- **`buenzli refresh` names the checks your Credo config does not have.** A copied config does not get a new check by itself, and nothing said so. The report now lists the checks of the example config that the Credo configs it read, named in the line, do not have. A check you do not want is no longer listed once a comment in the config names it.
+- **IndexFromParams follows a parser of the same file** (WEB-20): `List.delete_at(chips, parse_id(index) || -1)` was silent, because the param went through a private function. A function that itself checks a range, uses `max`, `min` or `clamp`, or calls a function with a `?` still counts as the check. Baseline: nothing new on three public apps, one true hit in project A.
+- **WEB-20** asks for one function of the web layer that parses and checks an index.
+- `mix buenzli.credo_baseline` and `mix buenzli.ratchets` name each count that rose under `--write --allow-rise`.
+- A plain file in the `apps/` folder of an umbrella is no longer logged as an app that cannot be read.
+
+### android
+
+- **The structure test reads KMP modules, flavours and build types** ([stacks/android/README.md](stacks/android/README.md#structure-test)). Its rows named the folders `main`, `test` and `androidTest`, so `commonMain`, `demo` or `androidHostTest` were not read and nothing said so. The folders now stand once at the top, and a new test fails for each folder with Kotlin code or a manifest that is in none of the lists. On a public KMP app the same rows found 30 more places.
+- **New opt-in module `sensors-position`** for apps that read motion or position sensors, scan Wi-Fi or show where somebody is: sources that fall silent (AND-20), the age of a value (AND-21, AND-22), listeners and the background (AND-23), accuracy (AND-24), drift (AND-25), the limit on Wi-Fi scans (AND-26) and recordings of a person's way (AND-27). To take it, add `"sensors-position"` to `android` under `[modules]` in `buenzli.toml`.
+- **KT-03** also covers fields of a class that only make sense together. **ANDA11Y-06** asks for a second screenshot at the largest font scale before the layout switches, and for no fixed size in dp around text. **KTTEST-21** asks that somebody looks at each new or changed recording.
+- **New row NoEventStreamInViewModel** holds ANDUI-04, which only a reviewer held before: a `MutableSharedFlow` or `Channel` in a ViewModel is a hit, a private one whose name says that it leads into it (`refreshRequests`, `userIntents`) is not. 62 hits on five public apps, all read. It reports where a stream is made, not each `emit` into it.
+- The README names the limit of detekt's `LongParameterList` that finds classes with too many dependencies without the noise of the default ([stacks/android/README.md](stacks/android/README.md#tools)).
+- The README has a way to start with four rows of the structure test alone, and says that the generated rule files must be committed for sessions in the cloud and of people without the plugin.
+
+### rust
+
+- With STRUCT-07 an edit of a source file loads 23,989 of the 24,000 characters the stack allows itself.
+
 ## v0.10.0 (2026-12-27)
 
 ### Upgrading from 0.9.0

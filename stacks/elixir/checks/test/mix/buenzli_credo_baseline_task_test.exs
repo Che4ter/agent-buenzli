@@ -274,6 +274,17 @@ defmodule Mix.Tasks.Buenzli.CredoBaselineTaskTest do
 
     run(dir, ["--write", "--allow-rise"])
     assert written(dir) == %{"NoProcessSleep" => %{"lib/sleeps.ex" => 2}}
+    assert_received {:mix_shell, :info, ["rose: NoProcessSleep lib/sleeps.ex: baseline 1, now 2"]}
+  end
+
+  test "--allow-rise names no rise on a first write and for a renamed file", %{tmp_dir: dir} do
+    run(dir, ["--write", "--allow-rise"])
+    refute_received {:mix_shell, :info, ["rose: " <> _]}
+
+    committed!(dir, %{"NoProcessSleep" => %{"lib/gone.ex" => 1}})
+    run(dir, ["--write", "--allow-rise"])
+    assert written(dir) == %{"NoProcessSleep" => %{"lib/sleeps.ex" => 1}}
+    refute_received {:mix_shell, :info, ["rose: " <> _]}
   end
 
   test "--allow-rise writes over a baseline that does not evaluate", %{tmp_dir: dir} do
@@ -281,6 +292,7 @@ defmodule Mix.Tasks.Buenzli.CredoBaselineTaskTest do
 
     run(dir, ["--write", "--allow-rise"])
     assert written(dir) == %{"NoProcessSleep" => %{"lib/sleeps.ex" => 1}}
+    assert_received {:mix_shell, :info, ["the old file could not be read, so no rise is named"]}
   end
 
   for args <- [["--write"], ["--check"]] do

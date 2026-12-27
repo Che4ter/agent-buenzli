@@ -313,9 +313,8 @@ func TestPutBackNonTimeoutErrorKeepsTheBound(t *testing.T) {
 	}{
 		{"plain error", func() error { return errors.New("disk") }},
 		{"deadline of a ctx put made itself", func() error {
-			inner, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+			inner, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
 			defer cancel()
-			<-inner.Done()
 			return inner.Err()
 		}},
 	}

@@ -6,7 +6,8 @@
 #
 # Usage:
 #   scripts/public-release [--dry-run] [--no-fetch] [--confirm-exemption NAME]...
-#                          [--commit REV] [--message TEXT] PUBLIC_CLONE
+#                          [--windows-green REV] [--commit REV] [--message TEXT]
+#                          PUBLIC_CLONE
 #
 # Steps, each checked; the first failure names its step and stops:
 #   1. preconditions: this checkout has no tracked change (the export reads
@@ -27,7 +28,13 @@
 #      writes it and exits 1 ("commit the stamp, then rerun"); --dry-run reports
 #      the difference and writes nothing; untracked Go files (*.go anywhere,
 #      go.mod, go.sum) are refused first, since the build would read them (a
-#      go.work is not read: scripts/build-binary sets GOWORK=off). While .claude-plugin/marketplace.json
+#      go.work is not read: scripts/build-binary sets GOWORK=off). Then the
+#      Windows run: a push to the private repo starts no job on Windows or
+#      macOS, so a real run needs --windows-green REV, the commit whose run
+#      `gh workflow run ci.yml -f only=windows` was green: HEAD, or an
+#      ancestor since which only files changed that no such job reads (else
+#      exit 1). It takes the maintainer's word; a dry run without the option
+#      prints the command and goes on. While .claude-plugin/marketplace.json
 #      carries the all-zero placeholder pin, step 2 keeps the public clone's own
 #      catalogue (HEAD) and the local plugin folders it names in the export instead
 #      (exit 2 when the clone has none), and the exported README says agent-buenzli
@@ -102,18 +109,19 @@ GIT_TERMINAL_PROMPT=0
 export GIT_TERMINAL_PROMPT
 
 prog=public-release
-usage() { echo "usage: scripts/public-release [--dry-run] [--no-fetch] [--confirm-exemption NAME]... [--commit REV] [--message TEXT] PUBLIC_CLONE" >&2; exit 2; }
+usage() { echo "usage: scripts/public-release [--dry-run] [--no-fetch] [--confirm-exemption NAME]... [--windows-green REV] [--commit REV] [--message TEXT] PUBLIC_CLONE" >&2; exit 2; }
 
 # q WORD: WORD quoted for a shell command line
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 confirm="" # the options for check-freshness, quoted
-dry=0 fetch=1 want_rev="" msg="export $(date -u +%F)" pub_arg=""
+dry=0 fetch=1 want_rev="" win_rev="" msg="export $(date -u +%F)" pub_arg=""
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run) dry=1 ;;
     --no-fetch) fetch=0 ;;
     --confirm-exemption) [ $# -ge 2 ] || usage; confirm="$confirm $(q "--confirm-exemption=$2")"; shift ;;
+    --windows-green) [ $# -ge 2 ] || usage; win_rev=$2; shift ;;
     --commit) [ $# -ge 2 ] || usage; want_rev=$2; shift ;;
     --message) [ $# -ge 2 ] || usage; msg=$2; shift ;;
     --*) usage ;;
@@ -247,6 +255,20 @@ if [ ! -f "$root/SHA256SUMS" ] || ! cmp -s "$work/binaries/SHA256SUMS" "$root/SH
 fi
 # an untracked file is not exported (the allow-list selects tracked files): it must be committed
 git -C "$root" ls-files --error-unmatch -- SHA256SUMS >/dev/null 2>&1 || fail 1 "SHA256SUMS" "SHA256SUMS is not committed; commit it, then rerun"
+
+# The Windows run of this commit, asked for before every export (public-release.md section 4).
+win_cmd="gh workflow run ci.yml -f only=windows --ref <branch on the private remote that holds $src_sha>"
+if [ -z "$win_rev" ]; then
+  [ "$dry" = 1 ] || fail 1 "windows run" "start it and wait for green: $win_cmd; then rerun with --windows-green $src_sha"
+  echo "$prog: dry run: a real run needs --windows-green $src_sha, after a green: $win_cmd"
+else
+  win_sha=$(git -C "$root" rev-parse -q --verify "$win_rev^{commit}") || fail 2 "windows run" "--windows-green $win_rev is not a commit here"
+  git -C "$root" merge-base --is-ancestor "$win_sha" "$src_sha" || fail 1 "windows run" "--windows-green $win_rev is not in the history of HEAD; start it for HEAD: $win_cmd"
+  # the files the last steps of a release write, and the private notes: no job of that run reads them
+  changed=$(git -C "$root" diff --name-only --no-renames "$win_sha" "$src_sha" -- . ':(exclude)evidence' ':(exclude)export' ':(exclude)SHA256SUMS' \
+    ':(exclude)harnesses/install-source.json' ':(exclude)harnesses/toolchain-exemptions.txt' ':(exclude).claude-plugin/marketplace.json') || fail 2 "windows run" "git diff failed"
+  [ -z "$changed" ] || fail 1 "windows run" "changed since the green run of $win_rev: $(printf '%s' "$changed" | tr '\n' ' '); start it for HEAD: $win_cmd"
+fi
 
 [ -d "$pub_arg" ] || fail 2 clone "$pub_arg is not a folder"
 real_pub=$(cd "$pub_arg" && pwd -P) || fail 2 clone "cannot enter $pub_arg"

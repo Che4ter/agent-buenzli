@@ -276,6 +276,8 @@ var cases = []triple{
 	{"**/*{handler,server,middleware,client}*.go", "internal/api/user_handler.go", true},
 	{"**/*{handler,server,middleware,client}*.go", "server.go", true},
 	{"**/*{handler,server,middleware,client}*.go", "internal/api/user.go", false},
+	{"**/*{Sensor,Position,Location,Compass,Wifi}*.kt", "core/position/src/commonMain/kotlin/a/FloorPositionStore.kt", true},
+	{"**/*{Sensor,Position,Location,Compass,Wifi}*.kt", "app/src/main/kotlin/a/Positions.md", false},
 	{"**/{http,api,server,web}/**/*.go", "internal/http/routes.go", true},
 	{"**/{http,api,server,web}/**/*.go", "internal/httpx/routes.go", false},
 	{"**/proguard-rules.pro", "app/proguard-rules.pro", true},

@@ -3,29 +3,18 @@
 A line inside a code fence is text of its section, never a heading.
 """
 
-import re
-
-FENCE_RE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
+import md_fence
 
 
 def outside_fences(text):
     """([(line, is Markdown)], a fence is still open); False inside a code fence, its two fence lines included."""
-    fence = ""
+    fence = None
     lines = []
     for line in text.split("\n"):
-        m = FENCE_RE.match(line)
-        if m and m.group(1)[0] == "`" and "`" in m.group(2):
-            m = None  # inline code at the start of a line: a backtick fence takes no backtick after it
-        if fence:
-            if m and m.group(1).startswith(fence) and not m.group(2).strip():
-                fence = ""
-            lines.append((line, False))
-        elif m:
-            fence = m.group(1)
-            lines.append((line, False))
-        else:
-            lines.append((line, True))
-    return lines, bool(fence)
+        was_open = fence is not None
+        fence, fence_line = md_fence.fence_step(fence, line)
+        lines.append((line, not (was_open or fence_line)))
+    return lines, fence is not None
 
 
 def section_body(lines, start):

@@ -57,6 +57,8 @@ defmodule Mix.Tasks.Buenzli.RatchetsTaskTest do
 
     run(dir, ["--write", "--allow-rise"])
     assert committed(dir).raw_form_tags == 1
+    line = "rose: raw_form_tags #{@file_path}: committed 0, now 1"
+    assert_received {:mix_shell, :info, [^line]}
   end
 
   test "--write on a ratchet file that does not evaluate is refused and keeps its bytes",

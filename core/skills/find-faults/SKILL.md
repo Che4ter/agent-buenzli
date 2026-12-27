@@ -28,6 +28,10 @@ Give a fresh subagent this brief, with the four slots filled and nothing added. 
 
 For an area that matters, start a second subagent with the same brief at the same time and do not tell it about the first: two readers of one area name partly different faults. Put the lists together; one cause and one effect is one fault.
 
+Where no fault is known yet and the area has many limits, deadlines or conditions, let another fresh subagent answer this question alone, with the area and the commit named before it:
+
+> Which limit, deadline or condition of the domain is written in more than one place, and do the places still agree? Search for them; give file and line, the difference, and what a user would see.
+
 ## 3. Causes
 
 Now read the whole list as evidence. For each fault ask: **if only this place is repaired, can the next change to this area make the same mistake again?** Where the answer is yes, the cause is still there. Open the places of the faults that seem to share it, and write one block per cause:

@@ -46,8 +46,13 @@ defmodule Mix.Tasks.Buenzli.Ratchets do
   end
 
   defp write(allow_rise) do
+    committed = if allow_rise, do: committed_or_nil()
+
     case Ratchets.write(allow_rise: allow_rise) do
       {:ok, counts} ->
+        for line <- Ratchets.rises(counts, committed || %{}),
+            do: Mix.shell().info("rose: " <> line)
+
         Mix.shell().info("wrote #{Ratchets.ratchet_file()}")
         counts
 
@@ -60,5 +65,13 @@ defmodule Mix.Tasks.Buenzli.Ratchets do
             "and give the reason in the commit."
         )
     end
+  end
+
+  defp committed_or_nil do
+    Ratchets.committed()
+  rescue
+    ArgumentError ->
+      Mix.shell().info("the old file could not be read, so no rise is named")
+      nil
   end
 end

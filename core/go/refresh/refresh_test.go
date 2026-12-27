@@ -658,3 +658,39 @@ func TestMoverFailures(t *testing.T) {
 		})
 	}
 }
+
+// The setup check asks the look at the pins that the command itself takes.
+func TestRefusalIsWhatTheCommandSays(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"one pin":       {map[string]string{"buenzli.toml": goConfig("ref = \"v0.7.0\"")}, ""},
+		"at the target": {map[string]string{"buenzli.toml": goConfig("\"ref\" = \"v0.8.0\"")}, ""},
+		"a commit":      {map[string]string{"buenzli.toml": goConfig("ref = \"main\"")}, "not a release"},
+		"an odd line":   {map[string]string{"buenzli.toml": goConfig("\"ref\" = \"v0.7.0\"")}, "is not written as one line"},
+		"no pin":        {nil, "HEAD holds no agent-buenzli pin in this folder"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for file, text := range tc.files {
+				writeFile(t, filepath.Join(root, file), text)
+			}
+			reason, steps, err := Options{Version: "0.8.0"}.Refusal(root)
+			if err != nil || !strings.Contains(reason, tc.want) || (reason == "") != (tc.want == "") || (len(steps) == 0) != (reason == "") {
+				t.Errorf("Refusal = %q, %q, %v; want a reason with %q", reason, steps, err, tc.want)
+			}
+		})
+	}
+	// a file that does not read is an error, no refusal
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "buenzli.toml"), "stacks = 1\n")
+	if reason, _, err := (Options{Version: "0.8.0"}).Refusal(root); err == nil || reason != "" {
+		t.Errorf("Refusal of a config that is not valid = %q, %v; want an error", reason, err)
+	}
+}
+
+// goConfig is a buenzli.toml of a go project with the line that pins it.
+func goConfig(line string) string {
+	return "repo = \"https://example.invalid/r.git\"\n" + line + "\nstacks = [\"go\"]\n"
+}

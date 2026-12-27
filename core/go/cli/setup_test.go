@@ -36,8 +36,40 @@ func TestCLIDeclineAndReset(t *testing.T) {
 		t.Errorf("no store: %v", err)
 	}
 	code, out, _ = runSetup(t, "reset", "--data-dir", data)
-	if code != 0 || out != "forgot 2 declined items\n" {
+	if code != 0 || out != "forgot 2 declined items\nremoved "+filepath.Join(data, "setup-declines.json")+"\n" {
 		t.Errorf("%d %q", code, out)
+	}
+}
+
+// The reset names each file it changed, and only those.
+func TestCLIResetNamesTheFiles(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
+	proj := t.TempDir()
+	store := filepath.Join(data, "setup-declines.json")
+	fallback := filepath.Join(proj, ".claude", "buenzli-setup-declines")
+	decline := func(args ...string) {
+		t.Helper()
+		if code, _, errb := runSetup(t, append([]string{"decline"}, args...)...); code != 0 {
+			t.Fatalf("decline %q: %d %q", args, code, errb)
+		}
+	}
+	both := []string{"--data-dir", data, "--project-dir", proj}
+	decline("core.a", "--data-dir", data)
+	decline("core.b", "--data-dir", data)
+	if _, out, _ := runSetup(t, append([]string{"reset", "core.a"}, both...)...); out != "forgot 1 declined record of core.a\nchanged "+store+"\n" {
+		t.Errorf("reset core.a = %q, want the store named", out)
+	}
+	if _, out, _ := runSetup(t, append([]string{"reset", "core.a"}, both...)...); out != "forgot 0 declined records of core.a\n" {
+		t.Errorf("second reset core.a = %q, want no file named", out)
+	}
+	if err := os.MkdirAll(filepath.Dir(fallback), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fallback, bytes.Repeat([]byte("x"), setup.MaxStoreBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := runSetup(t, append([]string{"reset"}, both...)...); out != "forgot 1 declined item\nremoved "+store+"\nremoved "+fallback+"\n" {
+		t.Errorf("reset = %q, want both files named", out)
 	}
 }
 
@@ -49,14 +81,15 @@ func TestCLIResetSingular(t *testing.T) {
 		t.Fatal(code)
 	}
 	code, out, _ := runSetup(t, "reset", "core.a", "--data-dir", data)
-	if code != 0 || out != "forgot 1 declined record of core.a\n" {
+	store := filepath.Join(data, "setup-declines.json")
+	if code != 0 || out != "forgot 1 declined record of core.a\nchanged "+store+"\n" {
 		t.Errorf("%d %q", code, out)
 	}
 	if code, _, _ := runSetup(t, "decline", "core.b", "--data-dir", data); code != 0 {
 		t.Fatal(code)
 	}
 	code, out, _ = runSetup(t, "reset", "--data-dir", data)
-	if code != 0 || out != "forgot 1 declined item\n" {
+	if code != 0 || out != "forgot 1 declined item\nremoved "+store+"\n" {
 		t.Errorf("%d %q", code, out)
 	}
 }
@@ -84,8 +117,9 @@ func TestCLINoDataDirKeepsTheDeclineInTheProject(t *testing.T) {
 		t.Errorf("no fallback file: %v", err)
 	}
 	code, out, _ = runSetup(t, "reset", "--project-dir", proj)
-	if code != 0 || out != "forgot 1 declined item\n" {
-		t.Errorf("Main(setup reset --project-dir %s) = %d, %q; want 0, \"forgot 1 declined item\\n\"", proj, code, out)
+	want := "forgot 1 declined item\nremoved " + filepath.Join(proj, ".claude", "buenzli-setup-declines") + "\n"
+	if code != 0 || out != want {
+		t.Errorf("Main(setup reset --project-dir %s) = %d, %q; want 0, %q", proj, code, out, want)
 	}
 	if _, err := os.Stat(filepath.Join(proj, ".claude", "buenzli-setup-declines")); err == nil {
 		t.Errorf("reset left the fallback file")
@@ -194,7 +228,7 @@ func TestCLIResetInPluginSessionClearsTheProjectFallback(t *testing.T) {
 	}
 	t.Setenv("CLAUDE_PLUGIN_DATA", t.TempDir())
 	code, out, errb := runSetup(t, "reset")
-	if code != 0 || errb != "" || out != "forgot 1 declined item\n" {
+	if code != 0 || errb != "" || out != "forgot 1 declined item\nremoved "+fallback+"\n" {
 		t.Errorf("reset: %d %q %q", code, out, errb)
 	}
 	if _, err := os.Stat(fallback); err == nil {
@@ -250,7 +284,7 @@ func TestResetOfTheProjectFileAloneHasNoDataStoreNote(t *testing.T) {
 					t.Errorf("Main(setup %q) = %d, stderr %q; want 0 and none", args, code, errb)
 				}
 			}
-			if code, out, _ := runSetup(t, "reset", "core.a", "--data-dir", data); code != 0 || out != "forgot 1 declined record of core.a\n" {
+			if code, out, _ := runSetup(t, "reset", "core.a", "--data-dir", data); code != 0 || !strings.HasPrefix(out, "forgot 1 declined record of core.a\n") {
 				t.Errorf("the plugin store after the project resets: %d, %q; want its record of core.a still there", code, out)
 			}
 		})

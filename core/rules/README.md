@@ -79,7 +79,7 @@ paths = ["apps/shop/lib/shop/**", "apps/shop_web/lib/shop_web/live/**", "apps/sh
 
 ## Sources of `core-structure.md`
 
-STRUCT-01 and STRUCT-02 rest on each stack's official style guidance, cited per stack in the stack's README (Go: [stacks/go/README.md](../../stacks/go/README.md), "Sources per rule"); STRUCT-03 to STRUCT-06 are `(policy)`. Read 2026-12-17.
+STRUCT-01 and STRUCT-02 rest on each stack's official style guidance, cited per stack in the stack's README (Go: [stacks/go/README.md](../../stacks/go/README.md), "Sources per rule"); STRUCT-03 to STRUCT-07 are `(policy)`. Read 2026-12-17.
 
 ## Forms in the stacks
 

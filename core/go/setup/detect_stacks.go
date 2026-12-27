@@ -190,7 +190,11 @@ func olderPinFix(ctx context.Context, p Probe, root string, cfg configState, mis
 			editStep(edits) + thenRun(command)
 	}
 	if refreshes && !refresh.Waiting {
-		return refreshFirst(refresh) + " Only after that branch is merged, ask the user; on a yes " + editStep(edits) + thenRun(command)
+		merged := "that branch"
+		if refresh.ByHand != "" {
+			merged = "that"
+		}
+		return refreshFirst(refresh) + " Only after " + merged + " is merged, ask the user; on a yes " + editStep(edits) + thenRun(command)
 	}
 	branch, err := p.refreshBranch(ctx, root, pin)
 	if branch != "" {
@@ -213,18 +217,25 @@ func olderPinFix(ctx context.Context, p Probe, root string, cfg configState, mis
 // refreshFirst is the refresh that comes before the edits of `stacks`. The item on the pin speaks
 // of the same run, so it asks what that item asks and no more.
 func refreshFirst(refresh Refresh) string {
-	const run = "run {buenzli} refresh --root {root}."
+	const (
+		older = "The pinned playbook may be older than the stack, so the pin moves first. "
+		run   = "run {buenzli} refresh --root {root}."
+		onNo  = " On a no, here or to that item, change nothing for this item: the stack needs the newer pin."
+	)
+	if refresh.ByHand != "" {
+		return older + askMove(refresh.To) + " " + refresh.ByHand + " If an item on this pin is in this session too, it is the same move: do it once for both." + onNo
+	}
 	var first, no string
 	switch refresh.consent {
 	case runAuto:
 		first = autoRun + run
 	case runAsk:
 		first = askMove(refresh.To) + " On a yes " + run
-		no = " On a no, here or to that item, change nothing for this item: the stack needs the newer pin."
+		no = onNo
 	default:
 		first = "Run {buenzli} refresh --root {root}."
 	}
-	return "The pinned playbook may be older than the stack, so the pin moves first. " + first + " It moves the pin to " + refresh.To +
+	return older + first + " It moves the pin to " + refresh.To +
 		" and commits it with the rules on a new branch; the merge is the user's decision. If an item on this pin is in this session too, " +
 		"it is the same run: do it once for both, as that item says." + no + refreshRefused
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,6 +37,22 @@ func lock(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(path, info.Mode().Perm()) }) // for TempDir's removal
+}
+
+// A plain file beside the umbrella's apps is no app: nothing is skipped, so the log stays empty.
+func TestAFileInTheAppsFolderIsNoApp(t *testing.T) {
+	_, p := home(t)
+	write(t, filepath.Join(p, "mix.exs"), "defmodule U do\n  def project, do: [apps_path: \"apps\"]\nend\n")
+	write(t, filepath.Join(p, "apps", "README.md"), "# Apps\n")
+	write(t, filepath.Join(p, "apps", "web", "mix.exs"), dep)
+	var files []string
+	log := loggedIn(t, func() {
+		files = mixFiles(context.Background(), p)
+		detect(t, detectPackage, probeAt(p, nil))
+	})
+	if want := []string{filepath.Join(p, "mix.exs"), p + "/apps/web/mix.exs"}; !slices.Equal(files, want) || log != "" {
+		t.Errorf("mixFiles = %q, log %q; want %q and no log line", files, log, want)
+	}
 }
 
 // oneLine checks that log is one skipped line naming path.

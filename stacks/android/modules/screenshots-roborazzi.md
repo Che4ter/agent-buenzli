@@ -14,7 +14,7 @@ paths:
 
 - **KTTEST-19** Screenshot tests render the stateless screen with a hand-built `UiState`; no container, no ViewModel, no fakes wired through the app graph.
 - **KTTEST-20** `(policy)` Matrix per screen: light and dark at compact width, plus expanded width and a large font scale for screens with layout branches. Keep the matrix small enough for CI time.
-- **KTTEST-21** Recorded images change only in a commit that explains why; `verifyRoborazziDebug` runs in the gate. *(check: Gradle verifyRoborazziDebug)*
+- **KTTEST-21** Recorded images change only in a commit that explains why, and only after somebody looked at each new or changed one: a recording is green whatever it shows; `verifyRoborazziDebug` runs in the gate. *(check: Gradle verifyRoborazziDebug)*
 - **KTTEST-22** Enable the Roborazzi accessibility (ATF) check at `Error` level for new screens; start existing screens at warning level. See ANDA11Y-07.
 - **KTTEST-23** Take the shot after the UI is idle (`waitForIdle()`), or pause `mainClock` and advance it; show no indeterminate or infinite animation. See ANDUI-54.
 - **KTTEST-24** A flaky screenshot is a defect: fix the cause (clock, animation, locale, font), never re-record to make it pass.

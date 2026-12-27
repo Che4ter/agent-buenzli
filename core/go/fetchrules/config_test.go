@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
@@ -477,6 +478,22 @@ func TestPyRepr(t *testing.T) {
 				t.Errorf("pyRepr(%#v) = %s, want %s", c.in, got, c.want)
 			}
 		})
+	}
+}
+
+// The printed value of a refusal is bounded in time and length, however large the config is.
+func TestReprOfALargeValueIsCut(t *testing.T) {
+	var tables strings.Builder
+	for i := range 8000 {
+		fmt.Fprintf(&tables, "{k%d=1},", i)
+	}
+	start := time.Now()
+	got := refused(t, elixirCfg+"[[elixir.files]]\nname = ["+tables.String()+"]\nsources=[\"x\"]\n")
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("the refusal took %v, want under 2s", took)
+	}
+	if !strings.Contains(got, "got [{'k0': 1}, {'k1': 1}") || !strings.HasSuffix(got, " ...") || len(got) > maxReprRunes+300 {
+		t.Errorf("refusal = %d bytes, %.200q ... %q; want the start of the value and \" ...\"", len(got), got, got[max(0, len(got)-20):])
 	}
 }
 

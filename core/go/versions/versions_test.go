@@ -43,8 +43,8 @@ func TestParse(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	cases := map[string]Verdict{
-		"0.8.9": ProjectOlder, "0.9.0": InRange, "0.10.0-rc.1": InRange, "0.10.9": InRange,
-		"0.11.0": ProjectNewer, "1.0.0": ProjectNewer,
+		"0.9.9": ProjectOlder, "0.10.0": InRange, "0.11.0-rc.1": InRange, "0.11.9": InRange,
+		"0.12.0": ProjectNewer, "1.0.0": ProjectNewer,
 	}
 	for in, want := range cases {
 		t.Run(in, func(t *testing.T) {
@@ -156,7 +156,7 @@ func TestAtLeastMinor(t *testing.T) {
 		pin  string
 		want bool
 	}{
-		{"v0.8.0", true}, {"0.8.0", true}, {"v0.8.0-rc.1", true}, {"v0.8.3", true}, {"v0.9.0", true},
+		{"v0.9.0", true}, {"0.9.0", true}, {"v0.9.0-rc.1", true}, {"v0.9.3", true}, {"v0.10.0", true},
 		{"v1.0.0", true}, {"v0.7.9", false}, {"v0.0.0-dev", false}, {"", false}, {"main", false},
 		{"0123456789abcdef0123456789abcdef01234567", false},
 	}
@@ -168,8 +168,8 @@ func TestAtLeastMinor(t *testing.T) {
 		})
 	}
 	t.Run("a lower major", func(t *testing.T) {
-		if AtLeastMinor("0.9.0", 1, 0) {
-			t.Error(`AtLeastMinor("0.9.0", 1, 0) = true, want false`)
+		if AtLeastMinor("0.10.0", 1, 0) {
+			t.Error(`AtLeastMinor("0.10.0", 1, 0) = true, want false`)
 		}
 	})
 }
@@ -180,9 +180,9 @@ func TestRelease(t *testing.T) {
 		v       V
 		ok      bool
 	}{
-		{"0.8.0", "v0.8.0", V{Minor: 8}, true},
+		{"0.9.0", "v0.9.0", V{Minor: 9}, true},
 		{"v1.2.3+build", "v1.2.3", V{Major: 1, Minor: 2, Patch: 3}, true},
-		{"0.8.0-rc.1", "", V{}, false},
+		{"0.9.0-rc.1", "", V{}, false},
 		{"dev", "", V{}, false},
 	} {
 		t.Run(tc.in, func(t *testing.T) {
@@ -196,8 +196,8 @@ func TestRelease(t *testing.T) {
 
 func TestIsMinorTag(t *testing.T) {
 	for s, want := range map[string]bool{
-		"v0.8": true, "v12.0": true, (V{Major: 1, Minor: 2, Patch: 3, Pre: "rc.1"}).MinorTag(): true,
-		"": false, "0.8": false, "v0": false, "v0.8.0": false, "v0.08": false, "v0.8-rc": false, "v0.8+b": false, " v0.8": false,
+		"v0.9": true, "v12.0": true, (V{Major: 1, Minor: 2, Patch: 3, Pre: "rc.1"}).MinorTag(): true,
+		"": false, "0.9": false, "v0": false, "v0.9.0": false, "v0.08": false, "v0.9-rc": false, "v0.9+b": false, " v0.9": false,
 	} {
 		t.Run(s, func(t *testing.T) {
 			if got := IsMinorTag(s); got != want {

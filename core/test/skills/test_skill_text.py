@@ -587,6 +587,15 @@ def test_find_faults_carries_the_tried_brief():
     assert "nothing added" in step2
 
 
+def test_find_faults_and_the_process_ask_the_tried_question_about_limits():
+    question = (
+        "> Which limit, deadline or condition of the domain is written in more than one place, and do the places "
+        "still agree? Search for them; give file and line, the difference, and what a user would see."
+    )
+    assert question in text("find-faults")
+    assert question in (ROOT / "core/process/working-with-agents.md").read_text(encoding="utf-8")
+
+
 def test_find_faults_asks_for_the_cause_before_the_hand_over():
     body = text("find-faults")
     step3 = body[body.index("## 3. ") : body.index("## 4. ")]

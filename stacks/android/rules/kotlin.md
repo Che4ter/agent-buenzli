@@ -9,7 +9,7 @@ paths:
 
 - **KT-01** Declarations are `private` or `internal` unless another module uses them; a module's public surface is deliberate. *(check: Kotlin Gradle plugin checkKotlinAbi, in modules with abiValidation)*
 - **KT-02** Models that cross a layer are immutable: `val` only, read-only collection types, no `var` in data classes. *(check: detekt DataClassShouldBeImmutable (opt-in))*
-- **KT-03** A closed set of states or results is a `sealed interface`, not an enum carrying optional payloads or a class with nullable flags.
+- **KT-03** A closed set of states or results is a `sealed interface`, not an enum carrying optional payloads or a class with nullable flags; fields of a class that only make sense together are one such value in one field. *(review: can two fields contradict each other?)*
 - **KT-04** A single-field wrapper for an id or a quantity is a `@JvmInline value class`; use a data class only for multi-field values.
 - **KT-05** No `!!` outside tests; use `requireNotNull`/`checkNotNull` with a message, or handle the null. *(check: detekt UnsafeCallOnNullableType)*
 - **KT-07** Catch specific exceptions (`IOException`, a serialization exception), never bare `Exception` or `Throwable`; a process boundary that must catch everything suppresses the check with a reason (KT-11). *(check: detekt TooGenericExceptionCaught)*

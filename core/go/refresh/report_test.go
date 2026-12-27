@@ -47,7 +47,7 @@ Notes:
 - The rules on the branch were written without your uncommitted changes to app/buenzli.toml.
 - The project's Git hooks did not run for the commit.
 
-CI lines that install another version, or do not say which (not edited; correct them before you merge):
+CI lines that install another version, or do not say which (not edited; correct them before you merge, with any checksum beside them):
   .github/workflows/ci.yml: install.sh --version 0.7.0
 
 Upgrading, from the playbook's CHANGELOG.md:
@@ -95,6 +95,9 @@ func TestReportWithoutCILines(t *testing.T) {
 		if got := report(Result{Branch: "b", Old: "v0.7.0", New: "v0.8.0", ByRef: byRef}); strings.Contains(got, want) != byRef {
 			t.Errorf("report, ByRef %v = %q, want the line %q: %v", byRef, got, want, byRef)
 		}
+	}
+	if got := report(Result{Branch: "b", Old: "v0.7.0", New: "v0.8.0", ByRef: true, CIUnread: true}); strings.Contains(got, "no line found") {
+		t.Errorf("report with a workflow that was not read = %q, want no all-clear", got)
 	}
 }
 

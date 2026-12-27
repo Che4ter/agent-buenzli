@@ -46,6 +46,15 @@ func (r rulesMover) Pin(root, to string) (string, bool, error) {
 			Steps:  refSteps(to),
 		}
 	}
+	if cfg.Ref != to { // a `ref` that Move could not edit is refused before anything is made
+		data, err := fileio.Read(path, fetchrules.MaxReadBytes)
+		if err != nil {
+			return "", false, fmt.Errorf("read the pin: %w", err)
+		}
+		if _, err := replaceRef(data, to); err != nil {
+			return "", false, err
+		}
+	}
 	return cfg.Ref, true, nil
 }
 

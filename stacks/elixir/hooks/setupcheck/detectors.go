@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
@@ -286,7 +287,7 @@ func refreshPin(ctx context.Context, p setup.Probe, root string, pin pinned) (se
 	if tag := movedTag(ctx, root, refresh.To); tag != "" {
 		refresh.Moved = tag
 		refresh.Fix = "mix.exs pins " + tag + " already, mix.lock does not: run mix deps.update buenzli_elixir and mix buenzli.rules_sync."
-	} else if !refresh.Waiting {
+	} else if !refresh.Waiting && refresh.ByHand == "" {
 		refresh.Fix += slowRefresh
 	}
 	return refresh, true
@@ -319,6 +320,27 @@ func detectRulesRefresh(ctx context.Context, p setup.Probe) (setup.Result, error
 	}}, nil
 }
 
+// olderFix is the fix for a pin older than the supported range that `buenzli refresh` does not move.
+// Where a `ref` in buenzli.toml is behind too, the item on it speaks in the same session: a refresh
+// branch that waits is merged first, else the two pins move together. A config that cannot be read
+// is left to the core items.
+func olderFix(ctx context.Context, p setup.Probe, root string, pin pinned) string {
+	const steps = " the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync."
+	cfg, err := fetchrules.Load(root)
+	if err != nil || cfg.Ref == "" {
+		return "Bump" + steps
+	}
+	refresh, ok := p.Refresh(ctx, root, cfg.Ref, cfg.Ref)
+	switch {
+	case ok && refresh.Waiting:
+		return refresh.Fix + " If mix.lock still pins " + pin.Version + " after the merge, bump" + steps
+	case ok && refresh.ByHand != "":
+		return "Bump" + steps + " `ref` in buenzli.toml is an old pin too: move both to " + refresh.To +
+			" in one change, and ask once for this item and the one on `ref`."
+	}
+	return "Bump" + steps
+}
+
 // detectVersion: the pinned version lies outside the supported range. Where `buenzli refresh` can
 // move a lock tag, that is the fix.
 func detectVersion(ctx context.Context, p setup.Probe) (setup.Result, error) {
@@ -333,7 +355,7 @@ func detectVersion(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	if check == versions.ProjectOlder {
 		return setup.Result{Missing: true, Root: root, Vars: map[string]string{
 			"problem": older,
-			"fix":     "Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync.",
+			"fix":     olderFix(ctx, p, root, pin),
 		}}, nil
 	}
 	update := p.Options.String("update_"+string(p.Harness), "")

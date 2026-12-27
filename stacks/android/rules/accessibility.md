@@ -19,6 +19,6 @@ Core, not a module: Core App Quality requires it. `(policy)` marks a rule that r
 - **ANDA11Y-03** Custom `clickable` rows set `role` and `onClickLabel`; `toggleable` and `selectable` rows set `role` (they take no `onClickLabel`); for selection controls lift `toggleable` to the row and give the child's callback `null`.
 - **ANDA11Y-04** Group related content with `semantics { }` or `mergeDescendants`, and check the traversal order. *(check: ATF TraversalOrderCheck via Roborazzi)*
 - **ANDA11Y-05** Contrast is at least 4.5:1 for small text and 3:1 for large text and graphics. *(check: ATF TextContrastCheck, ImageContrastCheck via Roborazzi)*
-- **ANDA11Y-06** `(policy)` Layouts survive 200 % font scale and display-size changes; one screenshot variant at `fontScale = 2f`. *(test: the fontScale = 2f screenshots)*
+- **ANDA11Y-06** `(policy)` Layouts survive 200 % font scale and display-size changes; one screenshot variant at `fontScale = 2f`, and one at the largest scale before a layout switches to another form. No fixed width or height in dp around text. *(test: the fontScale = 2f screenshots)*
 - **ANDA11Y-07** Run ATF on every screenshot test; device tests call `enableAccessibilityChecks()` (API 34+, not under Robolectric). *(check: Roborazzi roborazzi-accessibility-check)*
 - **ANDA11Y-08** Put the label on the clickable node (for example the `IconButton`), not on a child that clears its own semantics: ATF reads the child, so a label dropped from the button goes unnoticed. *(test: the button's content description is asserted)*

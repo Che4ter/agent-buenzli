@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 
 	"github.com/Che4ter/agent-buenzli/core/go/adapter"
@@ -142,12 +143,12 @@ func setupReset(positional []string, root, dataDir, projectDir string, projectNa
 		return setupFail(stderr, "reset takes at most one item, and --root only with an item\n%s", setupUsage)
 	}
 	if len(positional) == 0 {
-		n, err := resetBoth(dataDir, projectDir, func(d string) (int, error) { return setup.Reset(d) },
+		n, changed, err := resetBoth(dataDir, projectDir, func(d string) (int, error) { return setup.Reset(d) },
 			func(p string) (int, error) { return setup.ResetFallback(p, "", "") })
 		if err != nil {
 			return storeFail(stderr, "reset", err, dataDir, projectDir)
 		}
-		fmt.Fprintf(stdout, "forgot %d declined %s\n", n, plural(n, "item"))
+		fmt.Fprintf(stdout, "forgot %d declined %s\n%s", n, plural(n, "item"), changed)
 		if !projectNamed {
 			noteDataStore(stderr, dataDir)
 		}
@@ -157,12 +158,12 @@ func setupReset(positional []string, root, dataDir, projectDir string, projectNa
 	if msg := setupItemError(item, root); msg != "" {
 		return setupFail(stderr, "%s", msg)
 	}
-	n, err := resetBoth(dataDir, projectDir, func(d string) (int, error) { return setup.ResetItem(d, item, root) },
+	n, changed, err := resetBoth(dataDir, projectDir, func(d string) (int, error) { return setup.ResetItem(d, item, root) },
 		func(p string) (int, error) { return setup.ResetFallback(p, item, root) })
 	if err != nil {
 		return storeFail(stderr, "reset", err, dataDir, projectDir)
 	}
-	fmt.Fprintf(stdout, "forgot %d declined %s of %s\n", n, plural(n, "record"), item)
+	fmt.Fprintf(stdout, "forgot %d declined %s of %s\n%s", n, plural(n, "record"), item, changed)
 	if !projectNamed {
 		noteDataStore(stderr, dataDir)
 	}
@@ -233,26 +234,40 @@ func plural(n int, word string) string {
 }
 
 // resetBoth runs the data store reset when there is a data folder and the fallback reset when
-// there is a project folder, and adds the counts. A failing second reset says how many records the
-// first has already forgotten.
-func resetBoth(dataDir, projectDir string, data, fallback func(string) (int, error)) (int, error) {
-	n := 0
+// there is a project folder. It adds the counts and names, one line each, the files that were
+// changed or removed. A failing second reset says how many records the first has already forgotten.
+func resetBoth(dataDir, projectDir string, data, fallback func(string) (int, error)) (n int, changed string, err error) {
 	if dataDir != "" {
-		k, err := data(dataDir)
+		n, changed, err = resetFile(filepath.Join(dataDir, setup.StoreFile), dataDir, data)
 		if err != nil {
-			return 0, err
+			return 0, "", err
 		}
-		n += k
 	}
 	if projectDir != "" {
-		k, err := fallback(projectDir)
+		k, also, err := resetFile(filepath.Join(projectDir, filepath.FromSlash(setup.FallbackFile)), projectDir, fallback)
 		if err != nil {
 			if dataDir != "" {
-				return n, fmt.Errorf("%w (%d %s already forgotten in the plugin data folder)", err, n, plural(n, "record"))
+				return n, "", fmt.Errorf("%w (%d %s already forgotten in the plugin data folder)", err, n, plural(n, "record"))
 			}
-			return 0, err
+			return 0, "", err
 		}
-		n += k
+		n, changed = n+k, changed+also
 	}
-	return n, nil
+	return n, changed, nil
+}
+
+// resetFile runs reset on dir, whose decline file is path, and says what became of the file: a
+// line, or "" when it was not there or is as it was.
+func resetFile(path, dir string, reset func(string) (int, error)) (n int, changed string, err error) {
+	_, before := os.Lstat(path)
+	if n, err = reset(dir); err != nil || before != nil {
+		return n, "", err
+	}
+	if _, after := os.Lstat(path); after != nil {
+		return n, "removed " + path + "\n", nil
+	}
+	if n > 0 {
+		return n, "changed " + path + "\n", nil
+	}
+	return n, "", nil
 }

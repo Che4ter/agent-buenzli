@@ -5,13 +5,13 @@ paths:
   - "**/src/cli.rs"
   - "**/src/cli/**/*.rs"
 ---
-<!-- stacks/rust/modules/cli.md · loads on main.rs, bin/ and the cli module below src/ (opt-in) · paths and programs from outside input: rust-security.md -->
+<!-- stacks/rust/modules/cli.md · opt-in, loads on main.rs, bin/ and cli below src/ · outside input: rust-security.md -->
 
 # Command-line tools
 
-**Use when:** the project ships a program that is run from a command line, by a person or a script. Skip it for a project that builds only libraries, services or graphical programs.
+**Use when:** the project ships a command-line program; not for libraries, services or graphical ones.
 
-`(policy)` marks a rule that rests on a project decision, not on an official doc; a project overlay may record a different decision.
+`(policy)`: a project decision, not an official doc; a project overlay may differ.
 
 - **RS-45** The result goes to stdout, everything else (errors, progress, logs) to stderr; only the binary prints, and a `lib.rs` beside it starts with `#![warn(unreachable_pub, missing_debug_implementations, clippy::print_stdout, clippy::print_stderr, clippy::exit)]`. *(check: clippy, library)*
 - **RS-46** File and directory arguments are `PathBuf` or `OsString`, never `String`; show them with `Path::display()`, never with `to_str().unwrap()`. *(check: clippy unwrap_used, second half)*

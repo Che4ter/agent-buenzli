@@ -1001,7 +1001,10 @@ func TestModuleReachedAfterTheDeadlineQueuesItsFiles(t *testing.T) {
 func TestPutBackBoundPerRun(t *testing.T) {
 	logs := logLines(t)
 	data := t.TempDir()
-	h := hook{tools: stubTools{rootErr: errTimeout}, total: time.Nanosecond}
+	h := hook{tools: stubTools{rootErr: errTimeout}}
+	// An expired deadline, not one a nanosecond ahead: on a coarse clock (Windows) the first module still has time then.
+	ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer cancel()
 	var roots []string
 	ev := model.Event{Kind: model.PostEdit, SessionID: "s1"}
 	for range 10 {
@@ -1017,8 +1020,9 @@ func TestPutBackBoundPerRun(t *testing.T) {
 	ev.Cwd = roots[0]
 	t0 := time.Now()
 	// the files that could not be queued are dropped, so each module's are named as not checked
-	if d := mustHandle(t, h, ev, model.HookEnv{DataDir: data}); len(d.Context) != 1 || strings.Count(d.Context[0], "Not checked (time): ") != len(roots) {
-		t.Errorf("handle(ten modules past the deadline) = %q, want a not-checked line per module", d.Context)
+	d, err := h.handle(ctx, ev, model.HookEnv{DataDir: data})
+	if err != nil || len(d.Context) != 1 || strings.Count(d.Context[0], "Not checked (time): ") != len(roots) {
+		t.Errorf("handle(ten modules past the deadline) = %q, %v, want a not-checked line per module", d.Context, err)
 	}
 	if el := time.Since(t0); el > putBackWait+time.Second {
 		t.Errorf("handle(ten modules, held guards) took %v; want under %v", el, putBackWait+time.Second)
