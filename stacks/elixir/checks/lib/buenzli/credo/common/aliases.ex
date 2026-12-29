@@ -65,12 +65,10 @@ defmodule Buenzli.Credo.Common.Aliases do
   end
 
   # A block part and a `->` clause: an alias in one is lexical to it.
-  defp alias_pre({part, body} = node, {done, [%{module: module} | _] = stack, first})
-       when part in @block_parts,
-       do: {node, {done, [block_scope(min_line(body), body, module) | stack], first}}
+  defp alias_pre({part, _body} = node, state) when part in @block_parts,
+    do: {node, open_block(state)}
 
-  defp alias_pre({:->, meta, [_, body]} = node, {done, [%{module: module} | _] = stack, first}),
-    do: {node, {done, [block_scope(meta[:line] || 0, body, module) | stack], first}}
+  defp alias_pre({:->, _, [_, _]} = node, state), do: {node, open_block(state)}
 
   # `require Logger, as: L` sets an alias like `alias` does; without `as:` it sets none.
   defp alias_pre({:require, _, [target, opts]} = node, state) when is_list(opts) do
@@ -88,21 +86,27 @@ defmodule Buenzli.Credo.Common.Aliases do
   defp alias_post({:defmodule, _, [_ | _]} = node, {done, [scope | stack], first}),
     do: {node, {[scope | done], stack, first}}
 
-  defp alias_post({part, _} = node, state) when part in @block_parts,
-    do: {node, close_block(state)}
+  defp alias_post({part, body} = node, state) when part in @block_parts,
+    do: {node, close_block(state, fn -> min_line(body) end, body)}
 
-  defp alias_post({:->, _, [_, _]} = node, state), do: {node, close_block(state)}
+  defp alias_post({:->, meta, [_, body]} = node, state),
+    do: {node, close_block(state, fn -> meta[:line] || 0 end, body)}
 
   defp alias_post(node, state), do: {node, state}
 
+  # The lines are read when the block closes, and only of one that is kept: read for every block,
+  # each would read all blocks inside it again.
+  defp open_block({done, [%{module: module} | _] = stack, first}),
+    do: {done, [%{kind: :block, from: nil, to: nil, module: module, table: %{}} | stack], first}
+
   # A block without an alias of its own changes no lookup.
-  defp close_block({done, [%{table: table} | outer], first}) when table == %{},
+  defp close_block({done, [%{table: table} | outer], first}, _from, _body) when table == %{},
     do: {done, outer, first}
 
-  defp close_block({done, [scope | outer], first}), do: {[scope | done], outer, first}
-
-  defp block_scope(from, body, module),
-    do: %{kind: :block, from: from, to: Calls.max_line(body, from), module: module, table: %{}}
+  defp close_block({done, [scope | outer], first}, from, body) do
+    from = from.()
+    {[%{scope | from: from, to: Calls.max_line(body, from)} | done], outer, first}
+  end
 
   # The first line of a block part (0 when nothing in it has one, so it holds no `alias`).
   defp min_line(ast) do

@@ -215,6 +215,7 @@ def test_hooks_json_matcher_and_command():
         "core.rules",
         "core.ci",
         "core.spec_gate",
+        "core.agent_file",
     ]
     assert files["bin/buenzli"].executable
 

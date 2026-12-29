@@ -510,7 +510,7 @@ defmodule Buenzli.Credo.CommonWritesTest do
         @builders
         |> to_source_file("lib/ctx.ex")
         |> List.wrap()
-        |> ProjectIndex.build(fn _funs -> MapSet.new() end)
+        |> ProjectIndex.build()
 
       ctx = %{aliases: %{}, prefix: "MyApp.", writes: ~w(update save)}
       call = fn code -> Code.string_to_quoted!(code) end

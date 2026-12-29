@@ -90,7 +90,7 @@ An upgraded spec goes through the spec review of [core/process/spec-review.md](h
 
 ## 4. Plans (one commit per plan)
 
-A spec with a plan: add one line `Flow: <flow name> (trace: <test name>; query-count: <test name>)` inside the `### Task N:` section of the task that owns each flow of the spec end to end (SPEC-08); `query-count: none: <reason>` when no work grows per row. Name an existing test when one traces the flow; otherwise the test the task will write, and tell the owner. When no single task owns a flow, put the flow on the owner list instead of splitting it. Run `buenzli spec-check --root <git root> --plan <plan path>` until it passes or reports only owner-list cases. Only then offer the opt-in pre-commit gate (the setup item `core.spec_gate`).
+A spec with a plan: add one line `Flow: <flow name> (trace: <test name>; query-count: <test name>)` inside the `### Task N:` section of the task that owns each flow of the spec end to end (SPEC-08); `query-count: none: <reason>` when no work grows per row. Name an existing test when one traces the flow; otherwise the test the task will write, and tell the owner. A flow that another plan of the spec builds gets the line `Flow: <flow name> (elsewhere: <plan file>)` outside the tasks. When no single task owns a flow, put the flow on the owner list instead of splitting it. Run `buenzli spec-check --root <git root> --plan <plan path>` until it passes or reports only owner-list cases. Only then offer the opt-in pre-commit gate (the setup item `core.spec_gate`).
 
 ## 5. Record the answer and turn the spec status lines on
 

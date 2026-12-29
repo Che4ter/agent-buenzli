@@ -42,6 +42,7 @@ paths:
 - **TEST-11** `Repo.in_transaction?/0` ignores the sandbox's own transaction; do not use it to prove "this runs in a transaction" unless the code opened one.
 - **TEST-12** Count queries with the project's query-counter helper, never a bare telemetry handler; an N+1 test asserts the count does not grow with N.
 - **TEST-32** `(policy)` Test modules are `async: true` unless they change global state or use a database that cannot run concurrent sandbox tests (only PostgreSQL can). Avoid DDL in tests: a schema change locks its table until the sandbox transaction ends, so such a module runs `async: false`.
+- **TEST-33** Invented structs beside rows of the test database carry ids that no sequence reaches, or the test inserts them. *prevents* a new row in a fresh database that gets the id of an invented one.
 
 ## Oban
 

@@ -12,6 +12,8 @@
 # line (INPUT-02; the full table is test_sha256sums_cases.py), --parse-only checks only the format; the host
 # binary's `buenzli version` prints exactly VERSION; usage errors exit 2; git ls-files lists no binary.
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$root" || exit 2
 fail=0

@@ -44,6 +44,18 @@ func TestParse(t *testing.T) {
 			{ID: "LV-01", Prefix: "LV", Text: "Text", No: 1, End: 1}, {ID: "LV-02", Prefix: "LV", Text: "More", No: 2, End: 2}}},
 		{"bom", "\xef\xbb\xbf- **LV-01** Text", []Line{{ID: "LV-01", Prefix: "LV", Text: "Text", No: 1, End: 1}}},
 		{"fenced", "```\n- **LV-01** Text\n```\n- **LV-02** Out", []Line{{ID: "LV-02", Prefix: "LV", Text: "Out", No: 4, End: 4}}},
+		{"in a comment", "<!--\n- **LV-01** Text\n-->\n- **LV-02** Out", []Line{{ID: "LV-02", Prefix: "LV", Text: "Out", No: 4, End: 4}}},
+		{"in a comment of one line", "<!-- - **LV-01** Text -->\n- **LV-02** Out", []Line{{ID: "LV-02", Prefix: "LV", Text: "Out", No: 2, End: 2}}},
+		{"in a comment after an item", "- **LV-01** In\n<!--\n- **LV-02** Text\n-->\n", []Line{{ID: "LV-01", Prefix: "LV", Text: "In", No: 1, End: 1}}},
+		{"a comment behind the text stays in it", "- **LV-01** In <!-- why -->\n", []Line{{ID: "LV-01", Prefix: "LV", Text: "In <!-- why -->", No: 1, End: 1}}},
+		{"in a comment indented below an item, which is part of it", "- **LV-01** In\n\n  <!-- off for now:\n  - **LV-02** Text\n  -->\n- **LV-03** Out",
+			[]Line{{ID: "LV-01", Prefix: "LV", Text: "In", No: 1, End: 5, Body: []string{"<!-- off for now:", "- **LV-02** Text", "-->"}},
+				{ID: "LV-03", Prefix: "LV", Text: "Out", No: 6, End: 6}}},
+		{"in a comment that begins below an item and holds more", "- **LV-01** In\n  <!-- not closed\n- **LV-02** Text\n\n<!-- note -->\n- **LV-03** Out",
+			[]Line{{ID: "LV-01", Prefix: "LV", Text: "In", No: 1, End: 1}, {ID: "LV-03", Prefix: "LV", Text: "Out", No: 6, End: 6}}},
+		{"below an opener in the middle of a line", "- **LV-01** Opens with <!-- in HTML.\n- **LV-02** Text\n\nArrow --> here\n",
+			[]Line{{ID: "LV-01", Prefix: "LV", Text: "Opens with <!-- in HTML.", No: 1, End: 1}, {ID: "LV-02", Prefix: "LV", Text: "Text", No: 2, End: 2}}},
+		{"after a comment that is never closed", "<!--\n- **LV-01** Text\n", []Line{{ID: "LV-01", Prefix: "LV", Text: "Text", No: 2, End: 2}}},
 		{"tilde fenced", "~~~md\n- **LV-01** Text\n~~~\n", nil},
 		{"prose citation", "Prose, see ECTO-11 for more.\n- see **ECTO-11** x", nil},
 		{"paren", "(OTP-17)\n- (**OTP-17**) x", nil},
@@ -89,7 +101,7 @@ func TestGoPrefixes(t *testing.T) {
 
 // The Rust stack's prefixes are registered for stack rust.
 func TestRustPrefixes(t *testing.T) {
-	for _, p := range []string{"RS", "RSERR", "RSASYNC", "RSTEST", "RSDEP", "RSSEC", "RSDESIGN"} {
+	for _, p := range []string{"RS", "RSERR", "RSASYNC", "RSTEST", "RSDEP", "RSSEC", "RSDESIGN", "ICED"} {
 		if got := StackOf(p); got != "rust" {
 			t.Errorf("StackOf(%q) = %q, want %q", p, got, "rust")
 		}
@@ -208,6 +220,35 @@ func TestParseClosingFenceRules(t *testing.T) {
 			}
 			if last := ls[len(ls)-1]; last.ID != "LV-02" || last.No != tc.next {
 				t.Errorf("%s: LV-02 at %d: %+v", name, tc.next, ls)
+			}
+		})
+	}
+}
+
+func TestReplaces(t *testing.T) {
+	for _, tt := range []struct {
+		name, text string
+		want       []string
+	}{
+		{"one id", "- **OWN-01** own text *(replaces KT-01)*", []string{"KT-01"}},
+		{"several ids", "- **OWN-01** own text *(replaces KT-01, KT-02,KT-03)* *(review: does it?)*", []string{"KT-01", "KT-02", "KT-03"}},
+		{"broken over two lines", "- **OWN-01** own text *(replaces KT-01,\n  KT-02)*", []string{"KT-01", "KT-02"}},
+		{"in the body", "- **OWN-01** own text\n\n  Why: a reason. *(replaces KT-01)*", []string{"KT-01"}},
+		{"twice", "- **OWN-01** a *(replaces KT-01)* b *(replaces KT-02)*", []string{"KT-01", "KT-02"}},
+		{"no id is kept as written", "- **OWN-01** own text *(replaces KT-01 and KT-02, the old one)*", []string{"KT-01 and KT-02", "the old one"}},
+		{"nothing between commas", "- **OWN-01** own text *(replaces KT-01, ,)*", []string{"KT-01"}},
+		{"plain words", "- **OWN-01** this replaces KT-01 (replaces KT-02)", nil},
+		{"another annotation", "- **OWN-01** own text *(review: what replaces KT-01)*", nil},
+		{"a code span", "- **OWN-01** write `*(replaces KT-01)*`", nil},
+		{"a fence in the body", "- **OWN-01** write\n    ```text\n    *(replaces KT-01)*\n    ```\n  and *(replaces KT-02)*", []string{"KT-02"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lines := Parse(tt.text)
+			if len(lines) != 1 {
+				t.Fatalf("Parse(%q) = %d lines, want 1", tt.text, len(lines))
+			}
+			if diff := cmp.Diff(tt.want, lines[0].Replaces()); diff != "" {
+				t.Errorf("Replaces of %q (-want +got):\n%s", tt.text, diff)
 			}
 		})
 	}

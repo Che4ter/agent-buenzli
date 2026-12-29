@@ -9,7 +9,7 @@ defmodule Buenzli.Credo.CommonReadsTest do
   defp index(sources) do
     sources
     |> Enum.with_index(fn code, n -> to_source_file(code, "lib/file_#{n}.ex") end)
-    |> ProjectIndex.build(fn _funs -> MapSet.new() end)
+    |> ProjectIndex.build()
   end
 
   # The effect of `MyApp.Notes.run/1`, whose body is `body`; `extra` is more code of the module,
@@ -379,6 +379,20 @@ defmodule Buenzli.Credo.CommonReadsTest do
     assert Reads.index([]) == ProjectIndex.empty()
   end
 
+  # Credo copies the params into every per-file task.
+  test "with_index/4 puts a small handle into the params, to a table that ends with the call" do
+    file = to_source_file("defmodule MyApp.Notes do\n  def label(x), do: x\nend")
+
+    {:ets, table} =
+      Reads.with_index(Credo.Execution.build(), [file], [], fn params ->
+        handle = Reads.index(params)
+        assert :erts_debug.flat_size(handle) < 10
+        handle
+      end)
+
+    assert :ets.info(table) == :undefined
+  end
+
   describe "write_effect/4" do
     # The write effect of `MyApp.Notes.run/1`, as `effect_of/3`.
     defp write_effect_of(body, extra \\ "", others \\ []) do
@@ -456,6 +470,73 @@ defmodule Buenzli.Credo.CommonReadsTest do
       assert write_effect_of("MyApp.Other.save(x)") == :unknown
       assert write_effect_of("MyApp.Notes.other(x)") == :unknown
       assert index([@repo]) |> Reads.write_effect("MyApp.Nope", :run, 1) == :unknown
+    end
+  end
+
+  describe "database?/4" do
+    defp database?(body, extra \\ "", others \\ []) do
+      notes = """
+      defmodule MyApp.Notes do
+        #{extra}
+        def run(x) do
+          #{body}
+        end
+      end
+      """
+
+      [notes, @repo | others] |> index() |> Reads.database?("MyApp.Notes", :run, 1)
+    end
+
+    test "a repo call, own or not in the run, raw SQL and a check that asks the repo" do
+      for body <- [
+            "MyApp.Repo.get(Note, x)",
+            "MyApp.Repo.insert(x)",
+            "x |> List.wrap() |> Enum.map(&MyApp.Repo.preload/1)",
+            "MyApp.ReadRepo.all(x)",
+            "Ecto.Adapters.SQL.query!(x, [])",
+            "Ecto.Changeset.unsafe_validate_unique(x, :name, MyApp.Repo)",
+            "{x.store.get(x), MyApp.Repo.get(Note, x)}"
+          ] do
+        assert database?(body), body
+      end
+    end
+
+    test "through private functions, delegates and other modules" do
+      store = """
+      defmodule MyApp.Notes.Store do
+        alias MyApp.Repo
+        def rows(x), do: list(x)
+        defp list(x), do: Repo.all(x)
+      end
+      """
+
+      facade = "defmodule MyApp.Facade do\n  defdelegate rows(x), to: MyApp.Notes.Store\nend"
+      assert database?("load(x)", "defp load(x), do: MyApp.Facade.rows(x)", [store, facade])
+    end
+
+    test "not process, cache or storage state, nor a query that is only built" do
+      for body <- [
+            "GenServer.call(x, :state)",
+            "Agent.get(x, & &1)",
+            "receive do\n m -> {x, m}\n end",
+            ":ets.lookup(:notes, x)",
+            ":persistent_term.get(x)",
+            "Application.get_env(:my_app, x)",
+            "File.read!(x)",
+            "Registry.lookup(MyApp.Registry, x)",
+            "Ecto.Query.where(x, id: 1)",
+            "MyApp.Repo.config()[x]",
+            "MyApp.Repo.in_transaction?() and x",
+            "x.store.get(x)",
+            "Money.to_string(x)",
+            "elsewhere(x)"
+          ] do
+        refute database?(body), body
+      end
+    end
+
+    test "not a function outside the run" do
+      refute index([@repo]) |> Reads.database?("MyApp.Nope", :run, 1)
     end
   end
 

@@ -17,6 +17,8 @@
 # Needs elixir/mix and python3; the first run fetches Credo from Hex.
 # BUENZLI_CREDO_TEST_KEEP=1 keeps the temp project and prints its path.
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/../../../../scripts/test/leave_hook_repository.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../../.." && pwd)
 fixtures="$here/fixtures"

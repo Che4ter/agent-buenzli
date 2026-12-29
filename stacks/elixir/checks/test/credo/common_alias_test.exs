@@ -482,4 +482,50 @@ defmodule Buenzli.Credo.CommonAliasTest do
     assert Aliases.full_name([:L], aliases, 6) == "Logger"
     assert Aliases.full_name([:Integer], aliases, 6) == "Integer"
   end
+
+  # Every check reads the table of every file. The lines a block covers were read when it opened,
+  # so each block read all blocks inside it again.
+  test "the cost of the table grows with the file, not with the depth of its blocks" do
+    nested = fn depth ->
+      ast(String.duplicate("if a do\n", depth) <> "b\n" <> String.duplicate("end\n", depth))
+    end
+
+    reductions = fn ast ->
+      {:reductions, before} = Process.info(self(), :reductions)
+      Aliases.aliases(ast)
+      {:reductions, later} = Process.info(self(), :reductions)
+      later - before
+    end
+
+    # ten times the blocks: about ten times the work, a hundred times when each block reads
+    # what it holds
+    assert reductions.(nested.(1000)) < 20 * reductions.(nested.(100))
+  end
+
+  test "a block with an alias covers the lines of its body, its template's too" do
+    code = """
+    defmodule MyApp.Server do
+      def a(x) do
+        case x do
+          1 ->
+            alias MyApp.One, as: M
+            if x do
+              M.a()
+            end
+
+          2 ->
+            M.b()
+        end
+      end
+    end
+    """
+
+    aliases = code |> ast() |> Aliases.aliases()
+
+    assert [%{from: 4, to: 7, table: %{M: [:MyApp, :One]}}] =
+             Enum.filter(aliases.__scopes__, &(&1.kind == :block))
+
+    assert Aliases.full_name([:M], aliases, 7) == "MyApp.One"
+    assert Aliases.full_name([:M], aliases, 11) == "M"
+  end
 end

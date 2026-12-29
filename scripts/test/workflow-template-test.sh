@@ -3,6 +3,8 @@
 # (an async function body with stub globals), and wf-status.mjs on a temporary git repository.
 # Usage: sh scripts/test/workflow-template-test.sh   (exit 0 = all ok; needs node and git)
 set -eu
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1  # a global commit.gpgsign would prompt for a passphrase
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
@@ -329,6 +331,8 @@ ok(x.calls.some(c => c.label.startsWith('final-review:') && /Check the export lo
   ok(only('fix: P1 T1 #1', repair) && only('fix: P1 T2 minors', repair), 'sibling search: the fixer prompts hold the repair part')
   ok(only('review: P1 T1 #1', first), 'sibling search: the first review prompt holds the repeat')
   ok(only('re-review: P1 T1 #2', delta), 'sibling search: the re-review prompt holds only its clause')
+  ok(/Is each finding below fixed\? And, the main part: what worked before and no longer does, or works worse, because of the fix commits\? Read with the whole code, not only the diff/.test(prompt('re-review: P1 T1 #2')), 'the re-review asks what the fix commits lost')
+  ok(!/what worked before/.test(prompt('review: P1 T1 #1')), 'the first review does not ask what was lost')
   ok(only('gate: P1', repair), 'sibling search: the gate prompt holds the repair part')
   ok(only('fix: P1 finish', repair), 'sibling search: the finish prompt holds the repair part')
 }
@@ -682,7 +686,7 @@ if (out) {
   const d = nth(x, 1)
   ok(/DELTA re-review of the last fix wave \(the commits "P1: final review fixes" on feat\/p1 after r1head, in /.test(d) && /nit one/.test(d), 'the delta names the wave, its base and its findings')
   ok(/The one exception: a flake quarantine under the flake rule, with its register entry \(f\.md\), is not a forbidden skip\./.test(d), 'the delta re-review allows the flake quarantine')
-  ok(/broke nothing and weakened no test or check/.test(d) && /Out-of-scope bugs go to b\.md\./.test(d) && /rubric\nA finding/.test(d) && /Return head/.test(d) && /verdict fail on any critical or important finding/.test(d), 'the delta asks for regressions, names the bug ledger and the rubric, and asks for its head')
+  ok(/what worked before and no longer does, or works worse, because of this wave\? .*A weakened test or check is a finding too\./.test(d) && /Out-of-scope bugs go to b\.md\./.test(d) && /rubric\nA finding/.test(d) && /Return head/.test(d) && /verdict fail on any critical or important finding/.test(d), 'the delta asks for regressions, names the bug ledger and the rubric, and asks for its head')
   ok(!/Whole-branch review/.test(d), 'the delta is no full review')
   x = await seq([{ verdict: 'pass', findings: [nit('n')] }, rev('h')])
   ok(/after the reviewed head, in /.test(nth(x, 1)), 'a review without a head still gives a base')
@@ -830,6 +834,11 @@ if (out) {
   const asks = (l, k) => x.calls.find(c => c.label === l).schema.required.includes(k)
   ok(asks('gate: P1', 'fix_commits') && ['fix: P1 drift', 'fix: P1 finish', 'fix: P1 finish-fix'].every(l => asks(l, 'code_commits')), 'their result schemas require the commits')
   ok(/`node '\/t\/wf-status\.mjs' unreviewed '\/run\/runs\/P1-status\.json' '\/r'` must exit 0 and print nothing/.test(pr(x, 'merge: P1')) && pr(x, 'merge: P1').indexOf(' unreviewed ') < pr(x, 'merge: P1').indexOf('git merge --no-ff'), 'the merge step refuses while a commit is unreviewed')
+}
+// The question of a re-review needs the whole code: no task gets it from the cheap tier.
+{
+  const c = (await run(filled(), { review: (l) => l === 'review: P1 T2 #1' ? { verdict: 'fail', head: 'h', findings: [{ severity: 'important', problem: 'z' }] } : undefined })).calls
+  ok(c.find(x => x.label === 're-review: P1 T2 #2').model === 'sonnet', 'the re-review of a mechanical task runs on the mid tier')
 }
 // 40. a "chose ..." point of the owner questions file is no finding of the whole-branch final review, its delta and the drift audit
 let finals = 0

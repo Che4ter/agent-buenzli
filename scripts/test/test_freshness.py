@@ -98,6 +98,46 @@ def test_cargo_lock_that_is_no_toml_is_an_error():
         read_cargo_lock("[[package]", 'name = "x"')
 
 
+def read_go_mod(*lines):
+    return list(freshness.KINDS["go-mod"].read("go.mod", ["module example.com/own", "", "go 1.24", "", *lines]))
+
+
+def test_go_mod_names_the_direct_requirements():
+    lines = [
+        "require example.com/one v1.6.0",
+        "require example.com/two v0.7.0 // indirect",
+        "// a comment",
+        "require (",
+        "\texample.com/Three/v2 v2.1.0 // why",
+        "\texample.com/four v0.1.0 // indirect; why",
+        "\texample.com/five v3.0.0+incompatible",
+        ")",
+        "require example.com/six v1.0.0",
+    ]
+    assert read_go_mod(*lines) == [
+        (5, "example.com/one", "v1.6.0"),
+        (9, "example.com/Three/v2", "v2.1.0"),
+        (11, "example.com/five", "v3.0.0+incompatible"),
+        (13, "example.com/six", "v1.0.0"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "require example.com/one",
+        'require "example.com/one" v1.6.0',
+        "replace example.com/one => example.com/fork v1.6.1",
+        "toolchain go1.27.5",
+        "\texample.com/one v1.6.0",
+        "exclude (",
+    ],
+)
+def test_go_mod_with_another_line_is_an_error(line):
+    with pytest.raises(freshness.FreshnessError, match=r"go\.mod:6"):
+        read_go_mod("require example.com/one v1.6.0", line)
+
+
 def test_reads_every_pin_of_the_repo():
     pins = freshness.read_pins(ROOT)
     assert {p.kind for p in pins} == set(freshness.KINDS)
@@ -112,6 +152,7 @@ def test_reads_every_pin_of_the_repo():
     assert names["cargo-deny"] == {"cargo-deny"}
     assert {"pytest", "ruff", "pip-audit"} <= names["python"]
     assert names["go-tool"] == {"honnef.co/go/tools", "golang.org/x/vuln"}
+    assert names["go-mod"] == {"github.com/BurntSushi/toml", "github.com/google/go-cmp"}
     assert {"credo", "phoenix", "phoenix_live_view"} <= names["hex-lock"]
     assert {"reqwest", "tokio"} <= names["cargo-lock"] and "bans" not in names["cargo-lock"]
     assert "latest" not in {p.version for p in pins if p.kind == "runner"}
@@ -173,6 +214,8 @@ def test_elixir_next_is_the_version_of_its_own_job(repo):
         ("scripts/check", r"go run honnef\S+", "go install \\\\\n example.com/tool@v1.0", "go install"),
         ("scripts/check", r"go run honnef\S+", "go install example.com/tool@v1.0.0", "example.com/tool"),
         ("scripts/check", r"go run honnef\S+", "go run example.com/tool@v1.0.0", "example.com/tool"),
+        ("go.mod", r"^require (\S+/toml) .*", r"require \1 latest", "toml"),
+        ("go.mod", r"^require (\S+/toml) .*", r"require \1 v1.6.1-0.20260101000000-0123456789ab", "toml"),
         (LOCK, r'"bunt": \{:hex,', '"bunt": {:git,', "bunt"),
     ],
 )
@@ -988,6 +1031,21 @@ def test_an_empty_object_is_no_empty_list(url):
 def test_a_published_release_without_a_date_is_kept():
     answers = {**ANSWERS, releases_url("erlang/otp"): [github_release("OTP-29.2", None)]}
     assert freshness.lookup(OTP, recorded(answers))[0] == [Release("OTP-29.2", None)]
+
+
+def test_a_requirement_of_go_mod_is_looked_up_as_a_module():
+    base = f"{PROXY}/example.com/one/@v"
+    answers = {
+        f"{base}/list": "v1.0.0\nv1.1.0\n",
+        f"{base}/v1.0.0.info": {"Time": "2026-10-10T15:22:26Z"},
+        f"{base}/v1.1.0.info": {"Time": "2026-12-10T15:22:26Z"},
+        osv_key("Go", "example.com/one", "1.0.0"): {
+            "vulns": [osv("GO-1", "Go", "example.com/one", [{"introduced": "0"}, {"fixed": "1.1.0"}])]
+        },
+    }
+    releases, advisories = freshness.lookup(Pin("example.com/one", "go-mod", "v1.0.0", "go.mod"), recorded(answers))
+    assert [r.version for r in releases] == ["v1.0.0", "v1.1.0"]
+    assert [(a.id, a.fixed) for a in advisories] == [("GO-1", "1.1.0")]
 
 
 def test_upper_case_letters_of_a_module_are_escaped_for_the_proxy():

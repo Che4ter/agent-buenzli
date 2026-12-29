@@ -5,6 +5,8 @@
 # re-runs pip in an existing venv (the stamp .venv/.requirements.sha256 holds the hash of the installed file).
 # Runs a scratch copy of scripts/check offline. Usage: scripts/test/check-venv-bootstrap-test.sh
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

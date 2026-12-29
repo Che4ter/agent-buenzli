@@ -28,10 +28,15 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
 
       Flags a `handle_info/2` clause (def or defp, so `attach_hook` handlers count)
       whose message is one of `messages:` (its atom or the tuple's first element) and
-      whose body reaches a `forbidden:` call, following local functions up to `depth:`
-      levels. A call in `allow:` (the grammar of `forbidden:`) is no read: a read of cached
-      server state that a broad `forbidden:` pattern also matches. Calls into other modules are
-      not followed by default (`remote_depth: 0`); a reviewer follows them (PAY-04). With `remote_depth:` above 0 it also follows calls
+      whose body reaches a `forbidden:` call that asks the database, following local functions up
+      to `depth:` levels. A `forbidden:` pattern names the candidates; each is then followed
+      through the files of the run, and only one that reaches a repo or raw SQL is reported. A
+      getter of process, cache, file or application state is none, and neither is one the check
+      cannot read through (a dynamic module, a protocol, a macro) or whose module is not in the
+      run, so the one-file hook reports direct repo calls only. A call in `allow:` (the grammar of
+      `forbidden:`) is no read, for example a cache that asks the database once to fill itself.
+      A call into another module under a name that no pattern holds is
+      not followed by default (`remote_depth: 0`); a reviewer follows it (PAY-04). With `remote_depth:` above 0 it also follows calls
       into modules defined in any file of the same Credo run (also files outside its own
       `files:` scope), up to that many hops, with each module's recovery paths pruned, never
       into a call that is already a forbidden read; set it only after measuring its precision
@@ -58,8 +63,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       presence (`def refresh(%{assigns: %{content: _}} = s)` then `def refresh(s)`:
       the key is absent, the same degraded mount).
       Marker: `# broadcast-read-ok: <reason>` on the handler line or the call line.
-      Advisory: not in the example config (below 80%: a re-read of process or cache state that a
-      `forbidden:` pattern matches is reported; `allow:` takes such a call).
+      Advisory: not in the example config (no measured app has a hit to judge it by).
 
       `messages:` defaults to `[]`, which watches no handler and reports one issue per run
       (on the first file whose Credo config comments do not drop it (for example a
@@ -75,9 +79,9 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
         messages:
           "Message keys (atoms) whose handlers must not read; list only messages that carry data, never `{event, ids}` pings. Defaults to `[]`, which watches no handler and reports one issue per run until set.",
         forbidden:
-          "Calls treated as reads (\"Mod.fun\", \"Mod.prefix*\", \"Mod.*\"; `*` matches any part).",
+          "Calls that may be reads (\"Mod.fun\", \"Mod.prefix*\", \"Mod.*\"; `*` matches any part); reported when the function is seen to reach the database.",
         allow:
-          "Calls that forbidden: matches but that read no database (a read of cached GenServer state); never reported.",
+          "Calls that forbidden: matches but that read no database per event (a cache that fills itself); never reported.",
         page_behaviours: "Behaviours whose page callbacks run per broadcast and tick.",
         page_callbacks: "Callbacks (name: arity) treated as handlers in such a page.",
         derive_modules:
@@ -92,7 +96,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Heex
-  alias Buenzli.Credo.Common.ProjectIndex
+  alias Buenzli.Credo.Common.Reads
   alias Credo.IssueMeta
 
   @impl true
@@ -117,9 +121,6 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
     end
   end
 
-  @typedoc "Runs the check on the files with the given params."
-  @type per_file_run(result) :: (keyword() -> result)
-
   # An empty `messages:` or a placeholder `forbidden:` is one configuration error, reported
   # once per run, not once per file (`Common.report_once/4`).
   @impl true
@@ -130,37 +131,8 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
 
     Common.once_per_run(exec, source_files, params, __MODULE__, problem || nil, fn run_params ->
       run_params = [{:broadcast_tags, broadcast_tags(exec, source_files)} | run_params]
-      with_project_index(exec, source_files, run_params, &super(exec, source_files, &1))
+      Reads.with_index(exec, source_files, run_params, &super(exec, source_files, &1))
     end)
-  end
-
-  @doc false
-  # Calls `fun` with the params for the per-file runs. At `remote_depth: 0` nothing is
-  # followed, so no index is built. Above 0 the index spans every file of the run, not only
-  # the ones this check's `files:` filter passes (the contexts are outside the web scope),
-  # and the params carry only a handle to it (`ProjectIndex.with_table/2`): Credo copies the
-  # params into every per-file task. Handlers are still scanned in `source_files` only.
-  @spec with_project_index(
-          Credo.Execution.t(),
-          [Credo.SourceFile.t()],
-          keyword(),
-          per_file_run(result)
-        ) :: result
-        when result: var
-  def with_project_index(exec, source_files, params, fun) do
-    depth = Params.get(params, :remote_depth, __MODULE__)
-
-    # A non-integer `remote_depth:` counts as 0 (never a crash in every per-file task), and
-    # with no source files (Credo's `:skip_run`) there is nothing to index.
-    if is_integer(depth) and depth > 0 and source_files != [] do
-      exec
-      |> Credo.Execution.get_source_files()
-      |> Kernel.++(source_files)
-      |> ProjectIndex.build(&recovery_clauses/1)
-      |> ProjectIndex.with_table(&fun.([{:project_index, &1} | params]))
-    else
-      fun.(params)
-    end
   end
 
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
@@ -169,8 +141,9 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
     allow = Params.get(params, :allow, __MODULE__)
     depth = Params.get(params, :depth, __MODULE__)
     remote_depth = Params.get(params, :remote_depth, __MODULE__)
+    # never a crash in every per-file task
     remote_depth = if is_integer(remote_depth), do: remote_depth, else: 0
-    index = Keyword.get_lazy(params, :project_index, &ProjectIndex.empty/0)
+    index = Reads.index(params)
     page_behaviours = Params.get(params, :page_behaviours, __MODULE__)
     page_callbacks = Params.get(params, :page_callbacks, __MODULE__)
     derive_modules = Params.get(params, :derive_modules, __MODULE__)
@@ -192,8 +165,9 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
       # the first module of the file: the name a fully qualified self-call resolves to
       module: Aliases.full_name([{:__MODULE__, [], nil}], aliases),
       index: index,
+      remote_skip: &recovery_clauses/1,
       remote_depth: remote_depth,
-      stop_remote: &read?(&1, &2, forbidden, allow)
+      stop_remote: &named?(&1, &2, forbidden, allow)
     ]
 
     page_keys = page_keys(ast, aliases, page_behaviours, page_callbacks, derive_modules)
@@ -216,7 +190,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
           __MODULE__,
           "#{label} reaches #{Enum.join(reads, ", ")}, configured as forbidden (`forbidden:`): " <>
             "a broadcast handler does no database read; derive from the event or keep the data " <>
-            "from mount. A call that reads no database (cached server state) goes into `allow:`.",
+            "from mount. A cache that asks the database only to fill itself goes into `allow:`.",
           line,
           reads |> hd() |> String.split(".") |> List.last()
         )
@@ -320,16 +294,18 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandler do
     pages ++ derive
   end
 
-  # A call is a read when a `forbidden:` pattern matches it and no `allow:` pattern does.
-  defp read?(mod, fun, forbidden, allow),
+  # A call is named as a read when a `forbidden:` pattern matches it and no `allow:` pattern does.
+  defp named?(mod, fun, forbidden, allow),
     do: Calls.call_matches?(mod, fun, forbidden) and not Calls.call_matches?(mod, fun, allow)
 
   defp reads(body, funs, aliases, depth, walk, {forbidden, allow}) do
     body
     |> Calls.reached_calls(funs, aliases, depth, walk)
     |> Enum.flat_map(fn
-      {:remote, mod, fun, _arity, line} ->
-        if read?(mod, fun, forbidden, allow), do: [{line, "#{mod}.#{fun}"}], else: []
+      {:remote, mod, fun, arity, line} ->
+        if named?(mod, fun, forbidden, allow) and Reads.database?(walk[:index], mod, fun, arity),
+          do: [{line, "#{mod}.#{fun}"}],
+          else: []
 
       _local ->
         []

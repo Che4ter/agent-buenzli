@@ -5,6 +5,8 @@
 # BUENZLI_PUBLIC_IDENTITY point at temp files).
 # Usage: scripts/test/export-stage-test.sh   Exit 0 when every case passes.
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1  # a global commit.gpgsign would prompt for a passphrase
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)

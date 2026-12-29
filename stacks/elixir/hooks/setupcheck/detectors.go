@@ -183,6 +183,20 @@ func PinnedVersion(root string) (string, error) {
 	return pin.Version, err
 }
 
+// lockedTag is the tag of the :buenzli_elixir entry in lock, the text of a mix.lock; "" for none. The
+// error is always nil (setup.Probe.UncommittedPin takes a reader that can fail).
+func lockedTag(lock []byte) (string, error) {
+	for line := range strings.SplitSeq(string(lock), "\n") {
+		if m := lockTag.FindStringSubmatch(line); m != nil {
+			return m[1], nil
+		}
+		if lockEntry.MatchString(line) {
+			break
+		}
+	}
+	return "", nil
+}
+
 // readPin reads the version the project pins: the tag of the mix.lock entry, else (a sha or branch
 // pin, how 0.4 consumers pin) the @version of the checkout in the deps folder (MIX_DEPS_PATH
 // honoured).
@@ -191,13 +205,8 @@ func readPin(root string) (pinned, error) {
 	lock, err := mixscan.ReadCapped(lockPath)
 	switch {
 	case err == nil:
-		for _, line := range strings.Split(string(lock), "\n") {
-			if m := lockTag.FindStringSubmatch(line); m != nil {
-				return pinned{Version: m[1], FromTag: true}, nil
-			}
-			if lockEntry.MatchString(line) {
-				break
-			}
+		if tag, _ := lockedTag(lock); tag != "" {
+			return pinned{Version: tag, FromTag: true}, nil
 		}
 	case !fileio.IsNotExist(err, lockPath):
 		return pinned{}, err
@@ -274,7 +283,7 @@ func versionPin(ctx context.Context, p setup.Probe) (root string, pin pinned, ch
 const slowRefresh = " The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made."
 
 // refreshPin is setup.Probe.Refresh for the pin at root, with `mix deps.update` as the fix when
-// mix.exs is moved already. Only a lock tag is a pin `buenzli refresh` moves, so a sha or branch
+// mix.exs is moved already, and the uncommitted change where HEAD's mix.lock has another tag. Only a lock tag is a pin `buenzli refresh` moves, so a sha or branch
 // pin gets no offer.
 func refreshPin(ctx context.Context, p setup.Probe, root string, pin pinned) (setup.Refresh, bool) {
 	if !pin.FromTag {
@@ -288,7 +297,11 @@ func refreshPin(ctx context.Context, p setup.Probe, root string, pin pinned) (se
 		refresh.Moved = tag
 		refresh.Fix = "mix.exs pins " + tag + " already, mix.lock does not: run mix deps.update buenzli_elixir and mix buenzli.rules_sync."
 	} else if !refresh.Waiting && refresh.ByHand == "" {
-		refresh.Fix += slowRefresh
+		if fix := p.UncommittedPin(ctx, root, "mix.lock", pin.Version, lockedTag); fix != "" {
+			refresh.Fix, refresh.Uncommitted = fix, true
+		} else {
+			refresh.Fix += slowRefresh
+		}
 	}
 	return refresh, true
 }

@@ -84,3 +84,23 @@ func TestOlderGeneratorHeader(t *testing.T) {
 		})
 	}
 }
+
+func TestDropComments(t *testing.T) {
+	for _, tt := range []struct{ name, text, want string }{
+		{"none", "a\nb\n", "a\nb\n"},
+		{"in a line", "a <!-- b --> c <!-- d --> e", "a  c  e"},
+		{"over lines, which stay", "a <!-- b\nc\nd --> e\nf", "a \n\n e\nf"},
+		{"CRLF", "<!-- a\r\nb -->\r\nc", "\n\r\nc"},
+		{"never closed", "a\n<!-- b\nc", "a\n<!-- b\nc"},
+		{"closed by nothing before it", "a --> <!-- b --> c", "a -->  c"},
+		{"an opener in a code span", "a `<!--` b\nc --> d", "a `<!--` b\nc --> d"},
+		{"an opener in a fence", "```\n<!--\n```\na <!-- b --> c", "```\n<!--\n```\na  c"},
+		{"a fence in a comment", "<!--\n```\n-->\na <!-- b --> c", "\n\n\na  c"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := DropComments(tt.text); got != tt.want {
+				t.Errorf("DropComments(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}

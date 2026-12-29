@@ -10,6 +10,8 @@
 # 2 lists every case).
 # Usage: scripts/test/fetch-rules-test.sh   Exit 0 when every case passes.
 set -eu
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
 if [ -z "${FETCH_RULES:-}" ]; then
   work=$(mktemp -d "${TMPDIR:-/tmp}/fetch-rules-test.XXXXXX")

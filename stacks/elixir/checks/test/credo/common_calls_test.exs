@@ -10,6 +10,27 @@ defmodule Buenzli.Credo.CommonCallsTest do
 
   defp funs(code), do: code |> ast() |> Calls.functions()
 
+  test "imports/2 names the module in full and what an `only:` list takes from it" do
+    ast =
+      Code.string_to_quoted!("""
+      defmodule MyAppWeb.Page do
+        alias MyApp.Rows
+        import Rows, only: [int: 1, text: 2]
+        import MyApp.Text
+        import Ecto.Query, except: [update: 2]
+        import Kernel, only: :macros
+        import unquote(mod)
+      end
+      """)
+
+    assert Calls.imports(ast, Aliases.aliases(ast)) == [
+             {"MyApp.Rows", [int: 1, text: 2]},
+             {"MyApp.Text", :all},
+             {"Ecto.Query", []},
+             {"Kernel", []}
+           ]
+  end
+
   describe "reachable/3" do
     test "the arity as written, or a definition whose defaults the call leaves out" do
       funs =
@@ -296,7 +317,8 @@ defmodule Buenzli.Credo.CommonCallsTest do
        [6], []},
       {Buenzli.Credo.NoReadInBroadcastHandler,
        [forbidden: ["Acme.Clock.list_*"], messages: [:changed]],
-       "def handle_info({:changed, _}, s), do: {:noreply, M.list_notes(s)}", [2], []},
+       "def handle_info({:changed, _}, s), do: {:noreply, M.list_notes(s)}\n  " <>
+         "def list_notes(s), do: Acme.Repo.all(s)", [2], []},
       {Buenzli.Credo.NoIoInInit, [forbidden: ["Acme.Clock.read"]],
        "use GenServer\n  def init(s), do: {:ok, M.read(s)}", [3], []},
       {Buenzli.Credo.NoContextReadInUpdate, [context_prefix: "Acme."],

@@ -1,7 +1,6 @@
 defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
   use Credo.Test.Case
 
-  alias Buenzli.Credo.Common.ProjectIndex
   alias Buenzli.Credo.NoReadInBroadcastHandler
   alias Credo.Execution
   alias Credo.Execution.ExecutionIssues
@@ -25,11 +24,41 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
     derive_modules: ["MyAppWeb.NoteLive.ReferenceDerived"]
   ]
 
+  # The contexts of the samples; each function asks the database.
+  @contexts """
+  defmodule MyApp.Notes do
+    alias MyApp.Repo
+    def get_note!(id), do: Repo.get!(Note, id)
+    def get_note_by_id(id), do: Repo.get(Note, id)
+    def get_note_by_share_code(code), do: Repo.get_by(Note, code: code)
+    def fetch_note_by_share_code(code), do: {:ok, get_note_by_share_code(code)}
+    def note_members(note), do: Repo.all(note)
+    def list_entries(note), do: Repo.all(note)
+    def list_rows(id), do: Repo.all(id)
+  end
+
+  defmodule MyApp.Notes.Snapshot do
+    def content(note), do: MyApp.Repo.preload(note, :content)
+  end
+
+  defmodule MyApp.Notes.Reports do
+    def fetch_facts(note, _kind), do: MyApp.Repo.all(note)
+  end
+
+  defmodule MyApp.Surveys do
+    def note_summary(note), do: MyApp.Repo.one(note)
+    def form_state(note), do: MyApp.Repo.one(note)
+  end
+
+  defmodule MyApp.Sessions do
+    def get_state(id), do: MyApp.Repo.get(Session, id)
+  end
+  """
+
+  defp in_app(code), do: to_source_files([code, @contexts])
+
   defp check(code),
-    do:
-      code
-      |> to_source_file()
-      |> run_check(NoReadInBroadcastHandler, [placeholders: :allow] ++ @params)
+    do: code |> in_app() |> run_check(NoReadInBroadcastHandler, [placeholders: :allow] ++ @params)
 
   test "an empty messages list is reported on line 1, whatever placeholders says" do
     source =
@@ -57,7 +86,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
         do: {:noreply, assign(socket, b: Notes.get_note!(1), l: Notes.list_rows(2))}
     end
     """
-    |> to_source_file()
+    |> in_app()
     |> run_check(NoReadInBroadcastHandler, placeholders: :allow, messages: [:entry_events])
     |> assert_issue(fn issue ->
       assert issue.message =~ "MyApp.Notes.get_note!, MyApp.Notes.list_rows"
@@ -386,6 +415,9 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
       |> Kernel.+(1)
     end
 
+    # The two handlers of the live file that call the repo in the file itself.
+    defp own_reads, do: [fixture_line(":direct}"), fixture_line(":local}")]
+
     test "a run over the handler file alone follows nothing outside it" do
       live = live_file()
       exec = Execution.build() |> Execution.put_source_files([live])
@@ -396,40 +428,12 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
       lines =
         exec |> ExecutionIssues.get(live) |> Enum.map(& &1.line_no) |> Enum.sort()
 
-      assert lines == expected_lines(:hit, max_hop: 0)
-    end
-
-    test "at remote_depth 0 no index is built and the per-file params carry none" do
-      exec = Execution.build() |> Execution.put_source_files(fixture_files())
-      params = @params ++ [placeholders: :allow, remote_depth: 0]
-
-      assert NoReadInBroadcastHandler.with_project_index(exec, [live_file()], params, & &1) ==
-               params
-    end
-
-    test "above remote_depth 0 the per-file params carry only a handle to the index" do
-      exec = Execution.build() |> Execution.put_source_files(fixture_files())
-      params = @params ++ [placeholders: :allow, remote_depth: 3]
-
-      {:ets, table} =
-        NoReadInBroadcastHandler.with_project_index(exec, [live_file()], params, fn run_params ->
-          assert {{:ets, table} = handle, rest} = Keyword.pop!(run_params, :project_index)
-          assert rest == params
-          assert :erts_debug.flat_size(handle) < 10
-
-          assert {:ok, _entry} =
-                   ProjectIndex.public_function(handle, "MyAppWeb.Helpers", {:load, 1})
-
-          assert :ets.info(table, :owner) == self()
-          handle
-        end)
-
-      assert :ets.info(table) == :undefined
+      assert lines == own_reads()
     end
 
     test "run/2 on a single source file without an index still works" do
       issues = NoReadInBroadcastHandler.run(live_file(), @params ++ [placeholders: :allow])
-      assert length(issues) == 3
+      assert reported_lines(issues) == own_reads()
     end
   end
 
@@ -570,7 +574,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
     defp check(code, extra),
       do:
         code
-        |> to_source_file()
+        |> in_app()
         |> run_check(NoReadInBroadcastHandler, extra ++ [placeholders: :allow] ++ @params)
 
     @sessions_handler """
@@ -671,6 +675,176 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
     end
   end
 
+  describe "a call a forbidden: pattern names is followed to the database" do
+    @desk_live """
+    defmodule MyAppWeb.DeskLive do
+      alias MyApp.Desks
+
+      def handle_info({:entry_events, id}, socket),
+        do: {:noreply, assign(socket, desk: Desks.get_desk(id))}
+    end
+    """
+
+    # The issues of `MyAppWeb.DeskLive` with `MyApp.Desks` holding `desks`, over the whole run.
+    defp desk_issues(desks, extra \\ [], live \\ @desk_live) do
+      live = to_source_file(live, "lib/my_app_web/desk_live.ex")
+      desks = to_source_file("defmodule MyApp.Desks do\n#{desks}\nend\n", "lib/desks.ex")
+
+      store =
+        to_source_file(
+          """
+          defmodule MyApp.Desks.Store do
+            alias MyApp.Repo
+            def row(id), do: one(id)
+            defp one(id), do: Repo.one(id)
+          end
+          """,
+          "lib/store.ex"
+        )
+
+      # the context lies outside the check's `files:`
+      exec = Execution.build() |> Execution.put_source_files([live, desks, store])
+
+      params =
+        extra ++
+          [
+            forbidden: ["MyApp.Repo.*", "MyApp.*.get_*"],
+            messages: [:entry_events],
+            placeholders: :allow
+          ]
+
+      :ok = NoReadInBroadcastHandler.run_on_all_source_files(exec, [live], params)
+      ExecutionIssues.get(exec, live)
+    end
+
+    test "a getter that reaches the repo stays a hit, also through another module" do
+      for desks <- [
+            "  def get_desk(id), do: MyApp.Repo.get(Desk, id)",
+            "  def get_desk(id), do: MyApp.Desks.Store.row(id)",
+            "  defdelegate get_desk(id), to: MyApp.Desks.Store, as: :row",
+            "  def get_desk(id), do: if(cached?(id), do: id, else: MyApp.Desks.Store.row(id))",
+            "  import MyApp.Desks.Store\n  def get_desk(id), do: row(id)",
+            "  import MyApp.Desks.Store, only: [row: 1]\n  def get_desk(id), do: row(id)"
+          ] do
+        assert [issue] = desk_issues(desks), desks
+        assert issue.line_no == 5
+        assert issue.message =~ "reaches MyApp.Desks.get_desk,"
+      end
+    end
+
+    test "a getter of process, cache, storage or struct state is no hit" do
+      for desks <- [
+            "  def get_desk(id), do: GenServer.call(MyApp.DeskServer, {:get, id})",
+            "  def get_desk(id), do: :ets.lookup(:desks, id)",
+            "  def get_desk(id), do: File.read!(id)",
+            "  def get_desk(id), do: Application.get_env(:my_app, id)",
+            "  def get_desk(desk), do: Map.fetch!(desk, :drawer)"
+          ],
+          depth <- [0, 3] do
+        assert desk_issues(desks, remote_depth: depth) == [], desks
+      end
+    end
+
+    test "a getter the check cannot read through is no hit" do
+      assert desk_issues("  def get_desk(id), do: adapter().get_desk(id)") == []
+      assert desk_issues("  use MyApp.Lookups") == []
+    end
+
+    test "a hit names only the calls that reach the database" do
+      live = """
+      defmodule MyAppWeb.DeskLive do
+        alias MyApp.Desks
+        def handle_info({:entry_events, id}, socket), do: {:noreply, load(socket, id)}
+        defp load(socket, id), do: assign(socket, a: Desks.get_desk(id), b: Desks.get_lamp(id))
+      end
+      """
+
+      desks = """
+        def get_desk(id), do: MyApp.Repo.get(Desk, id)
+        def get_lamp(id), do: Agent.get(MyApp.Lamps, & &1[id])
+      """
+
+      assert [issue] = desk_issues(desks, [], live)
+      assert issue.message =~ "reaches MyApp.Desks.get_desk,"
+      refute issue.message =~ "get_lamp"
+    end
+
+    test "a repo of the project is known by its name, however it is built" do
+      live = String.replace(@desk_live, "Desks.get_desk(id)", "MyApp.Repo.get(Desk, id)")
+
+      for repo <- [
+            "use Fly.Repo, local_repo: MyApp.Repo.Local",
+            "use MyApp.RepoBase",
+            "use Ecto.Repo, otp_app: :my_app\n def get(q, id), do: super(q, id)",
+            "def get(q, id), do: replica().get(q, id)"
+          ] do
+        desks =
+          "  def get_desk(id), do: MyApp.Repo.get(Desk, id)\nend\ndefmodule MyApp.Repo do\n #{repo}"
+
+        assert [_] = desk_issues(desks), repo
+        assert [_] = desk_issues(desks, [], live), repo
+      end
+    end
+
+    test "an own function of a repo is followed, and what a repo answers itself is no read" do
+      for {fun, hits} <- [{"tenant", 0}, {"newest", 1}, {"in_transaction?", 0}] do
+        desks = """
+          def get_desk(id), do: MyApp.Repo.#{fun}(id)
+        end
+        defmodule MyApp.Repo do
+          use Ecto.Repo, otp_app: :my_app
+          def tenant(id), do: {:tenant, id}
+          def newest(id), do: one(id)
+        """
+
+        assert length(desk_issues(desks)) == hits, fun
+      end
+    end
+
+    test "a module that only ends in Repo is followed like any other" do
+      desks = """
+        def get_desk(id), do: MyApp.GitRepo.get(id)
+      end
+      defmodule MyApp.GitRepo do
+        def get(id), do: File.read!(id)
+      """
+
+      assert desk_issues(desks) == []
+    end
+
+    test "outside the run only a repo is known, by its name" do
+      elsewhere = String.replace(@desk_live, "Desks", "Elsewhere")
+      assert desk_issues("", [], elsewhere) == []
+
+      repo =
+        String.replace(@desk_live, "Desks.get_desk", "Repo.get")
+        |> String.replace("Desks", "Repo")
+
+      assert [issue] = desk_issues("", [], repo)
+      assert issue.message =~ "reaches MyApp.Repo.get,"
+    end
+
+    test "a protocol of the project, whose implementations are not followed, is no hit" do
+      desks = """
+        defprotocol Drawer do
+          def get_drawer(desk)
+        end
+
+        def get_desk(desk), do: MyApp.Desks.Drawer.get_drawer(desk)
+      """
+
+      assert desk_issues(desks, remote_depth: 3) == []
+    end
+
+    test "the marker and allow: still exempt a call that reaches the database" do
+      desks = "  def get_desk(id), do: MyApp.Repo.get(Desk, id)"
+      assert desk_issues(desks, allow: ["MyApp.Desks.get_desk"]) == []
+
+      marked = String.replace(@desk_live, "(id))}", "(id))} # broadcast-read-ok: once a day")
+      assert desk_issues(desks, [], marked) == []
+    end
+  end
+
   describe "a derive module is matched by its full name" do
     defp derive_source(name) do
       """
@@ -699,7 +873,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
           body <>
           "\n  def handle_info({:entry_events, id}, s), do: {:noreply, assign(s, n: Notes.get_note!(id))}\nend\n"
 
-      [module, publisher]
+      [module, publisher, @contexts]
       |> Enum.reject(&(&1 == ""))
       |> to_source_files()
       |> run_check(NoReadInBroadcastHandler, [placeholders: :allow] ++ @params)
@@ -764,7 +938,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
         to_source_file("""
         defmodule Sample do
           def later(id), do: send(self(), {:entry_events, id})
-          def handle_info({:entry_events, id}, s), do: {:noreply, MyApp.Notes.get_note!(id)}
+          def handle_info({:entry_events, id}, s), do: {:noreply, MyApp.Repo.get!(Note, id)}
         end
         """)
 
@@ -788,7 +962,7 @@ defmodule Buenzli.Credo.NoReadInBroadcastHandlerTest do
         defmodule Sample do
           def later(id), do: send(self(), {:entry_events, id})
           def publish(id), do: PubSub.broadcast(P, "t", {:entry_events, id})
-          def handle_info({:entry_events, id}, s), do: {:noreply, MyApp.Notes.get_note!(id)}
+          def handle_info({:entry_events, id}, s), do: {:noreply, MyApp.Repo.get!(Note, id)}
         end
         """)
 

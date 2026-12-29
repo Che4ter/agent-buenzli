@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
 )
@@ -32,7 +33,7 @@ func (h hook) statePaths(dataDir, mod string) (lock, queue string) {
 	if dir == "" {
 		return "", ""
 	}
-	sum := sha256.Sum256([]byte(mod))
+	sum := sha256.Sum256([]byte(gonotice.Resolve(mod))) // one lock however an agent reached the module
 	name := hex.EncodeToString(sum[:])[:16]
 	return filepath.Join(dir, name+".lock"), filepath.Join(dir, name+".queue")
 }
@@ -105,9 +106,10 @@ func enqueue(ctx context.Context, pb *projlock.PutBack, mod, queuePath string, f
 	return true
 }
 
-// drain empties the module's queue and returns its files that still belong to the module mod,
-// each once; a queue that cannot be read is logged and counts as empty.
-func drain(ctx context.Context, mod, queuePath string) []string {
+// drain empties the module's queue and returns its files that still belong to the module mod of the
+// project root top, each once and spelled below mod; a queue that cannot be read is logged and counts
+// as empty.
+func drain(ctx context.Context, top, mod, queuePath string) []string {
 	if queuePath == "" {
 		return nil
 	}
@@ -117,7 +119,10 @@ func drain(ctx context.Context, mod, queuePath string) []string {
 	}
 	var out []string
 	for _, q := range queued {
-		if m, why := classify("", q); why == "" && m == mod && !slices.Contains(out, q) {
+		if rel, ok := project.Rel(mod, q); ok { // queued under another spelling of the folder
+			q = filepath.Join(mod, filepath.FromSlash(rel))
+		}
+		if m, why := classify(top, q); why == "" && m == mod && !slices.Contains(out, q) {
 			out = append(out, q)
 		}
 	}

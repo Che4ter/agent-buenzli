@@ -50,6 +50,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -438,9 +439,18 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decis
 type selection struct {
 	blocks     []string
 	rest       []string
-	added      map[string]string // name -> digest of the sent rules
+	added      map[string]string // stateKey -> digest of the sent rules
 	sentOrder  []string
 	sentBlocks map[string]string
+}
+
+// stateKey is the name of a rule in the sent state. The state is JSON, which keeps valid UTF-8 only,
+// so any other file name is quoted.
+func stateKey(name string) string {
+	if utf8.ValidString(name) {
+		return name
+	}
+	return strconv.QuoteToASCII(name)
 }
 
 // selectRules takes the matched rules in order, each the text the walk kept or else read now: one
@@ -457,7 +467,7 @@ func selectRules(ctx context.Context, rep *explain.Report, base string, m matche
 		}
 		sum := sha256.Sum256([]byte(text))
 		digest := hex.EncodeToString(sum[:])
-		if already[name] == digest {
+		if already[stateKey(name)] == digest {
 			rep.Line(2, "already sent this session: %s", name)
 			continue
 		}
@@ -469,7 +479,7 @@ func selectRules(ctx context.Context, rep *explain.Report, base string, m matche
 		sel.blocks = append(sel.blocks, b)
 		sel.sentOrder = append(sel.sentOrder, name)
 		sel.sentBlocks[name] = b
-		sel.added[name] = digest
+		sel.added[stateKey(name)] = digest
 	}
 	return sel
 }
@@ -487,22 +497,28 @@ func (sel *selection) fitRestLines(b model.Budget, budgetLeft *room) {
 		if len(sel.sentOrder) > 0 {
 			budgetLeft.harnessUsed -= 2 // the separator before it
 		}
-		delete(sel.added, last)
+		delete(sel.added, stateKey(last))
 		sel.rest = append([]string{last}, sel.rest...)
 	}
 }
 
-// explain reports what the selection would send.
+// explain reports what the selection would send, each piece after the first with the 2-character
+// separator before it.
 func (sel *selection) explain(rep *explain.Report, b model.Budget) {
+	separator := 0
+	output := func(text string) {
+		rep.Output(separator + b.Len(text))
+		separator = 2
+	}
 	for _, name := range sel.sentOrder {
 		rep.Line(2, "decision: send %s (%d %s)", name, b.Len(sel.sentBlocks[name]), b.UnitName())
-		rep.Output(b.Len(sel.sentBlocks[name]))
+		output(sel.sentBlocks[name])
 	}
 	for _, name := range sel.rest {
 		rep.Line(2, "decision: only name %s (\"Read .claude/rules/%s before the next edit.\"), it does not fit the budget", name, name)
 	}
 	if len(sel.rest) > 0 {
-		rep.Output(b.Len(restLines(sel.rest)))
+		output(restLines(sel.rest))
 	}
 	if len(sel.sentOrder) == 0 && len(sel.rest) == 0 {
 		rep.Line(2, "decision: nothing (every matching rule was already sent)")

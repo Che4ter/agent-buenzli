@@ -1,7 +1,7 @@
 defmodule Buenzli.Credo.Common.ProjectIndex do
   @moduledoc false
   # The modules of a Credo run, indexed by full name: their function clauses, the alias table of
-  # their file, the clauses a walk into them must not enter, and what else their names can mean.
+  # their file and what else their names can mean.
   # `Calls.reached_calls/5` follows remote calls through it, `Reads.effect/4` asks it what a
   # function does.
 
@@ -12,16 +12,16 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
   @typedoc """
   `delegates`: the target `{module, fun, arity}` of each `defdelegate` and the default values a
   call of that arity leaves out (`Specs.delegate_definitions/1`);
-  `uses`: the modules the module itself `use`s; `kernel_import`: it has an `import Kernel, ...`,
+  `uses`: the modules the module itself `use`s; `imports`: `Calls.imports/2`; `kernel_import`: it has an `import Kernel, ...`,
   so a Kernel name may be another function there; `changeset_import`: it has an
   `import Ecto.Changeset`.
   """
   @type entry :: %{
           funs: %{{atom(), arity()} => [map()]},
           aliases: map(),
-          skip: MapSet.t({atom(), pos_integer()}),
           delegates: %{{atom(), arity()} => {Specs.mfa_key(), [Macro.t()]}},
           uses: [String.t() | nil],
+          imports: [{String.t(), :all | [{atom(), arity()}]}],
           kernel_import: boolean(),
           changeset_import: boolean()
         }
@@ -34,52 +34,58 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
   def empty, do: %{}
 
   @doc """
-  Indexes every `defmodule` of `files` (unique by filename, taken in filename order; a file
-  that does not parse is skipped; a module defined twice keeps the first file's clauses).
-  `skip_fun` gets a module's `funs` and returns the `{name, line}` keys of its clauses a walk
-  must not enter.
+  Indexes every `defmodule` of `files` (`readable/1`; a module defined twice keeps the first
+  file's clauses).
   """
-  @spec build([Credo.SourceFile.t()], (map() -> MapSet.t())) :: t()
-  def build(files, skip_fun) do
+  @spec build([Credo.SourceFile.t()]) :: t()
+  def build(files) do
+    for file <- readable(files), {name, entry} <- entries(file), reduce: empty() do
+      index -> Map.put_new(index, name, entry)
+    end
+  end
+
+  @doc """
+  Writes the index `build/1` makes of `files` to an ETS table, file by file: the whole index
+  never lies in the heap of the calling process, whose garbage collections would copy it.
+  """
+  @spec fill(:ets.tid(), [Credo.SourceFile.t()]) :: :ok
+  def fill(table, files) do
+    for file <- readable(files), row <- entries(file), do: :ets.insert_new(table, row)
+    :ok
+  end
+
+  @doc """
+  The files an index is made of: unique by filename, in filename order, without those that do
+  not parse.
+  """
+  @spec readable([Credo.SourceFile.t()]) :: [Credo.SourceFile.t()]
+  def readable(files) do
     files
     |> Enum.uniq_by(& &1.filename)
     |> Enum.sort_by(& &1.filename)
     |> Enum.filter(&(&1.status == :valid))
-    |> Enum.reduce(%{}, fn file, index ->
-      ast = Credo.SourceFile.ast(file)
-      aliases = Aliases.aliases(ast)
-      delegates = Specs.delegate_definitions(ast)
-
-      ast
-      |> modules(nil)
-      |> Enum.reduce(index, fn {name, body}, acc ->
-        funs = Calls.functions(body)
-
-        Map.put_new(acc, name, %{
-          funs: funs,
-          aliases: aliases,
-          skip: skip_fun.(funs),
-          delegates:
-            for({{^name, fun, arity}, to} <- delegates, into: %{}, do: {{fun, arity}, to}),
-          uses: for({used, _selector} <- own_uses(body, aliases), do: used),
-          kernel_import: imports?(body, aliases, "Kernel"),
-          changeset_import: imports?(body, aliases, "Ecto.Changeset")
-        })
-      end)
-    end)
   end
 
-  defp imports?(body, aliases, module) do
-    {_ast, found} =
-      Macro.prewalk(body, false, fn
-        {:import, _, [mod | _]} = node, acc ->
-          {node, acc or Calls.module_name(mod, aliases) == module}
+  defp entries(file) do
+    ast = Credo.SourceFile.ast(file)
+    aliases = Aliases.aliases(ast)
+    delegates = Specs.delegate_definitions(ast, aliases)
 
-        node, acc ->
-          {node, acc}
-      end)
+    for {name, body} <- modules(ast, nil) do
+      imports = Calls.imports(body, aliases)
 
-    found
+      {name,
+       %{
+         funs: Calls.functions(body),
+         aliases: aliases,
+         delegates:
+           for({{^name, fun, arity}, to} <- delegates, into: %{}, do: {{fun, arity}, to}),
+         uses: for({used, _selector} <- own_uses(body, aliases), do: used),
+         imports: imports,
+         kernel_import: List.keymember?(imports, "Kernel", 0),
+         changeset_import: List.keymember?(imports, "Ecto.Changeset", 0)
+       }}
+    end
   end
 
   # How far a facade's `defdelegate` is followed to a function with a `@spec`, in hops (one hop
@@ -103,12 +109,13 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
   def build_specs(files) do
     {specs, delegates} =
       files
-      |> Enum.uniq_by(& &1.filename)
-      |> Enum.sort_by(& &1.filename)
-      |> Enum.filter(&(&1.status == :valid))
+      |> readable()
       |> Enum.reduce({%{}, %{}}, fn file, {specs, delegates} ->
         ast = Credo.SourceFile.ast(file)
-        {Specs.merge(specs, Specs.collect(ast)), Map.merge(Specs.delegates(ast), delegates)}
+        aliases = Aliases.aliases(ast)
+
+        {Specs.merge(specs, Specs.collect(ast, aliases)),
+         Map.merge(Specs.delegates(ast, aliases), delegates)}
       end)
 
     returns = Specs.changeset_returns(specs)
@@ -146,11 +153,7 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
   """
   @spec build_schemas([Credo.SourceFile.t()]) :: %{optional(String.t()) => :schema}
   def build_schemas(files) do
-    files =
-      files
-      |> Enum.uniq_by(& &1.filename)
-      |> Enum.sort_by(& &1.filename)
-      |> Enum.filter(&(&1.status == :valid))
+    files = readable(files)
 
     first =
       files
@@ -391,11 +394,18 @@ defmodule Buenzli.Credo.Common.ProjectIndex do
   and the table is `:protected`, so only the owner writes and the per-file tasks read.
   """
   @spec with_table(t(), (handle() -> result)) :: result when result: var
-  def with_table(index, fun) when is_map(index) and is_function(fun, 1) do
+  def with_table(index, fun) when is_map(index),
+    do: with_new_table(&:ets.insert(&1, Map.to_list(index)), fun)
+
+  @doc "`with_table/2` for the index `build/1` makes of `files`, written with `fill/2`."
+  @spec with_files([Credo.SourceFile.t()], (handle() -> result)) :: result when result: var
+  def with_files(files, fun), do: with_new_table(&fill(&1, files), fun)
+
+  defp with_new_table(write, fun) when is_function(fun, 1) do
     table = :ets.new(__MODULE__, [:set, :protected, read_concurrency: true])
 
     try do
-      true = :ets.insert(table, Map.to_list(index))
+      write.(table)
       fun.({:ets, table})
     after
       :ets.delete(table)

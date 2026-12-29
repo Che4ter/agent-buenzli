@@ -16,6 +16,10 @@
       ]
     },
     {
+      "write": "@PROJECT@/CLAUDE.md",
+      "text": "# Demo\n"
+    },
+    {
       "write": "@PROJECT@/buenzli.toml",
       "text": "[docs]\nchoice = \"own\"\nformat = 1\n"
     },

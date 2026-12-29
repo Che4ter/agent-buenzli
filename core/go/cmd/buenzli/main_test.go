@@ -9,9 +9,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
+
+func TestMain(m *testing.M) {
+	gitruntest.LeaveHookRepository()
+	m.Run()
+}
 
 func mustGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()

@@ -12,6 +12,8 @@
 # its temp folder only (HOME, MIX_HOME, HEX_HOME and TMPDIR are in it; the Go build cache is not).
 # BUENZLI_REFRESH_TEST_KEEP=1 keeps the temp folder and prints its path.
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/../../../scripts/test/leave_hook_repository.sh"
 repo=$(cd "$(dirname "$0")/../../.." && pwd -P)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/refresh-test.XXXXXX") || exit 1
 tmp=$(cd "$tmp" && pwd -P)
@@ -91,9 +93,11 @@ sources = ["stacks/elixir/rules/elixir.md"]
 paths   = ["lib/**"]
 TOML
 }
+# Mix's lock is off for the calls of the test itself, as `buenzli refresh` has it for its own: in a new
+# folder the second call can wait for itself for ever (childEnv in stacks/elixir/hooks/mixrefresh).
 # set_up <project>: fetches, writes the rules of the older release and commits all
 set_up() {
-  if ! (cd "$1" && mix deps.get && mix buenzli.rules_sync) >"$tmp/setup.log" 2>&1; then
+  if ! (cd "$1" && export MIX_OS_CONCURRENCY_LOCK=0 && mix deps.get && mix buenzli.rules_sync) >"$tmp/setup.log" 2>&1; then
     cat "$tmp/setup.log" >&2
     die "setup: the project at the older release"
   fi
@@ -164,7 +168,7 @@ diff "$tmp/before" "$tmp/after" >&2 || die "success: the project changed"
 checkout="$tmp/checkout"
 git clone -q -b "$branch" "$proj" "$checkout" || die "check of the branch: clone"
 cp -R "$proj/deps" "$proj/_build" "$checkout" || die "check of the branch: copy deps and _build"
-(cd "$checkout" && mix deps.get && mix buenzli.rules_sync --check) >"$tmp/out" 2>"$tmp/err" ||
+(cd "$checkout" && export MIX_OS_CONCURRENCY_LOCK=0 && mix deps.get && mix buenzli.rules_sync --check) >"$tmp/out" 2>"$tmp/err" ||
   shown "check of the branch: mix buenzli.rules_sync --check failed"
 
 at=$(git -C "$proj" rev-parse "$branch")

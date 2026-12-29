@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
 // reason is why an edited Go file, or one tool on it, is left out; "" = it is checked.
@@ -36,16 +37,18 @@ const (
 // before the package clause.
 const headBytes = 64 << 10
 
-// skipReason is why the Go file path of the module at modRoot is left alone: below a testdata or
-// vendor folder, or a generated file (the `// Code generated ... DO NOT EDIT.` comment before the
-// package clause).
-func skipReason(modRoot, path string) reason {
-	if rel, err := filepath.Rel(modRoot, filepath.Dir(path)); err == nil {
-		for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-			if part == "testdata" || part == "vendor" {
-				return reasonVendored
-			}
-		}
+// below reports whether a folder called name lies between root and the file path.
+func below(root, path, name string) bool {
+	rel, ok := project.Rel(root, filepath.Dir(path))
+	return ok && slices.Contains(strings.Split(rel, "/"), name)
+}
+
+// skipReason is why the Go file path of the module at mod is left alone: below a testdata folder of
+// top or a vendor folder of the module, or a generated file (the `// Code generated ... DO NOT EDIT.`
+// comment before the package clause).
+func skipReason(top, mod, path string) reason {
+	if below(top, path, "testdata") || below(mod, path, "vendor") {
+		return reasonVendored
 	}
 	head, err := fileio.Head(path, headBytes)
 	if err != nil {
@@ -64,12 +67,24 @@ type finding struct {
 	file    string
 	line    int
 	message string
+	check   string // the analyzer of go vet that found it, "" for another finding
+	dir     string // the package folder that go vet was asked about, "" for a finding of gofmt
 }
 
 // vetRun is one run of `go vet -json`: its stdout, its stderr and its exit code.
 type vetRun struct {
 	stdout, stderr string
 	code           int
+}
+
+// withoutJSON is the output text of a go vet -json run without the lines of its JSON: they hold the
+// positions of findings, which are no compile errors.
+func withoutJSON(text string) string {
+	lines := slices.DeleteFunc(strings.Split(text, "\n"), func(line string) bool {
+		line = strings.TrimSpace(line)
+		return line != "" && strings.ContainsRune("{}[]\"", rune(line[0]))
+	})
+	return strings.Join(lines, "\n")
 }
 
 // posnLine is the position of a vet diagnostic: `<file>:<line>:<col>` (the column optional).
@@ -138,7 +153,7 @@ func parseVet(r vetRun) (findings []finding, failed map[string]string, notCompil
 					if err != nil {
 						continue
 					}
-					findings = append(findings, finding{file: filepath.FromSlash(strings.TrimPrefix(m[1], "./")), line: n, message: d.Message})
+					findings = append(findings, finding{file: filepath.FromSlash(strings.TrimPrefix(m[1], "./")), line: n, message: d.Message, check: name})
 				}
 			}
 		}

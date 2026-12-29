@@ -11,6 +11,10 @@
       "script": "#!/bin/sh\nexit 0\n"
     },
     {
+      "write": "@PROJECT@/CLAUDE.md",
+      "text": "# Demo\n"
+    },
+    {
       "write": "@PROJECT@/.claude/settings.json",
       "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
     },

@@ -22,7 +22,7 @@ func TestEmbeddedAreDocsTemplates(t *testing.T) {
 		got = append(got, e.Name())
 	}
 	slices.Sort(got)
-	want := []string{"adr-template.md", "arc42-README.md", "decisions-README.md", "docs-README.md",
+	want := []string{"adr-template.md", "agent-file.md", "arc42-README.md", "decisions-README.md", "docs-README.md",
 		"ideas.md", "mechanism-register.md", "product-decisions.md", "reference-spec.md"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("embedded templates mismatch (-want +got):\n%s", diff)
@@ -31,7 +31,7 @@ func TestEmbeddedAreDocsTemplates(t *testing.T) {
 
 // notEmbedded are the files of this folder that are no docs template (embed.go names them).
 var notEmbedded = map[string]bool{
-	"claude-rules-example.md": true, "rule-file-template.md": true, "CLAUDE.md.template": true,
+	"claude-rules-example.md": true, "rule-file-template.md": true,
 }
 
 // TestEveryDocsTemplateEmbedded fails when a docs template sits in this folder without its

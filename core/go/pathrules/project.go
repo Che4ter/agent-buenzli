@@ -259,13 +259,13 @@ func frontmatterPaths(rule ruleText) ([]any, string) {
 			if !isItem || (item != "" && item[0] != ' ' && item[0] != '\t') {
 				return nil, "unusable paths value"
 			}
-			s, ok := scalar(stripComment(strings.TrimSpace(item)))
+			s, ok := scalar(stripComment(strings.TrimSpace(item), false))
 			if !ok {
 				return nil, "unusable paths value"
 			}
 			items = append(items, s)
 		}
-	case value[0] == '[':
+	case isFlow(value):
 		if value[len(value)-1] != ']' {
 			return nil, "unusable paths value"
 		}
@@ -308,13 +308,24 @@ func hasPathsLine(lines []string) bool {
 }
 
 // pathsEntry finds the top-level `paths:` key of the frontmatter lines: its inline value (comment
-// dropped) and the lines under it up to the next top-level key (blank and comment lines dropped).
+// dropped; a flow list may open on the next line and goes on until its closing bracket) and the lines under
+// it up to the next top-level key (blank and comment lines dropped).
 func pathsEntry(lines []string) (value string, block []string, found bool, reason string) {
 	inPaths := false
+	var flow []string // the parts of a flow list so far
+	open := 0         // its brackets that are not closed yet
+	add := func(part string) {
+		part = stripComment(part, true)
+		flow, open = append(flow, part), open+flowDepth(part)
+	}
 	for _, raw := range lines {
 		l := strings.TrimRight(raw, "\r")
 		trimmed := strings.TrimSpace(l)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if inPaths && (open > 0 || l[0] != '[' && isFlow(trimmed) && value == "" && len(flow)+len(block) == 0) {
+			add(trimmed)
 			continue
 		}
 		if l[0] != ' ' && l[0] != '\t' && l[0] != '-' { // a top-level key
@@ -324,7 +335,12 @@ func pathsEntry(lines []string) (value string, block []string, found bool, reaso
 				if found {
 					return "", nil, true, "repeated paths key"
 				}
-				found, value = true, stripComment(strings.TrimSpace(rest))
+				found = true
+				if rest = strings.TrimSpace(rest); isFlow(rest) {
+					add(rest)
+				} else {
+					value = stripComment(rest, false)
+				}
 			}
 			continue
 		}
@@ -332,44 +348,83 @@ func pathsEntry(lines []string) (value string, block []string, found bool, reaso
 			block = append(block, l)
 		}
 	}
+	if open > 0 {
+		return "", nil, true, "unusable paths value"
+	}
+	if len(flow) > 0 {
+		value = strings.Join(flow, " ")
+	}
 	return value, block, found, ""
+}
+
+// flowDepth is how many brackets s, part of a flow list, opens and does not close, outside quoted
+// scalars.
+func flowDepth(s string) int {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+		default:
+			i = quotedEnd(s, i, true)
+		}
+	}
+	return depth
 }
 
 func isNull(v string) bool { return v == "~" || v == "null" || v == "Null" || v == "NULL" }
 
-// stripComment drops a YAML comment: a "#" at the start or after a blank, outside quotes.
-func stripComment(s string) string {
-	var quote byte
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+// isFlow reports whether the inline value v opens a flow list.
+func isFlow(v string) bool { return strings.HasPrefix(v, "[") }
+
+// quotedEnd is the index of the last byte of the quoted scalar that opens at s[i], and i itself when
+// none does. A quote opens a scalar only where one starts: at the start of s and, in a flow list,
+// behind its bracket or a comma. Anywhere else it is a character of a bare scalar (`lib/it's/**`).
+// An unclosed scalar ends with s.
+func quotedEnd(s string, i int, flow bool) int {
+	quote := s[i]
+	if quote != '"' && quote != '\'' {
+		return i
+	}
+	before := strings.TrimRight(s[:i], " \t")
+	if before != "" && (!flow || !strings.HasSuffix(before, "[") && !strings.HasSuffix(before, ",")) {
+		return i
+	}
+	for i++; i < len(s); i++ {
 		switch {
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '"' || c == '\'':
-			quote = c
-		case c == '#' && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t'):
+		case quote == '"' && s[i] == '\\':
+			i++
+		case s[i] != quote:
+		case quote == '\'' && i+1 < len(s) && s[i+1] == quote: // '' is a quote inside
+			i++
+		default:
+			return i
+		}
+	}
+	return len(s) - 1
+}
+
+// stripComment drops a YAML comment: a "#" at the start or after a blank, outside quoted scalars.
+// flow says that s is part of a flow list.
+func stripComment(s string, flow bool) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '#' && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t') {
 			return strings.TrimSpace(s[:i])
 		}
+		i = quotedEnd(s, i, flow)
 	}
 	return s
 }
 
-// splitOutside splits s at the commas outside brace groups (and outside quotes when quoted).
+// splitOutside splits s at the commas outside brace groups (and outside quoted scalars when quoted:
+// s is then the inside of a flow list).
 func splitOutside(s string, quoted bool) []string {
 	var parts []string
-	var quote byte
 	depth, start := 0, 0
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case quoted && (c == '"' || c == '\''):
-			quote = c
+		switch c := s[i]; {
 		case c == '{':
 			depth++
 		case c == '}' && depth > 0:
@@ -377,6 +432,8 @@ func splitOutside(s string, quoted bool) []string {
 		case c == ',' && depth == 0:
 			parts = append(parts, s[start:i])
 			start = i + 1
+		case quoted:
+			i = quotedEnd(s, i, true)
 		}
 	}
 	return append(parts, s[start:])

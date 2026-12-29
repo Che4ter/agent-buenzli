@@ -19,6 +19,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshbranch"
 )
 
 const (
@@ -311,6 +312,125 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// A ref that keeps Git from making the branch is refused before the mover, which can take minutes,
+// is called; the reason names the ref.
+func TestRefInTheWayIsRefusedBeforeTheMove(t *testing.T) {
+	const again = "run `buenzli refresh` again"
+	rename := []string{"rename that branch (`git branch -m <old name> <new name>`), or delete it if nobody needs it", again}
+	const pruned = "if the remote has deleted it already, `git fetch --prune <remote>` removes what is left of it here"
+	waits := func(project) []string {
+		return []string{"read it and merge it, or keep it for later", "to start afresh, delete it, on the remote too, and " + again + "; its commits that are merged nowhere are lost", pruned}
+	}
+	branch := func(name string) func(*testing.T, project) {
+		return func(t *testing.T, p project) { refreshtest.Git(t, p.top, "branch", name) }
+	}
+	// empty is a ref file without content, as a crash can leave one: Git does not list it.
+	empty := func(name string) func(*testing.T, project) {
+		return func(t *testing.T, p project) {
+			writeFile(t, filepath.Join(p.top, ".git", "refs", "heads", filepath.FromSlash(name)), "")
+		}
+	}
+	remove := func(name string) func(project) []string {
+		return func(p project) []string {
+			top := strings.TrimSpace(refreshtest.Git(t, p.top, "rev-parse", "--show-toplevel")) // as Git spells it
+			file := filepath.Join(top, ".git", "refs", "heads", filepath.FromSlash(name))
+			return []string{"delete the file " + file, again}
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		prepare func(*testing.T, project)
+		reason  string
+		steps   func(project) []string // nil: rename
+	}{
+		{"a folder of the name", branch("buenzli"), "refs/heads/buenzli is in the way of the branch " + branch080, nil},
+		{"a branch below the name", branch(branch080 + "/x"), "refs/heads/" + branch080 + "/x is in the way of the branch " + branch080, nil},
+		{"a packed branch", func(t *testing.T, p project) {
+			branch("buenzli")(t, p)
+			refreshtest.Git(t, p.top, "pack-refs", "--all")
+		}, "refs/heads/buenzli is in the way of the branch " + branch080, nil},
+		{"a broken ref of a folder's name", empty("buenzli"),
+			"refs/heads/buenzli, a ref that Git cannot read, is in the way of the branch " + branch080, remove("buenzli")},
+		{"a broken ref of the name", empty(branch080),
+			"refs/heads/" + branch080 + ", a ref that Git cannot read, is in the way of the branch " + branch080, remove(branch080)},
+		{"a remote-tracking ref of a branch the remote deleted", func(t *testing.T, p project) {
+			refreshtest.Git(t, p.top, "config", "remote.origin.url", "../elsewhere")
+			refreshtest.Git(t, p.top, "update-ref", "refs/remotes/origin/"+branch080, refreshtest.CommitBranch(t, p.top, branch080))
+			refreshtest.Git(t, p.top, "branch", "-q", "-D", branch080)
+		}, "the branch " + branch080 + " is there already", waits},
+		{"the branch, merged nowhere", func(t *testing.T, p project) {
+			refreshtest.CommitBranch(t, p.top, branch080)
+		}, "the branch " + branch080 + " is there already", waits},
+		{"the branch, merged elsewhere", func(t *testing.T, p project) {
+			refreshtest.Git(t, p.top, "checkout", "-q", "-b", "work")
+			refreshtest.Git(t, p.top, "update-ref", "refs/heads/main", refreshtest.CommitBranch(t, p.top, branch080))
+		}, "the branch " + branch080 + " is there already, and it is merged into main", func(project) []string {
+			return []string{"take main into this branch: that brings the refresh"}
+		}},
+		{"the branch, and work started from it", func(t *testing.T, p project) {
+			refreshtest.CommitBranch(t, p.top, branch080)
+			refreshtest.CommitOn(t, p.top, branch080, "refs/heads/wip")
+		}, "the branch " + branch080 + " is there already", waits},
+		{"the branch, merged here", func(t *testing.T, p project) {
+			refreshtest.Git(t, p.top, "update-ref", "HEAD", refreshtest.CommitBranch(t, p.top, branch080))
+		}, "the branch " + branch080 + " is there already, and this branch holds its commit, but the pin here is older", func(project) []string {
+			return []string{
+				"where a remote has the branch too, look again: `git fetch <remote>`, then `git log HEAD..<remote>/" + branch080 + "`; if that shows a commit, stop, since the next step would lose it",
+				"delete the branch with `git branch -d " + branch080 + "` (never -D), then on the remote",
+				pruned, again,
+			}
+		}},
+		{"the branch, merged here without a commit of the remote", func(t *testing.T, p project) {
+			refreshtest.Git(t, p.top, "config", "remote.origin.url", "../elsewhere")
+			refreshtest.Git(t, p.top, "update-ref", "HEAD", refreshtest.CommitBranch(t, p.top, branch080))
+			refreshtest.CommitOn(t, p.top, branch080, "refs/remotes/origin/"+branch080)
+		}, "the branch " + branch080 + " is there already", waits},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeMover{pin: "v0.7.0", move: func(Move) (Moved, error) {
+				t.Error("the mover was called")
+				return Moved{}, errors.New("called")
+			}}
+			p, o := stackProject(t, f)
+			tc.prepare(t, p)
+			_, err := p.run(t, t.Context(), o)
+			want := &Refused{Reason: tc.reason, Steps: rename}
+			if tc.steps != nil {
+				want.Steps = tc.steps(p)
+			}
+			var got *Refused
+			if !errors.As(err, &got) {
+				t.Fatalf("Run = %v, want a *Refused", err)
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("Refused (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// The branch that another session made between the two look-ups is refused as one that is there.
+func TestBranchMadeBetweenTheLookups(t *testing.T) {
+	repo := refreshtest.Fixture(t)
+	refreshtest.CommitBranch(t, repo, branch080)
+	err := refuseObstacle(t.Context(), repo, branch080, refreshbranch.Obstacle{Ref: "refs/heads/" + branch080})
+	if diff := cmp.Diff(refuseTaken(t.Context(), repo, branch080), err); err == nil || diff != "" {
+		t.Errorf("refuseObstacle (-refuseTaken +got):\n%s", diff)
+	}
+}
+
+// Refs beside the name are in nobody's way.
+func TestRefsBesideTheName(t *testing.T) {
+	p := newProject(t, ".")
+	refreshtest.Git(t, p.top, "config", "remote.origin.url", "../elsewhere")
+	for _, ref := range []string{"refs/remotes/origin/buenzli", "refs/tags/buenzli", "refs/heads/buenzli/refresh-v0.7.0", "refs/heads/" + branch080 + "-api"} {
+		refreshtest.Git(t, p.top, "update-ref", ref, "HEAD")
+	}
+	if got, err := p.run(t, t.Context(), p.options()); err != nil || got.Branch != branch080 {
+		t.Errorf("Run = %+v, %v, want the branch", got, err)
+	}
+}
+
 // A branch that is there already, as after a merge, changes nothing: there is nothing to do.
 func TestPinIsCurrent(t *testing.T) {
 	for _, tc := range []struct{ name, pin, branch string }{
@@ -357,8 +477,8 @@ func TestFailures(t *testing.T) {
 			p.setConfig(t, "ref = \n")
 			p.commit(t, fetchrules.ConfigName)
 		}, []string{"read the pin: buenzli.toml: "}},
-		{"a branch in the way of the name", func(t *testing.T, p *project, _ *Options) {
-			refreshtest.Git(t, p.top, "branch", "buenzli")
+		{"a lock on the name", func(t *testing.T, p *project, _ *Options) {
+			writeFile(t, filepath.Join(p.top, ".git", "refs", "heads", filepath.FromSlash(branch080)+".lock"), "")
 		}, []string{"make the branch " + branch080 + ": git update-ref failed: "}},
 		{"a mover that returns no version", func(t *testing.T, p *project, o *Options) {
 			refreshtest.Git(t, p.top, "rm", "-q", "--cached", fetchrules.ConfigName)

@@ -52,6 +52,7 @@ func writeReport(w io.Writer, r Result) {
 		fmt.Fprintln(w, "  "+oneLine(f))
 	}
 	writeRuleIDs(w, r.Rules)
+	writeReplaced(w, r.Replaced)
 	writeNotes(w, r)
 	writeCI(w, r)
 	writeUpgrading(w, r)
@@ -106,6 +107,17 @@ func writeRuleIDs(w io.Writer, c RuleChanges) {
 		if len(g.ids) > 0 {
 			fmt.Fprintf(w, "  %s: %s\n", g.name, strings.Join(g.ids, ", "))
 		}
+	}
+}
+
+// writeReplaced lists the rules whose own replacements in the project may have lost their reason.
+func writeReplaced(w io.Writer, replaced []Replaced) {
+	if len(replaced) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nOwn rules that replace a rule of the playbook (look whether the reason for each still holds):")
+	for _, r := range replaced {
+		fmt.Fprintf(w, "  %s (%s): %s\n", oneLine(r.ID), r.Now, oneLine(strings.Join(r.By, ", ")))
 	}
 }
 

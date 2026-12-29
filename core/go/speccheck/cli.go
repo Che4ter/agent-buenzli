@@ -30,7 +30,9 @@ boundaries" with the columns
 or the line "Structure and boundaries: not applicable: <reason>".
 
   --plan <plan.md>  SPEC-08: every flow of the plan's spec (its "**Spec:**" line) is owned by exactly
-                    one task, with a trace test and a query-count test or "none: <reason>".
+                    one task, with a trace test and a query-count test or "none: <reason>";
+                    a flow of another plan has the line "Flow: <name> (elsewhere: <plan file>)" or
+                    "(elsewhere: not planned yet: <reason>)" outside the tasks.
   --staged          SPEC-09, the pre-commit gate: a commit that adds or changes a spec carries nothing
                     outside the allow-list (default docs/**, test/fixtures/**, **/testdata/**), and
                     every staged spec and plan is checked as the index holds it. It always looks at the whole commit,

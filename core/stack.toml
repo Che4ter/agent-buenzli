@@ -226,3 +226,14 @@ optional = true
 message = "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional."
 fix = "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. {note} The || exit 1 is what stops the commit, so keep it."
 options = { vars = ["command", "hook", "note"] }
+
+# The project's own instruction file, offered once. The template is served by the binary (core/templates/agent-file.md).
+[[setup]]
+id = "agent_file"
+detect = "core.agent_file"
+scope = "project"
+optional = true
+requires = ["config"]
+message = "This project has no CLAUDE.md or AGENTS.md: the short file every session loads, with what only this project knows (what the app is for, its limits, its traps, its commands). Optional."
+fix_claude = "Ask the user one question: write a CLAUDE.md for this project? Yes: run {buenzli} docs template agent-file.md and follow it: fill in what the repository shows, ask the user what the app is for and which limits always hold, leave Traps empty unless a real fault of this project taught one, delete rows and sections that do not apply and keep the section How we work, and repeat nothing else that .claude/rules says; show the user the text, then write it to CLAUDE.md at {root} and propose the commit, then run this item's decline command so this machine is not asked again before the merge. No: run this item's decline command."
+fix_codex = "Ask the user one question: write an AGENTS.md for this project? Yes: run {buenzli} docs template agent-file.md and follow it: fill in what the repository shows, ask the user what the app is for and which limits always hold, leave Traps empty unless a real fault of this project taught one, delete rows and sections that do not apply and keep the section How we work, and repeat nothing else that .claude/rules says; show the user the text, then write it to AGENTS.md at {root} and propose the commit, then run this item's decline command so this machine is not asked again before the merge. No: run this item's decline command."

@@ -3,6 +3,8 @@
 # Kotlin and the JDK image are the pins of harnesses/toolchains.txt; what is downloaded is checked against its hash and
 # kept in ${XDG_CACHE_HOME:-~/.cache}/buenzli-kotlin. Needs podman, unzip and, the first time, the network.
 set -euo pipefail
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/../../../scripts/test/leave_hook_repository.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 command -v podman >/dev/null || { echo "podman not on PATH (required for the gate)"; exit 1; }

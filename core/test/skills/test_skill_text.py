@@ -291,8 +291,9 @@ def test_rules_migrate_names_its_commands_and_steps():
 
 def test_rules_migrate_previews_before_the_question():
     step0 = _step(text(RM), 0)
+    preview = (SKILLS / RM / "preview.md").read_text(encoding="utf-8")
+    assert "read [preview.md](preview.md) beside this file and show the owner every point of it" in step0
     for needle in [
-        "### Preview before the question",
         "**Planned generated files:**",
         "**Collisions:**",
         "**Kept ids that also appear upstream:**",
@@ -302,7 +303,7 @@ def test_rules_migrate_previews_before_the_question():
         " steps 3 and 4 check the real files again.",
         "write the payload of step 4 for that path to a temp file outside the project",
     ]:
-        assert needle in step0, needle
+        assert needle in preview, needle
     assert step0.index("### Preview before the question") < step0.index("Ask one question for the whole table")
 
 
@@ -429,8 +430,8 @@ def test_rules_migrate_stops_when_the_project_name_exists():
 def test_rules_migrate_step4_names_compare_exit_2():
     step4 = _step(text(RM), 4)
     sentence = (
-        "If that compare exits non-zero (2 is an error, printed on stderr), stop and do not commit: "
-        "show the owner the error; commits 1 and 2 stay on the branch, so the owner can drop it."
+        "If that compare exits non-zero, stop and do not commit: "
+        "show the owner the error; the owner can drop the branch."
     )
     assert sentence in step4
     assert step4.index("once more: every id removed") < step4.index(sentence) < step4.index("`rules-migrate: commit 3")
@@ -559,8 +560,9 @@ def test_spec_upgrade_names_the_section_of_a_project_without_a_ui():
 # find-faults: the brief that was tried (it finds more with nothing added), the step from the faults to their cause, and
 # the hand-over that promises nothing about the rest.
 FIND_FAULTS_BRIEF = (
-    "Find faults that `<user>` can meet today: something wrong shown, something lost, something that does not work or "
-    "says something untrue. Not style, not structure, not security, not missing tests."
+    "Find faults that `<user>` can meet today: something wrong shown, something lost, something shown to a person "
+    "who may not see it, something that does not work or says something untrue. Not style, not structure, not missing "
+    "tests, and no security review beyond that."
 )
 FIND_FAULTS_CAUSE_FIELDS = [
     "Missing decision",
@@ -610,3 +612,9 @@ def test_find_faults_promises_nothing_about_the_rest_and_changes_nothing():
     step4 = body[body.index("## 4. ") :]
     assert '"This is what was found; it does not say that the rest is fine."' in step4
     assert "Before the yes: no edit, no commit, no issue" in step4
+
+
+@pytest.mark.parametrize("name", sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md")))
+def test_a_skill_stays_whole_when_a_session_is_compacted(name):
+    """Claude Code cuts a skill above about 20,000 characters then, from its end."""
+    assert len(text(name)) < 20_000, "move a part into a file of its own beside SKILL.md"

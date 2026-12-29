@@ -2,6 +2,8 @@
 # Tests for scripts/next-rule-id: a throwaway tree with two stacks and a prefix list.
 # Usage: scripts/test/next-rule-id-test.sh   Exit 0 when every case passes.
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

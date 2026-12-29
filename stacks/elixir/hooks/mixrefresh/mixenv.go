@@ -48,6 +48,10 @@ const (
 // A BEAM that outlives a killed refresh fails to print and writes erl_crash.dump, or the file
 // ERL_CRASH_DUMP names, which can be one of the user's; it does not attempt that with a size of 0
 // (https://www.erlang.org/doc/apps/erts/erl_cmd.html, ERL_CRASH_DUMP_BYTES, read 2026-12-25).
+// Mix's lock between OS processes is off (MIX_OS_CONCURRENCY_LOCK, "Environment variables" in Mix's
+// docs): deps and _build of the temporary worktree are this refresh's alone, and the second task in a
+// new folder waits for itself for ever when the kernel gives it the port of the first (Mix.Sync.Lock,
+// lib/mix/lib/mix/sync/lock.ex, Elixir 1.20.5; fixed in 1.21.0-rc.0).
 func childEnv() ([]string, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -57,7 +61,7 @@ func childEnv() ([]string, error) {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.Contains(placeVars, name) || slices.Contains(modeVars, name)
 	})
-	return append(env, binaryVar+"="+self, "GIT_TERMINAL_PROMPT=0", "ERL_CRASH_DUMP_BYTES=0"), nil
+	return append(env, binaryVar+"="+self, "GIT_TERMINAL_PROMPT=0", "ERL_CRASH_DUMP_BYTES=0", "MIX_OS_CONCURRENCY_LOCK=0"), nil
 }
 
 // inUserFolder is env for a child that runs in the user's folder, so that it writes nothing there.

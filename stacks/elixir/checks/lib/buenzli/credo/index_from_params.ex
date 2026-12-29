@@ -12,17 +12,24 @@ defmodule Buenzli.Credo.IndexFromParams do
       Reads `handle_event/3`: the index argument of `Enum.at`, `fetch`, `fetch!` and
       `List.replace_at`, `delete_at`, `update_at`, `insert_at`, `pop_at`, when it is a param, or
       a variable bound to one, also through `String.to_integer`, `Integer.parse`, `Map.get` or
-      `+` and `-`, or through a function of the same file that parses a number and returns it (no range
-      check, no `max`, `min` or `clamp`, no other call that gets the number). A
+      `+` and `-`, or through a function of the project that parses a number and returns it (no
+      range check, no `max`, `min` or `clamp`, no other call that gets the number). A
       name that is bound again to something else is no param from there on. A `<`, `<=`, `>`,
-      `>=` or `in` on that variable, or a function with a `?` at its end that gets it
-      (`valid_index?(i, items)`), counts as the range check anywhere in the clause, whatever its
-      bounds; `==` and `is_integer/1` do not.
+      `>=` or `in` on that variable, a function with a `?` at its end that gets it
+      (`valid_index?(i, items)`), or an `Enum.any?` whose function reads it, counts as the range
+      check anywhere in the clause, whatever its bounds; `==` and `is_integer/1` do not.
 
-      Not seen: an index that went through a function of another module, or through one of this
-      file that parses with another function of its own or compares anything with `<`; one that
-      is checked or used in a function `handle_event/3` calls; and a list index used elsewhere
-      (`elem/2`, `Enum.slice/3`).
+      A param that a call hands to a function of the project is followed into it, up to four
+      calls deep, by the module's name, a `defdelegate` or an `import` written in the file. An
+      index used in another file is reported at the line of the call in this one, with the name of
+      the function; the marker stands there. A `handle_event/3` that is called is read in
+      its own file.
+
+      Not seen: a param inside a map, list or tuple argument, or put into the socket first; a call
+      of a function that is not in the run (the one-file hook knows one file), that a `use` brings
+      in, or through a dynamic module; a parser that parses with another function of its own; and
+      a list index used elsewhere (`elem/2`, `Enum.slice/3`).
+      See "Credo on changed files only" in the package README.
 
       Marker: `# index-ok: <reason>`.
       """
@@ -31,6 +38,8 @@ defmodule Buenzli.Credo.IndexFromParams do
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.ProjectIndex
+  alias Buenzli.Credo.Common.Reads
 
   @indexed %{
     "Enum" => [:at, :fetch, :fetch!],
@@ -54,6 +63,13 @@ defmodule Buenzli.Credo.IndexFromParams do
   @ranges [:<, :<=, :>, :>=, :in]
   @blocks [:do, :else, :rescue, :catch, :after]
 
+  # How many calls deep an index is followed from `handle_event/3`.
+  @max_depth 4
+
+  @impl true
+  def run_on_all_source_files(exec, source_files, params),
+    do: Reads.with_index(exec, source_files, params, &super(exec, source_files, &1))
+
   @doc false
   @impl true
   def run(%SourceFile{} = source_file, params) do
@@ -62,32 +78,42 @@ defmodule Buenzli.Credo.IndexFromParams do
     ast = source_file |> SourceFile.ast() |> Calls.unpipe()
     aliases = Aliases.aliases(ast)
     functions = Calls.functions(ast)
-    env = %{aliases: aliases, parsers: parsers(functions, aliases), helper: false}
+
+    env = %{
+      aliases: aliases,
+      funs: functions,
+      imports: Calls.imports(ast, aliases),
+      index: Reads.index(params),
+      module: nil,
+      remote: false,
+      checked: MapSet.new(),
+      depth: @max_depth,
+      seen: MapSet.new(),
+      helper: false
+    }
 
     for clause <- Map.get(functions, {:handle_event, 3}, []),
-        {line, trigger} <- hits(clause, env),
+        {line, {trigger, place}} <- event_hits(clause, env),
         not Common.marked?(lines, line, ["index"], previous_line: false) do
       message =
-        "WEB-20: #{trigger} takes an index from the browser; check `0 <= i < length(list)` first, " <>
-          "or look the item up by its id"
+        "WEB-20: #{trigger}#{place && " in " <> place} takes an index from the browser; " <>
+          "check `0 <= i < length(list)` first, or look the item up by its id"
 
       Common.issue(issue_meta, __MODULE__, message, line, trigger)
     end
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
-  # The functions of this file that parse a number and only hand it on: what they return is still
-  # the param they got. One that knows a bound, or gives the number to any other call, is none.
-  defp parsers(functions, aliases) do
-    env = %{aliases: aliases, parsers: MapSet.new(), helper: true}
-
-    for {{name, arity}, clauses} <- functions,
-        collect(Enum.map(clauses, &[&1.guard, &1.body]), &bound/1) == [],
-        uses = Enum.flat_map(clauses, &uses(&1, env)),
-        :returned in uses and :given not in uses,
-        fewer <- 0..hd(clauses).defaults,
-        into: MapSet.new(),
-        do: {name, arity - fewer}
+  # Whether the clauses of a function parse a number and only hand it on: what they return is
+  # still the param they got. One that knows a bound, or gives the number to any other call, does
+  # not.
+  defp parser?(clauses, env) do
+    if collect(Enum.map(clauses, &[&1.guard, &1.body]), &bound/1) == [] do
+      uses = Enum.flat_map(clauses, &uses(&1, %{env | helper: true}))
+      :returned in uses and :given not in uses
+    else
+      false
+    end
   end
 
   # What a clause does with a number it parsed: `:returned`, `:given` to another call.
@@ -121,14 +147,150 @@ defmodule Buenzli.Credo.IndexFromParams do
 
   defp bounds?(name), do: name in [:max, :min, :clamp] or predicate?(name)
 
-  defp hits(%{args: [_event, params, _socket]} = clause, env) do
+  defp event_hits(%{args: [_event, params, _socket]} = clause, env),
+    do: hits(clause, MapSet.new(Calls.pattern_vars(params)), env)
+
+  # The index calls that get one of `names` unchecked, in the clause or in a function it calls.
+  defp hits(clause, names, env) do
     checked = range_checked([clause.guard, clause.body])
-    names = MapSet.new(Calls.pattern_vars(params))
-    {_names, found} = walk(clause.body, {names, []}, env)
+    {_names, found} = walk(clause.body, {names, []}, %{env | checked: checked})
 
     for {line, trigger, index} <- found,
         MapSet.disjoint?(vars(index), checked),
         do: {line, trigger}
+  end
+
+  # The same in the function of the project that a call gives a param to. What lies in another
+  # file is told at the line of the call here, with the name of its function. A `handle_event/3`
+  # is read in its own file.
+  defp followed({_, meta, [_ | _] = args} = node, names, env) do
+    arity = length(args)
+
+    given =
+      for {arg, i} <- Enum.with_index(args),
+          param?(arg, names, env),
+          MapSet.disjoint?(vars(arg), env.checked),
+          do: i
+
+    with [_ | _] <- given,
+         true <- env.depth > 0,
+         {:ok, name, clauses, callee} when {name, arity} != {:handle_event, 3} <-
+           callee(node, env),
+         call = {callee.module, name, arity, given},
+         false <- MapSet.member?(env.seen, call),
+         false <- parser?(clauses, callee) do
+      callee = %{callee | depth: env.depth - 1, seen: MapSet.put(env.seen, call)}
+
+      clauses
+      |> used(args, given, callee)
+      |> Enum.map(&seen_from(&1, "#{callee.module}.#{name}/#{arity}", meta[:line], callee, env))
+    else
+      _ -> []
+    end
+  end
+
+  defp followed(_node, _names, _env), do: []
+
+  # A hit in the callee as its caller tells it: in the caller's file, one of another file stands at
+  # the line of the call.
+  defp seen_from({line, trigger}, _name, _call_line, %{remote: false}, _env),
+    do: {line, trigger, []}
+
+  defp seen_from({line, {trigger, place}}, name, call_line, _callee, env),
+    do: {if(env.remote, do: line, else: call_line), {trigger, place || name}, []}
+
+  # The index calls in `clauses` that get one of the arguments at the places `given`.
+  defp used(clauses, args, given, env) do
+    taken = for clause <- clauses, {:ok, taken} <- [taken(clause, args)], do: {clause, taken}
+    given = given -- Enum.flat_map(taken, &checked_places/1)
+
+    Enum.flat_map(taken, fn {clause, taken} ->
+      names = given |> Enum.map(&Enum.at(taken, &1)) |> Calls.pattern_vars() |> MapSet.new()
+      hits(clause, names, env)
+    end)
+  end
+
+  # The pattern that takes each argument, `:error` for a clause that does not take them. A call
+  # leaves out the last of the default arguments; a head without a body may declare them.
+  defp taken(%{args: patterns, default_places: places}, args) do
+    left_out = Enum.take(places, min(length(args) - length(patterns), 0))
+
+    taken =
+      for {pattern, place} <- Enum.with_index(patterns), place not in left_out do
+        case pattern do
+          {:\\, _, [pattern, _default]} -> pattern
+          pattern -> pattern
+        end
+      end
+
+    if length(taken) == length(args) and not Enum.any?(Enum.zip(taken, args), &other_literal?/1),
+      do: {:ok, taken},
+      else: :error
+  end
+
+  defp other_literal?({pattern, arg}),
+    do:
+      (is_binary(pattern) or is_atom(pattern)) and (is_binary(arg) or is_atom(arg)) and
+        pattern != arg
+
+  # The places whose argument a clause checks: `def move(s, i) when i < 0` speaks for the clauses
+  # after it too.
+  defp checked_places({clause, taken}) do
+    checked = range_checked([clause.guard, clause.body])
+
+    for {{name, _, ctx}, i} <- Enum.with_index(taken),
+        is_atom(ctx) and MapSet.member?(checked, name),
+        do: i
+  end
+
+  # The function of the project a call reaches: its clauses, and the `env` to read them in.
+  defp callee(node, env) do
+    case Calls.call_of(node, env.aliases) do
+      {:local, name, arity, _line} ->
+        case clauses(env.funs, name, arity) do
+          [] -> imported(name, arity, env)
+          found -> {:ok, name, found, env}
+        end
+
+      {:remote, mod, name, arity, _line} ->
+        remote(mod, name, arity, env)
+
+      nil ->
+        :error
+    end
+  end
+
+  defp clauses(funs, name, arity) do
+    for key <- Calls.reachable(funs, name, arity),
+        clause <- Map.fetch!(funs, key),
+        do: %{clause | body: Calls.unpipe(clause.body)}
+  end
+
+  defp imported(name, arity, env) do
+    Enum.find_value(env.imports, :error, fn {mod, names} ->
+      with true <- names == :all or {name, arity} in names,
+           {:ok, _, _, _} = found <- remote(mod, name, arity, env) do
+        found
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  defp remote(mod, name, arity, env) do
+    with {:ok, entry} <- ProjectIndex.module(env.index, mod) do
+      case {clauses(entry.funs, name, arity), entry.delegates} do
+        {[%{kind: :def} | _] = found, _delegates} ->
+          code = Map.take(entry, [:aliases, :funs, :imports])
+          {:ok, name, found, env |> Map.merge(code) |> Map.merge(%{module: mod, remote: true})}
+
+        {[], %{{^name, ^arity} => {{to, fun, ^arity}, []}}} when to != mod ->
+          remote(to, fun, arity, env)
+
+        _ ->
+          :error
+      end
+    end
   end
 
   # Reads the code in its order. `acc` is `{the names that hold a param here, index calls that get
@@ -175,7 +337,7 @@ defmodule Buenzli.Credo.IndexFromParams do
         {names, if(any_param?(index, names, env), do: [hit | found], else: found)}
 
       nil ->
-        {names, found}
+        {names, if(env.helper, do: found, else: followed(node, names, env) ++ found)}
     end
   end
 
@@ -239,7 +401,7 @@ defmodule Buenzli.Credo.IndexFromParams do
     with {:remote, mod, fun, arity, line} when arity > 1 <- Calls.named_call(node, env.aliases),
          true <- fun in Map.get(@indexed, mod, []),
          {_, _, [_list, index | _]} <- node do
-      {line, "#{mod}.#{fun}", index}
+      {line, {"#{mod}.#{fun}", nil}, index}
     else
       _ -> nil
     end
@@ -264,24 +426,34 @@ defmodule Buenzli.Credo.IndexFromParams do
   defp param?({form, _, [value | _]}, names, env) when form in [:to_string, :elem],
     do: param?(value, names, env)
 
-  defp param?({_, _, [first | _] = args} = node, names, env) do
+  defp param?({_, _, [first | _]} = node, names, env) do
     case Calls.named_call(node, env.aliases) do
       {:remote, mod, fun, _arity, _line} when is_binary(mod) ->
         # in a helper the number starts where it is parsed
         Calls.call_matches?(mod, fun, if(env.helper, do: @parses, else: [])) or
-          (Calls.call_matches?(mod, fun, @passes) and param?(first, names, env))
+          if(Calls.call_matches?(mod, fun, @passes),
+            do: param?(first, names, env),
+            else: parsed?(node, names, env)
+          )
 
       _other ->
-        parser?(node, env) and Enum.any?(args, &param?(&1, names, env))
+        parsed?(node, names, env)
     end
   end
 
   defp param?(_node, _names, _env), do: false
 
-  defp parser?({name, _, args}, env) when is_atom(name),
-    do: MapSet.member?(env.parsers, {name, length(args)})
+  # A param that went through a parser of the project; a helper's own calls are not followed.
+  defp parsed?(_node, _names, %{helper: true}), do: false
 
-  defp parser?(_node, _env), do: false
+  defp parsed?({_, _, args} = node, names, env) do
+    with true <- Enum.any?(args, &param?(&1, names, env)),
+         {:ok, _name, clauses, callee} <- callee(node, env) do
+      parser?(clauses, callee)
+    else
+      _ -> false
+    end
+  end
 
   defp range_checked(ast) do
     ast
@@ -295,7 +467,10 @@ defmodule Buenzli.Credo.IndexFromParams do
     |> Enum.reduce(MapSet.new(), &MapSet.union/2)
   end
 
-  # The variables that a predicate gets, not what it gets from them.
+  # The variables that a predicate gets, not what it gets from them; `any?` asks with a function
+  # whether the list has such an item (`Enum.any?(rows, &(&1.no == index))`).
+  defp asked(:any?, [_list, fun]), do: [vars(fun)]
+
   defp asked(name, args) do
     if predicate?(name),
       do: for({var, _, ctx} <- args, is_atom(var) and is_atom(ctx), do: MapSet.new([var]))

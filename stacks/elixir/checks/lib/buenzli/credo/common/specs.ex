@@ -29,10 +29,11 @@ defmodule Buenzli.Credo.Common.Specs do
   The specs and types of every module defined in `ast`: `%{{"Mod", name, arity} =>
   %{spec: [return type], type: [body]}}`. Module names in the types are resolved through the
   file's aliases (and `__MODULE__`), so maps of several files can be merged (`merge/2`).
+  `aliases` is the alias table of `ast`, for a caller that has it.
   """
-  @spec collect(Macro.t()) :: t()
-  def collect(ast) do
-    aliases = Aliases.aliases(ast)
+  @spec collect(Macro.t(), map() | nil) :: t()
+  def collect(ast, aliases \\ nil) do
+    aliases = aliases || Aliases.aliases(ast)
 
     {_ast, {_stack, acc}} =
       Macro.traverse(
@@ -92,18 +93,22 @@ defmodule Buenzli.Credo.Common.Specs do
   names resolve as in `collect/1`. A `to:` that is not an alias or `__MODULE__` form (an
   Erlang module, a variable, `unquote`), and a name or `as:` that is not an atom, are left out.
   """
-  @spec delegates(Macro.t()) :: %{optional(mfa_key()) => mfa_key()}
-  def delegates(ast),
-    do:
-      Map.new(delegate_definitions(ast), fn {facade, {target, _defaults}} -> {facade, target} end)
+  @spec delegates(Macro.t(), map() | nil) :: %{optional(mfa_key()) => mfa_key()}
+  def delegates(ast, aliases \\ nil) do
+    Map.new(delegate_definitions(ast, aliases), fn {facade, {target, _defaults}} ->
+      {facade, target}
+    end)
+  end
 
   @doc """
   `delegates/1` with, per facade arity, the default values a call of that arity leaves to the
   facade, which evaluates them: `%{facade => {target, defaults}}`.
   """
-  @spec delegate_definitions(Macro.t()) :: %{optional(mfa_key()) => {mfa_key(), [Macro.t()]}}
-  def delegate_definitions(ast) do
-    aliases = Aliases.aliases(ast)
+  @spec delegate_definitions(Macro.t(), map() | nil) :: %{
+          optional(mfa_key()) => {mfa_key(), [Macro.t()]}
+        }
+  def delegate_definitions(ast, aliases \\ nil) do
+    aliases = aliases || Aliases.aliases(ast)
 
     {_ast, {_stack, acc}} =
       Macro.traverse(ast, {[], %{}}, &delegate_pre(&1, &2, aliases), &post/2)

@@ -140,3 +140,39 @@ func GeneratedHeader(text string) (line, version string) {
 	}
 	return "", ""
 }
+
+// DropComments returns text without its HTML comments, whose line ends stay. One that opens in a
+// fenced block or in a code span is text, and so is one that is never closed.
+func DropComments(text string) string {
+	var out strings.Builder
+	var fence Fence
+	for text != "" {
+		line := text
+		if end := strings.IndexByte(text, '\n'); end >= 0 {
+			line = text[:end+1]
+		}
+		at, next := 0, len(line) // what of text is read, and where the next line starts
+		if !fence.Step(strings.TrimRight(line, "\r\n")) {
+			plain := DropCodeSpans(line)
+			for at < len(line) {
+				open := strings.Index(plain[at:], "<!--")
+				if open < 0 {
+					break
+				}
+				open += at
+				out.WriteString(text[at:open])
+				size := strings.Index(text[open:], "-->")
+				if size < 0 {
+					out.WriteString(text[open:])
+					return out.String()
+				}
+				at = open + size + len("-->")
+				out.WriteString(strings.Repeat("\n", strings.Count(text[open:at], "\n")))
+			}
+			next = max(at, next)
+		}
+		out.WriteString(text[at:next])
+		text = text[next:]
+	}
+	return out.String()
+}

@@ -7,6 +7,7 @@ defmodule Buenzli.Credo.Common do
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ConfigComments
   alias Credo.Check.Params
+  alias Credo.IssueMeta
 
   @doc "Builds one issue for `check`."
   def issue(issue_meta, check, message, line, trigger \\ nil) do
@@ -20,7 +21,12 @@ defmodule Buenzli.Credo.Common do
     issues
     |> Enum.uniq_by(&{&1.line_no, &1.message})
     |> Enum.sort_by(& &1.line_no)
-    |> Baseline.apply(check, source_file, &issue(issue_meta, check, &1, 1))
+    |> Baseline.apply(
+      check,
+      source_file,
+      &issue(issue_meta, check, &1, 1),
+      IssueMeta.params(issue_meta)
+    )
   end
 
   @doc "The `else` clauses of a `with`, from its last argument (the option list); `[]` without one."

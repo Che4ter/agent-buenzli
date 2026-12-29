@@ -125,6 +125,110 @@ func TestTemplateIsRead(t *testing.T) {
 	}
 }
 
+// TestTemplateKeepsNoIssueOfCredoItself: a template whose text is Elixir too, such as
+// {@inner_content}, is read by Credo's own checks, which know nothing of templates. Their issues
+// count for an Elixir file only; those of the package and of the project count for both.
+func TestTemplateKeepsNoIssueOfCredoItself(t *testing.T) {
+	own := func(check string) credoIssue {
+		return credoIssue{Check: raw(`"` + check + `"`), LineNo: raw("1"), Message: raw(`"m"`)}
+	}
+	issues := report(own("Credo.Check.Readability.TrailingWhiteSpace"), own("Buenzli.Credo.NoInlineStyle"), own("Demo.Checks.Title"), own("Credo.Check.Demo.Slots"))
+	for _, tc := range []struct {
+		file string
+		want []string
+		n    float64
+		drop any // the log's count of issues left out, nil for none
+	}{
+		{"a.html.heex", []string{"NoInlineStyle", "Title", "Slots"}, 3, 1.0},
+		{"a.ex", []string{"TrailingWhiteSpace", "NoInlineStyle", "Title", "Slots"}, 4, nil},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			s := newSandbox(t)
+			s.target = filepath.Join(s.root, "lib", tc.file)
+			if err := os.WriteFile(s.target, []byte("{@inner_content}  \n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.mix(issues)
+			d := handleIn(s, model.HookEnv{DataDir: t.TempDir()})
+			var lines []string
+			for _, check := range tc.want {
+				lines = append(lines, "lib/"+tc.file+":1: ["+check+"] m")
+			}
+			if want := advisoryPrefix + strings.Join(lines, "\n"); len(d.Context) != 1 || d.Context[0] != want {
+				t.Errorf("handle = %q, want %q", d.Context, want)
+			}
+			if entries := s.logEntries(t); len(entries) != 1 || entries[0]["issues"] != tc.n || entries[0]["dropped"] != tc.drop {
+				t.Errorf("log = %v, want %v issues, dropped %v", entries, tc.n, tc.drop)
+			}
+		})
+	}
+}
+
+// TestTemplateOfAnOldPackageInAnUmbrella: Credo runs in the app, mix.lock lies at the umbrella root.
+func TestTemplateOfAnOldPackageInAnUmbrella(t *testing.T) {
+	s := newSandbox(t)
+	app := filepath.Join(s.root, "apps", "web")
+	s.target = filepath.Join(app, "lib", "a.html.heex")
+	if err := os.MkdirAll(filepath.Dir(s.target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		s.target:                          "<p>x</p>\n",
+		filepath.Join(app, "mix.exs"):     "defmodule Web.MixProject do\nend\n",
+		filepath.Join(s.root, "mix.exs"):  "defmodule Demo.MixProject do\n  def project, do: [apps_path: \"apps\"]\nend\n",
+		filepath.Join(s.root, "mix.lock"): `  "buenzli_elixir": {:git, "https://example.invalid/r.git", "0123456789abcdef0123456789abcdef01234567", [tag: "v0.8.0"]},` + "\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.mix(report())
+	handleIn(s, model.HookEnv{DataDir: t.TempDir()})
+	if entries := s.logEntries(t); len(entries) != 1 || entries[0]["outcome"] != "unread" || entries[0]["file"] != "lib/a.html.heex" {
+		t.Errorf("log = %v, want lib/a.html.heex unread", entries)
+	}
+}
+
+// TestTemplateOfAnOldPackageIsNotChecked: the package reads .heex files from 0.9.0 on. With an older
+// one an empty report says nothing about a template, and the log says so; the setup check tells the
+// user about the old package. A pin that names no version leaves the entry as it is.
+func TestTemplateOfAnOldPackageIsNotChecked(t *testing.T) {
+	lock := func(pin string) string {
+		return `  "buenzli_elixir": {:git, "https://example.invalid/r.git", "0123456789abcdef0123456789abcdef01234567", [` + pin + "]},\n"
+	}
+	credo := credoIssue{Check: raw(`"Credo.Check.Readability.TrailingWhiteSpace"`), LineNo: raw("1"), Message: raw(`"m"`)}
+	const old = "the package before 0.9.0 reads no .heex file"
+	for _, tc := range []struct {
+		name, lock, file, mix string
+		outcome               string
+		reason                any
+	}{
+		{"0.8", lock(`tag: "v0.8.0"`), "a.html.heex", report(), "unread", old},
+		{"0.8 with an issue of Credo itself", lock(`tag: "v0.8.0"`), "a.html.heex", report(credo), "unread", old},
+		{"0.8 with an issue", lock(`tag: "v0.8.0"`), "a.html.heex", report(issue("Other", 1, "m")), "checked", nil},
+		{"0.8, an Elixir file", lock(`tag: "v0.8.0"`), "a.ex", report(), "checked", nil},
+		{"0.9", lock(`tag: "v0.9.0"`), "a.html.heex", report(), "checked", nil},
+		{"a branch", lock(`branch: "main"`), "a.html.heex", report(), "checked", nil},
+		{"no lock", "", "a.html.heex", report(), "checked", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.target = filepath.Join(s.root, "lib", tc.file)
+			for path, text := range map[string]string{s.target: "<p>x</p>\n", filepath.Join(s.root, "mix.lock"): tc.lock} {
+				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.mix(tc.mix)
+			handleIn(s, model.HookEnv{DataDir: t.TempDir()})
+			entries := s.logEntries(t)
+			if len(entries) != 1 || entries[0]["outcome"] != tc.outcome || entries[0]["reason"] != tc.reason {
+				t.Errorf("log = %v, want one entry with outcome %s, reason %v", entries, tc.outcome, tc.reason)
+			}
+		})
+	}
+}
+
 // TestDrainKeepsTemplates: a queued template waits for the run that holds the lock like a queued
 // Elixir file; a file of another kind is dropped.
 func TestDrainKeepsTemplates(t *testing.T) {

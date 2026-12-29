@@ -41,8 +41,25 @@
     },
     {
       "git": [
-        "branch",
+        "checkout",
+        "-q",
+        "-b",
         "buenzli/refresh-v@VERSION@"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "refresh"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "-q",
+        "-"
       ]
     }
   ],
@@ -82,8 +99,25 @@
       "steps": [
         {
           "git": [
-            "branch",
+            "checkout",
+            "-q",
+            "-b",
             "buenzli/refresh-v@VERSION@-svc"
+          ]
+        },
+        {
+          "git": [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "refresh"
+          ]
+        },
+        {
+          "git": [
+            "checkout",
+            "-q",
+            "-"
           ]
         }
       ],

@@ -38,7 +38,7 @@ func TestSkipGenerated(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			root := write(t, map[string]string{"a.go": tc.text})
-			if got := skipReason(root, filepath.Join(root, "a.go")); got != tc.want {
+			if got := skipReason(root, root, filepath.Join(root, "a.go")); got != tc.want {
 				t.Errorf("skipReason(%q) = %q, want %q", tc.text, got, tc.want)
 			}
 		})
@@ -56,7 +56,7 @@ func TestSkipTestdataVendor(t *testing.T) {
 	}
 	for rel, want := range tests {
 		t.Run(rel, func(t *testing.T) {
-			if got := skipReason(root, filepath.Join(root, filepath.FromSlash(rel))); got != want {
+			if got := skipReason(root, root, filepath.Join(root, filepath.FromSlash(rel))); got != want {
 				t.Errorf("skipReason(%s) = %q, want %q", rel, got, want)
 			}
 		})
@@ -65,7 +65,7 @@ func TestSkipTestdataVendor(t *testing.T) {
 
 func TestExcludedFilesAreNotSkipped(t *testing.T) {
 	root := write(t, map[string]string{"ignored.go": "//go:build ignore\n\npackage main\n"})
-	if got := skipReason(root, filepath.Join(root, "ignored.go")); got != "" {
+	if got := skipReason(root, root, filepath.Join(root, "ignored.go")); got != "" {
 		t.Errorf("skipReason(ignored.go) = %q, want it checked (gofmt reads no build constraints)", got)
 	}
 }
@@ -85,9 +85,9 @@ func TestParseVetOutput(t *testing.T) {
 }
 `
 	want := []finding{ // sorted by file
-		{file: filepath.FromSlash("/m/svc/b.go"), line: 4, message: `fmt.Printf format %d has arg "x" of wrong type string`},
-		{file: "a.go", line: 12, message: "second"},
-		{file: "a_test.go", line: 5, message: "third"},
+		{file: filepath.FromSlash("/m/svc/b.go"), line: 4, message: `fmt.Printf format %d has arg "x" of wrong type string`, check: "printf"},
+		{file: "a.go", line: 12, message: "second", check: "printf"},
+		{file: "a_test.go", line: 5, message: "third", check: "printf"},
 	}
 	// stdout (current toolchains), or stderr with `# package` headers (older ones)
 	for name, r := range map[string]vetRun{

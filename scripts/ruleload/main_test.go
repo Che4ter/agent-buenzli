@@ -7,7 +7,14 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 )
+
+func TestMain(m *testing.M) {
+	gitruntest.LeaveHookRepository()
+	m.Run()
+}
 
 func TestLoad(t *testing.T) {
 	// testdata: go-all.md 37 bytes ("---\npaths:\n  - \"**/*.go\"\n---\nall go files\n"), see sizes below.

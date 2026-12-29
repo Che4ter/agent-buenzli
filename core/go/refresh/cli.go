@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/argparse"
 )
 
@@ -69,8 +71,18 @@ func (o Options) Main(ctx context.Context, args []string, stdout, stderr io.Writ
 		return 1
 	case err != nil:
 		fmt.Fprintf(stderr, "buenzli refresh: %s\n", oneLine(err.Error()))
+		var move *moveError
+		if errors.As(err, &move) { // the report, which holds these sections, is not written
+			fmt.Fprintf(stderr, "buenzli refresh: what an upgrade to %s needs is in the \"Upgrading from\" sections of %s\n", move.to, changelogURL(move.to))
+		}
 		return 2
 	}
 	writeReport(stdout, res)
 	return 0
+}
+
+// changelogURL is the public page of the playbook's CHANGELOG at the release tag, also for a project
+// that fetches the playbook from a mirror.
+func changelogURL(tag string) string {
+	return strings.TrimSuffix(fetchrules.DefaultRepo, ".git") + "/blob/" + tag + "/CHANGELOG.md"
 }

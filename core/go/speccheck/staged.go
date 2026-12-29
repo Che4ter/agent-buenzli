@@ -81,6 +81,9 @@ func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts .
 		}
 		return ReadCapped(filepath.Join(root, filepath.FromSlash(rel)))
 	}
+	// The plan that a flow is built in must be in the commit's index: a commit never names one that the
+	// repository does not have.
+	readPlan := func(rel string) ([]byte, bool, error) { return idx.show(ctx, path.Join(rootPrefix, rel)) }
 	for _, rel := range plans {
 		if err := ctx.Err(); err != nil {
 			return findings, notes, err
@@ -91,7 +94,7 @@ func (o Options) CheckStaged(ctx context.Context, root string, g Globs, starts .
 			notes = append(notes, Note{Rel: rel, Text: "not checked: cannot read the staged file", Unchecked: true})
 			continue
 		}
-		f, n, err := checkPlanData(ctx, rel, planDirFromRoot(rootPrefix, rel), data, small, g, readSpec)
+		f, n, err := checkPlanData(ctx, rel, planDirFromRoot(rootPrefix, rel), data, small, g, readers{spec: readSpec, plan: readPlan})
 		findings, notes = append(findings, f...), append(notes, n...)
 		if err != nil {
 			return findings, notes, err

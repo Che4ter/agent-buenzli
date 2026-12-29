@@ -45,8 +45,25 @@
     },
     {
       "git": [
-        "branch",
+        "checkout",
+        "-q",
+        "-b",
         "buenzli/refresh-v@VERSION@"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "refresh"
+      ]
+    },
+    {
+      "git": [
+        "checkout",
+        "-q",
+        "-"
       ]
     }
   ],
@@ -65,7 +82,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.3.1; this plugin supports 0.10 to 0.11. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again.",
+            "buenzli.toml pins v0.3.1; this plugin supports 0.11 to 0.12. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again.",
             "setup decline core.rules_ref --root"
           ],
           "not_contains": [
@@ -87,7 +104,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.10.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = true\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.11.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = true\n"
         }
       ],
       "expect": {

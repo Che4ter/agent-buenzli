@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -68,7 +69,7 @@ func (s stubTools) gofmt(_ context.Context, _, file string) (bool, error) {
 }
 
 func (s stubTools) importPath(_ context.Context, mod, dir string) (string, error) {
-	return "example.com/m/" + filepath.ToSlash(gotool.RelTo(mod, dir)), s.listErr
+	return path.Join("example.com/m", filepath.ToSlash(gotool.RelTo(mod, dir))), s.listErr
 }
 
 func (s stubTools) leftOut(_ context.Context, _ string, files []string) ([]string, error) {
@@ -184,7 +185,7 @@ func TestGofmtOnOtherPlatformFile(t *testing.T) {
 		{"alone", map[string]string{other: "package m\n"}, []string{other},
 			[]string{"goroot", "gofmt " + other}},
 		{"beside a file of this host", map[string]string{other: "package m\n", "a.go": "package m\n"}, []string{other, "a.go"},
-			[]string{"goroot", "gofmt " + other, "gofmt a.go", "vet example.com/m/."}},
+			[]string{"goroot", "gofmt " + other, "gofmt a.go", "vet example.com/m"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -296,7 +297,7 @@ func TestMoreLineKeepsItsRoom(t *testing.T) {
 	h := hook{tools: stubTools{vetOut: vetJSON("a.go:1:1", "a.go:2:1", "a.go:3:1")}}
 	b := model.Budget{Unit: model.Bytes, Max: 10000}
 	line := "\na.go:1: fmt.Printf format %d has arg \"x\" of wrong type string"
-	room := b.Len(header) + 2*b.Len(line) + b.Len("\n(NN more not shown)") - 1
+	room := b.Len(header) + 2*b.Len(line) + b.Len("\n(1 more not shown)") - 1
 	got := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: room})
 	if want := header + line + "\n(2 more not shown)"; len(got.Context) != 1 || got.Context[0] != want {
 		t.Errorf("handle(room for 2 of 3 without the count) = %q, want %q", got.Context, want)
@@ -594,7 +595,7 @@ func TestBusyLockQueuesAndTheNextRunDrains(t *testing.T) {
 	}
 	release()
 	mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: data})
-	want := []string{"goroot", "gofmt a.go", "gofmt b.go", "vet example.com/m/.", "vet example.com/m/b"}
+	want := []string{"goroot", "gofmt a.go", "gofmt b.go", "vet example.com/m", "vet example.com/m/b"}
 	if !slices.Equal(calls, want) {
 		t.Errorf("calls after the lock was free = %v, want %v", calls, want)
 	}
@@ -677,7 +678,7 @@ func TestHolderDrainsFilesQueuedWhileChecking(t *testing.T) {
 	if _, err := h.handle(t.Context(), edit(root, "a.go"), model.HookEnv{DataDir: data}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"goroot", "gofmt a.go", "vet example.com/m/.", "gofmt b.go", "vet example.com/m/b"}
+	want := []string{"goroot", "gofmt a.go", "vet example.com/m", "gofmt b.go", "vet example.com/m/b"}
 	if !slices.Equal(calls, want) {
 		t.Errorf("calls = %v, want %v (b.go checked by the holder)", calls, want)
 	}
@@ -696,10 +697,10 @@ func TestQueueLeftForTheNextRunAtTheDeadline(t *testing.T) {
 		want   []string // calls
 	}{
 		// b.go is queued during the check of a.go, then the deadline is within the margin: not drained.
-		{"queued near the deadline stays", time.Hour, false, []string{"goroot", "gofmt a.go", "vet example.com/m/."}},
+		{"queued near the deadline stays", time.Hour, false, []string{"goroot", "gofmt a.go", "vet example.com/m"}},
 		// b.go is drained, then its check runs into the deadline: queued again.
 		{"drained then cut off is queued again", time.Millisecond, true,
-			[]string{"goroot", "gofmt a.go", "vet example.com/m/.", "gofmt b.go", "vet example.com/m/b"}},
+			[]string{"goroot", "gofmt a.go", "vet example.com/m", "gofmt b.go", "vet example.com/m/b"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -986,7 +987,7 @@ func TestModuleReachedAfterTheDeadlineQueuesItsFiles(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // the run's deadline has passed
 	files := []string{filepath.Join(root, "a.go"), filepath.Join(root, "b.go")}
-	if out := h.checkModule(ctx, &projlock.PutBack{}, data, root, files, &gonotice.Unchecked{}); len(out) != 0 {
+	if out := h.checkModule(ctx, &projlock.PutBack{}, data, "", root, files, &gonotice.Unchecked{}); len(out) != 0 {
 		t.Errorf("checkModule(done ctx) = %v, want no findings", out)
 	}
 	if left, err := projlock.Drain(t.Context(), queue); err != nil || !slices.Equal(left, files) {
@@ -1132,6 +1133,14 @@ func TestPackageStoppedByAnotherIsTold(t *testing.T) {
 		{"its own error", "# example.com/m/sub\nvet: sub/a.go:3:23: cannot use \"x\" (untyped string constant) as int value in return statement\n", ""},
 		{"its own error, on Windows", "# example.com/m/sub\nvet.exe: sub/a.go:3:6: expected 'IDENT', found '{'\n", ""},
 		{"both", "# example.com/m/dep\ndep/dep.go:3:23: undefined: x\n# example.com/m/sub\nsub/a.go:3:1: undefined: y\n", ""},
+		{"its own error behind //line", "# example.com/m/sub\nvet: ./other/x.go:10: undefined: y\n", ""},
+		{"one of its own tests behind //line", "# example.com/m/sub\n# [example.com/m/sub]\nvet: ./other/x.go:10: undefined: y\n", ""},
+		{"one of its external tests behind //line", "# example.com/m/sub_test\n# [example.com/m/sub_test]\nvet: ./other/x.go:10: undefined: y\n", ""},
+		{"one in the package <its path>_test", "# example.com/m/sub_test\nsub_test/x.go:3:12: undefined: y\n", told},
+		{"its own error behind //line of a file that is no Go", "# example.com/m/sub\nvet: other/gen.y:10: undefined: y\n", ""},
+		{"a //line there that names a file that is no Go", "# example.com/m/dep\ndep/gen.y:12: syntax error: unexpected {, expected )\n", told},
+		{"a //line there that names its folder", "# example.com/m/dep\nsub/x.go:10: undefined: y\n", told},
+		{"one there, compiled for its tests", "# example.com/m/dep [example.com/m/sub.test]\ndep/dep.go:3:23: undefined: x\n", told},
 		{"two packages in its folder", "found packages m (a.go) and other (b.go) in {root}/sub\n", ""},
 		{"an import cycle", "package example.com/m/sub\n\timports example.com/m/b from a.go\n\timports example.com/m/sub from b.go: import cycle not allowed\n", ""},
 	} {
@@ -1199,6 +1208,8 @@ func TestFailedVetIsTold(t *testing.T) {
 		{"vet does not run", stubTools{onVet: broke}},
 		{"vet fails on the machine", stubTools{vetStderr: "go: creating work dir: stat /x: permission denied\n", vetCode: 1}},
 		{"vet output not decodable", stubTools{vetOut: "nonsense"}},
+		{"vet cannot reach a server", stubTools{vetStderr: "go: dial tcp 127.0.0.1:8080: connect: connection refused\n", vetCode: 1}},
+		{"a number that is no line", stubTools{vetStderr: "# example.com/m\nvet: exit status 2:12: no\n", vetCode: 1}},
 		{"go.mod cannot be read", stubTools{vetStderr: "go: open /m/go.mod: permission denied\n", vetCode: 1}},
 		{"list fails on the machine", stubTools{listErr: &loadError{stderr: "go: creating work dir: permission denied\n"}}},
 		{"list does not run", stubTools{listErr: fmt.Errorf("%w: package folder outside the module", errFailed)}},
@@ -1224,6 +1235,11 @@ func TestFailedVetIsTold(t *testing.T) {
 func TestCompileErrorStaysSilent(t *testing.T) {
 	outputs := []string{
 		"# example.com/m\nvet: ./a.go:3:2: undefined: x\n",
+		// a //line names the file it was made from, with or without a column
+		"# example.com/m\nvet: ./gen.y:12: undefined: x\n",
+		"# example.com/m\nvet.exe: C:\\src\\gen.y:12:25: undefined: x\n",
+		"gen.y:12: expected 'IDENT', found 5\n",
+		"package example.com/m\n\tgen.y:12: use of internal package cmd/internal/obj not allowed\n",
 		"go.mod:3: unknown directive: requir\n",
 		"go.work:2: unknown directive: us\n",
 		"go: errors parsing go.mod:\n",

@@ -121,6 +121,158 @@ func TestFindMinor(t *testing.T) {
 	}
 }
 
+// Which branch beside the refresh branch counts as the place of its merge: a default branch only, as
+// any other can be work that was started from the refresh branch. The current branch is `main` where
+// the case names no other.
+func TestMergedElsewhere(t *testing.T) {
+	const name = "buenzli/refresh-v0.8.0"
+	for _, tc := range []struct {
+		label string
+		on    string   // the current branch, at the commit before the refresh; "" for main
+		refs  []string // refs at the commit of the refresh branch
+		want  string   // Merge.Into
+	}{
+		{"nowhere", "", nil, ""},
+		{"its own remote-tracking refs", "", []string{"refs/remotes/origin/" + name, "refs/remotes/team/fork/" + name}, ""},
+		{"a tag", "", []string{"refs/tags/v1"}, ""},
+		{"another refresh branch made on top of it", "", []string{"refs/heads/" + name + "-api", "refs/remotes/origin/" + name + "-api"}, ""},
+		{"a remote-tracking ref of its name whose remote is gone", "", []string{"refs/remotes/gone/" + name}, ""},
+		{"a local branch that is no default", "", []string{"refs/heads/topic"}, ""},
+		{"a remote branch that is no default", "", []string{"refs/remotes/origin/topic"}, ""},
+		{"a branch whose name ends in main", "work", []string{"refs/heads/wip/main", "refs/remotes/origin/wip/main"}, ""},
+		{"main before the others", "work", []string{"refs/heads/a", "refs/heads/main", "refs/remotes/origin/main"}, "main"},
+		{"main of the remote alone", "work", []string{"refs/heads/a", "refs/remotes/origin/a", "refs/remotes/origin/main"}, "origin/main"},
+		{"master", "work", []string{"refs/heads/a", "refs/heads/master"}, "master"},
+		{"the remote's default branch before main", "work", []string{"refs/heads/main", "refs/heads/trunk", "refs/remotes/team/fork/trunk"}, "trunk"},
+		{"the remote's default branch not merged here", "work", []string{"refs/heads/main", "refs/remotes/team/fork/trunk"}, "team/fork/trunk"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			repo := refreshtest.Fixture(t)
+			for _, remote := range []string{"origin", "team/fork"} {
+				refreshtest.Git(t, repo, "config", "remote."+remote+".url", "../elsewhere")
+			}
+			if tc.on != "" {
+				refreshtest.Git(t, repo, "checkout", "-q", "-b", tc.on)
+			}
+			refreshtest.CommitBranch(t, repo, name)
+			for _, ref := range tc.refs {
+				refreshtest.Git(t, repo, "update-ref", ref, name)
+				if ref == "refs/remotes/team/fork/trunk" {
+					refreshtest.Git(t, repo, "symbolic-ref", "refs/remotes/team/fork/HEAD", ref)
+				}
+			}
+			got, err := Merged(t.Context(), repo, name)
+			if want := (Merge{Into: tc.want}); err != nil || got != want {
+				t.Errorf("Merged with %q = %+v, %v, want %+v, nil", tc.refs, got, err, want)
+			}
+		})
+	}
+}
+
+// Where HEAD holds the commit, on a branch or on none, no other branch is named.
+func TestMergedHere(t *testing.T) {
+	const name = "buenzli/refresh-v0.8.0"
+	for _, detached := range []bool{false, true} {
+		repo := refreshtest.Fixture(t)
+		commit := refreshtest.CommitBranch(t, repo, name)
+		refreshtest.Git(t, repo, "branch", "topic", commit)
+		if detached {
+			refreshtest.Git(t, repo, "checkout", "-q", "--detach")
+		}
+		refreshtest.Git(t, repo, "update-ref", "HEAD", commit)
+		if got, err := Merged(t.Context(), repo, name); err != nil || got != (Merge{Here: true}) {
+			t.Errorf("Merged with HEAD detached %v = %+v, %v, want Here, nil", detached, got, err)
+		}
+	}
+}
+
+// The advice speaks of the branch wherever it is, so a commit that only one of its refs has counts:
+// here the remote's has one more than the local one.
+func TestMergedOfEveryRef(t *testing.T) {
+	const (
+		name   = "buenzli/refresh-v0.8.0"
+		remote = "refs/remotes/origin/" + name
+	)
+	for _, tc := range []struct {
+		label      string
+		here, main string // what HEAD and main hold; "" for neither ref
+		want       Merge
+	}{
+		{"HEAD holds the local one", name, "", Merge{}},
+		{"HEAD holds both", remote, "", Merge{Here: true}},
+		{"main holds the local one", "", name, Merge{}},
+		{"main holds both", "", remote, Merge{Into: "main"}},
+		// a refresh commit that HEAD holds and undid does not come back with main
+		{"HEAD holds the local one, main both", name, remote, Merge{}},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			repo := refreshtest.Fixture(t)
+			refreshtest.Git(t, repo, "config", "remote.origin.url", "../elsewhere")
+			refreshtest.Git(t, repo, "checkout", "-q", "-b", "work")
+			refreshtest.CommitBranch(t, repo, name)
+			refreshtest.CommitOn(t, repo, name, remote)
+			if tc.main != "" {
+				refreshtest.CommitOn(t, repo, tc.main, "refs/heads/main")
+			}
+			if tc.here != "" {
+				refreshtest.CommitOn(t, repo, tc.here, "HEAD")
+			}
+			if got, err := Merged(t.Context(), repo, name); err != nil || got != tc.want {
+				t.Errorf("Merged = %+v, %v, want %+v, nil", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestMergedWithoutTheBranch(t *testing.T) {
+	if got, err := Merged(t.Context(), refreshtest.Fixture(t), "buenzli/refresh-v0.8.0"); err != nil || got != (Merge{}) {
+		t.Errorf("Merged = %+v, %v, want the zero value, nil", got, err)
+	}
+}
+
+// The branch may be known only by its remote-tracking ref, and a branch that went on after the
+// merge holds the commit too.
+func TestMergedOfARemoteBranch(t *testing.T) {
+	const name = "buenzli/refresh-v0.8.0"
+	repo := refreshtest.Fixture(t)
+	refreshtest.Git(t, repo, "config", "remote.origin.url", "../elsewhere")
+	refreshtest.Git(t, repo, "checkout", "-q", "-b", "work")
+	refreshtest.CommitBranch(t, repo, name)
+	refreshtest.Git(t, repo, "update-ref", "refs/remotes/origin/"+name, name)
+	refreshtest.Git(t, repo, "branch", "-q", "-D", name)
+	later := refreshtest.Git(t, repo, "commit-tree", "-p", "origin/"+name, "-m", "later", "HEAD^{tree}")
+	refreshtest.Git(t, repo, "update-ref", "refs/heads/main", strings.TrimSpace(later))
+	if got, err := Merged(t.Context(), repo, name); err != nil || got != (Merge{Into: "main"}) {
+		t.Errorf("Merged = %+v, %v, want main, nil", got, err)
+	}
+}
+
+func TestMergedOfACancelledContext(t *testing.T) {
+	repo := refreshtest.Fixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	got, err := Merged(ctx, repo, "buenzli/refresh-v0.8.0")
+	if got != (Merge{}) || !errors.Is(err, context.Canceled) {
+		t.Errorf("Merged = %+v, %v, want the zero value, context.Canceled", got, err)
+	}
+}
+
+// Another session can make the branch after Exists said no: the answer is the branch, never its file as
+// one that Git cannot read.
+func TestInTheWayOfABranchMadeMeanwhile(t *testing.T) {
+	const name = "buenzli/refresh-v0.8.0"
+	for _, packed := range []bool{false, true} {
+		repo := refreshtest.Fixture(t)
+		refreshtest.CommitBranch(t, repo, name)
+		if packed {
+			refreshtest.Git(t, repo, "pack-refs", "--all")
+		}
+		if got, err := InTheWay(t.Context(), repo, name); err != nil || got != (Obstacle{Ref: "refs/heads/" + name}) {
+			t.Errorf("InTheWay, packed %v = %+v, %v, want the branch without a file, nil", packed, got, err)
+		}
+	}
+}
+
 func TestExistsOfACancelledContext(t *testing.T) {
 	repo := refreshtest.Fixture(t)
 	ctx, cancel := context.WithCancel(t.Context())

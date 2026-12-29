@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 )
 
 // setVariables are the variables Run sets for every child.
@@ -26,6 +28,7 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv(childVariable); mode != "" {
 		os.Exit(child(mode))
 	}
+	gitruntest.LeaveHookRepository()
 	os.Exit(m.Run())
 }
 

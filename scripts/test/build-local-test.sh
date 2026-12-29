@@ -11,6 +11,8 @@
 # Mix project without a project digest, the bundled Elixir one (golden digest/one-digest-two-packages); a tree
 # without its binary exits 0 silently; the launcher's other failures; version and exit code pass through.
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 fail=0
 note() { echo "FAIL $*"; fail=1; }

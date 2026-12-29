@@ -1,0 +1,113 @@
+{
+  "name": "agent-file-offered-codex",
+  "dispatch": "setup-core-items-codex.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/core-writes.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}"
+    }
+  ],
+  "calls": [
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "core.config"
+          ],
+          "not_contains": [
+            "core.agent_file"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "steps": [
+        {
+          "write": "@PROJECT@/buenzli.toml",
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v@VERSION@\"\nstacks = []\n\n[docs]\nchoice = \"own\"\nformat = 1\n"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "0 missing, 1 optional",
+            "This project has no CLAUDE.md or AGENTS.md: the short file every session loads, with what only this project knows (what the app is for, its limits, its traps, its commands). Optional. Fix: Ask the user one question: write an AGENTS.md for this project? Yes: run @LAUNCHER_Q@ docs template agent-file.md and follow it:",
+            "then write it to AGENTS.md at @PROJECT_Q@",
+            "setup decline core.agent_file --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ],
+          "not_contains": [
+            "write a CLAUDE.md"
+          ]
+        }
+      }
+    },
+    {
+      "subcommand": "setup",
+      "args": [
+        "decline",
+        "core.agent_file",
+        "--root",
+        "@PROJECT@",
+        "--data-dir",
+        "@DATA@"
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout_text": {
+          "contains": [
+            "declined core.agent_file for @PROJECT@\n"
+          ]
+        }
+      }
+    },
+    {
+      "harness": "codex",
+      "event": "session_start",
+      "payload_file": "codex/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "stdout": ""
+      }
+    }
+  ]
+}

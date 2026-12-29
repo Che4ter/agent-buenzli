@@ -208,6 +208,19 @@
                 "note"
               ]
             }
+          },
+          {
+            "id": "core.agent_file",
+            "stack": "core",
+            "detect": "core.agent_file",
+            "scope": "project",
+            "optional": true,
+            "requires": [
+              "core.config"
+            ],
+            "message": "This project has no CLAUDE.md or AGENTS.md: the short file every session loads, with what only this project knows (what the app is for, its limits, its traps, its commands). Optional.",
+            "fix": "Ask the user one question: write an AGENTS.md for this project? Yes: run {buenzli} docs template agent-file.md and follow it: fill in what the repository shows, ask the user what the app is for and which limits always hold, leave Traps empty unless a real fault of this project taught one, delete rows and sections that do not apply and keep the section How we work, and repeat nothing else that .claude/rules says; show the user the text, then write it to AGENTS.md at {root} and propose the commit, then run this item's decline command so this machine is not asked again before the merge. No: run this item's decline command.",
+            "options": {}
           }
         ]
       }

@@ -22,6 +22,14 @@ var (
 	specNoneNear = regexp.MustCompile(`(?i)^none(?:[\s:]|$)`)
 )
 
+// notPlanned matches what an elsewhere line says while no plan owns its flow; the group is the reason.
+var notPlanned = regexp.MustCompile(`^not planned yet(?::(.*))?$`)
+
+// notPlannedNear is a near miss of that form (`Not planned yet, later`): it gets the form, not "cannot be read".
+var notPlannedNear = regexp.MustCompile(`(?i)^not planned\b`)
+
+const elsewhereSyntax = "`Flow: <flow name> (elsewhere: <plan file>)`, or `(elsewhere: not planned yet: <reason>)` while no plan owns it"
+
 const flowSyntax = "`Flow: <flow name> (trace: <test name>; query-count: <test name>)`, with `query-count: none: <reason>` when no work grows per row"
 
 // specForm ends a note about a plan whose spec cannot be found: what to write, since the note stops
@@ -29,7 +37,7 @@ const flowSyntax = "`Flow: <flow name> (trace: <test name>; query-count: <test n
 const specForm = ": write `**Spec:** <path from the project root>`, or `**Spec:** none: <reason>` for a plan without a spec"
 
 // CheckPlan reads root/rel (a plan) and its spec (the `**Spec:**` header line, relative to root)
-// and returns the SPEC-08 findings. Without a `**Spec:**` line, with a spec that is missing,
+// and returns the SPEC-08 findings, and one note per flow that no plan owns yet. Without a `**Spec:**` line, with a spec that is missing,
 // unreadable or without the flow section, or with `**Spec:** none` without a reason, SPEC-08 is
 // not checked: one note, never a finding. `**Spec:** none: <reason>` (a plan without a spec) is
 // silent, and so is, with g.NoUI, a spec without a flow table. The error is for a cancelled context.
@@ -42,7 +50,7 @@ func CheckPlan(ctx context.Context, root, rel string, g Globs) ([]Finding, []Not
 	readSpec := func(p string) ([]byte, bool, error) {
 		return ReadCapped(filepath.Join(root, filepath.FromSlash(p)))
 	}
-	return checkPlanData(ctx, rel, path.Dir(rel), data, small, g, readSpec)
+	return checkPlanData(ctx, rel, path.Dir(rel), data, small, g, readers{spec: readSpec, plan: readSpec})
 }
 
 type owner struct {
@@ -50,9 +58,14 @@ type owner struct {
 	line int
 }
 
-// checkPlanData is CheckPlan on a plan already read (planDir: the plan's folder relative to the root); readSpec reads the spec path the plan names
-// (relative to the root, with "/" separators).
-func checkPlanData(ctx context.Context, rel, planDir string, data []byte, small bool, g Globs, readSpec func(string) ([]byte, bool, error)) ([]Finding, []Note, error) {
+// readers read the files a plan names (relative to the root, with "/" separators): its spec, and the plan
+// that builds a flow elsewhere.
+type readers struct {
+	spec, plan func(string) ([]byte, bool, error)
+}
+
+// checkPlanData is CheckPlan on a plan already read (planDir: the plan's folder relative to the root).
+func checkPlanData(ctx context.Context, rel, planDir string, data []byte, small bool, g Globs, read readers) ([]Finding, []Note, error) {
 	if !small {
 		return []Finding{{rel, 1, "SPEC-08", "too large to check"}}, nil, nil
 	}
@@ -83,7 +96,7 @@ func checkPlanData(ctx context.Context, rel, planDir string, data []byte, small 
 	if !inside {
 		return skip(fmt.Sprintf("the spec path %s in the **Spec:** line is outside the root", specRel) + specForm)
 	}
-	specData, specSmall, err := readSpec(specRel)
+	specData, specSmall, err := read.spec(specRel)
 	if err != nil {
 		LogSkipped(ctx, specRel, err)
 		return skip(fmt.Sprintf("the spec %s named in the **Spec:** line cannot be read", specRel) + specForm)
@@ -112,17 +125,45 @@ func checkPlanData(ctx context.Context, rel, planDir string, data []byte, small 
 			order = append(order, name)
 		}
 	}
-	fc := flowCheck{rel: rel, specRel: specRel, want: want, owners: map[string][]owner{}}
+	fc := flowCheck{rel: rel, specRel: specRel, want: want, owners: map[string][]owner{}, elsewhere: map[string]int{}}
+	fc.ownedBy = func(p, flow string) string { return ownedBy(ctx, p, flow, specRel, read.plan) }
+	fc.planDir = planDir
 	for _, fl := range plan.flows {
 		if err := ctx.Err(); err != nil {
-			return fc.out, nil, err
+			return fc.out, fc.notes, err
 		}
 		fc.line(fl)
 	}
 	for _, name := range order {
 		fc.owned(name, plan.specLine)
 	}
-	return fc.out, nil, nil
+	return fc.out, fc.notes, nil
+}
+
+// ownedBy is why the plan p (relative to the root) does not own the flow of the spec specRel, ""
+// when one of its tasks does.
+func ownedBy(ctx context.Context, p, flow, specRel string, read func(string) ([]byte, bool, error)) string {
+	data, small, err := read(p)
+	if err != nil {
+		LogSkipped(ctx, p, err)
+		return "cannot be read"
+	}
+	if !small {
+		return "is too large to read"
+	}
+	other := scanPlan(string(data))
+	if own, inside := planSpecRel(path.Dir(p), other.specPath, other.specIsLink); other.specPath == "" || !inside || own != specRel {
+		return "is no plan of the spec " + specRel
+	}
+	for _, fl := range other.flows {
+		if _, isElsewhere := cutElsewhere(fl.text); isElsewhere || fl.task == "" {
+			continue
+		}
+		if name, _, _, ok := parseFlowLine(fl.text); ok && name == flow {
+			return ""
+		}
+	}
+	return "has no task that owns it"
 }
 
 // flowLine is one `Flow:` line of a plan.
@@ -205,7 +246,11 @@ type flowCheck struct {
 	rel, specRel string
 	want         map[string]bool
 	owners       map[string][]owner
+	elsewhere    map[string]int // the line that says that another plan builds the flow
+	planDir      string
+	ownedBy      func(plan, flow string) string // see ownedBy
 	out          []Finding
+	notes        []Note
 }
 
 func (fc *flowCheck) add(line int, format string, a ...any) {
@@ -214,6 +259,10 @@ func (fc *flowCheck) add(line int, format string, a ...any) {
 
 // line checks one flow line and records its task as an owner of the flow.
 func (fc *flowCheck) line(fl flowLine) {
+	if at, ok := cutElsewhere(fl.text); ok {
+		fc.lineElsewhere(fl, at)
+		return
+	}
 	name, trace, query, ok := parseFlowLine(fl.text)
 	if !ok {
 		fc.add(fl.n, "malformed flow line; write %s", flowSyntax)
@@ -239,18 +288,84 @@ func (fc *flowCheck) line(fl flowLine) {
 	fc.owners[name] = append(fc.owners[name], owner{fl.task, fl.n})
 }
 
+// lineElsewhere checks a line about a flow that this plan does not build.
+func (fc *flowCheck) lineElsewhere(fl flowLine, at elsewhere) {
+	if at.flow == "" || at.where == "" {
+		fc.add(fl.n, "malformed flow line; write %s", elsewhereSyntax)
+		return
+	}
+	if fl.task != "" {
+		fc.add(fl.n, "the line that the flow %q is built elsewhere stands in %s: put it outside the tasks, under a heading of its own", at.flow, fl.task)
+		return
+	}
+	if !fc.want[at.flow] {
+		fc.add(fl.n, "the spec %s does not have the flow %q", fc.specRel, at.flow)
+		return
+	}
+	if first, twice := fc.elsewhere[at.flow]; twice {
+		fc.add(fl.n, "the flow %q is named as built elsewhere twice (line %d)", at.flow, first)
+		return
+	}
+	fc.elsewhere[at.flow] = fl.n
+	if m := notPlanned.FindStringSubmatch(at.where); m != nil {
+		if strings.TrimSpace(m[1]) == "" {
+			fc.add(fl.n, "the flow %q is not planned yet, without a reason: write `(elsewhere: not planned yet: <reason>)`", at.flow)
+			return
+		}
+		fc.notes = append(fc.notes, Note{Rel: fc.rel, Text: fmt.Sprintf("no plan owns the flow %q yet: %s", at.flow, strings.TrimSpace(m[1]))})
+		return
+	}
+	if notPlannedNear.MatchString(at.where) {
+		fc.add(fl.n, "the flow %q is not planned yet, in another form: write `(elsewhere: not planned yet: <reason>)`", at.flow)
+		return
+	}
+	target, isLink := parseSpecRef(at.where)
+	p, inside := planSpecRel(fc.planDir, target, isLink)
+	if !inside {
+		fc.add(fl.n, "the plan %s, named for the flow %q, is outside the root", p, at.flow)
+		return
+	}
+	if why := fc.ownedBy(p, at.flow); why != "" {
+		fc.add(fl.n, "the plan %s, named for the flow %q, %s", p, at.flow, why)
+	}
+}
+
 // owned checks that exactly one task owns the flow name of the spec (specLine: the plan's
 // **Spec:** line, where a flow without an owner is reported).
 func (fc *flowCheck) owned(name string, specLine int) {
 	own := fc.owners[name]
+	line, isElsewhere := fc.elsewhere[name]
+	if isElsewhere && len(own) > 0 {
+		fc.add(line, "the flow %q is named as built elsewhere, and %s owns it (line %d): keep one of the two lines", name, own[0].task, own[0].line)
+	}
 	switch {
+	case len(own) == 0 && isElsewhere:
 	case len(own) == 0:
-		fc.add(specLine, "no task owns the flow %q of %s; give one task the line `Flow: %s (trace: <test>; query-count: <test>)`", name, fc.specRel, name)
+		fc.add(specLine, "no task owns the flow %q of %s; give one task the line `Flow: %s (trace: <test>; query-count: <test>)`, or, when another plan builds it, write `Flow: %s (elsewhere: <plan file>)` outside the tasks", name, fc.specRel, name, name)
 	case len(own) > 1:
 		for _, extra := range own[1:] {
 			fc.add(extra.line, "the flow %q has more than one owner (%s at line %d, %s at line %d); exactly one task owns it", name, own[0].task, own[0].line, extra.task, extra.line)
 		}
 	}
+}
+
+// elsewhere is what a line `Flow: <name> (elsewhere: <where>)` says.
+type elsewhere struct{ flow, where string }
+
+// cutElsewhere reads such a line. A line with a trace or a query-count part is a task's own line.
+func cutElsewhere(text string) (elsewhere, bool) {
+	if strings.Contains(text, "(trace:") || strings.Contains(text, "(query-count:") {
+		return elsewhere{}, false
+	}
+	name, rest, ok := strings.Cut(strings.TrimPrefix(text, "Flow:"), "(elsewhere:")
+	if !ok {
+		return elsewhere{}, false
+	}
+	where, closed := strings.CutSuffix(strings.TrimSpace(rest), ")")
+	if !closed {
+		where = ""
+	}
+	return elsewhere{strings.TrimSpace(name), strings.TrimSpace(where)}, true
 }
 
 // parseFlowLine reads `Flow: <name> (trace: <test>; query-count: <value>)`. ok is false when the

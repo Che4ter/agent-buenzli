@@ -81,8 +81,8 @@ func AtLeastMinor(pin string, major, minor int) bool {
 // minor. Newest follows VERSION: the release commit of a minor version raises both by hand
 // (core/process/public-release.md, section 5).
 var (
-	Oldest = V{Major: 0, Minor: 10}
-	Newest = V{Major: 0, Minor: 11}
+	Oldest = V{Major: 0, Minor: 11}
+	Newest = V{Major: 0, Minor: 12}
 )
 
 // headers lists the generated-rule-header versions this plugin reads.

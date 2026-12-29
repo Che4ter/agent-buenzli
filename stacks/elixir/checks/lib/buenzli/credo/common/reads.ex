@@ -4,6 +4,7 @@ defmodule Buenzli.Credo.Common.Reads do
   # writes, computes from them, or cannot be told; and whether it can only return `:ok`. Walks
   # the `ProjectIndex` of the run.
 
+  alias Buenzli.Credo.Baseline
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ProjectIndex
@@ -41,6 +42,11 @@ defmodule Buenzli.Credo.Common.Reads do
                 validate_required validate_subset validations)a
   @changeset_reads :unsafe_validate_unique
 
+  # The other functions `use Ecto.Repo` defines that ask the database (ecto 3.14.2, ecto_sql 3.14.0).
+  @repo_queries ~w(delete delete! delete_all explain insert insert! insert_all insert_or_update
+                   insert_or_update! query query! query_many query_many! transact transaction
+                   update update! update_all)a
+
   # Patterns of `Calls.call_matches?/3`. Elixir's standard library is pure but for these; of
   # Erlang's, only what `@pure` and `@erlang_pure` name is.
   @reads ~w(Agent.* Application.* Code.* Config.* DynamicSupervisor.* File.* GenEvent.*
@@ -70,6 +76,9 @@ defmodule Buenzli.Credo.Common.Reads do
   @repo_reads ~w(aggregate all all_by checked_out? config default_options exists? get get!
                  get_by get_by! get_dynamic_repo in_transaction? load one one! preload reload
                  reload! stream)a
+  # What a repo answers without asking its database.
+  @repo_state ~w(checked_out? config default_options get_dynamic_repo in_transaction?
+                 put_dynamic_repo)a
   # A dependency, so not in `@reads`; a function named like a write may only broadcast.
   @broadcasts ~w(Phoenix.PubSub.*broadcast*)
   @pure ~w(IO.chardata_to_string IO.iodata_empty? IO.iodata_length IO.iodata_to_binary
@@ -112,6 +121,17 @@ defmodule Buenzli.Credo.Common.Reads do
       :unknown -> :unknown
     end
   end
+
+  @doc """
+  True when a call of `module.fun/arity` is seen to reach the database: a repo function, raw SQL,
+  or `Ecto.Changeset.unsafe_validate_unique`. The state of a process, a cache, a file or the
+  application environment is none, and neither is a query nobody runs. What cannot be followed
+  counts for nothing, so false does not say that no database is reached.
+  """
+  @spec database?(ProjectIndex.t() | ProjectIndex.handle(), String.t(), atom(), arity()) ::
+          boolean()
+  def database?(index, module, fun, arity),
+    do: walk([{module, fun, arity}], index, :database, MapSet.new(), @max_depth, :pure) == :reads
 
   @doc """
   True when `module.fun/arity` is in the run and every clause a call reaches ends in a literal
@@ -187,8 +207,7 @@ defmodule Buenzli.Credo.Common.Reads do
     exec
     |> Credo.Execution.get_source_files()
     |> Kernel.++(source_files)
-    |> ProjectIndex.build(fn _funs -> MapSet.new() end)
-    |> ProjectIndex.with_table(&fun.([{:project_index, &1} | params]))
+    |> ProjectIndex.with_files(&fun.([{:project_index, &1} | Baseline.named_files(params, exec)]))
   end
 
   @doc """
@@ -218,7 +237,7 @@ defmodule Buenzli.Credo.Common.Reads do
 
   # Breadth first, one level of calls at a time; a function is entered once, so recursion ends.
   # A read decides at once, an unknown call only when no read is found. With `mode` `:writes`,
-  # `:reads` stands for a write.
+  # `:reads` stands for a write, with `:database` for a call that reaches the database.
   defp walk([], _index, _mode, _seen, _depth, effect), do: effect
   defp walk(_calls, _index, _mode, _seen, 0, _effect), do: :unknown
 
@@ -244,34 +263,69 @@ defmodule Buenzli.Credo.Common.Reads do
   # The effect of the call itself and the calls its body makes.
   defp step({module, fun, arity}, index, mode) do
     case ProjectIndex.module(index, module) do
-      {:ok, entry} -> project_step(entry, module, fun, arity, mode)
-      :error -> {library_effect(mode, module, fun), []}
+      {:ok, entry} ->
+        if repo_call?(mode, module, fun),
+          do: {repo_effect(mode, fun), []},
+          else: project_step(entry, module, fun, arity, index, mode)
+
+      :error ->
+        {library_effect(mode, module, fun), []}
     end
   end
 
-  defp project_step(entry, module, fun, arity, mode) do
+  defp project_step(entry, module, fun, arity, index, mode) do
     case {Calls.reachable(entry.funs, fun, arity), entry.delegates} do
       {[_ | _] = keys, _delegates} ->
         bodies = for key <- keys, clause <- entry.funs[key], do: executed(clause, key, arity)
-        code_step(bodies, entry, module)
+        code_step(bodies, entry, module, mode)
 
       {[], %{{^fun, ^arity} => {target, defaults}}} ->
-        {effect, calls} = code_step(defaults, entry, module)
+        {effect, calls} = code_step(defaults, entry, module, mode)
         {effect, [target | calls]}
 
       _ ->
-        # `use Ecto.Repo` brings in the repo functions; anything else it, a macro or an import
-        # brings in is not in the index.
-        {if("Ecto.Repo" in entry.uses, do: repo_effect(mode, fun), else: :unknown), []}
+        # `use Ecto.Repo` brings in the repo functions; anything else it or a macro brings in is
+        # not in the index.
+        {if("Ecto.Repo" in entry.uses, do: repo_effect(mode, fun), else: :unknown),
+         imported(entry, fun, arity, index, mode)}
     end
   end
 
+  # The function an import of a module of the run brings in. Only `:database` follows it.
+  defp imported(entry, fun, arity, index, :database) do
+    for {module, names} <- entry.imports,
+        names == :all or {fun, arity} in names,
+        {:ok, target} <- [ProjectIndex.module(index, module)],
+        public?(target, fun, arity) or repo_call?(:database, module, fun),
+        do: {module, fun, arity}
+  end
+
+  defp imported(_entry, _fun, _arity, _index, _mode), do: []
+
+  defp public?(entry, fun, arity) do
+    is_map_key(entry.delegates, {fun, arity}) or
+      Enum.any?(
+        Calls.reachable(entry.funs, fun, arity),
+        &match?([%{kind: :def} | _], entry.funs[&1])
+      )
+  end
+
+  # The project's `Repo` may take its functions from another `use`, or define them itself around
+  # `super` or a replica: a function of `Ecto.Repo` is one there too. Its other functions are read.
+  defp repo_call?(:database, module, fun),
+    do:
+      (module == "Repo" or String.ends_with?(module, ".Repo")) and
+        (fun in @repo_reads or fun in @repo_state or fun in @repo_queries)
+
+  defp repo_call?(_mode, _module, _fun), do: false
+
   defp repo_effect(:writes, fun) when fun in @repo_reads, do: :pure
+  defp repo_effect(:database, fun) when fun in @repo_state, do: :pure
   defp repo_effect(_mode, _fun), do: :reads
 
   # `step/2` of code in `module`.
-  defp code_step(bodies, entry, module) do
-    {bodies |> Enum.map(&syntax_effect(&1, entry.aliases)) |> worst(),
+  defp code_step(bodies, entry, module, mode) do
+    {bodies |> Enum.map(&syntax_effect(&1, entry.aliases, mode)) |> worst(),
      Enum.flat_map(bodies, &calls(&1, entry, module))}
   end
 
@@ -287,6 +341,13 @@ defmodule Buenzli.Credo.Common.Reads do
       true -> library_effect(:reads, module, fun)
     end
   end
+
+  defp library_effect(:database, "Ecto.Changeset", @changeset_reads), do: :reads
+  defp library_effect(:database, "Ecto.Adapters.SQL", _fun), do: :reads
+
+  # A repo that is not in the run (a one-file run) is known by its name.
+  defp library_effect(:database, module, fun),
+    do: if(String.ends_with?(module, "Repo"), do: repo_effect(:database, fun), else: :pure)
 
   defp library_effect(:reads, "Ecto.Changeset", @changeset_reads), do: :reads
   defp library_effect(:reads, "Ecto.Changeset", fun) when fun in @changeset, do: :pure
@@ -331,8 +392,11 @@ defmodule Buenzli.Credo.Common.Reads do
   defp drop_bit_type({:"::", _, [value, _type]}), do: value
   defp drop_bit_type(node), do: node
 
-  # What the calls do not show: a `receive`, and code whose callee has no name.
-  defp syntax_effect(body, aliases) do
+  # What the calls do not show: a `receive`, and code whose callee has no name. No database call
+  # is hidden there that `database?/4` could name.
+  defp syntax_effect(_body, _aliases, :database), do: :pure
+
+  defp syntax_effect(body, aliases, _mode) do
     {_ast, effects} =
       Macro.prewalk(body, [], fn node, acc -> {node, [node_effect(node, aliases) | acc]} end)
 

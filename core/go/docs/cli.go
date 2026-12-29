@@ -48,8 +48,8 @@ check      The guard of docs format 1 (its section 8): status lines
            <path>:<line>: <rule>: <message> (line 0: the whole file). A symlink is never
            followed: one stderr note per symlink, no finding.
 
-template   Prints a template of the docs format embedded in this binary; --list prints
-           their names.
+template   Prints a template embedded in this binary (the docs format's, and agent-file.md for a
+           project's CLAUDE.md or AGENTS.md); --list prints their names.
 
   --root <dir>  the project root; default the Git root of the working folder, else the working
                 folder.

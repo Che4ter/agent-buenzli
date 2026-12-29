@@ -7,9 +7,10 @@ defmodule Buenzli.Credo.Common.Calls do
 
   @doc """
   Every `def`/`defp` clause with a body, keyed by `{name, arity}`. Each clause is
-  `%{kind:, name:, args:, guard:, body:, line:, end_line:, defaults:, default_values:}`;
-  `defaults` is the number of default arguments of the definition, also when a head without a
-  body declares them, and `default_values` their values, in argument order.
+  `%{kind:, name:, args:, guard:, body:, line:, end_line:, defaults:, default_values:,
+  default_places:}`; `defaults` is the number of default arguments of the definition, also when a
+  head without a body declares them, `default_values` their values and `default_places` their
+  places (from 0), both in argument order.
   """
   def functions(ast) do
     {_ast, {clauses, defaults}} =
@@ -43,13 +44,14 @@ defmodule Buenzli.Credo.Common.Calls do
       end)
 
     Map.new(clauses, fn {key, list} ->
-      values = Map.fetch!(defaults, key)
-      {key, Enum.map(list, &Map.merge(&1, %{defaults: length(values), default_values: values}))}
+      {places, values} = defaults |> Map.fetch!(key) |> Enum.unzip()
+      more = %{defaults: length(values), default_values: values, default_places: places}
+      {key, Enum.map(list, &Map.merge(&1, more))}
     end)
   end
 
   defp put_defaults(defaults, {name, args, _guard}) do
-    values = for {:\\, _, [_arg, value]} <- args, do: value
+    values = for {{:\\, _, [_arg, value]}, place} <- Enum.with_index(args), do: {place, value}
     Map.update(defaults, {name, length(args)}, values, &if(&1 == [], do: values, else: &1))
   end
 
@@ -143,7 +145,8 @@ defmodule Buenzli.Credo.Common.Calls do
   (default 0) also follows a remote call to a public function of an indexed module, `n` hops
   deep, unless `stop_remote: fn mod, fun -> boolean end` is true for it (the call itself is
   still reported). A followed function is walked with its own module's `funs` and aliases,
-  its clauses filtered by the index entry's `skip` set (never by `skip_clause`), the full
+  its clauses filtered by `remote_skip: fun` (never by `skip_clause`), which gets that
+  module's `funs` and returns the `{name, line}` keys of the clauses not to walk, the full
   local `depth` and the call site in `body` as origin. `module:` names the module that holds
   `body`; seen-keys are `{module, name, arity}`, so a cycle across modules ends and a local
   function of the same name in two modules is two functions.
@@ -160,6 +163,7 @@ defmodule Buenzli.Credo.Common.Calls do
       prune: Keyword.get(opts, :prune, & &1),
       skip: Keyword.get(opts, :skip_function, fn _clauses -> false end),
       skip_clause: Keyword.get(opts, :skip_clause, fn _clause -> false end),
+      remote_skip: Keyword.get(opts, :remote_skip, fn _funs -> MapSet.new() end),
       index: Keyword.get_lazy(opts, :index, &ProjectIndex.empty/0),
       remote_depth: Keyword.get(opts, :remote_depth, 0),
       stop_remote: Keyword.get(opts, :stop_remote, fn _mod, _fun -> false end)
@@ -253,9 +257,11 @@ defmodule Buenzli.Credo.Common.Calls do
 
   defp remote_target(_ctx, _mod, _fun, _arity), do: :error
 
-  # The callee's clauses, walked with its own funs and aliases; only its own `skip` set filters
-  # them, and the hop budget drops by one.
+  # The callee's clauses, walked with its own funs and aliases; only `remote_skip` of its own
+  # funs filters them, and the hop budget drops by one.
   defp followed_remote(entry, mod, keys, line, ctx) do
+    skip = ctx.remote_skip.(entry.funs)
+
     walk_clauses(keys, %{
       ctx
       | funs: entry.funs,
@@ -264,7 +270,7 @@ defmodule Buenzli.Credo.Common.Calls do
         seen: seen_keys(ctx.seen, mod, keys),
         origin: ctx.origin || line,
         module: mod,
-        skip_clause: &MapSet.member?(entry.skip, {&1.name, &1.line}),
+        skip_clause: &MapSet.member?(skip, {&1.name, &1.line}),
         remote_depth: ctx.remote_depth - 1
     })
   end
@@ -411,6 +417,32 @@ defmodule Buenzli.Credo.Common.Calls do
       end)
 
     found
+  end
+
+  @doc """
+  The modules `ast` imports, `{full name, names}`: `names` the `{name, arity}` list of an `only:`,
+  else `:all`. An `except:` or an `only:` that is no such list gives `{module, []}`.
+  """
+  def imports(ast, aliases) do
+    {_ast, found} =
+      Macro.prewalk(ast, [], fn
+        {:import, _, [mod | opts]} = node, acc ->
+          {node, [{module_name(mod, aliases), import_names(opts)} | acc]}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    for {mod, names} <- Enum.reverse(found), is_binary(mod), do: {mod, names}
+  end
+
+  defp import_names([]), do: :all
+
+  defp import_names([opts]) do
+    with [only: [_ | _] = names] <- opts,
+         true <- Keyword.keyword?(names),
+         do: names,
+         else: (_ -> [])
   end
 
   @doc "First element key of a message pattern: an atom, or the first atom of a tuple."

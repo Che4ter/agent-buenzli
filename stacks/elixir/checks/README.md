@@ -144,7 +144,7 @@ no effect but a warning. The `for_without_key` and `raw_form_tags` ratchets do r
 | Check | Rule | Params |
 |---|---|---|
 | UnreadSourceFile | every `.ex` and `.exs` file of the run was read. Credo leaves out a file that does not parse, or not within `parse_timeout`, prints its name and exits 0; this check reports it, so the run fails. No marker and no baseline entry (see [Baseline](#baseline)). For a timeout on a loaded machine set `parse_timeout: 60_000` (Credo's default: 5000 ms) in the Credo config, beside `checks:`, as the example config does; a `config/.credo.exs` value overrides the one in `.credo.exs`. A file that is not meant to parse goes in `files: excluded:` of `.credo.exs`. The issue has no line, so the SARIF output (`--format sarif`) of a run with an unread file has `startLine` null | - |
-| NoReadInBroadcastHandler | a PubSub `handle_info/2` (and page callbacks) reads no database; for projects on the payload module (PAY-04); off for ping topics (PING-01), for a hybrid project with `messages:` naming only the payload messages (advisory: below 80%; see Precision) | `messages` (required, default `[]`: an empty list reports one issue per run, naming the switch-off `{Buenzli.Credo.NoReadInBroadcastHandler, false}` for a pure-ping project (PING-01); list only messages that carry data, never `{event, ids}` pings; a tag the file only sends to itself with `self()` is no broadcast), `forbidden` (`MyApp.Repo.*`, `Ecto.Query.*`, `MyApp.*.get_*`, `MyApp.*.fetch_*`, `MyApp.*.list_*`), `allow` (calls a `forbidden` pattern matches that read no database, default `[]`), `page_behaviours`, `page_callbacks`, `derive_modules`, `depth`, `remote_depth` (hops into the project's other modules, default 0 = off; raise it only after measuring your project, see Precision) |
+| NoReadInBroadcastHandler | a PubSub `handle_info/2` (and page callbacks) reads no database; for projects on the payload module (PAY-04); off for ping topics (PING-01), for a hybrid project with `messages:` naming only the payload messages (advisory: no hit to judge it by; see Precision) | `messages` (required, default `[]`: an empty list reports one issue per run, naming the switch-off `{Buenzli.Credo.NoReadInBroadcastHandler, false}` for a pure-ping project (PING-01); list only messages that carry data, never `{event, ids}` pings; a tag the file only sends to itself with `self()` is no broadcast), `forbidden` (`MyApp.Repo.*`, `Ecto.Query.*`, `MyApp.*.get_*`, `MyApp.*.fetch_*`, `MyApp.*.list_*`; names the candidates, and only a call seen to reach the database is reported), `allow` (calls a `forbidden` pattern matches that read no database per event, default `[]`), `page_behaviours`, `page_callbacks`, `derive_modules`, `depth`, `remote_depth` (hops into the project's other modules, default 0 = off; raise it only after measuring your project, see Precision) |
 | NoWorkInRender | `render/1` and function components only format assigns; a call into the domain is reported unless its function, followed through the files of the run, only computes from its arguments (advisory: below 80% on public apps; see Precision) | `allow`, `pure_names`, `context_prefix`, `forbidden` (clock calls) |
 | NoContextCallInComponent | a components module composes no read model; reads the callee as NoWorkInRender does and skips a function that takes the socket and gives it back (advisory: below 80% on a public app; see Precision) | `allow`, `pure_names`, `context_prefix`, `forbidden` |
 | NoContextReadInUpdate | a LiveComponent's `update/2` reads no database on every parent render (LV-46); a call whose function only computes from its arguments, a read behind a condition on what changed and a message clause (first argument a map pattern that does not bind the whole map and holds a value that is not a bare variable, `update(%{refresh: true}, socket)`; `update(%{id: id}, socket)` stays checked) are not reported (advisory: below 80% on public apps; see Precision) | `context_prefix`, `allow`, `guards`, `depth` |
@@ -176,7 +176,7 @@ no effect but a warning. The `for_without_key` and `raw_form_tags` ratchets do r
 | LowTrustEventGate | low-trust `on_mount` paths attach the per-event re-check; point `files:` only at mounts of visitors without an account (guest, invite or share link, app password), never at regular mounts (session auth, a registration toggle, the main auth hook) | `depth`, `optional_mounts` |
 | HelperWriteRecheck | every write of a delegated-role LiveView re-checks the actor | `authorize` (`MyAppWeb.Actor.authorize`), `context_prefix`, `write_prefixes`, `depth` |
 | ControllerParamGuards | controller params bound from a string-keyed map carry an `is_*` guard; no fallback clause is asked for (no matching clause raises `Phoenix.ActionClauseError`, a 400); a path segment of a route to the action of that module (full name, through the `scope` aliases; verb macros, `match`, `resources`, `scope`, paths written as literal or interpolated strings, or as the variable of a `for` over literal paths) needs no guard; a `router:` file that cannot be read or parsed exempts nothing and is reported once per run | `router` |
-| IndexFromParams | in `handle_event/3`, an index of `Enum.at`, `fetch`, `fetch!` or `List.replace_at`, `delete_at`, `update_at`, `insert_at`, `pop_at` that comes from the params, also through a function of the same file that only parses it, has a range check in the clause or in that function (WEB-20); `==` and `is_integer/1` are none; marker `# index-ok: <reason>` | - |
+| IndexFromParams | in `handle_event/3`, an index of `Enum.at`, `fetch`, `fetch!` or `List.replace_at`, `delete_at`, `update_at`, `insert_at`, `pop_at` that comes from the params, also through a function of the project that only parses it, or used in a function of the project that gets it from there, has a range check in the clause or in that function (WEB-20); `==` and `is_integer/1` are none; marker `# index-ok: <reason>` | - |
 | UploadWithoutLimits | `allow_upload/3` states `accept:`, `max_entries:` and `max_file_size:` (WEB-14); `accept: :any` takes `# upload-any-ok: <reason>` above or inside the call; options that are not a literal list are not judged | - |
 | ObanDiscardReturn | a worker does not return `:discard` or `{:discard, reason}`, both deprecated, but `{:cancel, reason}` (OBAN-03); marker `# discard-ok: <reason>` | `workers` (`["Oban.Worker", "Oban.Pro.Worker"]`; add your own wrapper) |
 | HashedDomId | no `id={...}` from `:erlang.phash2`, `phash`, `md5` or `:crypto.hash`, in `~H` and `.heex` (LV-40; advisory, not in the example); marker `dom-id-ok` | - |
@@ -312,7 +312,8 @@ other files of the run can then answer differently from a full run.
 | `CatchAllElse`, `OneWritePerEvent` | can report more: the same (CatchAllElse with `scope: :any` looks at neither) |
 | `SwallowedChangesetError` | can report more: no schema module and no `@spec` of another file |
 | `NoContextReadInUpdate`, `NoWorkInRender`, `NoContextCallInComponent` | can report more: a callee it cannot follow is reported |
-| `NoReadInBroadcastHandler` | can report fewer: no callee outside the run (`remote_depth:` above 0), and no tag that only another file broadcasts |
+| `NoReadInBroadcastHandler` | can report fewer: of a callee outside the run only a repo is known (by its name), and no tag that only another file broadcasts |
+| `IndexFromParams` | can report fewer: an index parsed or used in a file outside the run |
 | `ForWithoutKey`, `ForBlockWithoutKey` | can report more without the controller or the `*HTML` module, fewer without the module that also renders its template |
 | the nine checks of "Templates" | the same for a named `.heex` file: what renders it is read from disk, not from the run |
 
@@ -321,7 +322,9 @@ same helpers but follow calls only inside one file. `SizeGuard` judges each file
 few files says nothing about the allowlist entries of the other files. Credo's consistency checks take
 the most frequent style of the files in the run. `mix buenzli.credo_baseline` (`--check`, `--write`,
 `--gate`) takes no file list: it is always a full run. A run on few files still applies the baseline per
-file, so do not lower an entry because such a run asks for it.
+file. A check that reads other files too does not ask there to lower an entry, because the missing hits may
+come from the files left out. For the same reason an entry can hide a new hit there (`IndexFromParams`,
+`NoReadInBroadcastHandler`): a file with an entry for such a check is judged only by the full run.
 
 Run the whole project instead when the change touches `.credo.exs` or `config/`, your own checks,
 `mix.lock` or the tool versions, and when there is no merge base. The script does that. Run it from the
@@ -389,7 +392,7 @@ HEEx cells cover `~H`, not `.heex` files, which the checks read from 0.9.0 on. A
 | HandleInfoCatchAllViaHelper | – | 100% s | 100% s | 100% s | – | 100% | n/a | hard (project-specific) | project-specific; C, D, F: 0.8.0 with a helper named for the run, so every catch-all the apps have: all drop the message silently, D's one logs it itself, not through a shared helper; with `helper:` at the placeholder the check reports one issue per run (0.8.0) |
 | HelperWriteRecheck | 100% s | – | n/a | n/a | n/a | n/a | – | hard (project-specific) | helper-specific |
 | HashedDomId | – | – | 100% s | – | – | – | – | advisory | new in 0.9.0; 4 sites in C, all a hash of an email: fewer than 5, so no evidence; not in the example |
-| IndexFromParams | – | – | 100% s | – | – | 100% s | – | hard | new in 0.9.0; 9 sites (C 1, F 8), none checks the range; D has none; B, E, G not measured. 0.11: parsers of the same file are followed; C, D and F have the same 9 sites, A one more, a real one |
+| IndexFromParams | 100% s | – | 100% s | – | – | 100% s | – | hard | new in 0.9.0; 9 sites (C 1, F 8), none checks the range; D has none; B, E, G not measured. 0.11: parsers of the same file are followed. 0.12.0: calls are followed into other files; C, D and F have the same 9 sites, A 3 new ones before it fixed them by hand and none after, all true; every site read again |
 | InfinityNeedsReason | – | – | 100% s | – | – | 100% s | 100% s | hard |  |
 | LowTrustEventGate | – | – | unmeasured | unmeasured | unmeasured | – | – | hard (project-specific) | `files:` names the project's own modules, so hard although unmeasured; point it only at mounts of visitors without an account, never at regular mounts: every hit counted false before (C, E, F) was in a regular mount (session auth, a registration toggle, a super-admin gate, the main auth hook); C, D and E have no such mount, F's one (apps behind an app password) has no hit; E's cell is void for the same reason (its hits were in the generated session mounts, unmeasured); C, D, F: 0.8.0 |
 | NoAliveAssert | – | – | 100% s | 100% s | – | 100% | – | hard | new in 0.8.0; 16 hits, all assertions TEST-01 forbids (several stand after a synchronous call, where the line adds nothing); A, B, E, G not measured |
@@ -409,7 +412,7 @@ HEEx cells cover `~H`, not `.heex` files, which the checks read from 0.9.0 on. A
 | NoRawErrorInFlash | – | – | – | 100% s | – | – | – | advisory | unmeasured (2 hits); not in the example |
 | NoRawErrorInLogger | – | – | – | 86% s | – | 100% s | n/a | hard | A, B, C, D, F: 0.10.0, all hits read: 10 of 11 true, 1 more unclear (C), A and B have none. `error_reasons: true` is below the bar, so it is off by default: it adds 36 hits, 16 true (all hits together C 71%, D 45%, F 55%), since the reason of a call can be a response body as well as a transport error |
 | NoRawErrorNearLogger | – | 100% s | 100% s | 100% s | – | 100% s | – | hard | C, D, F: 0.8.0; 7 classified hits (B 1, C 3, D 1, F 2; one of C from a `catch`, 0.10.0), all true; in the example since 0.10.0; D's 2 false positives are gone since 0.8.0: a rescued name counts only inside its `rescue` clause |
-| NoReadInBroadcastHandler | 20% s | 100% | – | – | – | 0% s | – | advisory | C, D, F: 0.8.0; C's and D's hits were messages the module sends to itself, not reported since 0.8.0; none of F's three reads touches a database (they read process, cache and app storage state; PAY-04 forbids a database read); A's group is the same (a read of in-memory server state); `allow:` takes such a call; hard again once the check follows the callee, drops reads that reach no database and A and F are measured again; not in the example |
+| NoReadInBroadcastHandler | – | 100% | – | – | – | – | – | advisory | 0.12.0: a call that `forbidden:` names is reported only when it is seen to reach the database. That removes every false positive known: F's 3 hits (it has no database; they read process, cache and app storage state) and the group of A's four (in-memory server state). No payload handler of A, C, D or F has a hit left, so nothing shows 80% and the check stays advisory. B's cell is from 0.5.0 and from pings, whose re-read PING-01 asks for. The filter itself, tried on every `handle_info` whatever its message: 37 sites of A and C stay, all reach the database, and 15 of A and F go, none does; not in the example |
 | NoStatePeek | 100% | 97% | – | 100% s | – | – | – | hard | `follow_helpers:` on by default |
 | NoSystemClock | n/a | n/a | n/a | n/a | n/a | n/a | n/a | hard | clock-specific; public apps have no clock module, the premise measured for 0.8.0 is a clock read the code cannot replace: C, D, F 100%; since 0.8.0 a clock that is already injectable passes (C 87% and D 93% before; 55 reads removed in C, 53 in D, all of that kind) |
 | NoTokenInLog | – | – | – | – | – | – | – | advisory | C, D, F: 0.8.0; the three hits measured before were all false (`api_key.id`, `@bucket_key`) and are gone, so there is no evidence; not in the example |
@@ -509,11 +512,19 @@ tightening added these knobs:
   are not followed; page callbacks (`page_behaviours:`, `page_callbacks:`) and
   `derive_modules:` count as handlers. A tag the file sends to `self()` and no `*broadcast*`
   call of the run carries is not watched: a message that also arrives through a wrapper with
-  another name is then missed, and the one-file hook sees only the file's own broadcasts. `remote_depth:` (default 0) follows calls into other
-  modules of the project through one index per run; measured on two projects at depth 3 it had
-  33% precision on project A and, on project B (a ping-reread project, where the check is off and
-  these re-reads are required), 42 new hits, all real reads; project A is below the 80% bar for a default, so the check stays local and PAY-04
-  asks for the cross-module review.
+  another name is then missed, and the one-file hook sees only the file's own broadcasts. A call that
+  `forbidden:` names is followed through the run (up to 8 calls deep) and reported only when it is
+  seen to reach a repo or raw SQL (0.12.0). A getter through a dynamic module, a protocol, a macro or an
+  `import` with `except:` or `only: :functions`, and a read inside another process (`GenServer.call`), are not seen. `remote_depth:` (default 0)
+  finds a read behind a call that no pattern names; without the database filter it had 33%
+  precision on project A at depth 3, and with it nothing false is left there, but no payload
+  handler of a measured app has a true hit either, so the default stays and PAY-04 asks for the
+  cross-module review.
+- IndexFromParams: a param that a call hands to a function of the project is followed, up to four calls
+  deep, through module names, a `defdelegate` and an `import` written in the file; an index used in
+  another file is reported at the call, where the marker stands too (0.12.0). Not seen: a param inside a
+  map, list or tuple argument or put into the socket first, a function that a `use` brings in or a
+  dynamic module holds, and a parser that parses with another function of its own.
 - UnboundedIdParse: an id that is only compared or interpolated, or bounded from above in
   the same function, passes (0.8.0).
 - ForbiddenLocalHelper `shapes:`: only in a module with a write path; the other branch of a
@@ -674,6 +685,11 @@ Planned checks that were measured and not built:
   password reset, consent, a hidden-field confirmation, a navigation select), 3 create a
   record.
 
+- Keyset pages in `order_by_without_unique_last` (an ascending query with a `limit` whose
+  `where` asks for more than a pinned value of its last order key, `m.position > ^after`): 2 on A,
+  none on C, D and F, and both are right as they are (0.12.0). Their key is unique among the
+  rows the `where` keeps, by an index over two columns, and the query does not show that. The
+  count goes on reading an ascending list with a `limit` alone as neither paged nor latest.
 - SpecReturnShape (a public context function whose `@spec` returns `term()`, `any()` or a
   bare `map()` and so hides an error return, FP-01): 36 such functions on C, D and F, at most
   2 hide one, so at most 6% (0.8.0). The others are generic wrappers that hand back what a

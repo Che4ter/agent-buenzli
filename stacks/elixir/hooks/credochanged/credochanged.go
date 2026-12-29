@@ -41,7 +41,9 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
+	"github.com/Che4ter/agent-buenzli/core/go/versions"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
+	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/setupcheck"
 )
 
 // Limits, kept as in 0.4.0.
@@ -341,9 +343,22 @@ func (h hook) run(ctx context.Context, p projectRun, f fileRun, budget time.Dura
 		p.missed.add(p.root, whyFailed, rel)
 		return nil, nil
 	}
+	rec := map[string]any{"file": rel, "runner": runner, "seconds": h.seconds(t0)}
+	if isTemplate(rel) {
+		all := len(issues)
+		issues = slices.DeleteFunc(issues, credoIssue.fromCredo)
+		if n := all - len(issues); n > 0 {
+			rec["dropped"] = n
+		}
+		if len(issues) == 0 && olderThanTemplates(ctx, p.root) { // the setup check tells the user about such a package
+			rec["outcome"], rec["reason"] = "unread", "the package before 0.9.0 reads no .heex file"
+			logEvent(ctx, rec)
+			return nil, nil
+		}
+	}
 	mine := onChangedLines(issues, f.lines, f.all)
 	news := fresh(ctx, p.set, f.path, mine)
-	rec := map[string]any{"file": rel, "outcome": "checked", "runner": runner, "seconds": h.seconds(t0), "issues": len(mine)}
+	rec["outcome"], rec["issues"] = "checked", len(mine)
 	if len(news) < len(mine) {
 		rec["repeats"] = len(mine) - len(news)
 	}
@@ -417,8 +432,25 @@ func pySuffix(path string) string {
 }
 
 // isTemplate reports whether path is a HEEx template. Credo parses every file as Elixir and names a
-// template as one it cannot parse; the package's checks (from 0.9.0) read it themselves.
+// template as one it cannot parse; the package's checks (from 0.9.0) read it themselves. A template
+// that is Elixir too, such as {@inner_content}, does parse: what Credo's own checks say about it is
+// dropped.
 func isTemplate(path string) bool { return pySuffix(path) == ".heex" }
+
+// olderThanTemplates reports whether the project at root pins a version of the package whose checks
+// read no template (see isTemplate); false for a pin that names no version or cannot be read. An app
+// of an umbrella is pinned at the umbrella's root.
+func olderThanTemplates(ctx context.Context, root string) bool {
+	if outer, err := setupcheck.MixRoot(ctx, root, ""); err == nil && outer != "" {
+		root = outer
+	}
+	pin, err := setupcheck.PinnedVersion(root)
+	if err != nil {
+		return false
+	}
+	_, err = versions.Parse(pin)
+	return err == nil && !versions.AtLeastMinor(pin, 0, 9)
+}
 
 // isChecked reports whether the hook runs Credo on path.
 func isChecked(path string) bool {

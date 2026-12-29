@@ -52,6 +52,7 @@ var coreDetectors = map[string]Detector{
 	"core.stacks":        detectStacks,
 	"core.docs":          detectDocs,
 	"core.spec_format":   detectSpecFormat,
+	"core.agent_file":    detectAgentFile,
 }
 
 // itemRoot is where a machine item reads project-local state: the Git root, else the start folder.

@@ -53,7 +53,7 @@ done
 
 **Load per edit:** a LiveView edit loads about 57 KB of generated rules (every file above, core files included), a context edit about 54 KB, a spec or plan about 29 KB (0.8.0; the numbers and how they are measured: [README.md](../README.md)). No rule moved off the edit load: Credo checks are chosen per project (Adopt step 2), so a check does not stand in for the rule text.
 
-Rule ids (`ECTO-06`, `LV-20`, ...) are stable; a project overlay cites them and never reuses one. `(policy)` marks a rule that rests on a project decision rather than a doc.
+Rule ids (`ECTO-06`, `LV-20`, ...) are stable; a project overlay cites them and never reuses one. An own rule that replaces one of these says so at its end, `*(replaces ECTO-06)*`; `buenzli refresh` names it when that rule changes ([template](../../../core/templates/rule-file-template.md)). `(policy)` marks a rule that rests on a project decision rather than a doc.
 
 Rule-line grammar (`**ID**`, `*prevents*`, the check annotation, the header comment, frontmatter): `core/templates/rule-file-template.md`.
 

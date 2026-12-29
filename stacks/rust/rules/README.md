@@ -1,6 +1,6 @@
 # stacks/rust/rules
 
-Project-neutral rule texts, one file per area, each with `paths:` frontmatter (only `digest.md` has none and is always loaded). House rules live in the project, in its own files with its own ids; never edit a copy.
+Project-neutral rule texts, one file per area, each with `paths:` frontmatter (only `digest.md` has none and is always loaded). House rules live in the project, in its own files with its own ids; never edit a copy. An own rule that replaces one of these says so at its end, `*(replaces RS-01)*`; `buenzli refresh` names it when that rule changes ([template](../../../core/templates/rule-file-template.md)).
 
 | File | Loads on | Ids | Holds |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Project-neutral rule texts, one file per area, each with `paths:` frontmatter (o
 | `testing.md` | `**/tests/**/*.rs`, `**/benches/**/*.rs`, `**/src/**/tests.rs`, `**/src/**/tests/**` | `RSTEST-01`–`RSTEST-16` | tests |
 | `dependencies.md` | `**/Cargo.toml`, `Cargo.lock`, `**/.cargo/**`, `**/build.rs`, `**/clippy.toml`, `**/rustfmt.toml`, `**/deny.toml` | `RSDEP-01`–`RSDEP-18` | Cargo, dependencies, the gate |
 | `design.md` | `docs/**/specs/*.md`, `docs/**/plans/*.md` | `RSDESIGN-01`–`RSDESIGN-20` | what a spec records before code |
-| `review.md` | `docs/**/specs/*.md`, `docs/**/plans/*.md` | `RS-09`–`RS-26` | what no tool reports, and default lints nobody may switch off |
+| `review.md` | `docs/**/specs/*.md`, `docs/**/plans/*.md` | `RS-09`–`RS-26`, `RS-84` | what no tool reports, and default lints nobody may switch off |
 
 Unit tests sit at the end of their source file, where `testing.md` does not load: `code.md` says to read it. Modules and their globs: [../modules/README.md](../modules/README.md). Output names carry the stack prefix (`rust-*.md`).
 

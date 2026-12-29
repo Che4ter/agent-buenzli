@@ -16,7 +16,7 @@ Output names carry the `core-` prefix, so a copy never collides with a stack's f
 | `core-input.md` | lenient decoders, identifier validators, length units, prefilters | `INPUT` |
 | `core-spec.md` | specs and plans: changes across screens or roles; with `[spec] ui = false`, structure and boundaries | `SPEC` |
 | `core-fs.md` | replacing a file atomically without overwriting a newcomer; loading a persisted file and saving one that others may change | `FS` |
-| `core-supply.md` | pins, minimum age and the security-fix exception for tools and dependencies | `SUPPLY` |
+| `core-supply.md` | pins, the current version, minimum age and the security-fix exception for tools and dependencies | `SUPPLY` |
 | `core-structure.md` | package boundaries, dependency direction and code that earns its place, while code is written | `STRUCT` |
 
 ## Globs per stack

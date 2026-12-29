@@ -40,6 +40,35 @@ func detectConfig(_ context.Context, p Probe) (Result, error) {
 	return Result{Root: root}, nil
 }
 
+// agentFiles are the instruction files that Claude Code or Codex loads from a project's root (slash
+// paths; https://code.claude.com/docs/en/memory and Codex's AGENTS.md guide, read 2026-12-29). One
+// of them is enough: an existing file is the project's own and is never offered a replacement. A
+// personal CLAUDE.local.md is not the project's file and does not count.
+var agentFiles = []string{"CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", ".claude/AGENTS.md", "AGENTS.override.md"}
+
+// detectAgentFile: the Git root has none of agentFiles. A name that exists in any form counts as
+// present, a dangling symlink too: something is meant to stand there. Silent in a linked worktree,
+// whose branch may only lack the file that the main checkout has or was asked for.
+func detectAgentFile(_ context.Context, p Probe) (Result, error) {
+	root := p.Top
+	if root == "" {
+		return Result{}, nil
+	}
+	for _, name := range agentFiles {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if _, err := os.Lstat(path); err == nil {
+			return Result{Root: root}, nil
+		} else if !fileio.IsNotExist(err, path) {
+			return Result{}, err
+		}
+	}
+	linked, err := project.LinkedWorktree(root)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Missing: !linked, Root: root}, nil
+}
+
 // offerRoot is the root of the docs and spec offers: the Git root, with a buenzli.toml that pins
 // 0.5 or newer (its ref, else a stack reader of Options.PinnedVersions; core/process/rule-delivery.md section 5: a 0.4 reader refuses the
 // answer keys). ok is false when there is nothing to offer (no Git, no config, an older or unknown

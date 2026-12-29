@@ -8,6 +8,8 @@
 # Phoenix generates, with the three rule ids and the yes before any change. Run from anywhere:
 #   sh stacks/elixir/test/skills/skill_names_test.sh
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/../../../../scripts/test/leave_hook_repository.sh"
 here=$(cd "$(dirname "$0")" && pwd)
 fail=0
 codex=$(mktemp -d)

@@ -6,6 +6,7 @@ defmodule Buenzli.Credo.Common.ControllerTemplates do
   # HEEx, and no `.heex` file it does not embed itself. A component module that only
   # controllers and their views render is dead too (`Renderers`).
 
+  alias Buenzli.Credo.Baseline
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Heex
@@ -27,7 +28,7 @@ defmodule Buenzli.Credo.Common.ControllerTemplates do
       |> Kernel.++(source_files)
       |> Enum.uniq_by(& &1.filename)
 
-    fun.([{@param, scan(files)} | params])
+    fun.([{@param, scan(files)} | Baseline.named_files(params, exec)])
   end
 
   @doc """

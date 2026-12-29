@@ -561,6 +561,8 @@ Gate in ${wt}. Run ${GATES.map(g => `\`${g.cmd}\``).join(' then ')} once each an
   const reviewedShas = [...resume.reviewed]
   const owe = (commits, what) => { if (commits && commits.length) rec({ step: 'unreviewed', commits, what }) }
   const passed = (commits, what) => { if (commits && commits.length) { reviewedShas.push(...commits); rec({ step: 'reviewed', commits, what }) } }
+  // The two questions of every re-review after repairs (working-with-agents section 4). `these`: how the prompt names the commits.
+  const LOST = these => `Answer two questions. Is each finding below fixed? And, the main part: what worked before and no longer does, or works worse, because of ${these}? Read with the whole code, not only the diff: follow every changed function to its callers and to everything that reads what it returns or stores, and compare before and after with concrete inputs, also after a failure, on a repeat and in another order.`
   // Commits no task review saw (gate fixes, finish fixes): one delta review. A failed one gets one fix and one re-review
   // of all commits with the open findings; still blocking -> BLOCKED. Without onFix there is no fix round. onFix gets the
   // new head: unless the review fails again, the caller must run a full gate on it. verify: open findings these commits must fix.
@@ -730,13 +732,15 @@ Check the decision records first; a finding a record covers is reported only if 
 
   // A parked plan's bugs wait for its retry; without this exception the next plan would have to fix them.
   const openLedger = `every open ${BUGS} entry whose owner is ${plan.id} or an earlier plan${parkedPlans.length ? `, except the entries owned by the parked plans ${parkedPlans.map(p => p.id).join(', ')} (leave those open and do not list them)` : ''}`
+  // working-with-agents section 11: the faults that may stay open.
+  const MAY_STAY = 'An entry that starts with "owner ->" (the owner ordered it) and a fault that this plan brought in never stay open. Another entry may stay open when a user can neither lose, get false or miss data by it, nor show data to somebody without the right, nor be kept from their work.'
 
   // ---- Plan (always runs: the task list exists only in its return value; on resume it re-reads the committed plan) ----
   phase('Plan')
   const LANES_TEXT = `For every task return kind ("feature", "fix" or "mechanical": one stated pattern, no judgement), files (every path or glob it creates or changes, tests and docs included; a shared file makes it run alone; [] only if unbounded) and after (the task numbers whose commits it really needs).`
   let planned = await call(`${CTX}
 ${override(plan)}Write (or, if ${PLAN_FILE} is committed, re-read and return) the implementation plan for this plan only, following https://github.com/Che4ter/agent-buenzli/blob/main/core/process/working-with-agents.md section 3: each task with its estimated changed lines (split above ~600), model, review focus, exact files, interfaces and test names; anchors are names, not line numbers. When the change crosses screens or roles, name its boundaries and reference module (section 3) and apply the stack skill's plan pre-flight where the stack has one.
-First tasks: ${openLedger}. Last task: the docs this plan changes.
+First tasks: ${openLedger}. ${MAY_STAY} An entry that may stay is no task: write "stays: <why>" in place of its owner in ${BUGS}. Last task: the docs this plan changes.
 Mark hard=true only for deep-reasoning tasks (migrations, concurrency, payload contracts, security surfaces). A task that adds a check also fixes the existing code that check flags, or comes before the code it guards. For an audit task, whose output is a hit list, the plan states the exact scan command, and every hit gets a row or a rejection reason. ${PLAN_SAYS}
 ${LANES_TEXT}${PARKED_LINE()}${parkedPlans.length ? ' (set blocked to the reason and tasks to [])' : ''}
 ${QUALITY}
@@ -807,11 +811,10 @@ ${QUALITY}
 If commits "${plan.id} Task ${t.n}:" exist, finish what is missing. Run only this task's tests and the tests of the modules you changed; never the full gate (the gate step runs it once per plan). Commit. Return done with HEAD, or blocked with the reason.${DOD}${NO_STASH}`
   const implOpts = t => ({ label: `implement: ${plan.id} T${t.n}`, phase: 'Implement', model: t.hard ? 'opus' : 'sonnet', schema: STATUS })
   const revOpts = (t, label) => ({ label, phase: 'Implement', model: t.hard ? 'opus' : 'sonnet', schema: FINDINGS })
-  const deltaOpts = (t, label) => (t.kind === 'mechanical' ? { label, phase: 'Implement', model: 'haiku', schema: FINDINGS } : revOpts(t, label))
-  const reviewText = (t, wt, report) => `Review the commits of this task (git log --grep "^${plan.id} Task ${t.n}:" in ${wt}) against the task text, its review focus and the spec: correctness, missing parts, tests that do not test, the rubric. A bug, a missing test or a rubric breach is important, never minor; minor is only naming, wording, comments, docs, formatting. ${report ? 'An implementer report without both result lines quoted or without the revert check is an important finding. ' : ''}Mutation pass: for each fix hunk, revert or loosen it and name the test case that goes red; a hunk with no red case is an important finding. Mutate in a scratch checkout of your own (git -C ${wt} worktree add --detach <temp folder> HEAD, removed afterwards with git worktree remove --force; this one checkout outside ${wt} is allowed), or mutate in ${wt} and, after each restore, build again everything that was built from the mutated file (CSS, screenshots, generated files; git status does not show ignored output). Apply each mutation as an uncommitted edit, run the named test, then restore the file (git checkout -- <file>); finish with git status clean and report that it is clean. A finding on lines the task did not change goes to ${BUGS}, not into this verdict. Sibling search: for each fault the commits repair, repeat the report's search once with one other spelling or file type, over the whole tree and not only the language of the change, and read each hit. Places that still stand go to ${BUGS}, each with what goes wrong there; they are no finding of this verdict and never fail the task. Where no report names the search, run it yourself; a report that lacks it is a minor finding. "No siblings" is a valid result; commits that repair no fault, or only a comment or layout, skip this. Do not fix anything. Judge by the task's code and its own tests; the full gate is not the task's job.
+  const reviewText = (t, wt, report) => `Review the commits of this task (git log --grep "^${plan.id} Task ${t.n}:" in ${wt}) against the task text, its review focus and the spec: correctness, missing parts, tests that do not test, the rubric. A bug or a rubric breach is important, never minor. A missing test alone is minor; a test that cannot fail is important when it stands for a promise about data or rights. Otherwise minor is only naming, wording, comments, docs, formatting. ${report ? 'An implementer report without both result lines quoted or without the revert check is an important finding. ' : ''}Mutation pass: for each fix hunk, revert or loosen it and name the test case that goes red; a hunk with no red case is a missing test: minor, or important when the hunk keeps a promise about data or rights. Mutate in a scratch checkout of your own (git -C ${wt} worktree add --detach <temp folder> HEAD, removed afterwards with git worktree remove --force; this one checkout outside ${wt} is allowed), or mutate in ${wt} and, after each restore, build again everything that was built from the mutated file (CSS, screenshots, generated files; git status does not show ignored output). Apply each mutation as an uncommitted edit, run the named test, then restore the file (git checkout -- <file>); finish with git status clean and report that it is clean. A finding on lines the task did not change goes to ${BUGS}, not into this verdict. Sibling search: for each fault the commits repair, repeat the report's search once with one other spelling or file type, over the whole tree and not only the language of the change, and read each hit. Places that still stand go to ${BUGS}, each with what goes wrong there; they are no finding of this verdict and never fail the task. Where no report names the search, run it yourself; a report that lacks it is a minor finding. "No siblings" is a valid result; commits that repair no fault, or only a comment or layout, skip this. Do not fix anything. Judge by the task's code and its own tests; the full gate is not the task's job.
 ${QUALITY}
 verdict fail on any critical or important finding.${report}`
-  const deltaText = (prev, t, wt) => `DELTA re-review of this task's commits (git log --grep "^${plan.id} Task ${t.n}:" in ${wt}): check only that each finding below is fixed and the fix commits broke nothing. Anything else you notice in unchanged parts goes to ${BUGS} (owner ${plan.id}); never drop it. Only for faults the fix commits of this round repair, repeat the report's sibling search once with one other spelling or file type over the whole tree (run it yourself where the report names none); places that still stand go to ${BUGS} and never change the verdict.\n${fmt(prev)}\nverdict fail only if a finding is not fixed or a fix broke something.`
+  const deltaText = (prev, t, wt) => `DELTA re-review of this task's commits (git log --grep "^${plan.id} Task ${t.n}:" in ${wt}). ${LOST('the fix commits')} Anything else you notice in unchanged parts goes to ${BUGS} (owner ${plan.id}); never drop it. Only for faults the fix commits of this round repair, repeat the report's sibling search once with one other spelling or file type over the whole tree (run it yourself where the report names none); places that still stand go to ${BUGS} and never change the verdict.\n${fmt(prev)}\nverdict fail only if a finding is not fixed or a fix broke something.`
   // Fix rounds ≤3 (working-with-agents section 4): review, then up to 3 fix agents, each followed by a delta re-review; then BLOCKED.
   const settle = async (p) => {
     let rev = await p.promise
@@ -840,7 +843,7 @@ ${fmt(rev)}`, { label: `fix: ${plan.id} T${p.t.n} #${fixRound + 1}`, phase: 'Imp
       if (!fx || fx.status === 'blocked') return failed(`Task ${p.t.n} fix`, fx)
       if (fx.head) p.head = fx.head
       const prev = rev
-      rev = await call(`${p.tctx}\n${deltaText(prev, p.t, p.wt)}${reportBlock(fx, p.wt)}`, deltaOpts(p.t, `re-review: ${plan.id} T${p.t.n} #${fixRound + 2}`))
+      rev = await call(`${p.tctx}\n${deltaText(prev, p.t, p.wt)}${reportBlock(fx, p.wt)}`, revOpts(p.t, `re-review: ${plan.id} T${p.t.n} #${fixRound + 2}`))
       if (!rev) return { why: `Task ${p.t.n}: re-reviewer died`, fatal: true }
     }
     return { why: `Task ${p.t.n} "${p.t.title}": review still failing after 3 fix rounds: ${fmt(rev).slice(0, 400)}`, fatal: false }
@@ -972,13 +975,13 @@ Return done with head (git -C ${WT} rev-parse HEAD), or blocked.`,
     for (let round = 1; round <= 3; round++) {
       rounds = round
       const fr = delta ? await call(`${CTX}
-DELTA re-review of the last fix wave (the commits "${plan.id}: final review fixes" on ${BR} after ${delta.base}, in ${WT}; git show each). The whole branch passed its review before this wave. Check only that each finding below is fixed and that the fixes broke nothing and weakened no test or check. ${QUARANTINE_OK}
+DELTA re-review of the last fix wave (the commits "${plan.id}: final review fixes" on ${BR} after ${delta.base}, in ${WT}; git show each). The whole branch passed its review before this wave. ${LOST('this wave')} A weakened test or check is a finding too. ${QUARANTINE_OK}
 ${fmt(delta.wave)}
 ${SETTLED}
 ${QUALITY}
 Out-of-scope bugs go to ${BUGS}. Return head (git rev-parse HEAD). verdict fail on any critical or important finding.`,
         { label: `final-review: ${plan.id} #${round} delta`, phase: 'Final review', model: 'sonnet', schema: FINDINGS }) : await call(`${CTX}
-${last ? `Round ${round}: FIRST check in depth that each finding below was fixed without regressions; THEN scan the whole diff for critical or important bugs only.\n${fmt(last)}\n` : ''}${plan.final_review_focus ? `Focus first: ${plan.final_review_focus}\n` : ''}Whole-branch review: git diff ${INTEGRATION}...${BR} in ${WT}, independent of the task reviews: correctness, security, scope, dead code, reuse across tasks, docs still matching, the rubric. Also list ${openLedger} as findings (important unless pure wording).
+${last ? `Round ${round}: FIRST check in depth that each finding below was fixed without regressions; THEN scan the whole diff for critical or important bugs only.\n${fmt(last)}\n` : ''}${plan.final_review_focus ? `Focus first: ${plan.final_review_focus}\n` : ''}Whole-branch review: git diff ${INTEGRATION}...${BR} in ${WT}, independent of the task reviews: correctness, security, scope, dead code, reuse across tasks, docs still matching, the rubric. Also list ${openLedger} as findings (important unless pure wording or a missing test alone). ${MAY_STAY} An entry that may stay is no finding.
 ${SETTLED}
 ${QUALITY}
 Out-of-scope bugs go to ${BUGS}. Return head (git rev-parse HEAD). verdict fail on any critical or important finding.`,
@@ -1017,7 +1020,7 @@ verdict fail on any critical or important finding.`,
       const fx = await call(`${CTX}\nFix these drift-audit findings (test first for bugs); run the touched tests and ${STATIC_CHECK}; commit ("${plan.id}: drift fixes").${DOD}${NO_STASH} Return head (git rev-parse HEAD) and code_commits: ${MADE}.\n${fmt(d)}`,
         { label: `fix: ${plan.id} drift`, phase: 'Final review', model: 'sonnet', schema: FINISH })
       if (!fx || fx.status === 'blocked') { owe(fx && fx.code_commits, 'drift-fix'); return stop(failed('drift fix', fx)) }
-      const rr = await call(`${CTX}\nDELTA re-review of the drift fixes (git log --grep "^${plan.id}: drift fixes" in ${WT}): check only that each finding below is fixed and the fixes broke nothing.\n${fmt(d)}\nverdict fail only if a finding is not fixed or a fix broke something.`,
+      const rr = await call(`${CTX}\nDELTA re-review of the drift fixes (git log --grep "^${plan.id}: drift fixes" in ${WT}). ${LOST('these fixes')}\n${fmt(d)}\nverdict fail only if a finding is not fixed or a fix broke something.`,
         { label: `re-review: ${plan.id} drift`, phase: 'Final review', model: 'sonnet', schema: FINDINGS })
       if (!rr || blocking(rr)) { owe(fx.code_commits, 'drift-fix'); return stop({ why: `drift findings still open: ${rr ? fmt(rr).slice(0, 400) : 'reviewer died'}`, fatal: dead(rr) }) }
       passed(fx.code_commits, 'drift-fix')
@@ -1041,7 +1044,7 @@ Finish this plan before its merge${pass > 1 ? ` (pass ${pass}: findings of the r
 1. Minor findings left (pure wording, naming or docs): fix each now (a code change is allowed; it goes through a review and the pre-merge gate). ${DEFER}
 ${batch.length ? fmt({ findings: batch }) : '(none)'}
 The one exception: a minor of this list that can be done only after the owner answers a "chose ..." item of ${OWNER_QUESTIONS} is not fixed; list it in waits_for_owner with problem, question (the item's number) and owner_only (true if the item is marked OWNER-ONLY). Never list a bug, a missing test or a rubric breach there. A minor that waits for an OWNER-ONLY item stops the plan.
-2. Ledger check: ${openLedger} must be ticked. If one is still open, return blocked naming it (it needed a fix wave).
+2. Ledger check: ${openLedger} must be ticked. ${MAY_STAY} For an entry that may stay, write "stays: <why>" in place of its owner in ${BUGS}, after a look at git diff ${INTEGRATION}...${BR} that this plan did not bring the fault in. If another one is still open, return blocked naming it (it needed a fix wave).
 Commit ("${plan.id}: finish"). Return done with head (the full sha of git rev-parse ${BR}) and code_commits: ${MADE}, without those that change only Markdown docs.${SIBLINGS}`,
       { label: `fix: ${plan.id} finish${pass > 1 ? ` #${pass}` : ''}`, phase: 'Merge', model: 'sonnet', schema: FINISH_STEP })
     if (!fin || fin.status !== 'done') { owe(fin && fin.code_commits, 'finish-fix'); minors.unshift(...batch); saveMinors(); finishBlock = failed('finish', fin); break }

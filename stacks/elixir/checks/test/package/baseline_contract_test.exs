@@ -323,9 +323,9 @@ defmodule Buenzli.Package.BaselineContractTest do
     {Buenzli.Credo.NoReadInBroadcastHandler, "lib/sample.ex",
      ~S'''
      defmodule MyAppWeb.NoteLive.ReferenceDerived do
-       alias MyApp.Notes
+       alias MyApp.Repo
 
-       def derive(socket, _mode), do: Map.put(socket, :events, Notes.list_entries(socket.note))
+       def derive(socket, _mode), do: Map.put(socket, :events, Repo.all(socket.note))
      end
      ''',
      [

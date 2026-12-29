@@ -2,6 +2,8 @@
 # Tests for scripts/check-rule-lines: a throwaway tree, one broken rule file per case.
 # Usage: scripts/test/check-rule-lines-test.sh   Exit 0 when every case passes.
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

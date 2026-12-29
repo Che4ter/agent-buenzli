@@ -19,6 +19,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/buildinputs"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 )
 
 var (
@@ -37,6 +38,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	gitruntest.LeaveHookRepository()
 	os.Exit(run(m))
 }
 

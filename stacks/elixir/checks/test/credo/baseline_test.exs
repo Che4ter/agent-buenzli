@@ -3,7 +3,11 @@ defmodule Buenzli.Credo.BaselineTest do
   use Credo.Test.Case, async: false
 
   alias Buenzli.Credo.Baseline
+  alias Buenzli.Credo.IndexFromParams
   alias Buenzli.Credo.NoSystemClock
+  alias Credo.CLI.Options
+  alias Credo.Execution
+  alias Credo.Execution.ExecutionIssues
 
   @code """
   defmodule Sample do
@@ -46,6 +50,45 @@ defmodule Buenzli.Credo.BaselineTest do
     |> assert_issue(fn issue ->
       assert issue.message =~ "mix buenzli.credo_baseline --write"
     end)
+  end
+
+  describe "a run that names files, for a check that reads other files" do
+    @live """
+    defmodule MyAppWeb.RowsLive do
+      def handle_event("drop", %{"index" => i}, socket), do: MyApp.Rows.drop(socket, i)
+      def handle_event("cut", %{"index" => i}, s), do: Enum.at(s.rows, String.to_integer(i))
+    end
+    """
+
+    # The messages for the live view, whose first hit lies in a file outside the run.
+    defp partial(key, allowed, switches) do
+      :persistent_term.put(
+        key,
+        {Baseline.stamp(), %{"IndexFromParams" => %{"lib/rows_live.ex" => allowed}}}
+      )
+
+      live = to_source_file(@live, "lib/rows_live.ex")
+
+      exec = %{
+        (Execution.build()
+         |> Execution.put_source_files([live]))
+        | cli_options: %Options{switches: switches}
+      }
+
+      :ok = IndexFromParams.run_on_all_source_files(exec, [live], [])
+      for issue <- ExecutionIssues.get(exec, live), do: issue.message
+    end
+
+    test "a count below the allowance is no reason to lower it", %{key: key} do
+      assert partial(key, 2, %{files_included: ["lib/rows_live.ex"]}) == []
+      assert [message] = partial(key, 2, %{files_included: []})
+      assert message =~ "mix buenzli.credo_baseline --write"
+    end
+
+    test "a count above the allowance is still reported", %{key: key} do
+      assert [message] = partial(key, 0, %{files_included: ["lib/rows_live.ex"]})
+      refute message =~ "credo_baseline"
+    end
   end
 
   test "other files have no allowance", %{key: key} do

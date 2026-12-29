@@ -89,7 +89,10 @@ CONSUMER_GLOBS = (
 )
 # (file, path): a bare path that names a value, not a file to read. rules-migrate reads the
 # `playbook_file` field of `buenzli rules compare`, whose values are playbook paths.
-BARE_PATH_ALLOWED = {("core/skills/rules-migrate/SKILL.md", "stacks/elixir/")}
+BARE_PATH_ALLOWED = {
+    ("core/skills/rules-migrate/SKILL.md", "stacks/elixir/"),
+    ("core/skills/rules-migrate/preview.md", "stacks/elixir/"),
+}
 
 
 def _consumer_files():

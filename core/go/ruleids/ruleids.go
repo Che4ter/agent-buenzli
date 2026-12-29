@@ -4,7 +4,10 @@ package ruleids
 
 import (
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 )
 
 // Line is one rule line of a rules file.
@@ -30,6 +33,38 @@ func (l Line) Item() string {
 	return strings.Join(append([]string{l.Text}, l.Body...), "\n")
 }
 
+// replacesRe is the annotation of a project's own rule that replaces others; group 1 is what is
+// between "replaces" and the parenthesis.
+var replacesRe = regexp.MustCompile(`\*\(replaces\s+([^()]+)\)\*`)
+
+// Replaces returns what the item says it replaces, `*(replaces KT-01, KT-02)*`: the parts between
+// the commas as written, so that a caller can name one that is no id. Code and comments hold no annotation.
+func (l Line) Replaces() []string {
+	text := []string{l.Text}
+	var fence fenceRun
+	for _, line := range l.Body {
+		switch {
+		case fence.n > 0:
+			if fence.closedBy(line) {
+				fence = fenceRun{}
+			}
+		case openFence(line).n > 0:
+			fence = openFence(line)
+		default:
+			text = append(text, line)
+		}
+	}
+	var out []string
+	for _, m := range replacesRe.FindAllStringSubmatch(mdscan.DropCodeSpans(mdscan.DropComments(strings.Join(text, "\n"))), -1) {
+		for part := range strings.SplitSeq(m[1], ",") {
+			if part = collapse(part); part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
+}
+
 // prefixes maps each registered rule-id prefix to its stack ("core" for core prefixes). It is
 // hand-kept and equals the second column of core/id-prefixes.txt (a test pins that).
 var prefixes = map[string]string{
@@ -41,7 +76,7 @@ var prefixes = map[string]string{
 	"KT": "android", "KTCORO": "android", "KTTEST": "android", "AND": "android", "ANDUI": "android",
 	"ANDA11Y": "android", "ANDDATA": "android", "ANDARCH": "android", "ANDSEC": "android", "GRADLE": "android",
 	"GO": "go", "GOERR": "go", "GOCONC": "go", "GOTEST": "go", "GODEP": "go", "GOSEC": "go", "GODESIGN": "go",
-	"RS": "rust", "RSERR": "rust", "RSASYNC": "rust", "RSTEST": "rust", "RSDEP": "rust", "RSSEC": "rust", "RSDESIGN": "rust",
+	"RS": "rust", "RSERR": "rust", "RSASYNC": "rust", "RSTEST": "rust", "RSDEP": "rust", "RSSEC": "rust", "RSDESIGN": "rust", "ICED": "rust",
 }
 
 // Registered reports whether prefix is a registered rule-id prefix.
@@ -60,8 +95,9 @@ var (
 )
 
 // Parse returns the rule lines of text, each with the body of its list item. CRLF and a leading
-// BOM read like LF; lines inside fenced code blocks (``` or ~~~) are no rule lines (a fence inside
-// an item's body is part of that body). A fence closes as CommonMark says: the same character, at
+// BOM read like LF; lines inside fenced code blocks (``` or ~~~) and inside an HTML comment
+// that begins a line are no rule lines (a
+// fence inside an item's body is part of that body). A fence closes as CommonMark says: the same character, at
 // least as many, nothing after it but blanks. A fence inside an item's body also ends with the
 // item: the first non-blank line at the bullet's indent or less closes it and the item (an
 // unclosed body fence never runs to the end of the file).
@@ -73,8 +109,11 @@ func Parse(text string) []Line {
 	cur := -1      // index in out of the open item, -1 for none
 	curIndent := 0 // indent width of the open item's bullet
 	afterBlank := false
-	lastFull := 0 // the last non-blank line of a body fence
-	for i, raw := range strings.Split(text, "\n") {
+	lastFull := 0     // the last non-blank line of a body fence
+	comment := 0      // the line of the open HTML comment's end; 0 outside one
+	unclosed := false // no comment ends from here on
+	lines := strings.Split(text, "\n")
+	for i, raw := range lines {
 		raw = strings.TrimSuffix(raw, "\r")
 		trimmed := strings.TrimSpace(raw)
 		ind := indentWidth(raw)
@@ -95,6 +134,23 @@ func Parse(text string) []Line {
 			if fence.closedBy(trimmed) {
 				fence, fenceInBody = fenceRun{}, false
 			}
+			continue
+		}
+		if i >= comment && !unclosed && strings.HasPrefix(trimmed, "<!--") {
+			comment = commentEnd(lines, i)
+			unclosed = comment == 0
+			if cur >= 0 && (ind <= curIndent || leaves(lines[i+1:max(i+1, comment)], curIndent)) {
+				cur = -1 // before the comment, which stays whole
+			}
+		}
+		if i < comment { // in a comment, which belongs to the item it is indented below
+			if cur >= 0 {
+				out[cur].End = i + 1
+				if trimmed != "" {
+					out[cur].Body = append(out[cur].Body, collapse(trimmed))
+				}
+			}
+			afterBlank = false
 			continue
 		}
 		if m := openFence(trimmed); m.n > 0 {
@@ -135,6 +191,30 @@ func Parse(text string) []Line {
 	return out
 }
 
+// leaves reports whether the rest of a comment has a line at the indent of the item's bullet or less, other
+// than the comment's end: the comment then belongs to more than the item.
+func leaves(rest []string, indent int) bool {
+	return slices.ContainsFunc(rest, func(l string) bool {
+		trimmed := strings.TrimSpace(l)
+		return trimmed != "" && !strings.HasPrefix(trimmed, "-->") && indentWidth(l) <= indent
+	})
+}
+
+// commentEnd is the number of the line on which the comment ends that line i (from 0) begins with. One that
+// is never closed is text: then it is 0.
+func commentEnd(lines []string, i int) int {
+	_, first, _ := strings.Cut(lines[i], "<!--")
+	if strings.Contains(first, "-->") {
+		return i + 1
+	}
+	for n := i + 1; n < len(lines); n++ {
+		if strings.Contains(lines[n], "-->") {
+			return n + 1
+		}
+	}
+	return 0
+}
+
 // ruleLine is the rule line of id with the item text rest at line no; a text that starts with
 // "Retired:" marks it retired, and the ids after its "see" are its successors.
 func ruleLine(id, rest string, no int) Line {
@@ -157,9 +237,9 @@ func ruleLine(id, rest string, no int) Line {
 var listRe = regexp.MustCompile(`^\s*([-*+]|[0-9]+[.)])(\s|$)`)
 
 // blockStart reports whether a trimmed line starts a block that ends a list item when it follows
-// without indent: a heading or a list item.
+// without indent: a heading, a list item or a comment.
 func blockStart(trimmed string) bool {
-	return strings.HasPrefix(trimmed, "#") || listRe.MatchString(trimmed)
+	return strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "<!--") || listRe.MatchString(trimmed)
 }
 
 // indentWidth is the width of the leading white space, a tab counting to the next multiple of 4.

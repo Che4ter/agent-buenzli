@@ -11,7 +11,7 @@ A fresh reader looks for one thing only: what a user can meet today that is wron
 
 Write these down; ask the user only for what the project does not answer.
 
-- **Area:** the folders and files, code on every side of it (screen, logic, storage, scripts of the page). The brief below was tried on areas of 20,000 to 35,000 lines; split a larger one.
+- **Area:** the folders and files, code on every side of it (screen, logic, storage, scripts of the page). The brief below, still without its words about a person who may not see something, was tried on areas of 20,000 to 35,000 lines; split a larger one.
 - **User:** who meets the fault: a person at the screen, the caller of a command, a client of an API or a library.
 - **State:** the commit that is read.
 - **Wanted:** where the project says what it wants (decisions, designs, specs, conventions).
@@ -20,7 +20,7 @@ Write these down; ask the user only for what the project does not answer.
 
 Give a fresh subagent this brief, with the four slots filled and nothing added. No criteria, no list of suspicions, no hint of what you expect: a reader who is told where to look looks there.
 
-> Review `<area>` at `<commit>` (history: `git log`, `show`, `blame`). Find faults that `<user>` can meet today: something wrong shown, something lost, something that does not work or says something untrue. Not style, not structure, not security, not missing tests.
+> Review `<area>` at `<commit>` (history: `git log`, `show`, `blame`). Find faults that `<user>` can meet today: something wrong shown, something lost, something shown to a person who may not see it, something that does not work or says something untrue. Not style, not structure, not missing tests, and no security review beyond that.
 >
 > Look yourself before you report: open the code on both sides of each fault (what the user does, what happens then), and drop what does not hold. A difference that a decision or a design in `<wanted>` asks for is no fault.
 >

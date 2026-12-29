@@ -18,6 +18,7 @@ files that hold them and where their releases and advisories are read:
 - cargo-deny: GitHub releases of the tool; GitHub security advisories of the tool
 - python: PyPI index; OSV (PyPI)
 - go-tool: Go proxy; OSV (Go)
+- go-mod: Go proxy; OSV (Go)
 - hex-lock: none; OSV (Hex)
 - cargo-lock: none; OSV (crates.io)
 
@@ -276,6 +277,24 @@ def _go_tools(rel, lines) -> Found:
                 raise _unknown(rel, n, line)
         for module, version in found:
             yield n, module, version
+
+
+def _go_mod(rel, lines) -> Found:
+    """The direct requirements. Of the other lines only `module` and `go` (the language version, no tool) are known:
+    a `replace` or a `toolchain` line would change what is built."""
+    inside = False
+    for n, line in _rows(lines):
+        text, _, comment = (part.strip() for part in line.partition("//"))
+        if not text or not inside and re.fullmatch(r"(?:module|go) \S+", text):
+            continue
+        if text == (")" if inside else "require ("):
+            inside = not inside
+            continue
+        m = re.fullmatch(rf"{'' if inside else 'require '}([\w.~/-]+) (\S+)", text)
+        if not m:
+            raise _unknown(rel, n, line)
+        if not re.match(r"indirect(?:;|$)", comment):  # as the go command reads the comment
+            yield n, m[1], m[2]
 
 
 def _mix_lock(rel, lines) -> Found:
@@ -746,6 +765,12 @@ KINDS: dict[str, Kind] = {
     "go-tool": Kind(
         ("scripts/check",),
         _go_tools,
+        Source("Go proxy", _go_module_releases),
+        Source("OSV (Go)", _osv_advisories("Go")),
+    ),
+    "go-mod": Kind(
+        ("go.mod",),
+        _go_mod,
         Source("Go proxy", _go_module_releases),
         Source("OSV (Go)", _osv_advisories("Go")),
     ),

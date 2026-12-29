@@ -45,6 +45,9 @@ Common causes of noise and their fix:
   flag of the tool that writes it, for a new or changed check, with the reason
   in the commit, never to get a change merged.
 - A baseline entry is a debt item with an owner, not an exemption.
+- **A new or sharper check holds for new and touched code.** Old hits go into the
+  baseline and stay there until the code is changed for another reason. Only a hit
+  that a user can meet is a reason of its own.
 
 ## 3. Markers need a reason
 

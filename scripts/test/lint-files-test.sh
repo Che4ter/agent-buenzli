@@ -2,6 +2,8 @@
 # Tests for scripts/lint-files: a throwaway git repo with files of every language and the excluded kinds.
 # Usage: scripts/test/lint-files-test.sh   Exit 0 when every case passes.
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

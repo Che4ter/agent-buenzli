@@ -63,3 +63,4 @@ RSTEST   rust
 RSDEP    rust
 RSSEC    rust
 RSDESIGN rust
+ICED     rust

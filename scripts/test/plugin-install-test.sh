@@ -5,6 +5,8 @@
 # it as not-in-CI); prints a SKIP line and exits 0 when `claude` is not on PATH. Needs go (or BUENZLI_BIN).
 #   bash scripts/test/plugin-install-test.sh
 set -u
+# shellcheck source=scripts/test/leave_hook_repository.sh
+. "$(dirname "$0")/leave_hook_repository.sh"
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 if ! command -v claude >/dev/null 2>&1; then
   echo "SKIP plugin install: the claude CLI is not on PATH (this suite runs where it is installed)"

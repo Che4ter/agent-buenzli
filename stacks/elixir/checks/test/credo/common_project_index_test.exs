@@ -5,21 +5,18 @@ defmodule Buenzli.Credo.CommonProjectIndexTest do
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ProjectIndex
 
-  defp no_skip(_funs), do: MapSet.new()
-
   defp file(name, code), do: to_source_file(code, "lib/#{name}.ex")
 
-  defp index(files, skip \\ &no_skip/1), do: ProjectIndex.build(files, skip)
+  defp index(files), do: ProjectIndex.build(files)
 
   # Reads reached from the body of `Handler.run/0` in the first file, as `{mod, fun, arity, line}`.
   defp reached(files, opts) do
-    {skip, opts} = Keyword.pop(opts, :skip, &no_skip/1)
     [handler | _] = files
     ast = Credo.SourceFile.ast(handler)
     funs = Calls.functions(ast)
     aliases = Aliases.aliases(ast)
     [clause | _] = Map.fetch!(funs, {:run, 0})
-    opts = Keyword.merge([index: index(files, skip), module: "MyApp.Handler"], opts)
+    opts = Keyword.merge([index: index(files), module: "MyApp.Handler"], opts)
 
     clause.body
     |> Calls.reached_calls(funs, aliases, 4, opts)
@@ -30,7 +27,7 @@ defmodule Buenzli.Credo.CommonProjectIndexTest do
     |> Enum.sort()
   end
 
-  test "build/2 indexes every module of every file, nested names joined" do
+  test "build/1 indexes every module of every file, nested names joined" do
     idx =
       index([
         file("notes", """
@@ -137,6 +134,31 @@ defmodule Buenzli.Credo.CommonProjectIndexTest do
       end)
 
     assert :ets.info(table) == :undefined
+  end
+
+  test "with_files/2 holds the index build/1 makes; a module defined twice keeps the first file" do
+    files = [
+      file("b", "defmodule MyApp.A do\n  def second(x), do: x\nend"),
+      file("a", """
+      defmodule MyApp.A do
+        alias MyApp.Repo
+        defdelegate get(id), to: Repo
+
+        defmodule Inner do
+          def first(x), do: x
+        end
+      end
+      """),
+      Credo.SourceFile.parse("defmodule MyApp.Broken do", "lib/c.ex")
+    ]
+
+    assert index = %{"MyApp.A" => a, "MyApp.A.Inner" => _} = index(files)
+    assert map_size(index) == 2
+    assert Map.has_key?(a.delegates, {:get, 1})
+
+    ProjectIndex.with_files(files, fn {:ets, table} ->
+      assert Map.new(:ets.tab2list(table)) == index
+    end)
   end
 
   test "with_table/2 deletes the table when the function raises" do
@@ -265,7 +287,7 @@ defmodule Buenzli.Credo.CommonProjectIndexTest do
     assert {"MyApp.Repo", :get, 2, 2} in reached([handler, b], remote_depth: 1)
   end
 
-  test "the callee's clauses are filtered by entry.skip, not by the caller's skip_clause" do
+  test "the callee's clauses are filtered by remote_skip, not by the caller's skip_clause" do
     files = [
       handler("MyAppWeb.Helpers.load(1)"),
       helpers("  def load(id), do: Repo.get(Note, id)")
@@ -278,12 +300,12 @@ defmodule Buenzli.Credo.CommonProjectIndexTest do
              skip_clause: fn clause -> {clause.name, clause.line} == {:load, 3} end
            )
 
-    # entry.skip does hide it.
+    # remote_skip does hide it.
     skip = fn funs ->
       funs |> Map.values() |> List.flatten() |> MapSet.new(&{&1.name, &1.line})
     end
 
-    refute {"MyApp.Repo", :get, 2, 3} in reached(files, remote_depth: 1, skip: skip)
+    refute {"MyApp.Repo", :get, 2, 3} in reached(files, remote_depth: 1, remote_skip: skip)
   end
 
   test "stop_remote: a matching call is emitted but not followed" do

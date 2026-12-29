@@ -2,6 +2,7 @@ package refresh
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,6 +108,59 @@ func TestRefusalEscapesProjectValues(t *testing.T) {
 		"- plain\n"
 	if diff := cmp.Diff(want, stderr); diff != "" || code != 1 || stdout != "" {
 		t.Errorf("Main = %d, stdout %q, stderr (-want +got):\n%s", code, stdout, diff)
+	}
+}
+
+// A generator that fails leaves the user to upgrade by hand: the line after its error names the
+// CHANGELOG of the version. Another failure, a refusal and a cancel do not.
+func TestGeneratorFailureNamesTheChangelog(t *testing.T) {
+	const line = "buenzli refresh: what an upgrade to v0.8.0 needs is in the \"Upgrading from\" sections of " +
+		"https://github.com/Che4ter/agent-buenzli/blob/v0.8.0/CHANGELOG.md\n"
+	fails := func(err error) func(*testing.T, context.CancelFunc) (project, Options) {
+		return func(t *testing.T, _ context.CancelFunc) (project, Options) {
+			return stackProject(t, &fakeMover{pin: "v0.7.0", move: func(Move) (Moved, error) { return Moved{}, err }})
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		prepare func(*testing.T, context.CancelFunc) (project, Options)
+		code    int
+		err     string // how stderr starts
+		want    bool   // whether it ends with line
+	}{
+		{"fetch-rules", func(t *testing.T, _ context.CancelFunc) (project, Options) {
+			p := newProject(t, ".")
+			writeFile(t, filepath.Join(p.root, rulesFolder, "android-c.md"), "mine\n")
+			p.commit(t, fetchrules.ConfigName, ".claude")
+			return p, p.options()
+		}, 2, "buenzli refresh: write the rules of v0.8.0: ", true},
+		{"a stack's generator", fails(errors.New("mix failed\nat a line")), 2, "buenzli refresh: \"mix failed\\nat a line\"\n", true},
+		{"its own time limit", fails(context.DeadlineExceeded), 2, "buenzli refresh: context deadline exceeded\n", true},
+		{"a refusal", fails(&Refused{Reason: "not this one", Steps: []string{"by hand"}}), 1, "buenzli refresh: refused: not this one\n", false},
+		{"a cancel", func(t *testing.T, cancel context.CancelFunc) (project, Options) {
+			return stackProject(t, &fakeMover{pin: "v0.7.0", move: func(Move) (Moved, error) {
+				cancel()
+				return Moved{}, context.Canceled
+			}})
+		}, 2, "buenzli refresh: context canceled\n", false},
+		{"a failure before it", func(t *testing.T, _ context.CancelFunc) (project, Options) {
+			p := newProject(t, ".")
+			p.setConfig(t, "ref = \n")
+			p.commit(t, fetchrules.ConfigName)
+			return p, p.options()
+		}, 2, "buenzli refresh: read the pin: ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			p, o := tc.prepare(t, cancel)
+			var out, errb strings.Builder
+			code := o.Main(ctx, []string{"--root", p.root}, &out, &errb)
+			stderr := errb.String()
+			if code != tc.code || out.String() != "" || !strings.HasPrefix(stderr, tc.err) || strings.HasSuffix(stderr, line) != tc.want || strings.Contains(stderr, "CHANGELOG") != tc.want {
+				t.Errorf("Main = %d, stdout %q, stderr %q, want %d, a start %q and the CHANGELOG line %v", code, out.String(), stderr, tc.code, tc.err, tc.want)
+			}
+		})
 	}
 }
 

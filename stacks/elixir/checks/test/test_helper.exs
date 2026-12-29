@@ -11,6 +11,15 @@ for {name, why} <- [
   )
 end
 
+# In a git hook these variables name the user's repository; the suite runs git in temporary ones.
+# The two that only carry `-c` settings stay, as in scripts/git_env.py.
+{hook_variables, 0} = System.cmd("git", ["rev-parse", "--local-env-vars"])
+
+for name <- String.split(hook_variables),
+    name not in ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"] do
+  System.delete_env(name)
+end
+
 ExUnit.start()
 
 defmodule Buenzli.ReleaseServer do

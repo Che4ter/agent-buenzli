@@ -604,6 +604,13 @@ func TestLookupAsksOnceWhatMoved(t *testing.T) {
 	if n := callsIn(t, calls); n != 1 {
 		t.Errorf("git was asked %d times what moved, want once", n)
 	}
+	lookup.Forget()
+	gitIn(t, root, "mv", "app/a.ex", "app/later.ex")
+	got, all, err := lookup.LinesSinceHead(t.Context(), root, filepath.Join(root, "app/later.ex"), time.Minute)
+	wantLines(t, got, all, err, set())
+	if n := callsIn(t, calls); n != 2 {
+		t.Errorf("git was asked %d times what moved with a Forget between, want twice", n)
+	}
 }
 
 // A repository too large to find what moved in time costs that time once, and its new files count as new.
@@ -622,6 +629,7 @@ func TestLookupWithoutTimeForWhatMoved(t *testing.T) {
 		if err != nil || all || len(got) != 20 {
 			t.Errorf("%s: got %v all=%v err=%v, want the 20 lines of a new file", file[1], got, all, err)
 		}
+		lookup.Forget() // it gives no new time
 	}
 	if d := time.Since(start); d > 25*time.Second { // TIME-01: same
 		t.Errorf("the lookups took %v", d)

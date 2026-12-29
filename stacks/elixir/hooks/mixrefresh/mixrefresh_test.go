@@ -32,7 +32,7 @@ const (
 
 // call is the start of a fake tool: one line of the log per call, with the variables the tests read.
 const call = `#!/bin/sh
-echo "$TOOL $*|$PWD|trust=$MISE_TRUSTED_CONFIG_PATHS|bin=$BUENZLI_BIN|unverified=$BUENZLI_BIN_UNVERIFIED|prompt=$GIT_TERMINAL_PROMPT|dump=$ERL_CRASH_DUMP_BYTES|auto=$MISE_EXEC_AUTO_INSTALL" >>"$FAKE_LOG"
+echo "$TOOL $*|$PWD|trust=$MISE_TRUSTED_CONFIG_PATHS|bin=$BUENZLI_BIN|unverified=$BUENZLI_BIN_UNVERIFIED|prompt=$GIT_TERMINAL_PROMPT|lock=$MIX_OS_CONCURRENCY_LOCK|dump=$ERL_CRASH_DUMP_BYTES|auto=$MISE_EXEC_AUTO_INSTALL" >>"$FAKE_LOG"
 `
 
 // fakeMix follows the variables of the real one. $FAKE_DO is code to run in a task, $FAKE_NEEDS a file
@@ -570,7 +570,7 @@ func TestBinaryIsPassedUnverifiedIsNot(t *testing.T) {
 			}
 			calls := r.calls(t)
 			last := calls[len(calls)-1]
-			want := []string{"mix buenzli.rules_sync", last[1], "trust=", "bin=" + self, "unverified=" + unverified, "prompt=0", "dump=0", "auto="}
+			want := []string{"mix buenzli.rules_sync", last[1], "trust=", "bin=" + self, "unverified=" + unverified, "prompt=0", "lock=0", "dump=0", "auto="}
 			if diff := cmp.Diff(want, last); diff != "" {
 				t.Errorf("the last call (-want +got):\n%s", diff)
 			}

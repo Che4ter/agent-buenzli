@@ -56,6 +56,15 @@ type Mover interface {
 	Move(ctx context.Context, m Move, stderr io.Writer) (Moved, error)
 }
 
+// moveError is a Mover.Move that failed or refused while nobody stopped the refresh.
+type moveError struct {
+	to  string // the release tag
+	err error
+}
+
+func (e *moveError) Error() string { return e.err.Error() }
+func (e *moveError) Unwrap() error { return e.err }
+
 // Step is a point a refresh has passed.
 type Step string
 
@@ -94,9 +103,10 @@ type Result struct {
 	Notes       []string // what the user should know, the mover's notes first
 	Changelog   []byte   // see Moved
 	Rules       RuleChanges
-	CI          []string // lines of the project's workflows that install another version, or do not say which
-	CIUnread    bool     // a workflow could not be read, so CI may lack lines; Notes says so
-	Auto        bool     // [refresh] auto is set
+	Replaced    []Replaced // rules that own rules of the project replace, and that are not what they were
+	CI          []string   // lines of the project's workflows that install another version, or do not say which
+	CIUnread    bool       // a workflow could not be read, so CI may lack lines; Notes says so
+	Auto        bool       // [refresh] auto is set
 }
 
 // place is a project in its repository.
@@ -201,24 +211,77 @@ func look(ctx context.Context, root string) (place, error) {
 	return at, nil
 }
 
-// refuseExisting is a *Refused when the refresh branch is there already, local or remote.
-func refuseExisting(ctx context.Context, top, branch string) error {
+// again is the last step of a refusal that the user can clear away.
+const again = "run `buenzli refresh` again"
+
+// refuseTaken is a *Refused when Git could not make the refresh branch: it is there already, local or
+// remote, or another ref is in its way.
+func refuseTaken(ctx context.Context, top, branch string) error {
 	found, err := refreshbranch.Exists(ctx, top, branch)
 	if err != nil {
 		return fmt.Errorf("look for the branch %s: %w", branch, err)
 	}
-	if !found {
-		return nil
+	if found {
+		return refuseThere(ctx, top, branch)
 	}
-	return &Refused{Reason: "the branch " + branch + " is there already", Steps: []string{
+	obstacle, err := refreshbranch.InTheWay(ctx, top, branch)
+	if err != nil {
+		return fmt.Errorf("look for refs in the way of the branch %s: %w", branch, err)
+	}
+	return refuseObstacle(ctx, top, branch, obstacle)
+}
+
+// refuseThere is the *Refused for a refresh branch that is there already.
+func refuseThere(ctx context.Context, top, branch string) error {
+	const pruned = "if the remote has deleted it already, `git fetch --prune <remote>` removes what is left of it here"
+	there := "the branch " + branch + " is there already"
+	// a look-up that fails says no more than that the branch is there
+	switch merge, _ := refreshbranch.Merged(ctx, top, branch); {
+	case merge.Here:
+		return &Refused{
+			Reason: there + ", and this branch holds its commit, but the pin here is older",
+			Steps: []string{
+				"where a remote has the branch too, look again: `git fetch <remote>`, then `git log HEAD..<remote>/" + branch +
+					"`; if that shows a commit, stop, since the next step would lose it",
+				"delete the branch with `git branch -d " + branch + "` (never -D), then on the remote",
+				pruned, again,
+			},
+		}
+	case merge.Into != "":
+		return &Refused{
+			Reason: there + ", and it is merged into " + merge.Into,
+			Steps:  []string{"take " + merge.Into + " into this branch: that brings the refresh"},
+		}
+	}
+	return &Refused{Reason: there, Steps: []string{
 		"read it and merge it, or keep it for later",
-		"to start afresh, delete it (on the remote too) and run `buenzli refresh` again",
+		"to start afresh, delete it, on the remote too, and " + again + "; its commits that are merged nowhere are lost",
+		pruned,
 	}}
+}
+
+// refuseObstacle is a *Refused for what refreshbranch.InTheWay found, nil for nothing.
+func refuseObstacle(ctx context.Context, top, branch string, obstacle refreshbranch.Obstacle) error {
+	switch {
+	case obstacle.Ref == "":
+		return nil
+	case obstacle.File != "":
+		return &Refused{
+			Reason: obstacle.Ref + ", a ref that Git cannot read, is in the way of the branch " + branch,
+			Steps:  []string{"delete the file " + obstacle.File, again},
+		}
+	case obstacle.Ref == "refs/heads/"+branch:
+		return refuseThere(ctx, top, branch)
+	}
+	return &Refused{
+		Reason: obstacle.Ref + " is in the way of the branch " + branch,
+		Steps:  []string{"rename that branch (`git branch -m <old name> <new name>`), or delete it if nobody needs it", again},
+	}
 }
 
 // commit does everything that needs the temporary worktree and removes it on every way out. The
 // commit is on no branch yet; "" with a nil error is a pin that is at the target already. A pin that
-// has to move is a *Refused when branch is there already.
+// has to move is a *Refused when branch cannot be made (refuseTaken), before the mover runs.
 func (o Options) commit(ctx context.Context, at place, to goal, branch string, stderr io.Writer) (res Result, commit string, err error) {
 	wt, err := addWorktree(ctx, at.top, at.head, o.TempDir)
 	if err != nil {
@@ -250,7 +313,7 @@ func (o Options) commit(ctx context.Context, at place, to goal, branch string, s
 	if mover == nil {
 		return res, "", nil
 	}
-	if err := refuseExisting(ctx, at.top, branch); err != nil {
+	if err := refuseTaken(ctx, at.top, branch); err != nil {
 		return Result{}, "", err
 	}
 	if err := o.passed(ctx, StepPinRead); err != nil {
@@ -260,6 +323,9 @@ func (o Options) commit(ctx context.Context, at place, to goal, branch string, s
 	before, beforeErr := ruleItems(root)
 	moved, err := mover.Move(ctx, Move{Root: root, UserRoot: at.root, Old: old, New: to.New}, stderr)
 	if err != nil {
+		if ctx.Err() == nil { // else the user stopped it
+			err = &moveError{to: to.New, err: err}
+		}
 		return Result{}, "", err
 	}
 	for _, n := range moved.Notes {
@@ -271,6 +337,11 @@ func (o Options) commit(ctx context.Context, at place, to goal, branch string, s
 		res.Notes = append(res.Notes, fmt.Sprintf("The rule ids could not be compared: %v", err))
 	} else {
 		res.Rules = compareRules(before, after)
+		own, err := ownRules(root)
+		if err != nil {
+			res.Notes = append(res.Notes, fmt.Sprintf("Which own rules replace a rule of the playbook is not known: %v", err))
+		}
+		res.Replaced = replacedRules(own, before, after)
 	}
 	ci, ciNotes, unread := ciLines(wt.dir, to.New)
 	res.CIUnread = unread
@@ -407,7 +478,7 @@ func makeBranch(ctx context.Context, top, branch, commit string) error {
 		return nil
 	}
 	var refused *Refused
-	if errors.As(refuseExisting(ctx, top, branch), &refused) {
+	if errors.As(refuseTaken(ctx, top, branch), &refused) {
 		return refused
 	}
 	return fmt.Errorf("make the branch %s: %w", branch, err)

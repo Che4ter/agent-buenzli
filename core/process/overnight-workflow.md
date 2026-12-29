@@ -178,7 +178,8 @@ on a fatal stop, and at the end when plans are parked: a checkpoint that publish
   whole-branch round checks the previous findings in depth and scans only for
   critical or important bugs. After a round with minors only, the next round is a
   **delta re-review** of that fix wave by the mid-tier model: the findings are
-  fixed, nothing broke, no test or check is weaker. A critical or important
+  fixed, nothing that worked before is lost (the two questions of
+  working-with-agents section 4), no test or check is weaker. A critical or important
   finding of a delta is fixed inside the loop, and the round after it is a whole-
   branch one again, as after any such finding. A whole-branch round also lists
   the open bug-ledger entries this plan owns, so the fix waves fix them under
@@ -471,8 +472,10 @@ on a fatal stop, and at the end when plans are parked: a checkpoint that publish
 
 ## 7. Findings are never dropped
 
-- Severities: a bug, a missing or non-testing test or a rubric breach is
-  important, never minor; minor is wording, naming, comments, docs, formatting.
+- Severities: a bug or a rubric breach is important, never minor. A missing test
+  alone is minor: one fix, no second review. A test that cannot fail is important
+  when it stands for a promise about data or rights. Minor is also wording, naming,
+  comments, docs, formatting.
 - **Every finding is fixed; none is parked** (working-with-agents section 4), except minors parked as below
   and a minor that waits for the owner's answer (section 1, Finish).
   Minors are fixed by a fix pass right after the task review, in the final fix
@@ -491,8 +494,13 @@ on a fatal stop, and at the end when plans are parked: a checkpoint that publish
   `minors` snapshot until the park call reports done, and its status record
   (`parked_minors`) carries the lines. If the park call fails, the chain stops
   with the minors listed, so nothing is lost.
-- Each plan's first tasks are the open ledger entries it owns; the final review
-  lists the rest, so they are fixed under review before the merge.
+- Each plan's first tasks are the open ledger entries it owns that section 11 of
+  working-with-agents does not let stay open; the planner writes `stays: <why>` in
+  place of the owner of the others, so no later step counts them. An entry that
+  starts with `owner ->` is the owner's own order and always a task. The final review
+  lists the rest, so they are fixed under review before the merge. An old fault that
+  the run itself finds is judged in the same way: the final review leaves out what
+  may stay, and the finish step writes `stays: <why>`.
 - For each important finding whose class no check catches, the final fix wave
   adds a "check spec" ledger item or records "review-only: why".
 

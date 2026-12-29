@@ -34,6 +34,23 @@ func Git(tb testing.TB, dir string, args ...string) string {
 	return string(out)
 }
 
+// CommitBranch makes the branch name with a commit of its own on top of HEAD, as a refresh does, and
+// returns that commit. The current branch stays as it is.
+func CommitBranch(tb testing.TB, repo, name string) string {
+	tb.Helper()
+	commit := strings.TrimSpace(Git(tb, repo, "commit-tree", "-p", "HEAD", "-m", "refresh", "HEAD^{tree}"))
+	Git(tb, repo, "branch", name, commit)
+	return commit
+}
+
+// CommitOn puts a commit of its own on top of the one the ref from names into the ref to, a full name.
+// The current branch stays as it is, unless to is HEAD.
+func CommitOn(tb testing.TB, repo, from, to string) {
+	tb.Helper()
+	commit := Git(tb, repo, "commit-tree", "-p", from, "-m", "more for "+to, from+"^{tree}")
+	Git(tb, repo, "update-ref", to, strings.TrimSpace(commit))
+}
+
 // Copies returns a function that puts a copy of the folder build makes at dst, which must not
 // exist or be empty. build runs once, for the first copy: starting Git is what costs time on
 // Windows. The files of the copy are writable. Not for parallel tests.

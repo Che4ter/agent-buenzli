@@ -37,7 +37,7 @@
     },
     {
       "write": "@PROJECT@/deps/buenzli_elixir/stacks/elixir/checks/mix.exs",
-      "text": "defmodule Buenzli.MixProject do\n  @version \"0.10.0\"\nend\n"
+      "text": "defmodule Buenzli.MixProject do\n  @version \"0.11.0\"\nend\n"
     }
   ],
   "calls": [

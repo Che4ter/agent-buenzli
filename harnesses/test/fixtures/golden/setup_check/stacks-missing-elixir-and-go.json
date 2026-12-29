@@ -29,7 +29,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.10.0\"\n"
+      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.11.0\"\n"
     }
   ],
   "calls": [

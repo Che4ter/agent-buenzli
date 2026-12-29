@@ -76,6 +76,19 @@ func (i credoIssue) checkName() (string, error) {
 	return s[strings.LastIndex(s, ".")+1:], nil
 }
 
+// credoCheck is the name of a check that Credo ships: they lie in these five categories (credo
+// 1.7.19, lib/credo/check/). A project can name its own check Credo.Check.<something else>.
+var credoCheck = regexp.MustCompile(`^(?:Elixir\.)?Credo\.Check\.(?:Consistency|Design|Readability|Refactor|Warning)\.`)
+
+// fromCredo reports whether the issue is of a check that Credo ships, by its name.
+func (i credoIssue) fromCredo() bool {
+	var s string
+	if json.Unmarshal(i.Check, &s) != nil {
+		return false // no name to go by
+	}
+	return credoCheck.MatchString(s)
+}
+
 // credoText is the text of a raw JSON value in the report line: a string unquoted, a number as
 // written, null and an absent field as None, booleans as True and False, a list or an object as
 // compact JSON with sorted keys (kept byte-identical with 0.4.0 output, tests pin it).

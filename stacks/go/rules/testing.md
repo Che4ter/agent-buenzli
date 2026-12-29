@@ -34,4 +34,5 @@ paths:
 
 - **GOTEST-16** Give a parser or decoder of untrusted input a fuzz test (`FuzzXxx` with seeds from `f.Add`) that is fast, deterministic and free of global state.
 - **GOTEST-17** Test time-dependent concurrent code inside a `testing/synctest` bubble (`synctest.Test`, Go 1.25) or against an injected fake clock, not with real sleeps; a test that waits on a real child process or the OS cannot run in a bubble.
+- **GOTEST-20** A test that wants a deadline in the past takes one that has passed (`context.WithDeadline` with an old time), never one a nanosecond ahead. *prevents* a test that passes until a coarse clock has not ticked yet.
 - **GOTEST-18** Write new benchmarks with `for b.Loop() { … }` in a module with `go 1.24` or later.

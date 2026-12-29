@@ -143,7 +143,7 @@ func stackEdits(cfg configState, missing []string) ([]string, string) {
 // olderPinFix is the fix for the missing stacks, told the version the project pins: today, the fix
 // without it, unless that version is older than this binary's release or cannot be compared with it.
 // A pin that `buenzli refresh` can move is moved by it before the edits, one whose refresh branch
-// waits is merged first, and any other is set among the edits.
+// waits is merged first (branchThere), and any other is set among the edits.
 func olderPinFix(ctx context.Context, p Probe, root string, cfg configState, missing []string, today string) string {
 	// The pin that holds after the edits: a list with elixir loses `ref`, and mix.lock pins.
 	elixir := listsElixir(cfg, missing)
@@ -184,6 +184,9 @@ func olderPinFix(ctx context.Context, p Probe, root string, cfg configState, mis
 	} else if of := p.pinRefresh["elixir"]; of != nil {
 		refresh, refreshes = of(ctx, p, root)
 	}
+	if refreshes && refresh.Uncommitted {
+		return refresh.Fix + " The new entry of `stacks` comes after that: start a new session then, and the check says how."
+	}
 	if refreshes && refresh.Moved != "" {
 		return "The pinned playbook may be older than the stack, so the pin moves first. " + refresh.Fix +
 			" If an item on this pin is in this session too, it is the same run: do it once for both. Then ask the user; on a yes " +
@@ -198,8 +201,11 @@ func olderPinFix(ctx context.Context, p Probe, root string, cfg configState, mis
 	}
 	branch, err := p.refreshBranch(ctx, root, pin)
 	if branch != "" {
-		return "Tell the user: \"the branch " + branch + " waits for your merge\". On their yes merge it first; do not run the refresh again and leave " +
-			kept + " as it is. After that " + editStep(edits) + thenRun(command)
+		// a branch whose commit is here already is in nobody's way: the edits move the pin
+		if old := p.branchThere(ctx, root, branch, pin); old.step != "" {
+			return old.tell + " On their yes " + old.step + " first; do not run the refresh again and leave " +
+				kept + " as it is. After that " + editStep(edits) + thenRun(command)
+		}
 	}
 	var first string
 	if err != nil {
@@ -230,7 +236,7 @@ func refreshFirst(refresh Refresh) string {
 	case runAuto:
 		first = autoRun + run
 	case runAsk:
-		first = askMove(refresh.To) + " On a yes " + run
+		first = refresh.ask + " {buenzli} refresh --root {root}."
 		no = onNo
 	default:
 		first = "Run {buenzli} refresh --root {root}."

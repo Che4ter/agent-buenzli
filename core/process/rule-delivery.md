@@ -32,7 +32,7 @@ https://code.claude.com/docs/en/plugins.
 1. **Short CLAUDE.md as a map plus binding norms.** Project map, the few
    norms every agent needs (done means checked, read narrowly, edits must
    match), and a "for X read Y" index. No rule text that belongs to one area.
-   Template: [templates/CLAUDE.md.template](../templates/CLAUDE.md.template).
+   Template: [templates/agent-file.md](../templates/agent-file.md); the setup item `core.agent_file` offers it to a project that has neither `CLAUDE.md` nor `AGENTS.md`.
 2. **Path-scoped rules.** `.claude/rules/<topic>.md` with `paths:` frontmatter
    loads when a matching file is read or edited, also in subagents. `@file`
    imports inside a rule load too. One topic per file; globs cover every path
@@ -390,6 +390,17 @@ the command never edits. It reads only `.github/workflows`, there the lines that
 the install script, and reports those with another version and those that install it and do not say
 which; a version set under a name in the same file is followed. Check other CI files, and a script
 whose name and arguments do not name `buenzli`, by hand.
+
+**A project's own rule that replaces one of ours.** The own rule carries an id with a prefix of the
+project's own and names what it replaces, with the reason in its text:
+`- **OWN-04** Times are stored in local time, because the till prints them. *(replaces TIME-01)*`, or
+`*(replaces TIME-01, TIME-02)*` for several. The generated file keeps the playbook's rule, and the agent
+reads both. `buenzli refresh` reads these lines in the `.md` files below `.claude/rules/` without a
+`GENERATED` header and in the house overlays of an Elixir project, as committed in `HEAD`. Its report names
+the own rules (id and file) whose replaced rule is changed, retired or gone with the refresh, so that
+someone looks whether the reason still holds; an id that is in no rule file of the project is named as
+unknown. An unchanged rule, and the words in code or in a comment, are not reported. It is advice:
+the exit code stays the same.
 
 A run that ends before its clean-up (`SIGKILL`, a power cut, a second Ctrl-C or `SIGTERM` after
 the first, which ends the binary at once, or a closed terminal, whose `SIGHUP` it does not handle)

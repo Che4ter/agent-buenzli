@@ -6,6 +6,19 @@ The flow: **brainstorm → spec → plan → execution → merge**. The owner (t
 agents build, review and gate. Every stage has a written output that the next
 stage reads, so any stage can run in a fresh session.
 
+**The size of the change decides whether it takes this flow.** It does when the
+order leaves open what the user should see, or when the work stores data in a
+new form, changes who may see or do what, changes a public interface, or spans
+several areas. Everything else goes the direct way: a failing test, the change,
+one review by a fresh agent. That covers a small new function whose result the
+order already says, a fault with a known right result, a text, a dependency and
+a refactoring in one area. The agent says in one sentence which way it takes;
+if a direct change turns out bigger, it stops and switches. The superpowers
+skills open a brainstorm for nearly every change in behaviour, and their own
+text gives the project's instructions precedence, so the project's `CLAUDE.md`
+or `AGENTS.md` carries this paragraph ([template](../templates/agent-file.md),
+"How we work").
+
 ## Checklists
 
 Tick lists for the three moments that go wrong most; each item links to its
@@ -31,7 +44,7 @@ reasoning below.
 - [ ] the report has both result lines quoted and the revert check, and the review ran a mutation pass per fix hunk
 - [ ] (once per restart) after a context clear: running agents found in the session's agent list before any restart
 - [ ] a task review ran, even for a small diff, ending in the fixed VERDICT line
-- [ ] every finding is fixed (≤3 fix rounds, fresh agent each, delta re-review from round 2) or registered with an owner
+- [ ] every finding on the change is fixed (≤3 fix rounds, fresh agent each, delta re-review from round 2); one outside it is in the bug ledger with an owner, or with the reason why it stays (§11)
 - [ ] a count that fell without the pattern changing is a finding
 - [ ] one wait per agent or check; no sleep-polling
 - [ ] the ledger has the verdict, open findings and rulings; rotate after ~15 dispatched agents
@@ -171,14 +184,21 @@ and answers in at most 8 lines.
 - **Fix loop ≤3 rounds**, each in a **fresh agent** with the review file and
   the diff (exception: while the task's implementer is still running in the
   files the fix touches, the fix round goes to it, so two agents never edit the
-  same files). From round 2 the re-review is a **delta re-review**: only the
-  listed findings and the fix commits. New findings in untouched code go to the
+  same files). From round 2 the re-review is a **delta re-review** of the
+  listed findings and the fix commits. It asks two questions. Is each finding
+  fixed? And, the main part: **what worked before and no longer does, or works
+  worse, because of these commits?** Read with the whole code, not only the
+  diff: follow every changed function to its callers and to everything that
+  reads what it returns or stores, and compare before and after with concrete
+  inputs, also after a failure, on a repeat and in another order. New findings in untouched code go to the
   bug ledger (a tracked repo file, [overnight-workflow](overnight-workflow.md)
   §3), they do not fail the task. After round 3: BLOCKED.
 - **Every finding is fixed; none is parked.** A run under "parked minors need
   an owner" left dozens of minors. The rule: fix it in the task's fix round or
   the final fix wave; an out-of-scope finding goes to the bug ledger, a tracked repo
-  file that the last fix pass works through, with a named owner; a plan not yet
+  file. The last fix pass works through those that section 11 does not let stay
+  open, each with a named owner; each of the others gets `stays: <why>` in place
+  of the owner; a plan not yet
   written, the controller ledger or a gitignored report is no register, so such
   a finding is fixed in the current round. One exception, for minors only: an
   overnight workflow parks a minor still open after its second finish pass
@@ -338,7 +358,9 @@ report without it):
   in a branch: quarantine (a mark the gates really skip, plus its register
   entry). A plan run never root-causes a flake in untouched code; that is a
   test-health plan's job, where the coordinator collects the evidence (seeded
-  runs, log counts) and one agent finds the cause.
+  runs, log counts) and one agent finds the cause. The same test with the same
+  message a second time is a fault with a cause, not chance: look for the cause
+  before the next rerun.
 - Flaky tests are fixed or quarantined, never retried green; never raise a
   timeout to make a test pass.
 - **A mark the gates really skip.** A tag that the gates exclude may not be
@@ -387,6 +409,10 @@ report without it):
   whatever its status says; a review checks that the named test exists and
   fails on the reverted code, and reports a record marked built that the code
   does not meet.
+- **An order for tests of existing code names what goes wrong over time.**
+  Where several people, processes or devices change the same thing, add this
+  sentence to the order: "Think of actions that come twice, late, in another
+  order, fail, or come from a second person."
 - **No real-time waits**: synchronise on messages, barriers or by moving the
   persisted deadline.
 - **Explicit inputs over global state**, so tests run in parallel.
@@ -398,8 +424,8 @@ report without it):
 
 | Tier | Example | Work |
 |---|---|---|
-| **Cheap** | Haiku | re-reviews of listed findings, fixes whose change the review states, lint/format fixes, mechanical renames, ledger and roadmap updates, mechanical implementer tasks (≤~4 files, ≤~300 lines, brief does the exploring) |
-| **Mid** | Sonnet | implementers of new logic and screens, first task reviews of all other tasks, fixes that need judgment, visual comparison, unattended controllers |
+| **Cheap** | Haiku | fixes whose change the review states, lint/format fixes, mechanical renames, ledger and roadmap updates, mechanical implementer tasks (≤~4 files, ≤~300 lines, brief does the exploring) |
+| **Mid** | Sonnet | implementers of new logic and screens, first task reviews of all other tasks and their re-reviews, fixes that need judgment, visual comparison, unattended controllers |
 | **Strongest** | Opus or the strongest available | hard multi-file work (locking, concurrency, parsers, hard UI idiom), task reviews where a mistake in thinking is expensive (concurrency, saving, merging, file formats, access), plan review, final whole-branch reviews, security reviews, critical/important fixes in security, authorisation, concurrency |
 
 - Pick by **how hard the idiom is**, not by task size: a small task in a layer
@@ -452,6 +478,17 @@ For an area that keeps producing small bugs, the skill `find-faults` starts from
 > Which limit, deadline or condition of the domain is written in more than one place, and do the places still agree? Search for them; give file and line, the difference, and what a user would see.
 
 Tried on two applications beside the brief of `find-faults` on the same area: of 18 places it named as drifted apart, 16 were confirmed in the code; twelve of them the other brief had not named. Many are small, so you decide which are worth one owner (STRUCT-07).
+
+## 11. When an area is done
+
+A review always finds something, so "until nothing is open" never ends. An area is done when two fresh readers with the brief of `find-faults`, who do not know of each other, name no fault that loses, falsifies or hides a user's data, opens it to somebody without the right, or keeps the user from their work. Smaller faults may stay open; each has one line in the bug ledger that says why.
+
+- **After two rounds of repair and reading without that result, stop.** The faults then have a cause that single repairs do not reach: go to section 10 or to the causes of `find-faults`, and let the owner decide.
+- **Ask an area this when a feature is to touch it or when it keeps producing bugs,** not all areas at once.
+- **Do not read a whole code base against rules to find faults.** In one application that gave about a thousand findings, of which roughly one in eight could reach a user; the question above gave 28 that mattered in two areas, for a small part of the cost.
+- **An order "no feature until everything open is done" needs this end beside it,** or every reading extends it.
+
+Not proven yet: no project has reached this end so far. Two readers of the same area shared only 10 of 28 faults, so two silent readers do not mean that nothing is left.
 
 ## Sources
 

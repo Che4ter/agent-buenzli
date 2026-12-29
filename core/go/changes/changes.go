@@ -147,13 +147,17 @@ func git(ctx context.Context, root string, args []string) (out, stderr []byte, c
 }
 
 // A Lookup finds the changed lines of files. It asks once per repository which files moved, so one
-// Lookup serves all files of a hook run, and no longer: it does not see a later move. The zero value is
-// ready to use; it is not safe for concurrent use.
+// Lookup serves all files of a hook run, and no longer: it does not see a later move, unless Forget comes
+// between. The zero value is ready to use; it is not safe for concurrent use.
 type Lookup struct {
 	moved map[string]map[string]string // by repository: the new path and the object of what it was
 	spent time.Duration                // the time that finding it took
 	limit time.Duration                // of spent; 0 = movedBudget
 }
+
+// Forget makes the next lookup ask again which files moved. The time for that question stays one limit for
+// all the Lookup's questions together; once it is used up, a moved file counts as new.
+func (l *Lookup) Forget() { l.moved = nil }
 
 // LinesSinceHead is Lookup.LinesSinceHead for one file.
 func LinesSinceHead(ctx context.Context, root, path string, timeout time.Duration) (map[int]bool, bool, error) {

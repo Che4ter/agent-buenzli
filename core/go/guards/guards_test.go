@@ -11,8 +11,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -630,6 +632,110 @@ func TestGitEnvironmentIsChosen(t *testing.T) {
 	}
 }
 
+// processTestDirs are the folders of files whose tests can start a process, each with whether its
+// TestMain calls gitruntest.LeaveHookRepository. Tests can when their files import os/exec, gitrun or
+// a helper package for tests that does (it imports testing outside a _test.go file), or when they are
+// the tests of such a helper. What they start does not count: git can hide in a script, a constant
+// or a shell. Not seen: tests that start one only through os.StartProcess, a wrapper package
+// that does not import testing, or the shipped code they test.
+func processTestDirs(t *testing.T, root, mod string, files []string) map[string]bool {
+	t.Helper()
+	imports := map[bool]map[string][]string{true: {}, false: {}} // of the _test.go files of a folder (true), and of the others
+	leaves := map[string]bool{}
+	fset := token.NewFileSet()
+	for _, rel := range files {
+		f, err := parser.ParseFile(fset, filepath.Join(root, filepath.FromSlash(rel)), nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir, isTest := path.Dir(rel), strings.HasSuffix(rel, "_test.go")
+		of := imports[isTest]
+		if _, ok := of[dir]; !ok {
+			of[dir] = nil // listed also when its files import nothing
+		}
+		for _, imp := range f.Imports {
+			of[dir] = append(of[dir], strings.Trim(imp.Path.Value, "\"`"))
+		}
+		for _, decl := range f.Decls {
+			if !isTest || declName(decl) != "TestMain" {
+				continue
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "LeaveHookRepository" {
+					leaves[dir] = true
+				}
+				return true
+			})
+		}
+	}
+	starts := func(imports []string) bool {
+		return slices.Contains(imports, "os/exec") || slices.Contains(imports, mod+"/core/go/gitrun")
+	}
+	out := map[string]bool{}
+	for dir, imps := range imports[true] {
+		if starts(imps) || slices.ContainsFunc(append(imps, mod+"/"+dir), func(imp string) bool {
+			helper := imports[false][strings.TrimPrefix(imp, mod+"/")]
+			return slices.Contains(helper, "testing") && starts(helper)
+		}) {
+			out[dir] = leaves[dir]
+		}
+	}
+	return out
+}
+
+// TestProcessTestsLeaveTheHookRepository: a test binary that starts processes drops the variables of a
+// git hook first (gitruntest.LeaveHookRepository in TestMain). Else `go test` in a hook makes the
+// temporary repositories of the tests in the repository of the hook.
+func TestProcessTestsLeaveTheHookRepository(t *testing.T) {
+	const exempt = "core/go/proctree" // gitruntest imports it through gitrun; its tests start themselves and sh, never git
+	root := repoRoot(t)
+	got := processTestDirs(t, root, modulePath(t, root), goFiles(t, root, true, "core", "stacks", "harnesses", "scripts"))
+	if len(got) < 30 {
+		t.Errorf("only %d packages whose tests start processes", len(got))
+	}
+	if leaves, ok := got[exempt]; !ok || leaves {
+		t.Errorf("%s needs no exemption any more; drop it", exempt)
+	}
+	delete(got, exempt)
+	for _, dir := range slices.Sorted(maps.Keys(got)) {
+		if !got[dir] {
+			t.Errorf("the tests of %s start processes: add `func TestMain(m *testing.M) { gitruntest.LeaveHookRepository(); m.Run() }`", dir)
+		}
+	}
+}
+
+func TestProcessTestDirsReadTheSyntaxTree(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"direct/a_test.go":  "package a\nimport \"os/exec\"\nvar c = exec.Command(\"git\", \"init\")\n",
+		"shell/a_test.go":   "package a\nimport `os/exec`\nvar c = exec.Command(\"sh\", \"-c\", \"git init\")\n",
+		"runner/a_test.go":  "package a\nimport _ \"m/core/go/gitrun\"\n",
+		"help/help.go":      "package help\nimport (\n\"testing\"\n\"os/exec\"\n)\nfunc Git(t *testing.T) { exec.Command(\"git\") }\n",
+		"help/help_test.go": "package help\n",
+		"byhelp/a_test.go":  "package a\nimport _ \"m/help\"\n",
+		"left/a_test.go":    "package a\nimport _ \"m/help\"\n",
+		"left/main_test.go": "package a\nfunc TestMain(m *testing.M) { gitruntest.LeaveHookRepository(); m.Run() }\n",
+		"other/a_test.go":   "package a\nimport _ \"m/help\"\nfunc TestX(t *testing.T) { gitruntest.LeaveHookRepository() }\n",
+		"word/a_test.go":    "package a\n// import \"os/exec\"\nvar kind = \"git\"\n",
+		"shipped/a.go":      "package a\nimport \"os/exec\"\nvar c = exec.Command(\"git\")\n",
+		"uses/a_test.go":    "package a\nimport _ \"m/shipped\"\n",
+	}
+	for rel, src := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := processTestDirs(t, root, "m", slices.Sorted(maps.Keys(files)))
+	want := map[string]bool{"direct": false, "shell": false, "runner": false, "help": false, "byhelp": false, "left": true, "other": false}
+	if !maps.Equal(got, want) {
+		t.Errorf("processTestDirs = %v, want %v", got, want)
+	}
+}
+
 // rootContextSites are the calls of context.Background and context.TODO in files, each as
 // "file:line" (pos) and "file#function" (site; declName). It walks the syntax tree, so a comment is
 // no hit.
@@ -800,7 +906,6 @@ func TestPathsByFolderIdentity(t *testing.T) {
 		"stacks/go/hooks/golayout/golayout.go":           "paths of its own walk",
 		"stacks/go/hooks/gotool/gotool.go":               "display, and mapping the resolved module folder's tool paths back",
 		"stacks/go/hooks/staticcheckcommit/changed.go":   "a folder and its module root, found walking up from it",
-		"stacks/go/hooks/vetchanged/filter.go":           "a file and its module root, found walking up from it",
 	})
 	only(t, "XDG variable read", hits(t, root, files, regexp.MustCompile(`Getenv\("XDG_`)), nil)
 }
