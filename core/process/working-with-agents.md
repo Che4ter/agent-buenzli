@@ -180,7 +180,9 @@ and answers in at most 8 lines.
   the bug ledger and never fail the task. A missing search is a minor: the
   reviewer runs it. "No siblings" is a valid result; a change that repairs no
   fault, or only a comment or layout, skips the step. A re-review does this only
-  for repairs made in that same round.
+  for repairs made in that same round. When the same kind of fault turns up in a
+  second feature, it is repaired at the place both share before the next feature
+  builds on it. If there is no such place, making one is the next task.
 - **Fix loop ≤3 rounds**, each in a **fresh agent** with the review file and
   the diff (exception: while the task's implementer is still running in the
   files the fix touches, the fix round goes to it, so two agents never edit the
@@ -193,6 +195,12 @@ and answers in at most 8 lines.
   inputs, also after a failure, on a repeat and in another order. New findings in untouched code go to the
   bug ledger (a tracked repo file, [overnight-workflow](overnight-workflow.md)
   §3), they do not fail the task. After round 3: BLOCKED.
+- **Blocked means that the approach is in question,** not that a fourth round is
+  needed. Say in two sentences which one cause the findings of the three rounds
+  share and what would make them impossible: something left out, or one owner for
+  the fact. If there is no such answer, the owner decides. Run the main way once
+  in the real application before the second round; findings on paper about
+  something that never ran are the most expensive ones.
 - **Every finding is fixed; none is parked.** A run under "parked minors need
   an owner" left dozens of minors. The rule: fix it in the task's fix round or
   the final fix wave; an out-of-scope finding goes to the bug ledger, a tracked repo
@@ -481,7 +489,16 @@ Tried on two applications beside the brief of `find-faults` on the same area: of
 
 ## 11. When an area is done
 
-A review always finds something, so "until nothing is open" never ends. An area is done when two fresh readers with the brief of `find-faults`, who do not know of each other, name no fault that loses, falsifies or hides a user's data, opens it to somebody without the right, or keeps the user from their work. Smaller faults may stay open; each has one line in the bug ledger that says why.
+A review always finds something, so "until nothing is open" never ends. An area is done when two fresh readers with the brief of `find-faults`, who do not know of each other, name no fault that loses, falsifies or hides a user's data, opens it to somebody without the right, or keeps the user from their work.
+
+A smaller or rare fault may stay open only after four questions with a clear no:
+
+1. Does it cross a border: rights, another customer, case or person, secrets, the activity log?
+2. Does it let input from outside through unchecked?
+3. Does it make a check useless that another place relies on?
+4. Does somebody lose data without a message?
+
+A yes or a "not sure" to one of the first three is repaired now, because that is how several rare faults become one hole. A yes to the fourth is not left open either, but it is solved in the shared rule or by a simpler flow, not by a special case; if that does not work, the owner decides. Each fault that stays has one line in the bug ledger with the four answers. Before a release a fresh reader reads the whole list at once and asks which of them add up.
 
 - **After two rounds of repair and reading without that result, stop.** The faults then have a cause that single repairs do not reach: go to section 10 or to the causes of `find-faults`, and let the owner decide.
 - **Ask an area this when a feature is to touch it or when it keeps producing bugs,** not all areas at once.
@@ -489,6 +506,16 @@ A review always finds something, so "until nothing is open" never ends. An area 
 - **An order "no feature until everything open is done" needs this end beside it,** or every reading extends it.
 
 Not proven yet: no project has reached this end so far. Two readers of the same area shared only 10 of 28 faults, so two silent readers do not mean that nothing is left.
+
+## 12. Before a rebuild
+
+A better structure on paper is no reason to rebuild. Code that has been repaired many times knows things that stand in small rules and numbers, and a new design loses some of them without saying so.
+
+- **Write down situations first:** what the user does, what happens around it, and what they must then see. The faults that were repaired before belong to them, and new ones from a normal day, written by a fresh agent that does not know the design.
+- **Play the same situations through today's code and through the design,** step by step, by a fresh agent. Where the design is silent, that counts as open, not as good.
+- **Rebuild only if the design wins** and what it breaks is acceptable to the owner. Say before the comparison what winning means.
+
+Tried once (2026-12-30), on a part that had been repaired six times. The design decided everything in one place, which the code did not, and was still worse: the code held 12 of 18 situations, the new design no more than that even in the kindest reading, and at least three that work today would have broken. Four agent sessions showed that before anybody wrote code. Two more designs were compared with the code from before the six repairs: they held 6 and 6 of 12 new situations, that code 5 or 6, the repaired code 6 as well. The repairs had solved the situations that were known, and neither they nor a new design solved the others by the way. So the effort goes into finding situations, in the running application and not ahead of it: nine lists of 15 situations that fresh agents wrote from the order alone, before anything was built, named at most one of 15 faults that came later. They had the subject and missed the moment.
 
 ## Sources
 

@@ -65,6 +65,7 @@ Two rows, with all five columns:
 <!-- ui:begin -->
 - **SPEC-06** Every read reachable from a broadcast handler is listed with its bound and with the stack's broadcast-read rule or marker that allows it (Elixir: PUB-06). *prevents* an unbounded query per open screen on every message. *(review: what bounds each read behind a broadcast?)*
 - **SPEC-07** The same job on two screens has one shape: the spec names the screen whose implementation the other shares. *prevents* two screens that do one job in two ways. *(review: does the job on screen B reuse the implementation of screen A?)*
+- **SPEC-12** `(policy)` For each date or time a person types, the spec names the range that is accepted (earliest, latest, longest span) and the one parser all forms use; outside it the form keeps the text and names the date it read. *prevents* year 0206 stored for 2026, and work for every day of a span of centuries. *(test: a year with a swapped digit and a span over the limit are refused)*
 <!-- ui:end -->
 
 ## Plan and review

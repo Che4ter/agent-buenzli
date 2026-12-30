@@ -43,7 +43,7 @@ paths:
 
 - **ECTO-16** `(policy)` Mutual exclusion over database rows is a row lock (`lock: "FOR UPDATE"` / `"FOR NO KEY UPDATE"` / `"FOR SHARE"`) or an advisory lock, taken only inside a transaction, in the project's documented lock order, with the preconditions re-checked after the lock is held. *prevents* a lock released at once, deadlocks, checks against stale reads. *(test-only Repo guard: lock outside a transaction fails)*
 - **ECTO-28** A GenServer serialises only its own in-memory state; Oban `unique` and Presence are never locks over database rows (ECTO-16).
-- **ECTO-17** Edits by people use `optimistic_lock(:lock_version)`; the stale outcome is a result (`stale_error_field:` or a rescue of `Ecto.StaleEntryError` only), never a crash. Every `update_all` on such a table, soft deletes and bulk status changes included, sets `inc: [lock_version: 1]`, so a form opened before the bulk write gets `:stale` instead of saving over it. UI contract: LV-22, LV-36. *(test: one stale-update test per site)*
+- **ECTO-17** Edits by people use `optimistic_lock(:lock_version)` after a `cast/3` that takes `:lock_version` (without it the version the form sends is dropped, and a save after a reconnect overwrites); the stale outcome is a result (`stale_error_field:` or a rescue of `Ecto.StaleEntryError` only), never a crash. Every `update_all` on such a table, soft deletes and bulk status changes included, sets `inc: [lock_version: 1]`, so a form opened before the bulk write gets `:stale` instead of saving over it. UI contract: LV-22, LV-36. *(test: one stale update per site, the old version in the params and the row read anew)*
 
 ## Reads
 

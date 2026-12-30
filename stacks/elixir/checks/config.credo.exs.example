@@ -331,6 +331,8 @@ sobelow_categories = %{
           # what the browser may send
           {Module.concat(g, IndexFromParams), [files: %{included: [web]}]},
           {Module.concat(g, UploadWithoutLimits), [files: %{included: [web]}]},
+          # the form names the row it edits
+          {Module.concat(g, EditedRowOnlyInSocket), [files: %{included: [web]}]},
           # HEEx change tracking and components
           {Module.concat(g, ForWithoutKey), [files: %{included: [web]}]},
           {Module.concat(g, ForBlockWithoutKey), [files: %{included: [web]}]},

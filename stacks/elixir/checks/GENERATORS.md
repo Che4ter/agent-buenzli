@@ -26,10 +26,18 @@ the app and web namespaces from their module arguments).
   `--helper Mod.fun` (default `<App>.Messages.ignore`): the generated catch-all
   `handle_info(message, socket)` calls that shared helper (OTP-17) and writes no private
   copy; pass the project's own helper, the one HandleInfoCatchAllViaHelper's `helper:`
-  names. The package test
+  names. `live_list --edit PATH` adds rows that are edited in place, several at once: a
+  LiveComponent per open row (`<LiveView>.Editor`) owns the row, the text and the version, the
+  open rows stand in the URL, and a deleted row stays until its editor is closed (deleted while the connection is down, its text
+  is lost and the page says so). The package test
   `test/mix/buenzli_gen_test.exs` runs every check in scope (from
   `config.credo.exs.example`) on the output (zero issues), and compiles it without a warning against an app with the
   context of `phx.gen.live` (`test/fixtures/scoped_app.ex.txt`).
+- `buenzli.gen.local_time App.LocalTime [--order dmy|ymd]`: the app's one module for local times
+  (ELX-09, SPEC-12): `parse/3` (text, zone, range; no default range, refusals say why and name the
+  day that was read), `format/2`, `day/2` and `day_bounds/2`, with tests that run as they are once
+  a time zone database is configured. The package's own tests run it against
+  `test/fixtures/zurich_only.ex.txt`.
 - `buenzli.credo_baseline`: print / `--check` / `--write` the per-file baseline
   (`config/buenzli_baseline.exs`, or `BUENZLI_BASELINE_FILE`). `--write` refuses a count that
   rose; `--write --allow-rise` writes it.

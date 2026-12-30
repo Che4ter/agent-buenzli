@@ -29,7 +29,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.11.0-rc.8\"\nstacks = []\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.12.0-rc.8\"\nstacks = []\n"
     }
   ],
   "calls": [

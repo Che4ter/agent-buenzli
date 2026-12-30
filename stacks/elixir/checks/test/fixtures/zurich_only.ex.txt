@@ -1,0 +1,53 @@
+defmodule Buenzli.Test.ZurichOnly do
+  @moduledoc """
+  A time zone database with Etc/UTC and Europe/Zurich in 2026 and nothing else, so the suite needs no
+  dependency: summer time from 29 March 01:00 UTC to 25 October 01:00 UTC.
+  """
+  @behaviour Calendar.TimeZoneDatabase
+
+  @utc %{utc_offset: 0, std_offset: 0, zone_abbr: "UTC"}
+  @winter %{utc_offset: 3600, std_offset: 0, zone_abbr: "CET"}
+  @summer %{utc_offset: 3600, std_offset: 3600, zone_abbr: "CEST"}
+  @start ~N[2026-03-29 01:00:00]
+  @stop ~N[2026-10-25 01:00:00]
+
+  @impl true
+  def time_zone_period_from_utc_iso_days(iso_days, "Europe/Zurich") do
+    {:ok, period(from_iso(iso_days))}
+  end
+
+  def time_zone_period_from_utc_iso_days(_iso_days, "Etc/UTC"), do: {:ok, @utc}
+  def time_zone_period_from_utc_iso_days(_iso_days, _zone), do: {:error, :time_zone_not_found}
+
+  @impl true
+  def time_zone_periods_from_wall_datetime(wall, "Europe/Zurich") do
+    wall = NaiveDateTime.convert!(wall, Calendar.ISO)
+    within? = fn from, to -> not before?(wall, from) and before?(wall, to) end
+
+    cond do
+      within?.(~N[2026-03-29 02:00:00], ~N[2026-03-29 03:00:00]) ->
+        {:gap, {@winter, ~N[2026-03-29 02:00:00]}, {@summer, ~N[2026-03-29 03:00:00]}}
+
+      within?.(~N[2026-10-25 02:00:00], ~N[2026-10-25 03:00:00]) ->
+        {:ambiguous, @summer, @winter}
+
+      within?.(~N[2026-03-29 03:00:00], ~N[2026-10-25 02:00:00]) ->
+        {:ok, @summer}
+
+      true ->
+        {:ok, @winter}
+    end
+  end
+
+  def time_zone_periods_from_wall_datetime(_wall, _zone), do: {:error, :time_zone_not_found}
+
+  defp period(utc),
+    do: if(not before?(utc, @start) and before?(utc, @stop), do: @summer, else: @winter)
+
+  defp before?(a, b), do: NaiveDateTime.compare(a, b) == :lt
+
+  defp from_iso({days, day_fraction}) do
+    {y, m, d, h, min, s, us} = Calendar.ISO.naive_datetime_from_iso_days({days, day_fraction})
+    NaiveDateTime.new!(y, m, d, h, min, s, us)
+  end
+end

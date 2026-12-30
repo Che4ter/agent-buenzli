@@ -177,6 +177,7 @@ no effect but a warning. The `for_without_key` and `raw_form_tags` ratchets do r
 | HelperWriteRecheck | every write of a delegated-role LiveView re-checks the actor | `authorize` (`MyAppWeb.Actor.authorize`), `context_prefix`, `write_prefixes`, `depth` |
 | ControllerParamGuards | controller params bound from a string-keyed map carry an `is_*` guard; no fallback clause is asked for (no matching clause raises `Phoenix.ActionClauseError`, a 400); a path segment of a route to the action of that module (full name, through the `scope` aliases; verb macros, `match`, `resources`, `scope`, paths written as literal or interpolated strings, or as the variable of a `for` over literal paths) needs no guard; a `router:` file that cannot be read or parsed exempts nothing and is reported once per run | `router` |
 | IndexFromParams | in `handle_event/3`, an index of `Enum.at`, `fetch`, `fetch!` or `List.replace_at`, `delete_at`, `update_at`, `insert_at`, `pop_at` that comes from the params, also through a function of the project that only parses it, or used in a function of the project that gets it from there, has a range check in the clause or in that function (WEB-20); `==` and `is_integer/1` are none; marker `# index-ok: <reason>` | - |
+| EditedRowOnlyInSocket | a form that edits a row names it (LV-22): no call that writes text of the form to a row from `socket.assigns.<key>` when another event puts the row its params name under `<key>`, itself or through `push_patch` and `handle_params/3`; a string that names a row (`"id"`, `"note_id"`, `"version"`) in the code the event reaches silences it; marker `# edited-row-ok: <reason>` | `writes` (names of functions that write a row, `update*`, `save*`, `edit_*`, `rename_*`, `set_*`, `patch_*`) |
 | UploadWithoutLimits | `allow_upload/3` states `accept:`, `max_entries:` and `max_file_size:` (WEB-14); `accept: :any` takes `# upload-any-ok: <reason>` above or inside the call; options that are not a literal list are not judged | - |
 | ObanDiscardReturn | a worker does not return `:discard` or `{:discard, reason}`, both deprecated, but `{:cancel, reason}` (OBAN-03); marker `# discard-ok: <reason>` | `workers` (`["Oban.Worker", "Oban.Pro.Worker"]`; add your own wrapper) |
 | HashedDomId | no `id={...}` from `:erlang.phash2`, `phash`, `md5` or `:crypto.hash`, in `~H` and `.heex` (LV-40; advisory, not in the example); marker `dom-id-ok` | - |
@@ -389,6 +390,7 @@ HEEx cells cover `~H`, not `.heex` files, which the checks read from 0.9.0 on. A
 | GenServerCallInOwner | – | 100% s | – | – | – | 100% s | 44% s | hard | G's FP group (`use Phoenix.Channel`) removed in 0.5.0; C, D, F: 0.8.0 |
 | GenericLogRefuteInAsync | – | – | 100% s | 100% s | – | – | – | advisory | new in 0.8.0; 3 hits, fewer than 5 (generic words and a key every test of the app shares); F has none; A, B, E, G not measured; not in the example |
 | HandleAsyncWithoutExit | – | – | – | – | – | 100% | – | hard | new in 0.8.0; C and D have no `handle_async/3`; every hit of F is a clause of a LiveComponent that takes `{:ok, _}` only; A, B, E, G not measured |
+| EditedRowOnlyInSocket | 100% | 100% s | – | – | – | – | – | hard | new in 0.13.0; 17 sites, 16 true: A 11, B 5; the false one is the only site in four more public apps (a save refused once another row is open), so no public app has shown a true one yet; a second reader read 14 of the 17; E and G not measured |
 | HandleInfoCatchAllViaHelper | – | 100% s | 100% s | 100% s | – | 100% | n/a | hard (project-specific) | project-specific; C, D, F: 0.8.0 with a helper named for the run, so every catch-all the apps have: all drop the message silently, D's one logs it itself, not through a shared helper; with `helper:` at the placeholder the check reports one issue per run (0.8.0) |
 | HelperWriteRecheck | 100% s | – | n/a | n/a | n/a | n/a | – | hard (project-specific) | helper-specific |
 | HashedDomId | – | – | 100% s | – | – | – | – | advisory | new in 0.9.0; 4 sites in C, all a hash of an email: fewer than 5, so no evidence; not in the example |
@@ -525,6 +527,12 @@ tightening added these knobs:
   another file is reported at the call, where the marker stands too (0.12.0). Not seen: a param inside a
   map, list or tuple argument or put into the socket first, a function that a `use` brings in or a
   dynamic module holds, and a parser that parses with another function of its own.
+- EditedRowOnlyInSocket reads one module: a row that a link (`<.link patch>`), `mount/3`, `update/2` or another module
+  puts into the socket, a write in another module, and a row that shares a struct in the socket with the typed text
+  (`draft.id`, `draft.params`) are not seen. Nor are an id under another name (`%{"note" => id}`), a row put there with
+  `update(socket, :editing, ...)`, and a write through an imported function or through `cast/3` straight into the Repo.
+  It does not read the page: a form in a dialog that covers the other rows,
+  and an id and version that only the context compares, need the marker.
 - UnboundedIdParse: an id that is only compared or interpolated, or bounded from above in
   the same function, passes (0.8.0).
 - ForbiddenLocalHelper `shapes:`: only in a module with a write path; the other branch of a

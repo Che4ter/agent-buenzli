@@ -733,7 +733,7 @@ Check the decision records first; a finding a record covers is reported only if 
   // A parked plan's bugs wait for its retry; without this exception the next plan would have to fix them.
   const openLedger = `every open ${BUGS} entry whose owner is ${plan.id} or an earlier plan${parkedPlans.length ? `, except the entries owned by the parked plans ${parkedPlans.map(p => p.id).join(', ')} (leave those open and do not list them)` : ''}`
   // working-with-agents section 11: the faults that may stay open.
-  const MAY_STAY = 'An entry that starts with "owner ->" (the owner ordered it) and a fault that this plan brought in never stay open. Another entry may stay open when a user can neither lose, get false or miss data by it, nor show data to somebody without the right, nor be kept from their work.'
+  const MAY_STAY = 'An entry that starts with "owner ->" (the owner ordered it) and a fault that this plan brought in never stay open. Another entry may stay open when a user can neither lose, get false or miss data by it, nor show data to somebody without the right, nor be kept from their work, and when the answer to each of these is a clear no ("not sure" counts as yes): does it cross a border (rights, another customer, case or person, secrets, the activity log), does it let input from outside through unchecked, does it make a check useless that another place relies on? Name the answers in the reason.'
 
   // ---- Plan (always runs: the task list exists only in its return value; on resume it re-reads the committed plan) ----
   phase('Plan')

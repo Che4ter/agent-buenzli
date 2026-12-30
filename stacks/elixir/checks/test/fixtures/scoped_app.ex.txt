@@ -1,11 +1,15 @@
 # The app the generated code of buenzli_gen_test.exs is compiled against. The heads of
 # GenApp.Notes are those of the context `phx.gen.live` writes in an app with a scope
 # (phoenix 1.8.19, priv/templates/phx.gen.context/schema_access_scope.ex.eex); the scope and
-# the fixtures are those of `phx.gen.auth`. Ecto is no dependency of the package: the two
+# the fixtures are those of `phx.gen.auth`. Ecto is no dependency of the package: the three
 # names the output needs are stand-ins, and `GenAppWeb.ChangesetForm.to_form/2` stands for
 # phoenix_ecto's form of a changeset.
 defmodule Ecto.Changeset do
-  defstruct [:data, params: %{}, errors: [], valid?: true]
+  defstruct [:data, params: %{}, changes: %{}, errors: [], valid?: true]
+end
+
+defmodule Ecto.NoResultsError do
+  defexception message: "no results"
 end
 
 defmodule GenApp.Accounts.User do
@@ -27,7 +31,7 @@ defmodule GenApp.AccountsFixtures do
 end
 
 defmodule GenApp.Notes.Note do
-  defstruct [:id, :title, :user_id]
+  defstruct [:id, :title, :user_id, lock_version: 3]
 end
 
 defmodule GenApp.Notes do
@@ -41,14 +45,32 @@ defmodule GenApp.Notes do
 
   def list_notes(%Scope{} = scope), do: [%Note{id: 1, user_id: scope.user.id}]
 
+  def get_note!(%Scope{}, 404), do: raise(Ecto.NoResultsError)
   def get_note!(%Scope{} = scope, id), do: %Note{id: id, user_id: scope.user.id}
 
   def update_note(%Scope{} = scope, %Note{} = note, attrs) do
     true = note.user_id == scope.user.id
 
-    if attrs["title"] == "",
-      do: {:error, %{change_note(scope, note, attrs) | errors: [title: {"blank", []}], valid?: false}},
-      else: {:ok, %{note | title: attrs["title"]}}
+    # The version that is compared is the one of `attrs`, as `cast/3` before `optimistic_lock/2` does.
+    version = Map.get(attrs, "lock_version", to_string(note.lock_version))
+
+    cond do
+      attrs["title"] == "" ->
+        {:error, %{change_note(scope, note, attrs) | errors: [title: {"blank", []}], valid?: false}}
+
+      version != to_string(note.lock_version) ->
+        # Ecto 3.15 returns the changeset after `optimistic_lock/2` has raised the version in it.
+        {:error,
+         %{
+           change_note(scope, note, attrs)
+           | changes: %{lock_version: String.to_integer(version) + 1},
+             errors: [lock_version: {"is stale", [stale: true]}],
+             valid?: false
+         }}
+
+      true ->
+        {:ok, %{note | title: attrs["title"], lock_version: note.lock_version + 1}}
+    end
   end
 
   def change_note(%Scope{} = scope, %Note{} = note, attrs \\ %{}) do
@@ -77,8 +99,9 @@ defmodule GenAppWeb.CoreComponents do
   attr(:label, :string, default: nil)
   def input(assigns), do: ~H"<input id={@field.id} name={@field.name} type={@type} />"
 
+  attr(:rest, :global)
   slot(:inner_block, required: true)
-  def button(assigns), do: ~H"<button>{render_slot(@inner_block)}</button>"
+  def button(assigns), do: ~H"<button {@rest}>{render_slot(@inner_block)}</button>"
 end
 
 defmodule GenAppWeb.Layouts do
@@ -95,14 +118,41 @@ defmodule GenAppWeb.ChangesetForm do
     form =
       Phoenix.Component.to_form(changeset.params, [as: :note, errors: changeset.errors] ++ opts)
 
-    %{form | source: changeset, data: changeset.data}
+    %{form | source: changeset, data: changeset.data, impl: __MODULE__}
+  end
+
+  # As phoenix_ecto 4.7: a change comes before the param.
+  def input_value(%{changes: changes}, form, field) do
+    case changes do
+      %{^field => value} -> value
+      %{} -> Map.get(form.params, Atom.to_string(field), Map.get(form.data, field))
+    end
   end
 end
 
+defmodule GenAppWeb.Endpoint do
+  def path(path), do: path
+end
+
+defmodule GenAppWeb.NotesController do
+  def init(opts), do: opts
+  def call(conn, _opts), do: conn
+end
+
+defmodule GenAppWeb.Router do
+  use Phoenix.Router, helpers: false
+
+  get("/notes", GenAppWeb.NotesController, :index)
+end
+
 defmodule GenAppWeb do
-  defmacro __using__(:live_view) do
+  defmacro __using__(which) do
+    base = %{live_view: Phoenix.LiveView, live_component: Phoenix.LiveComponent}
+
     quote do
-      use Phoenix.LiveView
+      use unquote(Map.fetch!(base, which))
+      use Phoenix.VerifiedRoutes, endpoint: GenAppWeb.Endpoint, router: GenAppWeb.Router
+      alias Phoenix.LiveView.JS
       import Phoenix.Component, except: [to_form: 1, to_form: 2]
       import GenAppWeb.ChangesetForm
       import GenAppWeb.CoreComponents

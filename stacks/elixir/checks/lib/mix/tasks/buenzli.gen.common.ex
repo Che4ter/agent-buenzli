@@ -4,6 +4,7 @@ defmodule Mix.Tasks.Buenzli.Gen.Common do
 
   @module_regex ~r/\A[A-Z]\w*(\.[A-Z]\w*)*\z/
   @name_regex ~r/\A[a-z][a-z0-9_]*\z/
+  @route "--edit takes a route without parameters, such as /notes"
 
   @doc """
   Parses `args` (strict `switches`) into `{opts, positional}`. Anything but exactly
@@ -17,7 +18,11 @@ defmodule Mix.Tasks.Buenzli.Gen.Common do
         valid? =
           Enum.zip(positional, kinds) |> Enum.all?(fn {value, kind} -> valid?(kind, value) end)
 
-        if valid? and valid_switches?(opts), do: {opts, positional}, else: usage_error(usage)
+        cond do
+          not route?(opts[:edit]) -> usage_error(usage <> "\n" <> @route)
+          valid? and valid_switches?(opts) -> {opts, positional}
+          true -> usage_error(usage)
+        end
 
       _ ->
         usage_error(usage)
@@ -44,11 +49,49 @@ defmodule Mix.Tasks.Buenzli.Gen.Common do
     Enum.all?(opts, fn
       {:helper, value} -> valid?(:helper, value)
       {:singular, value} -> valid?(:name, value)
+      {:order, value} -> value in ~w(dmy ymd)
       _ -> true
     end)
   end
 
+  defp route?(nil), do: true
+  defp route?(value), do: Regex.match?(~r{\A/[\w/-]*\z}, value)
+
   defp usage_error(usage), do: Mix.raise("usage: " <> usage, exit_status: 2)
+
+  @doc """
+  What the context needs to compare the version a form sends. Without it the view compiles and the
+  version protects nothing.
+  """
+  def version_steps(context, name) do
+    """
+
+    The form sends the version it was drawn from. The context has to compare it (ECTO-17):
+
+      1. a migration, unless the table has the column:
+           add :lock_version, :integer, null: false, default: 1
+
+      2. the schema of #{name}, with the version cast like a field of the form:
+           field :lock_version, :integer, default: 1
+
+           |> cast(attrs, [..., :lock_version])
+           |> validate_required([..., :lock_version])
+           |> optimistic_lock(:lock_version)
+
+      3. #{context}.update_#{name}/3, so that an old version is an error of the form and no crash:
+           Repo.update(changeset, stale_error_field: :lock_version)
+
+    Then fill the skipped tests; the one about another user's change proves the three.
+
+    Every other form that calls update_#{name}/3 (`mix phx.gen.live` writes one) now needs the
+    hidden input and the message too: without them its save is refused without a word.
+    """
+  end
+
+  @doc "Writes a generated Elixir file, formatted: the length of the names decides where lines break."
+  def create(path, source) do
+    Mix.Generator.create_file(path, [Code.format_string!(source), ?\n])
+  end
 
   @doc "The last segment of a module name."
   def last(module), do: module |> String.split(".") |> List.last()

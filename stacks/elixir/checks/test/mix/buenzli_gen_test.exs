@@ -1,3 +1,5 @@
+Code.require_file("../fixtures/zurich_only.ex.txt", __DIR__)
+
 defmodule Mix.Tasks.Buenzli.GenTest do
   @moduledoc """
   The generators and the guardrail checks must agree: generated code passes every
@@ -8,8 +10,10 @@ defmodule Mix.Tasks.Buenzli.GenTest do
   alias Mix.Tasks.Buenzli.Gen.ContextWrite
   alias Mix.Tasks.Buenzli.Gen.Form
   alias Mix.Tasks.Buenzli.Gen.LiveList
+  alias Mix.Tasks.Buenzli.Gen.LocalTime
 
   alias Buenzli.CredoConfig
+  alias Phoenix.HTML.Safe
 
   # The guardrail checks with the example scopes and params, and the advisory checks the
   # generators also promise to pass.
@@ -29,9 +33,9 @@ defmodule Mix.Tasks.Buenzli.GenTest do
     %{dir: dir}
   end
 
-  defp assert_clean(dir) do
+  defp assert_clean(dir, written \\ 2) do
     files = Path.wildcard(Path.join(dir, "**/*.{ex,exs}"))
-    assert length(files) == 2
+    assert length(files) == written
     assert length(@checks) >= 20
 
     for file <- files,
@@ -55,6 +59,12 @@ defmodule Mix.Tasks.Buenzli.GenTest do
              "stream(:notes, rows, reset: true)"
 
     assert_clean(dir)
+  end
+
+  test "buenzli.gen.live_list --edit output passes the guardrail checks", %{dir: dir} do
+    LiveList.run(~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --edit /notes --path #{dir}))
+    assert File.exists?(Path.join(dir, "lib/my_app_web/live/note_live/index/editor.ex"))
+    assert_clean(dir, 3)
   end
 
   test "buenzli.gen.live_list calls the shared helper and writes no private copy", %{dir: dir} do
@@ -100,6 +110,104 @@ defmodule Mix.Tasks.Buenzli.GenTest do
     assert_clean(dir)
   end
 
+  test "buenzli.gen.local_time output passes the guardrail checks", %{dir: dir} do
+    LocalTime.run(~w(MyApp.LocalTime --path #{dir}))
+    assert_clean(dir)
+  end
+
+  describe "local time" do
+    @zone "Europe/Zurich"
+    @range {~U[2025-12-31 23:00:00Z], ~U[2026-12-31 23:00:00Z]}
+
+    setup do
+      before = Calendar.get_time_zone_database()
+      Calendar.put_time_zone_database(Buenzli.Test.ZurichOnly)
+      on_exit(fn -> Calendar.put_time_zone_database(before) end)
+    end
+
+    defp local_time(dir, args \\ []) do
+      LocalTime.run(~w(GenApp.LocalTime --path #{dir}) ++ args)
+      [file] = Path.wildcard(Path.join(dir, "lib/**/*.ex"))
+      [{module, _}] = Code.compile_file(file)
+      on_exit(fn -> for f <- [:purge, :delete, :purge], do: apply(:code, f, [module]) end)
+      module
+    end
+
+    test "reads a typed time in the zone and writes it back", %{dir: dir} do
+      time = local_time(dir)
+
+      for {text, utc} <- [
+            {"28.12.2026 21:01", ~U[2026-12-28 20:01:00Z]},
+            {" 1.7.2026  9:05 ", ~U[2026-07-01 07:05:00Z]},
+            # 02:30 comes twice on this day: the first one
+            {"25.10.2026 02:30", ~U[2026-10-25 00:30:00Z]}
+          ] do
+        assert {text, time.parse(text, @zone, @range)} == {text, {:ok, utc}}
+        assert {:ok, ^utc} = utc |> time.format(@zone) |> time.parse(@zone, @range)
+      end
+
+      assert time.format(~U[2026-07-01 07:05:00Z], @zone) == "01.07.2026 09:05"
+    end
+
+    test "says why a text is refused, and what it read", %{dir: dir} do
+      time = local_time(dir)
+
+      for {text, reason} <- [
+            {"", :unreadable},
+            {"28.12.2026", :unreadable},
+            {"31.02.2026 10:00", :unreadable},
+            {"28.12.2026 24:00", :unreadable},
+            {"28.12.26 10:00", :unreadable},
+            {"28.12.2026 10:00 x", :unreadable},
+            {"28.12.2026 10:00\n", nil},
+            {"29.03.2026 02:30", :skipped},
+            {"28.12.0206 21:01", {:out_of_range, ~D[0206-12-28]}},
+            {"01.01.2027 00:00", {:out_of_range, ~D[2027-01-01]}}
+          ] do
+        result = time.parse(text, @zone, @range)
+
+        if reason,
+          do: assert({text, result} == {text, {:error, reason}}),
+          else: assert({:ok, _} = result)
+      end
+
+      # the last minute before the end is in, the first instant is in
+      assert {:ok, _} = time.parse("31.12.2026 23:59", @zone, @range)
+      assert {:ok, _} = time.parse("01.01.2026 00:00", @zone, @range)
+    end
+
+    test "the other order of the date, chosen once for the app", %{dir: dir} do
+      time = local_time(dir, ~w(--order ymd))
+      assert time.format(~U[2026-07-01 07:05:00Z], @zone) == "2026-07-01 09:05"
+      assert {:ok, ~U[2026-07-01 07:05:00Z]} = time.parse("2026-07-01 09:05", @zone, @range)
+      # what a browser sends for <input type="datetime-local">
+      assert {:ok, ~U[2026-07-01 07:05:00Z]} = time.parse("2026-07-01T09:05", @zone, @range)
+      assert {:error, :unreadable} = time.parse("01.07.2026 09:05", @zone, @range)
+    end
+
+    test "a zone nobody knows is a fault of the settings", %{dir: dir} do
+      time = local_time(dir)
+
+      assert_raise ArgumentError, ~r|"Europe/Zurihc"|, fn ->
+        time.parse("28.12.2026 10:00", "Europe/Zurihc", @range)
+      end
+    end
+
+    test "a day is the day of the zone, also when the clock changes", %{dir: dir} do
+      time = local_time(dir)
+      # 00:30 in Zurich, still the day before in UTC
+      assert time.day(~U[2026-06-30 22:30:00Z], @zone) == ~D[2026-07-01]
+
+      assert time.day_bounds(~D[2026-07-01], @zone) ==
+               {~U[2026-06-30 22:00:00Z], ~U[2026-07-01 22:00:00Z]}
+
+      for {day, hours} <- [{~D[2026-03-29], 23}, {~D[2026-10-25], 25}, {~D[2026-12-28], 24}] do
+        {from, to} = time.day_bounds(day, @zone)
+        assert {day, DateTime.diff(to, from, :hour)} == {day, hours}
+      end
+    end
+  end
+
   describe "scope" do
     @app_fixture Path.expand("../fixtures/scoped_app.ex.txt", __DIR__)
 
@@ -107,7 +215,9 @@ defmodule Mix.Tasks.Buenzli.GenTest do
     @runs [
       {ContextWrite, ~w(GenApp.Notes.Archive archive_note)},
       {Form, ~w(GenAppWeb.NoteLive.Edit GenApp.Notes note)},
-      {LiveList, ~w(GenAppWeb.NoteLive.Index GenApp.Notes notes)}
+      {LiveList, ~w(GenAppWeb.NoteLive.Index GenApp.Notes notes)},
+      {LiveList, ~w(GenAppWeb.NoteLive.Rows GenApp.Notes notes --edit /notes)},
+      {LocalTime, ~w(GenApp.LocalTime)}
     ]
 
     defp generate_all(dir) do
@@ -154,13 +264,13 @@ defmodule Mix.Tasks.Buenzli.GenTest do
             name != "common",
             do: Module.concat(Mix.Tasks.Buenzli.Gen, Macro.camelize(name))
 
-      assert Enum.sort(tasks) == @runs |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+      assert Enum.sort(tasks) == @runs |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort()
     end
 
     test "the output compiles without a warning in an app with phx.gen.live's context",
          %{dir: dir} do
       files = generate_all(dir)
-      assert length(files) == 6
+      assert length(files) == 11
       assert compile_with_app!(files, dir) == []
     end
 
@@ -200,7 +310,7 @@ defmodule Mix.Tasks.Buenzli.GenTest do
       assert %{data: ^note, params: ^typed, action: :validate} = validated.assigns.form
 
       {:noreply, saved} = live.handle_event("save", %{"note" => typed}, validated)
-      saved_note = %{note | title: "typed"}
+      saved_note = %{note | title: "typed", lock_version: 4}
       assert saved.assigns.note == saved_note
       assert %{data: ^saved_note, action: nil} = saved.assigns.form
       assert saved.assigns.flash == %{"info" => "Saved."}
@@ -210,6 +320,38 @@ defmodule Mix.Tasks.Buenzli.GenTest do
       assert refused.assigns.note == note
       assert %{params: ^empty, action: :validate, errors: [title: _]} = refused.assigns.form
       assert refused.assigns.flash == %{}
+    end
+
+    # LV-22: after a reconnect the view holds the newest row, and the browser sends the text and the
+    # version it drew before. The version of the form decides, so nobody's change is overwritten.
+    test "a form drawn before another user's change is refused and keeps its text", %{dir: dir} do
+      Form.run(~w(GenAppWeb.NoteLive.Edit GenApp.Notes note --path #{dir}))
+      assert compile_with_app!(Path.wildcard(Path.join(dir, "lib/**/*.ex")), dir) == []
+      live = Module.concat(GenAppWeb, NoteLive.Edit)
+      {:ok, socket} = live.mount(%{"id" => 7}, %{}, socket())
+      html = &(&1.assigns |> live.render() |> Safe.to_iodata() |> to_string())
+
+      assert html.(socket) =~ ~s|<input type="hidden" name="note[lock_version]" value="3">|
+      refute html.(socket) =~ "note-stale"
+
+      typed = %{"title" => "typed", "lock_version" => "2"}
+      {:noreply, recovered} = live.handle_event("validate", %{"note" => typed}, socket)
+      assert html.(recovered) =~ ~s|<input type="hidden" name="note[lock_version]" value="2">|
+
+      {:noreply, refused} = live.handle_event("save", %{"note" => typed}, recovered)
+      assert refused.assigns.note.title == nil
+      assert refused.assigns.form.params == typed
+      assert html.(refused) =~ ~s|id="note-stale"|
+      assert html.(refused) =~ ~s|<input type="hidden" name="note[lock_version]" value="2">|
+
+      # the message stays while the user types on, until the row is loaded again
+      {:noreply, typed_on} = live.handle_event("validate", %{"note" => typed}, refused)
+      assert html.(typed_on) =~ ~s|id="note-stale"|
+
+      {:noreply, reloaded} = live.handle_event("reload", %{}, typed_on)
+      assert reloaded.assigns.form.params == %{}
+      assert html.(reloaded) =~ ~s|<input type="hidden" name="note[lock_version]" value="3">|
+      refute html.(reloaded) =~ "note-stale"
     end
 
     test "every generated context call, context function and step takes the scope first", %{
@@ -292,6 +434,169 @@ defmodule Mix.Tasks.Buenzli.GenTest do
       assert stream_ops(socket, after_message) == {[%{id: 1}], []}
     end
 
+    defp editable_list(dir) do
+      LiveList.run(~w(GenAppWeb.NoteLive.Index GenApp.Notes notes --edit /notes --path #{dir}))
+      assert compile_with_app!(Path.wildcard(Path.join(dir, "lib/**/*.ex")), dir) == []
+      live = Module.concat(GenAppWeb, NoteLive.Index)
+      {live, Module.concat(live, Editor)}
+    end
+
+    defp editor_socket, do: update_in(socket().assigns, &Map.put(&1, :myself, nil))
+
+    defp opened(live, ids) do
+      {:ok, socket} = live.mount(%{}, %{}, socket())
+      {:noreply, socket} = live.handle_params(%{"edit" => ids}, "/notes", socket)
+      socket
+    end
+
+    defp patched_to(socket) do
+      {:live, :patch, %{to: to}} = socket.redirected
+      URI.decode(to)
+    end
+
+    test "the open rows stand in the URL, and only rows of the list open", %{dir: dir} do
+      {live, _editor} = editable_list(dir)
+
+      assert opened(live, ["1"]).assigns.open == MapSet.new([1])
+
+      for junk <- [["9"], ["x", %{"a" => "1"}], %{"0" => "1"}, "", nil] do
+        assert {junk, opened(live, junk).assigns.open} == {junk, MapSet.new()}
+      end
+
+      {:noreply, asked} = live.handle_event("edit", %{"id" => 1}, opened(live, []))
+      assert patched_to(asked) == "/notes?edit[]=1"
+      # "Back" leaves the page: opening a row is no step of its own
+      assert {:live, :patch, %{kind: :replace}} = asked.redirected
+    end
+
+    test "opening a row keeps the other params of the URL", %{dir: dir} do
+      {live, editor} = editable_list(dir)
+      {:ok, socket} = live.mount(%{}, %{}, socket())
+      params = %{"q" => "some", "edit" => ["9"]}
+      {:noreply, socket} = live.handle_params(params, "/notes", socket)
+
+      {:noreply, asked} = live.handle_event("edit", %{"id" => 1}, socket)
+      assert patched_to(asked) == "/notes?edit[]=1&q=some"
+      {:noreply, closed} = live.handle_info({editor, :closed, %{id: 1}, false}, socket)
+      assert patched_to(closed) == "/notes?q=some"
+    end
+
+    test "an open row that is gone after a reconnect is told", %{dir: dir} do
+      {live, _editor} = editable_list(dir)
+
+      for {ids, told?} <- [{["1"], false}, {[], false}, {["9"], true}, {["1", "9"], true}] do
+        assert {ids, opened(live, ids).assigns.flash != %{}} == {ids, told?}
+      end
+    end
+
+    test "a row deleted while it is open stays until its editor is closed", %{dir: dir} do
+      {live, editor} = editable_list(dir)
+      socket = opened(live, ["1"])
+      row = %{id: 1}
+
+      {:noreply, later} = live.handle_info({:deleted, row}, socket)
+      assert stream_ops(socket, later) == {[], []}
+      assert later.assigns.note_count == 0
+      assert_received {:phoenix, :send_update, {{^editor, "note-editor-1"}, %{gone: true}}}
+
+      {:noreply, closed} = live.handle_info({editor, :closed, row, true}, later)
+      assert stream_ops(socket, closed) == {[], ["notes-1"]}
+      assert patched_to(closed) == "/notes"
+
+      # a row that is not open goes at once
+      closed_list = opened(live, [])
+      {:noreply, later} = live.handle_info({:deleted, row}, closed_list)
+      assert stream_ops(closed_list, later) == {[], ["notes-1"]}
+    end
+
+    # The faults this shape ends: another user's change never redraws the open form, is told at once, and is
+    # not overwritten by the first save nor by the second.
+    test "the editor keeps the text and its version when the row changes", %{dir: dir} do
+      {_live, editor} = editable_list(dir)
+      note = struct(Module.concat(GenApp, Notes.Note), id: 1, user_id: 1)
+      assigns = %{id: "note-editor-1", row: note, current_scope: scope()}
+      html = &(&1.assigns |> editor.render() |> Safe.to_iodata() |> to_string())
+      version = &~s|<input type="hidden" name="note[lock_version]" value="#{&1}">|
+
+      {:ok, socket} = editor.update(assigns, editor_socket())
+      assert html.(socket) =~ version.(3)
+      assert html.(socket) =~ ~s|id="note-editor-1_title"|
+      refute html.(socket) =~ "note-editor-1-stale"
+
+      # untouched, only focused: the browser may still show the old text, so the version stays the old one
+      {:ok, changed} = editor.update(%{assigns | row: %{note | lock_version: 4}}, socket)
+      assert html.(changed) =~ version.(3)
+      assert html.(changed) =~ ~s|id="note-editor-1-stale"|
+
+      typed = %{"title" => "typed", "lock_version" => "3"}
+      {:noreply, typed_on} = editor.handle_event("validate", %{"note" => typed}, changed)
+      {:noreply, refused} = editor.handle_event("save", %{"note" => typed}, typed_on)
+      {:noreply, again} = editor.handle_event("save", %{"note" => typed}, refused)
+
+      for later <- [typed_on, refused, again] do
+        assert html.(later) =~ version.(3)
+        assert html.(later) =~ ~s|id="note-editor-1-stale"|
+        assert html.(later) =~ ~s|id="note-editor-1_title"|
+        assert later.assigns.form.params == typed
+      end
+
+      refute_received {^editor, :closed, _, _}
+
+      {:noreply, reloaded} = editor.handle_event("reload", %{}, again)
+      assert reloaded.assigns.form.params == %{}
+      refute html.(reloaded) =~ "note-editor-1-stale"
+    end
+
+    test "the editor closes after its save, and says when the row is gone", %{dir: dir} do
+      {_live, editor} = editable_list(dir)
+      note = struct(Module.concat(GenApp, Notes.Note), id: 1, user_id: 1)
+      assigns = %{id: "note-editor-1", row: note, current_scope: scope()}
+      html = &(&1.assigns |> editor.render() |> Safe.to_iodata() |> to_string())
+      {:ok, socket} = editor.update(assigns, editor_socket())
+
+      typed = %{"title" => "typed", "lock_version" => "3"}
+      {:noreply, saved} = editor.handle_event("save", %{"note" => typed}, socket)
+      assert_received {^editor, :closed, %{title: "typed", lock_version: 4}, false}
+      # the view's own message about this save comes before the editor is closed
+      {:ok, echoed} = editor.update(%{assigns | row: saved.assigns.row}, saved)
+      refute html.(echoed) =~ "note-editor-1-stale"
+
+      {:ok, gone} = editor.update(%{gone: true}, socket)
+      assert html.(gone) =~ ~s|id="note-editor-1-gone"|
+      refute html.(gone) =~ "note-editor-1-save"
+
+      # Enter still sends the form
+      assert {:noreply, ^gone} = editor.handle_event("save", %{"note" => typed}, gone)
+      refute_received {^editor, :closed, _, _}
+      {:noreply, _} = editor.handle_event("cancel", %{}, gone)
+      assert_received {^editor, :closed, %{id: 1}, true}
+    end
+
+    test "a reload of a row that nobody said is gone", %{dir: dir} do
+      {live, editor} = editable_list(dir)
+      # the fixture's context finds no row with this id
+      row = struct(Module.concat(GenApp, Notes.Note), id: 404, user_id: 1)
+      assigns = %{id: "note-editor-404", row: row, current_scope: scope()}
+      {:ok, socket} = editor.update(assigns, editor_socket())
+      assert {:noreply, %{assigns: %{gone: true}}} = editor.handle_event("reload", %{}, socket)
+
+      # nor was it counted out of the list
+      {:noreply, closed} =
+        live.handle_info({editor, :closed, %{id: 1}, true}, opened(live, ["1"]))
+
+      assert closed.assigns.note_count == 0
+    end
+
+    test "cancel forgets the text before it closes", %{dir: dir} do
+      {_live, editor} = editable_list(dir)
+      note = struct(Module.concat(GenApp, Notes.Note), id: 1, user_id: 1)
+      assigns = %{id: "note-editor-1", row: note, current_scope: scope()}
+      {:ok, socket} = editor.update(assigns, editor_socket())
+      {:noreply, typed} = editor.handle_event("validate", %{"note" => %{"title" => "x"}}, socket)
+      {:noreply, cancelled} = editor.handle_event("cancel", %{}, typed)
+      assert cancelled.assigns.form.params == %{}
+    end
+
     # The rows inserted and the dom ids deleted between two sockets.
     defp stream_ops(before, later) do
       {old, new} = {before.assigns.streams.notes, later.assigns.streams.notes}
@@ -328,6 +633,38 @@ defmodule Mix.Tasks.Buenzli.GenTest do
     end
   end
 
+  test "the output is formatted, whatever the length of the names", %{dir: dir} do
+    for name <- ~w(notes blog_posts very_long_configuration_entries) do
+      LiveList.run(
+        ~w(MyAppWeb.PostLive.Index MyApp.Content #{name} --edit /x --path #{dir}/#{name})
+      )
+
+      Form.run(~w(MyAppWeb.PostLive.Edit MyApp.Content #{name} --path #{dir}/#{name}))
+    end
+
+    files = Path.wildcard(Path.join(dir, "**/*.{ex,exs}"))
+    assert length(files) == 15
+
+    for file <- files do
+      source = File.read!(file)
+      assert IO.iodata_to_binary([Code.format_string!(source), "\n"]) == source, file
+    end
+  end
+
+  test "a list and its row with the same name share no DOM id", %{dir: dir} do
+    LiveList.run(~w(MyAppWeb.StaffLive.Index MyApp.People staff --edit /staff --path #{dir}))
+    source = File.read!(Path.join(dir, "lib/my_app_web/live/staff_live/index.ex"))
+    # the stream's own ids are "staff-<id>"
+    assert source =~ ~S|id={"staff-editor-#{row.id}"}|
+    refute source =~ ~S|"staff-#{|
+  end
+
+  test "a route with a parameter is refused with the reason", %{dir: dir} do
+    args = ~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --edit /orgs/:id/notes --path #{dir})
+    error = assert_raise Mix.Error, fn -> LiveList.run(args) end
+    assert error.message =~ "without parameters"
+  end
+
   test "views and their tests go below live/, a namespace included", %{dir: dir} do
     LiveList.run(~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --path #{dir}))
     Form.run(~w(MyAppWeb.Admin.NoteLive.Edit MyApp.Notes note --path #{dir}))
@@ -350,6 +687,8 @@ defmodule Mix.Tasks.Buenzli.GenTest do
       {LiveList, ~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --bogus 1)},
       {Form, ~w(MyAppWeb.NoteLive.Edit MyApp.Notes)},
       {ContextWrite, ~w(MyApp.Notes.Archive)},
+      {LocalTime, ~w(my_app)},
+      {LocalTime, ~w(MyApp.LocalTime --order mdy)},
       {ContextWrite, ~w(../Evil archive_note)},
       {ContextWrite, ~w(myapp.Notes archive_note)},
       {ContextWrite, ~w(MyApp..Notes archive_note)},
@@ -358,6 +697,8 @@ defmodule Mix.Tasks.Buenzli.GenTest do
       {Form, ~w(MyAppWeb.NoteLive.Edit My/App note)},
       {LiveList, ~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --helper not-a-module)},
       {LiveList, ~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --singular ../x)},
+      {LiveList, ~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --edit notes)},
+      {LiveList, ~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --edit /n"o)},
       {LiveList, ~w(MyAppWeb MyApp.Notes notes)},
       {Form, ~w(MyAppWeb MyApp.Notes note)}
     ]

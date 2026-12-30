@@ -4,6 +4,46 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release says 
 and lists its changes in one subsection per area (core, elixir, android, go, rust, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.13.0 (2026-12-30)
+
+### Upgrading from 0.12.0
+
+Update the plugin and the binary first, then the pins (`buenzli refresh`). Six rules say more (LV-22, LV-26, LV-34, LV-44, ECTO-17, RSERR-05); SPEC-12 and ELX-09 are new; none is retired.
+
+- **Copied workflow template:** copy `plan-chain.js` again from `harnesses/claude/templates/workflow/` and carry your values over into its placeholders (the copy overwrites them); it lets fewer old findings stay open.
+- **Elixir, forms made with `mix buenzli.gen.form`:** they carry no version. Look at each form whose row two people can edit, or one person in two tabs: does it send the `lock_version` it was drawn from, does the changeset cast `:lock_version` before `optimistic_lock/2` (Ecto's own example does not, and without it the version of the form is dropped silently), and does the hidden input take it from `@form.params` and not from `@form[:lock_version].value` (see "elixir" below)? A new run of the generator in a scratch folder (`--path`) shows the form, and its second test proves the context. Every other form that calls the same `update_*` function, such as the one `mix phx.gen.live` writes, needs the hidden input and the message too: once the version is compared, its save is refused without a word.
+- **Elixir, new check EditedRowOnlyInSocket:** a copied Credo config does not list it. Add its entry from `config.credo.exs.example` and run `mix credo --strict`. Fix what a user can meet, first what touches rights, and record the rest once with `mix buenzli.credo_baseline --write --allow-rise` and commit the file.
+
+### core
+
+- Supported range: 0.12 to 0.13 (package pins and generated-header version 1); outside it the setup check names the fix.
+
+The texts below come from what happened in projects and from a sorting of their faults by cause. None of them was tried against runs without it, except where it says so.
+
+- **A rare fault is no reason to leave it open** ([working with agents, section 11](core/process/working-with-agents.md#11-when-an-area-is-done), and the workflow template): it stays open only after a clear no to four questions. Does it cross a border, let input from outside through unchecked, make a check useless that another place relies on, or lose data without a message? Several rare faults can become one hole. Before a release a fresh reader reads the whole list at once.
+- **Blocked after three fix rounds means that the approach is in question** ([section 4](core/process/working-with-agents.md#4-execution)): name the one cause the findings share and what would make them impossible, or ask the owner.
+- The main way runs once in the real application before the second fix round (section 4).
+- **SPEC-12, new:** the spec names the range that a typed date must lie in, and the one parser for it. Three independent builds of one feature took the year 0206.
+- **Before a rebuild** ([section 12](core/process/working-with-agents.md#12-before-a-rebuild), new): play the same situations through today's code and through the design, and rebuild only if the design wins. Tried once: the design had the better structure and was still worse than code that had been repaired six times.
+- The same kind of fault in a second feature is repaired at the place both share before the next feature builds on it (section 4).
+
+### elixir
+
+- **LV-22** also asks for the row's id in the form where the same view can open another row. The version alone does not help when the server takes the row from its own state: after a click on another row, or a reconnect, the text can land in the wrong one.
+- **`mix buenzli.gen.form` writes a form that carries its version** (LV-22, ECTO-17). Before, the form it wrote sent none: after a reconnect the view holds the newest row, the browser sends the old text again, and the save replaced what another user had changed. The form now sends the version it was drawn from, keeps the text when the save is refused, says so and offers to load the current values. The task prints the three places the context needs for it (the column, the cast with `optimistic_lock/2`, `stale_error_field:`), and a second skipped test proves them: it opens the view after the other change and sends the old version, as a browser does after a reconnect. The message stays until the row is loaded again.
+- **`mix buenzli.gen.live_list --edit PATH` writes a list whose rows are edited in place, several at once** (LV-34). Independent builds of such a list lost typed text or wrote an old one over a colleague's correction, because one place on the page held "the open row". Here a component per open row owns the row, the text and the version it was typed on, and the open rows stand in the URL. So opening a second row, a save on a slow line, a lost connection, a colleague's save or a deleted row neither loses the text nor writes it into the wrong row. Only a row deleted while the connection is down takes its text with it, and the page says so. The generated page was played in Chromium and Firefox against the faults of those builds and of a review (35 checks each).
+- **The generators write formatted files**, whatever the length of the names.
+- **`mix buenzli.gen.local_time` writes the app's one parser for typed times** (ELX-09, SPEC-12): a text to an instant in the zone of the person or organisation, and back, and the days of that zone as instants. The range has no default, so each caller passes the one its spec names; a swapped digit (year 0206) is refused and the message can name the day that was read. A time that the clock change leaves out is refused, an hour that comes twice means the first. Checked with a real time zone database over ten years in six zones.
+- **The second click after a refused save** (LV-22): Ecto returns the refused changeset with the version already raised by one (seen with ecto 3.15.0 and phoenix_ecto 4.7.1; repaired in Ecto after that release, https://github.com/elixir-ecto/ecto/pull/4826). A hidden input with `@form[:lock_version].value` then sends the new version, and the second "Save" overwrites the other user's change. Take the value from `@form.params`, else from the row; the generated form does.
+- **LV-22** also says that another user's write never redraws an open form: LiveView keeps the text of a focused field, so the old text would go out under the new version. **LV-26** and **LV-44:** the row open for editing stands in the URL, because form recovery after a reconnect only fills a form that is drawn again; `handle_params/3` builds that form only when the id in the URL is another one, else a filter throws the typed text away. LV-44 also puts the row's id into the ids of the inputs where a form can change to another row: a focused field keeps its old value there, and id and version in the form cannot show it. Every `to_form` of the form needs that id, the one of the validation too.
+- **ECTO-17** names the cast that `optimistic_lock/2` needs, and a stale test that reads the row anew: a view that stays open holds the old row and passes without the cast.
+- **ELX-09, new:** a day that a person reads or types is cut in their time zone, not in UTC; that needs a time zone database in the config.
+- **New check EditedRowOnlyInSocket** (LV-22, in the example config): a call in `handle_event/3` that writes text of the form to a row which only the socket knows, while another event puts the row that its params name there. An "Edit" on another row that arrives before the "Save" then puts the text of the first row into the second; at one of the sites it found that would give the rights typed for one user to another. Send the row's id and version as hidden inputs and load that row. Marker `# edited-row-ok: <reason>`. Baseline: 17 sites, 16 true, all of them in two consuming projects; the false one is the only site in seven public apps. A version does not help, neither one kept in the socket, which belongs to the row that is open now, nor one sent alone: two rows can stand at the same one.
+
+### rust
+
+- **RSERR-05** also covers a value that is held in memory: change and save a copy, then swap it in, so a failed save leaves memory and file alike. Three faults of one project had this cause.
+
 ## v0.12.0 (2026-12-29)
 
 ### Upgrading from 0.11.0

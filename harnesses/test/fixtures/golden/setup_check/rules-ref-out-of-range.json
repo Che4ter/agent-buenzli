@@ -53,7 +53,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.3.1; this plugin supports 0.11 to 0.12.",
+            "buenzli.toml pins v0.3.1; this plugin supports 0.12 to 0.13.",
             "Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session.",
             "@LAUNCHER_Q@ setup decline core.rules_ref --root @PROJECT_Q@ --data-dir @DATA_Q@"
           ]
@@ -70,7 +70,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.13.0\"\nstacks = [\"go\"]\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.14.0\"\nstacks = [\"go\"]\n"
         }
       ],
       "expect": {
@@ -78,7 +78,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "pins v0.13.0, which is newer than this plugin supports (0.11 to 0.12)",
+            "pins v0.14.0, which is newer than this plugin supports (0.12 to 0.13)",
             "claude plugin marketplace update agent-buenzli"
           ],
           "not_contains": [

@@ -130,7 +130,7 @@ func TestCoreSpecWithUIKeepsItsText(t *testing.T) {
 	for name, ui := range map[string]*bool{"no [spec]": nil, "ui = true": &yes} {
 		t.Run(name, func(t *testing.T) {
 			text, notes := specText(t, []string{"elixir"}, ui)
-			want := []string{"SPEC-01", "SPEC-02", "SPEC-03", "SPEC-04", "SPEC-05", "SPEC-06", "SPEC-07", "SPEC-08", "SPEC-09", "SPEC-11"}
+			want := []string{"SPEC-01", "SPEC-02", "SPEC-03", "SPEC-04", "SPEC-05", "SPEC-06", "SPEC-07", "SPEC-08", "SPEC-09", "SPEC-11", "SPEC-12"}
 			if diff := cmp.Diff(want, specIDs(text)); diff != "" {
 				t.Errorf("rule ids of core-spec.md with a UI (-want +got):\n%s", diff)
 			}

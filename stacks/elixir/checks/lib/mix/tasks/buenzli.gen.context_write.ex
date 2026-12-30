@@ -34,8 +34,8 @@ defmodule Mix.Tasks.Buenzli.Gen.ContextWrite do
     binding = [module: module, fun: fun, app: Common.prefix(module)]
     root = opts[:path] || "."
 
-    create_file(Common.lib_path(root, module), context_write_template(binding))
-    create_file(Common.test_path(root, module), context_write_test_template(binding))
+    Common.create(Common.lib_path(root, module), context_write_template(binding))
+    Common.create(Common.test_path(root, module), context_write_test_template(binding))
   end
 
   embed_template(:context_write, """

@@ -5,7 +5,10 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
   requires: `to_form(change_x(...))`, `<.form id phx-change phx-submit>` with
   `<.input field>`, validation by the changeset with `action: :validate`, one
   context write on submit, and an explicit `{:error, %Ecto.Changeset{}}` clause
-  (SwallowedChangesetError, OneWritePerEvent).
+  (SwallowedChangesetError, OneWritePerEvent). The form carries the `lock_version` it was drawn
+  from as a hidden input (LV-22): after a reconnect the view holds the newest row while the
+  browser sends the old text again, so only the form knows what the text was typed on. A save on
+  an older version keeps the text, says so and offers to load the current values.
 
       mix buenzli.gen.form MyAppWeb.NoteLive.Edit MyApp.Notes note [--path DIR]
 
@@ -19,7 +22,9 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
   `update_<name>(scope, <name>, attrs)`, the functions `mix phx.gen.live` writes, and refuse
   a row of another scope. Never add a variant without the scope to make the view compile.
 
-  The generator writes no context and no schema; the input for `title` stands for the
+  The generator writes no context and no schema. It prints what these need for the version, three
+  places `mix phx.gen.live` does not write: the column, the field with its cast and
+  `optimistic_lock/2`, and `stale_error_field:` at the update. The input for `title` stands for the
   schema's own fields. The web namespace (`MyAppWeb`) is the first segment of the LiveView module: the template uses
   `use <Web>, :live_view`, and the test `<Web>.ConnCase`. Bad arguments print the usage and
   exit 2.
@@ -47,8 +52,10 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
 
     root = opts[:path] || "."
 
-    create_file(Common.live_path(root, module), form_template(binding))
-    create_file(Common.live_test_path(root, module), form_test_template(binding))
+    Common.create(Common.live_path(root, module), form_template(binding))
+    Common.create(Common.live_test_path(root, module), form_test_template(binding))
+
+    Mix.shell().info(Common.version_steps(context, name))
   end
 
   embed_template(:form, """
@@ -84,8 +91,17 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
           {:noreply, socket |> assign_<%= @name %>(<%= @name %>) |> put_flash(:info, gettext("Saved."))}
 
         {:error, %Changeset{} = changeset} ->
-          {:noreply, assign(socket, :form, to_form(changeset, action: :validate))}
+          stale = socket.assigns.stale or Keyword.has_key?(changeset.errors, :lock_version)
+
+          {:noreply, assign(socket, stale: stale, form: to_form(changeset, action: :validate))}
       end
+    end
+
+    # The user gives up the typed text for the current values.
+    def handle_event("reload", _params, socket) do
+      <%= @name %> = <%= @alias %>.get_<%= @name %>!(socket.assigns.current_scope, socket.assigns.<%= @name %>.id)
+
+      {:noreply, assign_<%= @name %>(socket, <%= @name %>)}
     end
 
     defp assign_<%= @name %>(socket, <%= @name %>) do
@@ -93,6 +109,7 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
 
       socket
       |> assign(:<%= @name %>, <%= @name %>)
+      |> assign(:stale, false)
       |> assign(:form, to_form(changeset))
     end
 
@@ -101,6 +118,19 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
       ~H\"\"\"
       <Layouts.app flash={@flash} current_scope={@current_scope}>
         <.form for={@form} id="<%= @name %>-form" phx-change="validate" phx-submit="save">
+          <%%!--
+            LV-22: the version this text was drawn from. Not `@form[:lock_version].value`: after a refused
+            save that is already the raised one, and the second click would overwrite the other change.
+          --%>
+          <input
+            type="hidden"
+            name={@form[:lock_version].name}
+            value={@form.params["lock_version"] || @form.data.lock_version}
+          />
+          <div :if={@stale} id="<%= @name %>-stale" role="alert">
+            <p>{gettext("This was changed in the meantime. Your text is not saved.")}</p>
+            <button type="button" phx-click="reload">{gettext("Discard my text and reload")}</button>
+          </div>
           <.input field={@form[:title]} type="text" label={gettext("Title")} />
           <.button>{gettext("Save")}</.button>
         </.form>
@@ -116,6 +146,8 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
 
     import Phoenix.LiveViewTest
 
+    alias <%= @context %>
+
     setup :register_and_log_in_user
 
     @tag :skip
@@ -125,6 +157,26 @@ defmodule Mix.Tasks.Buenzli.Gen.Form do
       html = view |> form("#<%= @name %>-form", <%= @name %>: %{title: ""}) |> render_submit()
 
       assert html =~ "can&#39;t be blank"
+    end
+
+    # As after a reconnect: the view has read the newest row, and the browser sends the text and the
+    # version it drew before. A view that stays open holds the old row and would pass without the cast.
+    @tag :skip
+    test "a save on an older version is refused and keeps the text", %{conn: conn, scope: scope} do
+      <%= @name %> = <%= @alias %>.get_<%= @name %>!(scope, "replace-with-the-id")
+      {:ok, _} = <%= @alias %>.update_<%= @name %>(scope, <%= @name %>, %{title: "theirs"})
+
+      {:ok, view, _html} = live(conn, "/replace-with-the-route")
+
+      html =
+        view
+        |> form("#<%= @name %>-form", <%= @name %>: %{title: "mine"})
+        # raw-event-ok: the version is a hidden input, form/3 refuses to set it
+        |> render_submit(%{<%= @name %>: %{lock_version: <%= @name %>.lock_version}})
+
+      assert html =~ "mine"
+      assert has_element?(view, "#<%= @name %>-stale")
+      assert <%= @alias %>.get_<%= @name %>!(scope, <%= @name %>.id).title == "theirs"
     end
   end
   """)

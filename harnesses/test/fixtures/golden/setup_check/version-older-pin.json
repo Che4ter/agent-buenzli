@@ -54,7 +54,7 @@
           "event": "SessionStart",
           "contains": [
             "1 missing",
-            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.11 to 0.12.",
+            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.12 to 0.13.",
             "Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync.",
             "setup decline elixir.version --root @PROJECT_Q@"
           ]
@@ -99,7 +99,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.11 to 0.12.",
+            "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.12 to 0.13.",
             "Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session."
           ],
           "not_contains": [
@@ -120,7 +120,7 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.lock",
-          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.13.0\", depth: 1]},\n}\n"
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.14.0\", depth: 1]},\n}\n"
         }
       ],
       "expect": {
@@ -128,7 +128,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.13.0, which is newer than this plugin supports (0.11 to 0.12).",
+            "buenzli_elixir is pinned to v0.14.0, which is newer than this plugin supports (0.12 to 0.13).",
             "claude plugin marketplace update agent-buenzli"
           ],
           "not_contains": [
@@ -172,7 +172,7 @@
         },
         {
           "write": "@PROJECT@/deps/buenzli_elixir/stacks/elixir/checks/mix.exs",
-          "text": "defmodule Buenzli.MixProject do\n  @version \"0.11.1\"\nend\n"
+          "text": "defmodule Buenzli.MixProject do\n  @version \"0.12.1\"\nend\n"
         }
       ],
       "expect": {

@@ -349,7 +349,7 @@ ui         = false                                           # no screens: "Stru
 
 Globs use the one matcher of `core/go/globs`. The table never reaches `--elixir-config`; its one
 effect on a generated file is `ui = false`: `fetch-rules` (Elixir mode too) then writes `core-spec.md`
-without the screen rules (SPEC-01 to SPEC-04, SPEC-06 to SPEC-08) and with SPEC-10, the section
+without the screen rules (SPEC-01 to SPEC-04, SPEC-06 to SPEC-08, SPEC-12) and with SPEC-10, the section
 `## Structure and boundaries`. A `ref` older than 0.8.0 has no such text: the file is written as it is
 and a note on stderr says so. A missing file or table means the defaults; an invalid `[spec]` is exit 2 for the
 CLI and a logged skip for the hook (`core/hooks/README.md`, "Spec checker").
