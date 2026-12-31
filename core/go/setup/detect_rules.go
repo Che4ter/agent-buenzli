@@ -271,7 +271,7 @@ func fileList(names []string) string {
 	if rest := len(names) - len(shown); rest > 0 {
 		text += fmt.Sprintf(" and %d more", rest)
 	}
-	return escapeBraces(text)
+	return Literal(text)
 }
 
 // updateCommand is how the harness updates the plugin: the builder derives the text (options update_claude, update_codex) from the fixes of core.rule_header.
@@ -345,7 +345,7 @@ func rulesRefreshAt(ctx context.Context, p Probe, root string) (Result, bool, er
 	if err != nil || !ok || check != versions.InRange {
 		return Result{}, false, err
 	}
-	refresh, ok := p.Refresh(ctx, root, cfg.Ref, cfg.Ref)
+	refresh, ok := p.Refresh(ctx, root, cfg.Ref)
 	if !ok {
 		return Result{Root: root}, false, nil
 	}
@@ -364,7 +364,7 @@ func rulesRefAt(ctx context.Context, p Probe, root string) (Result, bool, error)
 	if check == versions.InRange {
 		return Result{Root: root}, false, nil
 	}
-	refresh, refreshes := p.Refresh(ctx, root, cfg.Ref, cfg.Ref)
+	refresh, refreshes := p.Refresh(ctx, root, cfg.Ref)
 	// Where the config lists elixir, or will have to (no `stacks` and Elixir code at its root),
 	// fetch-rules refuses `ref`: there is nothing to bump or to update the plugin for.
 	listed := cfg.Lists("elixir")
@@ -496,7 +496,7 @@ func detectRules(ctx context.Context, p Probe) (Result, error) {
 	}
 	if ignored := ignoredRules(ctx, p, root); len(ignored) > 0 {
 		return Result{Missing: true, Root: root, Vars: map[string]string{
-			"problem": fmt.Sprintf("The generated rules are git-ignored (%s), so colleagues do not get them.", escapeBraces(ignored[0])),
+			"problem": fmt.Sprintf("The generated rules are git-ignored (%s), so colleagues do not get them.", Literal(ignored[0])),
 			"fix":     rulesIgnoredFix,
 		}}, nil
 	}

@@ -1,6 +1,6 @@
 // Package setupcheck holds the Elixir part of the session-start setup check (zero setup, design
 // 7.3): the Mix root walk (stack detector `elixir.mix_root`) and the setup detectors
-// `elixir.package`, `elixir.config`, `elixir.rules`, `elixir.review_file`, `elixir.ci`, `elixir.version` and `elixir.rules_refresh` behind the `[[setup]]`
+// `elixir.package`, `elixir.config`, `elixir.rules`, `elixir.ci`, `elixir.version` and `elixir.rules_refresh` behind the `[[setup]]`
 // items of stacks/elixir/stack.toml. The check itself (opt-outs, declines, the text) is
 // core/go/setup.
 //
@@ -28,12 +28,14 @@
 package setupcheck
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -42,7 +44,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
-	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
 
@@ -148,67 +149,26 @@ func MixRoot(ctx context.Context, start, top string) (string, error) {
 	return "", firstErr
 }
 
-// walkRoot is the root walk with the file test injected (MixRoot records stat errors through it).
-// With Git it checks top and stops there; without Git it stops before $HOME and never checks the
-// file-system root. top and $HOME are matched as the same folder (os.SameFile), whatever their
-// spelling.
+// walkRoot is the root walk with the file test injected (MixRoot records stat errors through it): the
+// nearest folder of project.Ancestors with a mix.exs, or the outermost umbrella above that holds it.
 func walkRoot(ctx context.Context, start, top string, isFile func(string) bool) string {
-	nogit := top == ""
-	var isBound func(string) bool
-	if nogit {
-		isBound = project.SameDir(userdirs.Home()) // $HOME, else USERPROFILE on Windows
-	} else {
-		isBound = project.SameDir(top)
-	}
-	// stopBefore: without git $HOME and the file-system root are never checked
-	stopBefore := func(dir string) bool { return nogit && (isBound(dir) || filepath.Dir(dir) == dir) }
-	// stopAfter: with git the walk ends at top (checked); every walk ends at the file-system root
-	stopAfter := func(dir string) bool { return (!nogit && isBound(dir)) || filepath.Dir(dir) == dir }
-	near := ""
-	directory := start
-	for {
-		if stopBefore(directory) {
-			break
-		}
-		if isFile(filepath.Join(directory, "mix.exs")) {
-			near = directory
-			break
-		}
-		if stopAfter(directory) {
-			break
-		}
-		directory = filepath.Dir(directory)
-	}
-	if near == "" {
-		return ""
-	}
-	root := near
-	for directory = near; !stopAfter(directory); {
-		directory = filepath.Dir(directory)
-		if stopBefore(directory) {
-			break
-		}
-		mix := filepath.Join(directory, "mix.exs")
+	near, root := "", ""
+	for dir := range project.Ancestors(start, top) {
+		mix := filepath.Join(dir, "mix.exs")
 		if !isFile(mix) {
 			continue
 		}
-		lines := mixscan.Lines(ctx, mix) // scanned once: the umbrella test and the apps directory share it
-		umbrella := false
-		for _, line := range lines {
-			if line.IsUmbrella() {
-				umbrella = true
-				break
-			}
-		}
-		if !umbrella {
+		if near == "" {
+			near, root = dir, dir
 			continue
 		}
-		apps := mixscan.AppsDir(lines)
-		if apps == "" {
-			apps = "apps"
+		lines := mixscan.Lines(ctx, mix) // scanned once: the umbrella test and the apps directory share it
+		if !slices.ContainsFunc(lines, mixscan.Line.IsUmbrella) {
+			continue
 		}
-		if strings.HasPrefix(filepath.ToSlash(near)+"/", filepath.ToSlash(directory)+"/"+apps+"/") {
-			root = directory
+		apps := cmp.Or(mixscan.AppsDir(lines), "apps")
+		if strings.HasPrefix(filepath.ToSlash(near)+"/", filepath.ToSlash(dir)+"/"+apps+"/") {
+			root = dir
 		}
 	}
 	return root

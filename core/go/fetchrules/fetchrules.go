@@ -1,45 +1,43 @@
-// Package fetchrules is `buenzli fetch-rules`: the one reader of a project's buenzli.toml and the generator of .claude/rules/ for the stacks
-// whose rule files are plain playbook files. Exit codes: 0 ok, 1 drift (--check), 2 config, fetch
-// or usage error.
+// Package fetchrules is `buenzli fetch-rules`: the one reader of a project's buenzli.toml and the one
+// generator of .claude/rules/. Exit codes: 0 ok, 1 drift (--check), 2 config, fetch or usage error.
 package fetchrules
 
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/elixirlist"
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/argparse"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 )
-
-const (
-	elixirConfigVersion = 1
-)
-
-var hex40 = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
 type options struct {
-	check        bool
-	root         string
-	elixirConfig bool
-	checkout     string
-	sha          string
-	help         bool
-	init         bool
-	stacks       []string // --stack, repeatable (with --init)
+	check   bool
+	root    string
+	help    bool
+	needs   bool
+	convert bool
+	request string
+	init    bool
+	stacks  []string // --stack, repeatable (with --init)
 }
 
-// usageText is the usage line for these options (80 columns), kept byte-identical with 0.4.0 output.
-const usageText = "usage: fetch-rules [-h] [--check] [--root ROOT] [--elixir-config]\n" +
-	"                   [--checkout CHECKOUT] [--sha SHA] [--init]\n" +
-	"                   [--stack NAME]\n"
+// usageText is the usage line for these options (80 columns).
+const usageText = "usage: fetch-rules [-h] [--check] [--root ROOT] [--needs]\n" +
+	"                   [--request FILE] [--convert] [--init] [--stack NAME]\n"
 
 const helpText = usageText + `
 fetch-rules: write .claude/rules/ from the agent-buenzli playbook.
@@ -49,12 +47,14 @@ options:
   --check               exit 1 when a generated file is missing, changed or
                         stale
   --root ROOT           project root (default: the current directory)
-  --elixir-config       print the validated Elixir config as JSON for ` + "`mix\n" +
-	"                        buenzli.rules_sync`" + ` (machine mode)
-  --checkout CHECKOUT   Elixir mode: the dependency checkout of the playbook
-                        (with --sha)
-  --sha SHA             Elixir mode: the sha mix.lock pins; HEAD of --checkout
-                        must be it
+  --needs               print as JSON what the config of an Elixir project
+                        needs in the file of --request
+  --request FILE        what ` + "`mix buenzli.rules_sync`" + ` knows about the Elixir
+                        project, as JSON; writes every rule file, the
+                        Elixir ones too
+  --convert             with --needs or --request: for a buenzli.toml that
+                        still lists the Elixir files; rewrites it and writes
+                        no rule file
   --init                write a first buenzli.toml for the stacks found at
                         --root, or a core-only one (never overwrites; takes
                         no other option than --root and --stack)
@@ -70,9 +70,9 @@ var cliConfig = argparse.Config{
 		{Names: []string{"-h", "--help"}, Help: true},
 		{Names: []string{"--check"}},
 		{Names: []string{"--root"}, Value: true},
-		{Names: []string{"--elixir-config"}},
-		{Names: []string{"--checkout"}, Value: true},
-		{Names: []string{"--sha"}, Value: true},
+		{Names: []string{"--needs"}},
+		{Names: []string{"--request"}, Value: true},
+		{Names: []string{"--convert"}},
 		{Names: []string{"--init"}},
 		{Names: []string{"--stack"}, Value: true},
 	},
@@ -92,11 +92,11 @@ func parse(args []string) (options, string) {
 	if root, ok := r.Value("--root"); ok {
 		opts.root = root
 	}
-	opts.checkout, _ = r.Value("--checkout")
-	opts.sha, _ = r.Value("--sha")
 	opts.check = r.Has("--check")
+	opts.needs = r.Has("--needs")
+	opts.convert = r.Has("--convert")
+	opts.request, _ = r.Value("--request")
 	opts.init = r.Has("--init")
-	opts.elixirConfig = r.Has("--elixir-config")
 	return opts, ""
 }
 
@@ -115,108 +115,60 @@ func usageMessage(err *argparse.Error) string {
 	}
 }
 
-// jsonStr is json.dumps(s, ensure_ascii=False): only the quote, the backslash and the control
-// characters are escaped.
-func jsonStr(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	for _, r := range s {
-		switch {
-		case r == '"':
-			b.WriteString(`\"`)
-		case r == '\\':
-			b.WriteString(`\\`)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r == '\b':
-			b.WriteString(`\b`)
-		case r == '\f':
-			b.WriteString(`\f`)
-		case r < 0x20:
-			fmt.Fprintf(&b, `\u%04x`, r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
+// needsVersion is the version of the JSON that --needs prints.
+const needsVersion = 1
+
+// needs is the answer of --needs: what the package has to look up for this config before it makes
+// its request.
+type needs struct {
+	Version  int      `json:"version"`
+	Packages []string `json:"packages"` // whose texts the config takes
+	// EditsFile is the file with the edits of upstream texts; EditsFileSet is whether the config
+	// names it, and then it has to exist.
+	EditsFile    string   `json:"edits_file"`
+	EditsFileSet bool     `json:"edits_file_set"`
+	Lists        []string `json:"lists"` // the shorthands the config uses
 }
 
-func jsonList(items []string) string {
-	parts := make([]string, len(items))
-	for i, s := range items {
-		parts[i] = jsonStr(s)
-	}
-	return "[" + strings.Join(parts, ", ") + "]"
-}
-
-// ElixirConfigJSON is the Elixir part of a validated config as `--elixir-config` prints it:
-// the JSON of the config with ", " and ": " separators and no ASCII escaping (kept
-// byte-identical with 0.4.0 output).
-func ElixirConfigJSON(cfg *projconfig.Config) (string, error) {
-	if cfg.Elixir == nil {
-		return "", errf("%s: --elixir-config needs \"elixir\" in `stacks`", projconfig.Name)
-	}
-	otp := "null"
-	if cfg.Core && cfg.OTPApp != nil {
-		otp = jsonStr(*cfg.OTPApp)
-	}
-	files := make([]string, len(cfg.Elixir.Files))
-	for i, f := range cfg.Elixir.Files {
-		house := "null"
-		if f.House != nil {
-			house = jsonStr(*f.House)
+// needsOf returns what cfg, which lists "elixir", needs.
+func needsOf(cfg *projconfig.Config) needs {
+	n := needs{Version: needsVersion, Packages: []string{}, Lists: []string{}, EditsFile: cfg.Elixir.EditsFile, EditsFileSet: cfg.Elixir.EditsFileSet}
+	for _, name := range cfg.OverrideNames {
+		o := cfg.Overrides[name]
+		if o.Skip {
+			continue
 		}
-		files[i] = fmt.Sprintf(`{"name": %s, "sources": %s, "paths": %s, "house": %s}`,
-			jsonStr(f.Name), jsonList(f.Sources), jsonList(f.Paths), house)
+		for _, source := range o.Upstream {
+			pkg, _, _ := strings.Cut(source, ":")
+			n.Packages = addNew(n.Packages, []string{pkg})
+		}
+		for _, g := range slices.Concat(o.Paths, o.AddPaths) {
+			if strings.HasPrefix(g, ":") {
+				n.Lists = addNew(n.Lists, []string{g})
+			}
+		}
 	}
-	// The `_set` marks are further keys, so an older :buenzli_elixir reads this version as before.
-	house := jsonStr(cfg.Elixir.HouseDir)
-	if cfg.Elixir.HouseDirSet {
-		house += `, "house_dir_set": true`
-	}
-	edits := jsonStr(cfg.Elixir.EditsFile)
-	if cfg.Elixir.EditsFileSet {
-		edits += `, "edits_file_set": true`
-	}
-	return fmt.Sprintf(`{"version": %d, "otp_app": %s, "house_dir": %s, "edits_file": %s, "files": [%s]}`,
-		elixirConfigVersion, otp, house, edits, strings.Join(files, ", ")), nil
+	return n
 }
 
 // Options are the stack parts of `fetch-rules`, built by the binary's wiring (cli.Wiring; core
-// imports no stack): Inits are the stacks' contributors to `--init` by stack name, UmbrellaReader
-// the Elixir stack's one mix.exs reader for the umbrella warning.
+// imports no stack): Inits are the stacks' contributors to `--init` by stack name.
 type Options struct {
-	Inits          map[string]InitFunc
-	UmbrellaReader UmbrellaReader
-	Version        string // the version --init pins; "" is this binary's own
+	Inits   map[string]InitFunc
+	Version string // the version --init pins; "" is this binary's own
 }
 
 // Main runs one `fetch-rules` invocation under ctx with o's stack parts; args exclude the subcommand
 // name. A cancelled ctx (a signal to the binary) stops a running git as its timeout does.
 func (o Options) Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return o.mainWith(ctx, projconfig.Load, args, stdout, stderr)
+	return o.mainWith(ctx, elixirlist.LoadConverted, args, stdout, stderr)
 }
 
-// mainWith is Main with buenzli.toml read by load (projconfig.Load in the binary; a test proves through it
+// mainWith is Main with buenzli.toml read by load (elixirlist.LoadConverted in the binary; a test proves through it
 // that an unexpected failure is answered, never a crash).
 func (o Options) mainWith(ctx context.Context, load func(root string) (*projconfig.Config, error), args []string, stdout, stderr io.Writer) int {
-	machine := false
-	for _, a := range args {
-		if a == "--elixir-config" {
-			machine = true
-		}
-	}
 	fail := func(message string) int {
-		if machine {
-			fmt.Fprintf(stdout, "{\"error\": %s, \"kind\": \"config\"}\n", jsonStr("fetch-rules: "+message))
-		} else {
-			fmt.Fprintf(stderr, "fetch-rules: %s\n", message)
-		}
+		fmt.Fprintf(stderr, "fetch-rules: %s\n", message)
 		return 2
 	}
 	opts, usageErr := parse(args)
@@ -225,9 +177,6 @@ func (o Options) mainWith(ctx context.Context, load func(root string) (*projconf
 		return 0
 	}
 	if usageErr != "" {
-		if machine {
-			return fail(usageErr)
-		}
 		fmt.Fprintf(stderr, "%sfetch-rules: error: %s\n", usageText, usageErr)
 		return 2
 	}
@@ -236,7 +185,7 @@ func (o Options) mainWith(ctx context.Context, load func(root string) (*projconf
 
 // errElixirConfig is the refusal of a plain run in a project that lists "elixir".
 func errElixirConfig() error {
-	return errf("%s lists \"elixir\": run `mix buenzli.rules_sync` (it writes the Elixir and the core rules from the dependency checkout); this script alone delivers the other stacks", projconfig.Name)
+	return errf("%s lists \"elixir\": run `mix buenzli.rules_sync` (it writes the rules of every stack from the dependency checkout)", projconfig.Name)
 }
 
 func (o Options) run(ctx context.Context, load func(root string) (*projconfig.Config, error), opts options, stdout, stderr io.Writer, fail func(string) int) (code int) {
@@ -259,47 +208,71 @@ func (o Options) run(ctx context.Context, load func(root string) (*projconfig.Co
 		return fail("--stack is used only with --init")
 	}
 	if opts.init {
-		if opts.check || opts.elixirConfig || opts.checkout != "" || opts.sha != "" {
+		if opts.check || opts.needs || opts.request != "" || opts.convert {
 			return fail("--init takes no other option than --root and --stack")
 		}
 		return runInit(ctx, o.Inits, cmp.Or(o.Version, version.String()), root, opts.stacks, stdout, fail)
 	}
-	if opts.elixirConfig {
-		if opts.check || opts.checkout != "" || opts.sha != "" {
-			return fail("--elixir-config takes no --check, --checkout or --sha")
+	if opts.needs || opts.request != "" || opts.convert {
+		if opts.needs == (opts.request != "") || opts.check && (opts.needs || opts.convert) {
+			return fail("--needs or --request, each with --root; --convert goes with both, --check only with --request")
+		}
+		if opts.convert {
+			load = elixirlist.LoadBefore
 		}
 		cfg, err := load(root)
 		if err != nil {
 			return failErr(err)
 		}
-		text, err := ElixirConfigJSON(cfg)
-		if err != nil {
-			return fail(err.Error())
+		if cfg.Elixir == nil {
+			return fail(fmt.Sprintf("--needs and --request need \"elixir\" in `stacks` of %s", projconfig.Name))
 		}
-		fmt.Fprintln(stdout, text)
-		return 0
-	}
-	if (opts.checkout != "") != (opts.sha != "") {
-		return fail("--checkout and --sha go together (Elixir mode, run by `mix buenzli.rules_sync`)")
+		if opts.needs {
+			if err := json.NewEncoder(stdout).Encode(needsOf(cfg)); err != nil {
+				return failErr(err)
+			}
+			return 0
+		}
+		if opts.convert {
+			if err := convert(ctx, root, opts.request, stdout, stderr); err != nil {
+				return failErr(err)
+			}
+			return 0
+		}
+		code, err := generateFor(ctx, root, cfg, opts, stdout, stderr)
+		if err != nil {
+			return failErr(err)
+		}
+		return code
 	}
 	cfg, err := load(root)
 	if err != nil {
 		return failErr(err)
 	}
-	elixir := cfg.Elixir != nil
-	if opts.checkout != "" {
-		if !elixir {
-			return fail(fmt.Sprintf("--checkout and --sha are Elixir mode and need \"elixir\" in `stacks` of %s", projconfig.Name))
-		}
-		if !hex40.MatchString(opts.sha) {
-			return fail(fmt.Sprintf("--sha must be the full 40-character sha that mix.lock pins, got %s", pycompat.ReprString(opts.sha)))
-		}
-	} else if elixir {
-		return fail(errElixirConfig().Error())
+	if cfg.Elixir != nil {
+		return failErr(errElixirConfig())
 	}
-	code, err = o.generate(ctx, root, cfg, opts, stdout, stderr)
+	code, err = generate(ctx, root, cfg, nil, opts.check, stdout, stderr)
 	if err != nil {
 		return failErr(err)
 	}
 	return code
+}
+
+// generateFor is generate for the request of the Elixir package.
+func generateFor(ctx context.Context, root string, cfg *projconfig.Config, opts options, stdout, stderr io.Writer) (int, error) {
+	req, err := rulerequest.Read(opts.request)
+	if err != nil {
+		return 0, err
+	}
+	if len(req.Apps) > 0 && cfg.OTPApp != nil {
+		return 0, errf("%s: remove `otp_app` (`mix buenzli.rules_sync --convert` does it): in an umbrella Mix names the apps; one whose folder below lib/ has another name takes `paths` in [overrides]", projconfig.Name)
+	}
+	for _, folder := range []string{path.Dir(outDir), outDir} {
+		if fi, err := os.Lstat(filepath.Join(root, folder)); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return 0, errf("%s is a symlink; replace it with a folder: the rule files are never written through a link", folder)
+		}
+	}
+	warnMissingFolders(root, cfg, req, stderr)
+	return generate(ctx, root, cfg, req, opts.check, stdout, stderr)
 }

@@ -2,24 +2,17 @@
 package gotool
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/capbuf"
-	"github.com/Che4ter/agent-buenzli/core/go/childenv"
 	"github.com/Che4ter/agent-buenzli/core/go/proctree"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 )
-
-// waitDelay is how long a killed child is waited for before its pipes are closed (unit: time.Duration).
-const waitDelay = 2 * time.Second
 
 // leftOutCap bounds the output that LeftOut reads (unit: bytes; unmeasured).
 const leftOutCap = 1 << 20
@@ -33,20 +26,11 @@ var ErrToolchain = errors.New("the module's Go toolchain is not available")
 // the Go that the project's own commands run.
 func Env() []string { return append(os.Environ(), "GOPROXY=off") }
 
-// A Child is one run of a tool.
-type Child struct {
-	Dir  string
-	Env  []string // the whole environment; PWD becomes Dir (not for an empty Dir, not on Windows)
-	Argv []string // the program and its arguments; not empty
-	// Stdin is what the child reads; nil = nothing.
-	Stdin []byte
-	// OutputCap bounds what is kept of stdout and of stderr each (unit: bytes).
-	OutputCap int
-}
-
-// Output is what a Child printed.
+// Output is what a tool printed and how it ended.
 type Output struct {
 	Stdout, Stderr string
+	Code           int    // as toolrun.Output.Code
+	Status         string // as toolrun.Output.Status
 	// Cut reports that one of the streams went over the cap.
 	Cut bool
 	// Toolchain wraps ErrToolchain and names the line of stderr with which the go command refused
@@ -54,20 +38,12 @@ type Output struct {
 	Toolchain error
 }
 
-// Run runs c until it ends or ctx does; the child ends with everything it started. The error is
-// that of the run: an *exec.ExitError for a non-zero exit, one wrapping exec.ErrNotFound when the
-// program is not there. The output is returned with an error too.
-func Run(ctx context.Context, c Child) (Output, error) {
-	cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
-	cmd.Dir, cmd.Env = c.Dir, childenv.WithPWD(c.Env, c.Dir)
-	out, errOut := capbuf.New(c.OutputCap), capbuf.New(c.OutputCap)
-	cmd.Stdout, cmd.Stderr = out, errOut
-	if c.Stdin != nil {
-		cmd.Stdin = bytes.NewReader(c.Stdin)
-	}
-	cmd.WaitDelay = waitDelay
-	err := proctree.Run(ctx, cmd, proctree.Group)
-	res := Output{Stdout: out.String(), Stderr: errOut.String(), Cut: out.Cut() || errOut.Cut()}
+// Run is toolrun.Run for a tool of Go, whose Scope it sets: a process group that ends with the child.
+// MaxOut caps stderr too. The caller gives the Env (see Env).
+func Run(ctx context.Context, c toolrun.Call) (Output, error) {
+	c.Scope, c.MaxErr = proctree.Group, c.MaxOut
+	out, err := toolrun.Run(ctx, c)
+	res := Output{Stdout: string(out.Stdout), Stderr: string(out.Stderr), Code: out.Code, Status: out.Status, Cut: out.StdoutTruncated || out.StderrTruncated}
 	for line := range strings.Lines(res.Stderr) {
 		// "go.mod requires go >= 1.99 (running go 1.27; GOTOOLCHAIN=local)", or after a line "downloading"
 		// "download go1.99 for linux/amd64: toolchain not available"
@@ -122,18 +98,20 @@ const leftOutFormat = `{{.Dir}}{{range .IgnoredGoFiles}}{{"\n\t"}}{{.}}{{end}}`
 // asks `go list` with the environment env, since only the go command knows the tags, cgo and
 // release that count there; with an error, which says that this is not known, it is nil.
 func LeftOut(ctx context.Context, mod string, env, files []string) ([]string, error) {
-	argv := []string{"go", "list", "-e", "-find", "-f", leftOutFormat}
+	args := []string{"list", "-e", "-find", "-f", leftOutFormat}
 	for _, f := range files {
-		if arg := "./" + filepath.ToSlash(RelTo(mod, filepath.Dir(f))); !slices.Contains(argv, arg) {
-			argv = append(argv, arg)
+		if arg := "./" + filepath.ToSlash(RelTo(mod, filepath.Dir(f))); !slices.Contains(args, arg) {
+			args = append(args, arg)
 		}
 	}
-	res, err := Run(ctx, Child{Dir: mod, Env: env, Argv: argv, OutputCap: leftOutCap})
+	res, err := Run(ctx, toolrun.Call{Dir: mod, Env: env, Name: "go", Args: args, MaxOut: leftOutCap})
 	switch {
 	case res.Toolchain != nil:
 		return nil, res.Toolchain
 	case err != nil:
 		return nil, fmt.Errorf("go list: %w: %s", err, FirstLine(res.Stderr))
+	case res.Code != 0:
+		return nil, fmt.Errorf("go list: %s: %s", res.Status, FirstLine(res.Stderr))
 	case res.Cut:
 		return nil, errors.New("go list: output over the cap")
 	}

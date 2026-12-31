@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; partly superseded by ADR-0015 (two generators)
 date: 2026-12-08
 decision-makers: owner
 category: architecture

@@ -37,6 +37,26 @@ type Def struct {
 // logger (hooklog.FromContext).
 type Detector func(ctx context.Context, start, top string) (root string, err error)
 
+// FileRoot is a Detector for the stack name: the nearest folder of project.Ancestors that holds a
+// regular file of one of names (project.Nearest). A project with Git whose root buenzli.toml lists the
+// stack has it even when the walk finds no such file (the packages are nested): the root is then top.
+// Shell events, which detect from the working folder or that of a commit, rely on this.
+func FileRoot(name string, names ...string) Detector {
+	return func(ctx context.Context, start, top string) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		root, err := project.Nearest(start, top, names...)
+		if root != "" || top == "" {
+			return root, err
+		}
+		if pc, cerr := projconfig.Read(top); cerr == nil && pc.Written().Lists(name) {
+			return top, nil
+		}
+		return "", err
+	}
+}
+
 func logStack(ctx context.Context, name, reason, err string) {
 	record := map[string]any{"outcome": "error", "reason": reason, "stack": name}
 	if err != "" {

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
@@ -20,9 +21,9 @@ type unit struct {
 
 // miss is a package whose workspace cargo did not tell: its files are not checked.
 type miss struct {
-	manifest string           // the package's Cargo.toml
-	root     string           // the workspace folder, read from the manifests alone
-	out      cargoproj.Output // of `cargo metadata`; its Stderr is for cargoproj.Classify
+	manifest string         // the package's Cargo.toml
+	root     string         // the workspace folder, read from the manifests alone
+	out      toolrun.Output // of `cargo metadata`; its Stderr is for cargoproj.Classify
 	err      error
 }
 

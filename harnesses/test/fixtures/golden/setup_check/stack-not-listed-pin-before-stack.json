@@ -1,0 +1,64 @@
+{
+  "name": "stack-not-listed-pin-before-stack",
+  "dispatch": "setup-check.json",
+  "env": {
+    "HOME": "@HOME@"
+  },
+  "steps": [
+    {
+      "bin": "rtk",
+      "script": "#!/bin/sh\nexit 0\n"
+    },
+    {
+      "git": [
+        "init",
+        "-q"
+      ]
+    },
+    {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/Cargo.toml",
+      "text": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.7.0\"\nstacks = []\n"
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "pin"
+      ]
+    }
+  ],
+  "calls": [
+    {
+      "harness": "claude",
+      "event": "session_start",
+      "payload_file": "claude/session_start_startup.json",
+      "payload_set": {
+        "source": "startup"
+      },
+      "expect": {
+        "exit": 0,
+        "context": {
+          "event": "SessionStart",
+          "contains": [
+            "stack that `stacks` of the buenzli.toml at @PROJECT_Q@ does not list (\"rust\"), so that stack's rules are not delivered. The empty list also switches off any hooks of that stack. Fix: The pinned playbook v0.7.0 does not have \"rust\" yet, so the pin moves first. Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. If an item on this pin is in this session too, it is the same move: do it once for both. The entry in `stacks` comes after that: start a new session then, and the check says how. Decline: @LAUNCHER_Q@ setup decline core.stacks_off --root @PROJECT_Q@ --data-dir @DATA_Q@"
+          ]
+        }
+      }
+    }
+  ]
+}

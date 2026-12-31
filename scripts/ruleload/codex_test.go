@@ -79,7 +79,7 @@ func TestCodexRustEditBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			proj := filepath.Join(tmp, "project")
-			if err := writeModuleProject(t.Context(), bin, repo, sha, proj, "rust", setAll); err != nil {
+			if err := writeProject(t.Context(), bin, repo, sha, proj, "rust", setAll); err != nil {
 				t.Fatal(err)
 			}
 			for _, path := range []string{lib, binary, client} {

@@ -16,7 +16,7 @@ import (
 )
 
 // TestProbeTimeoutLeavesChildInCallerGroup: a Mise probe that times out returns within
-// probeWaitDelay although its child holds stdout; the child is in the caller's group.
+// probeWait although its child holds stdout; the child is in the caller's group.
 func TestProbeTimeoutLeavesChildInCallerGroup(t *testing.T) {
 	s := newSandbox(t)
 	marker := filepath.Join(s.root, "child.pid")
@@ -31,7 +31,7 @@ func TestProbeTimeoutLeavesChildInCallerGroup(t *testing.T) {
 		t.Fatalf("probe(ls) err = %v, want DeadlineExceeded", err)
 	}
 	proctreetest.AssertInCallerGroup(t, marker)
-	if limit := time.Second + probeWaitDelay + 2*time.Second; elapsed > limit {
+	if limit := time.Second + probeWait + 2*time.Second; elapsed > limit {
 		t.Errorf("probe(ls) took %v after a 1 s budget, want at most %v", elapsed, limit)
 	}
 }

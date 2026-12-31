@@ -51,7 +51,7 @@ func TestWriteResolvesRelativeRepoAgainstRepoBase(t *testing.T) {
 	t.Setenv("BUENZLI_CHECKOUT", "")
 	root := androidProject(t, "./"+filepath.Base(repo))
 	req := WriteRequest{Root: root, RepoBase: filepath.Dir(repo)}
-	o := Options{UmbrellaReader: stubReader}
+	o := Options{}
 	var stderr bytes.Buffer
 	if _, err := o.Write(t.Context(), req, &stderr); err != nil {
 		t.Fatalf("Write(%+v) = %v", req, err)

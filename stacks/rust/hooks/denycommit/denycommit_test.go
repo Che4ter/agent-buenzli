@@ -15,6 +15,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/internal/rusttest"
 )
@@ -45,12 +46,12 @@ func logged(message string) string {
 
 // stub answers every cargo call with out and err and keeps the calls.
 type stub struct {
-	out   cargoproj.Output
+	out   toolrun.Output
 	err   error
-	calls []cargoproj.Call
+	calls []toolrun.Call
 }
 
-func (s *stub) run(_ context.Context, c cargoproj.Call) (cargoproj.Output, error) {
+func (s *stub) run(_ context.Context, c toolrun.Call) (toolrun.Output, error) {
 	s.calls = append(s.calls, c)
 	return s.out, s.err
 }
@@ -64,7 +65,7 @@ func (s *stub) folders() []string {
 }
 
 func says(code int, stderr string) *stub {
-	return &stub{out: cargoproj.Output{Code: code, Stderr: []byte(stderr)}}
+	return &stub{out: toolrun.Output{Code: code, Stderr: []byte(stderr)}}
 }
 
 func write(t *testing.T, root, name, text string) {
@@ -134,7 +135,7 @@ func TestErrorsAreToldOnce(t *testing.T) {
 		diagnostic("warning", "duplicate", "syn", "found 2 duplicate entries for crate 'syn'")+summary)
 	banned := "- banned: crate 'evil = 1.0.0' is explicitly banned"
 	want(t, handle(t.Context(), t, s, root, env), header, banned)
-	if diff := cmp.Diff([]cargoproj.Call{{Dir: root, Name: "cargo", Args: args, MaxErr: maxOutput}}, s.calls); diff != "" {
+	if diff := cmp.Diff([]toolrun.Call{{Dir: root, Name: "cargo", Args: args, MaxErr: maxOutput}}, s.calls); diff != "" {
 		t.Errorf("calls (-want +got):\n%s", diff)
 	}
 	want(t, handle(t.Context(), t, s, root, env), "cargo deny: 1 error told before is still open in the workspace.")
@@ -239,28 +240,28 @@ func TestNotCheckedIsToldOnce(t *testing.T) {
 	}
 	const see = "Run the command there to see the whole error"
 	for name, tc := range map[string]struct {
-		out  cargoproj.Output
+		out  toolrun.Output
 		err  error
 		want string
 	}{
 		"no cargo":      {err: &exec.Error{Name: "cargo", Err: exec.ErrNotFound}, want: skipLine("cargo is not on PATH", "Put cargo on PATH")},
-		"no cargo-deny": {out: cargoproj.Output{Code: 101, Stderr: []byte("error: no such command: `deny`\n\nhelp: a command with a similar name exists: `bench`\n")}, want: skipLine("cargo-deny is not installed", "Run cargo install --locked cargo-deny, or put its release binary on PATH")},
-		"no toolchain": {out: cargoproj.Output{Code: 1, Stderr: []byte("error: toolchain '1.70.0-x86_64-unknown-linux-gnu' is not installed\nhelp: run `rustup toolchain install` to install it\n")},
+		"no cargo-deny": {out: toolrun.Output{Code: 101, Stderr: []byte("error: no such command: `deny`\n\nhelp: a command with a similar name exists: `bench`\n")}, want: skipLine("cargo-deny is not installed", "Run cargo install --locked cargo-deny, or put its release binary on PATH")},
+		"no toolchain": {out: toolrun.Output{Code: 1, Stderr: []byte("error: toolchain '1.70.0-x86_64-unknown-linux-gnu' is not installed\nhelp: run `rustup toolchain install` to install it\n")},
 			want: skipLine("the toolchain rust-toolchain.toml names is not installed (the hooks never download)", "Run rustup toolchain install")},
-		"not downloaded": {out: cargoproj.Output{Code: 1, Stderr: []byte(both(offline))},
+		"not downloaded": {out: toolrun.Output{Code: 1, Stderr: []byte(both(offline))},
 			want: skipLine("a dependency is not downloaded (the hooks never download)", "Run cargo fetch and commit Cargo.lock if it changed")},
-		"no lock file":  {out: cargoproj.Output{Code: 1, Stderr: []byte(both(locked("create")))}, want: skipLine("Cargo.lock is missing", "Run cargo generate-lockfile")},
-		"old lock file": {out: cargoproj.Output{Code: 1, Stderr: []byte(both(locked("update")))}, want: skipLine("Cargo.lock does not match the manifests", "Run cargo check and commit Cargo.lock")},
-		"broken configuration": {out: cargoproj.Output{Code: 1, Stderr: []byte(logged("failed to parse config from '/w/deny.toml': unexpected eof encountered"))},
+		"no lock file":  {out: toolrun.Output{Code: 1, Stderr: []byte(both(locked("create")))}, want: skipLine("Cargo.lock is missing", "Run cargo generate-lockfile")},
+		"old lock file": {out: toolrun.Output{Code: 1, Stderr: []byte(both(locked("update")))}, want: skipLine("Cargo.lock does not match the manifests", "Run cargo check and commit Cargo.lock")},
+		"broken configuration": {out: toolrun.Output{Code: 1, Stderr: []byte(logged("failed to parse config from '/w/deny.toml': unexpected eof encountered"))},
 			want: skipLine("cargo deny: error: failed to parse config from '/w/deny.toml': unexpected eof encountered", see)},
-		"unknown key": {out: cargoproj.Output{Code: 1, Stderr: []byte(`{"fields":{"code":"unexpected-keys","labels":[{"column":1,"line":8,"message":"","span":"foo"}],"message":"found 1 unexpected keys","severity":"error"},"type":"diagnostic"}` + "\n" + logged("failed to deserialize config from '/w/deny.toml'"))},
+		"unknown key": {out: toolrun.Output{Code: 1, Stderr: []byte(`{"fields":{"code":"unexpected-keys","labels":[{"column":1,"line":8,"message":"","span":"foo"}],"message":"found 1 unexpected keys","severity":"error"},"type":"diagnostic"}` + "\n" + logged("failed to deserialize config from '/w/deny.toml'"))},
 			want: skipLine("cargo deny: deny.toml:8: \"foo\": found 1 unexpected keys", see)},
-		"several mistakes": {out: cargoproj.Output{Code: 1, Stderr: []byte(badConfig("custom", "MIIT", 2, "", "unknown term") + badConfig("wanted", "MIT", 5, "expected an array", "") + badConfig("custom", "A", 6, "", "unknown term") + badConfig("custom", "B", 7, "", "unknown term") + logged("failed to validate configuration file /w/deny.toml"))},
+		"several mistakes": {out: toolrun.Output{Code: 1, Stderr: []byte(badConfig("custom", "MIIT", 2, "", "unknown term") + badConfig("wanted", "MIT", 5, "expected an array", "") + badConfig("custom", "A", 6, "", "unknown term") + badConfig("custom", "B", 7, "", "unknown term") + logged("failed to validate configuration file /w/deny.toml"))},
 			want: skipLine("cargo deny: deny.toml:2: \"MIIT\": unknown term; deny.toml:5: \"MIT\": expected an array; deny.toml:6: \"A\": unknown term; 1 more", see)},
-		"errors unread": {out: cargoproj.Output{Code: 2, Stderr: []byte(summary)}, want: skipLine("cargo deny: it ended with code 2 and no error that this hook can read", see)},
-		"broken member": {out: cargoproj.Output{Code: 1, Stderr: []byte(logged("`cargo metadata` exited with an error: error: extra characters"))}, want: skipLine("cargo deny: error: extra characters", see)},
-		"killed":        {out: cargoproj.Output{Code: -1}, want: skipLine("cargo deny: it ended without a summary", see)},
-		"output cut":    {out: cargoproj.Output{Code: 2, StderrTruncated: true, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned"))}, want: "Not checked by cargo deny (its output is too long for this hook): the project root" + seeAll},
+		"errors unread": {out: toolrun.Output{Code: 2, Stderr: []byte(summary)}, want: skipLine("cargo deny: it ended with code 2 and no error that this hook can read", see)},
+		"broken member": {out: toolrun.Output{Code: 1, Stderr: []byte(logged("`cargo metadata` exited with an error: error: extra characters"))}, want: skipLine("cargo deny: error: extra characters", see)},
+		"killed":        {out: toolrun.Output{Code: -1}, want: skipLine("cargo deny: it ended without a summary", see)},
+		"output cut":    {out: toolrun.Output{Code: 2, StderrTruncated: true, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned"))}, want: "Not checked by cargo deny (its output is too long for this hook): the project root" + seeAll},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, env := changed(t), model.HookEnv{DataDir: t.TempDir()}
@@ -273,7 +274,7 @@ func TestNotCheckedIsToldOnce(t *testing.T) {
 
 func TestEndOfTheBudgetIsToldEachTime(t *testing.T) {
 	root, env := changed(t), model.HookEnv{DataDir: t.TempDir()}
-	s := &stub{out: cargoproj.Output{Code: -1, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned"))}, err: context.DeadlineExceeded}
+	s := &stub{out: toolrun.Output{Code: -1, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned"))}, err: context.DeadlineExceeded}
 	for range 2 {
 		want(t, handle(t.Context(), t, s, root, env), "Not checked by cargo deny (time): the project root"+seeAll)
 	}
@@ -349,11 +350,11 @@ func TestManyLateWorkspaces(t *testing.T) {
 	root := repo(t, files)
 	write(t, root, "deny.toml", "# changed\n")
 	calls := 0
-	h := check(cargoproj.Seams{Run: func(context.Context, cargoproj.Call) (cargoproj.Output, error) {
+	h := check(cargoproj.Seams{Run: func(context.Context, toolrun.Call) (toolrun.Output, error) {
 		if calls++; calls > 1 {
-			return cargoproj.Output{Code: -1}, context.DeadlineExceeded
+			return toolrun.Output{Code: -1}, context.DeadlineExceeded
 		}
-		return cargoproj.Output{Code: 2, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned") + summary)}, nil
+		return toolrun.Output{Code: 2, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned") + summary)}, nil
 	}})
 	ev := model.Event{Kind: model.PreShell, Cwd: root, Root: root, SessionID: "s", Command: "git commit -m x"}
 	env := model.HookEnv{DataDir: t.TempDir(), Budget: model.Budget{Unit: model.Bytes, Max: 10_000}, Room: 1000}

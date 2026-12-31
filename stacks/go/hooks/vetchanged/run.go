@@ -13,6 +13,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gowork"
 )
@@ -83,16 +84,15 @@ func (e *loadError) Unwrap() error { return errFailed }
 
 // run runs name with args in dir under ctx. err is errNoGo (name not found), errTimeout (ctx
 // ended), gotool.ErrToolchain (the module asks for a toolchain that is not installed), errCut (an
-// output over outputCap) or errFailed (it could not start); a non-zero exit is no error, its code is returned.
+// output over outputCap) or errFailed (it could not start, or a signal ended it); a non-zero exit is no error, its code is returned.
 func (t goTools) run(ctx context.Context, dir, name string, args ...string) (stdout, stderr string, code int, err error) {
-	return t.child(ctx, gotool.Child{Dir: dir, Argv: append([]string{name}, args...), OutputCap: outputCap})
+	return t.child(ctx, toolrun.Call{Dir: dir, Name: name, Args: args, MaxOut: outputCap})
 }
 
 // child is run for c, whose environment it sets.
-func (t goTools) child(ctx context.Context, c gotool.Child) (stdout, stderr string, code int, err error) {
+func (t goTools) child(ctx context.Context, c toolrun.Call) (stdout, stderr string, code int, err error) {
 	c.Env = t.env()
 	res, runErr := gotool.Run(ctx, c)
-	var exit *exec.ExitError
 	switch {
 	case errors.Is(runErr, exec.ErrNotFound):
 		return "", "", 0, errNoGo
@@ -102,12 +102,12 @@ func (t goTools) child(ctx context.Context, c gotool.Child) (stdout, stderr stri
 		return "", "", 0, res.Toolchain
 	case res.Cut:
 		return "", "", 0, errCut
-	case errors.As(runErr, &exit):
-		return res.Stdout, res.Stderr, exit.ExitCode(), nil
 	case runErr != nil:
 		return "", "", 0, fmt.Errorf("%w: %v", errFailed, runErr)
+	case res.Code < 0: // a signal ended it
+		return "", "", 0, fmt.Errorf("%w: %s", errFailed, res.Status)
 	}
-	return res.Stdout, res.Stderr, 0, nil
+	return res.Stdout, res.Stderr, res.Code, nil
 }
 
 func (t goTools) forModule(ctx context.Context, modRoot string) (tools, error) {
@@ -138,7 +138,7 @@ func (t goTools) gofmt(ctx context.Context, goroot, file string, source []byte) 
 		return nil, fmt.Errorf("%w in %s", errNoGofmt, filepath.Dir(tool))
 	}
 	source = bytes.ReplaceAll(source, []byte("\r\n"), []byte("\n"))
-	out, stderr, code, err := t.child(ctx, gotool.Child{Dir: filepath.Dir(file), Argv: []string{tool, "-d"}, Stdin: source, OutputCap: formatCap})
+	out, stderr, code, err := t.child(ctx, toolrun.Call{Dir: filepath.Dir(file), Name: tool, Args: []string{"-d"}, Stdin: source, MaxOut: formatCap})
 	switch {
 	case err != nil:
 		return nil, err

@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/Che4ter/agent-buenzli/core/go/changes"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/ownrules"
 	"github.com/Che4ter/agent-buenzli/core/go/plugins"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
@@ -33,52 +33,45 @@ const (
 	goplsPlugin = "gopls-lsp"
 )
 
+// citedCheck is a check of staticcheck with the Go rules that cite it.
+type citedCheck struct {
+	id    string
+	rules []string
+}
+
 // citedChecks are the staticcheck checks the Go rules cite that staticcheck leaves off by default.
-var citedChecks = []string{"ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"}
+var citedChecks = []citedCheck{
+	{"ST1000", []string{"GO-32"}},
+	{"ST1003", []string{"GO-02", "GO-03"}},
+	{"ST1016", []string{"GO-19"}},
+	{"ST1020", []string{"GO-31"}},
+	{"ST1021", []string{"GO-31"}},
+	{"ST1022", []string{"GO-31"}},
+}
 
 // defaultChecks is staticcheck's built-in checks list as far as citedChecks are concerned: all
 // checks, minus the non-default ones.
-var defaultChecks = append([]string{"all"}, prefixed("-", citedChecks)...)
-
-func prefixed(p string, list []string) []string {
-	out := make([]string, len(list))
-	for i, s := range list {
-		out[i] = p + s
+var defaultChecks = func() []string {
+	list := []string{"all"}
+	for _, c := range citedChecks {
+		list = append(list, "-"+c.id)
 	}
-	return out
-}
+	return list
+}()
 
 // ModuleRoots are the folders of the go.mod files Git tracks below top (the Git root) and the working
-// tree has, sorted,
-// at most maxModuleRoots: `git ls-files -- '*go.mod' ':!:**/testdata/**' ':!:vendor/**'`, bounded
-// by moduleRootsTimeout. A folder below a testdata or vendor folder is never a module root. A git
+// tree has, sorted, at most maxModuleRoots; the Git call is bounded by moduleRootsTimeout. A folder below a testdata or vendor folder is never a module root. A git
 // failure, the timeout and a cancelled ctx are errors.
 func ModuleRoots(ctx context.Context, top string) ([]string, error) {
-	args := []string{"ls-files", "-z", "--", "*go.mod", ":!:**/testdata/**", ":!:vendor/**"}
-	out, _, code, err := gitrun.Run(ctx, top, args, moduleRootsTimeout, false)
+	ctx, cancel := context.WithTimeout(ctx, moduleRootsTimeout)
+	defer cancel()
+	files, err := changes.TrackedNamed(ctx, top, "go.mod", "testdata", "vendor")
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files: %w", err)
+		return nil, err
 	}
-	if code != 0 {
-		return nil, fmt.Errorf("git ls-files: exit %d", code)
-	}
-	var roots []string
-	for _, rel := range strings.Split(string(out), "\x00") {
-		if path.Base(rel) != "go.mod" {
-			continue
-		}
-		dir := path.Dir(rel)
-		if slices.ContainsFunc(strings.Split(dir, "/"), func(s string) bool { return s == "testdata" || s == "vendor" }) {
-			continue
-		}
-		root := filepath.Join(top, filepath.FromSlash(dir))
-		if _, err := os.Lstat(filepath.Join(root, "go.mod")); errors.Is(err, fs.ErrNotExist) {
-			continue // deleted, not committed yet
-		}
-		roots = append(roots, root)
-		if len(roots) == maxModuleRoots {
-			break
-		}
+	roots := make([]string, min(len(files), maxModuleRoots))
+	for i := range roots {
+		roots[i] = filepath.Dir(files[i])
 	}
 	slices.Sort(roots)
 	return roots, nil
@@ -129,7 +122,7 @@ func EachModule(ctx context.Context, p setup.Probe, check func(module string) (v
 		if !missing {
 			continue
 		}
-		all := map[string]string{"module": braces(mod)}
+		all := map[string]string{"module": setup.Names(mod)}
 		for k, v := range vars {
 			all[k] = v
 		}
@@ -149,7 +142,7 @@ func EachModule(ctx context.Context, p setup.Probe, check func(module string) (v
 
 // detectStaticcheckConf is the item go.staticcheck_conf: a module root whose staticcheck.conf
 // files, from the Git root down to the module root (merged as staticcheck merges them), leave one
-// of citedChecks off. staticcheck itself reads every staticcheck.conf up to the file-system
+// of citedChecks off; a check whose rules the project all replaces is not asked for. staticcheck itself reads every staticcheck.conf up to the file-system
 // root; one above the Git root is not the project's (no clone and no CI sees it), so it is not
 // read. Without Git only the module root's file counts. An unreadable or invalid file is an
 // error (the item is skipped).
@@ -159,8 +152,41 @@ func detectStaticcheckConf(ctx context.Context, p setup.Probe) (setup.Result, er
 		if err != nil {
 			return nil, false, err
 		}
-		return nil, !checksEnabled(lists), nil
+		replaced := replacedRules(mod, p.Top)
+		var wanted []string
+		for _, c := range citedChecks {
+			if slices.ContainsFunc(c.rules, func(id string) bool { return !replaced[id] }) {
+				wanted = append(wanted, c.id)
+			}
+		}
+		off := func(id string) bool { return slices.Contains(wanted, id) }
+		if !slices.ContainsFunc(checksOff(lists), off) {
+			return nil, false, nil
+		}
+		return map[string]string{
+			"checks": strings.Join(wanted, ", "),
+			"list":   `"` + strings.Join(wanted, `", "`) + `"`,
+		}, true, nil
 	})
+}
+
+// replacedRules are the ids that own rules replace in the folders from top (or in mod alone when top is
+// "" or not above it) down to mod. It fails open: the checks of a rule in an unread file are asked for.
+func replacedRules(mod, top string) map[string]bool {
+	folders := []string{mod}
+	if top != "" && project.Inside(top, mod) {
+		folders = slices.Collect(project.Ancestors(mod, top))
+	}
+	replaced := map[string]bool{}
+	for _, dir := range folders {
+		own, _ := ownrules.Of(dir) // what could be read counts
+		for _, r := range own {
+			for _, id := range r.Replaces {
+				replaced[id] = true
+			}
+		}
+	}
+	return replaced
 }
 
 // confChecks are the `checks` lists of the staticcheck.conf files from top (or mod alone when top
@@ -198,11 +224,11 @@ func confChecks(mod, top string) ([][]string, error) {
 	return lists, nil
 }
 
-// checksEnabled reports whether every check of citedChecks is on after merging lists (outermost
+// checksOff are the checks of citedChecks that are off after merging lists (outermost
 // first; nil = the file sets no checks) over defaultChecks, as staticcheck does: "inherit" stands
 // for the parent's list, later entries win, "-" turns a check off, "all" and "*" match every
 // check, "ST*" a category, "ST1*" a prefix; case is ignored.
-func checksEnabled(lists [][]string) bool {
+func checksOff(lists [][]string) (off []string) {
 	eff := defaultChecks
 	for _, l := range lists {
 		if l == nil {
@@ -218,12 +244,12 @@ func checksEnabled(lists [][]string) bool {
 		}
 		eff = merged
 	}
-	for _, id := range citedChecks {
-		if !checkOn(eff, id) {
-			return false
+	for _, c := range citedChecks {
+		if !checkOn(eff, c.id) {
+			off = append(off, c.id)
 		}
 	}
-	return true
+	return off
 }
 
 // checkOn reports whether id is on in the merged checks list (staticcheck's filterAnalyzerNames).

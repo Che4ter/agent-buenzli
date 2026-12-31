@@ -11,11 +11,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 )
 
 // answer is a RunFunc that returns out and err.
-func answer(out Output, err error) RunFunc {
-	return func(context.Context, Call) (Output, error) { return out, err }
+func answer(out toolrun.Output, err error) RunFunc {
+	return func(context.Context, toolrun.Call) (toolrun.Output, error) { return out, err }
 }
 
 func TestReadMetadata(t *testing.T) {
@@ -23,14 +25,14 @@ func TestReadMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var call Call
+	var call toolrun.Call
 	var left time.Duration
-	run := func(ctx context.Context, c Call) (Output, error) {
+	run := func(ctx context.Context, c toolrun.Call) (toolrun.Output, error) {
 		call = c
 		if deadline, ok := ctx.Deadline(); ok {
 			left = time.Until(deadline)
 		}
-		return Output{Stdout: data}, nil
+		return toolrun.Output{Stdout: data}, nil
 	}
 	got, _, err := ReadMetadata(t.Context(), run, "/w/crates/app")
 	if err != nil {
@@ -49,7 +51,7 @@ func TestReadMetadata(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ReadMetadata = %+v, want %+v", got, want)
 	}
-	wantCall := Call{Dir: "/w/crates/app", Name: "cargo", Args: []string{"metadata", "--no-deps", "--offline", "--format-version", "1"}, MaxOut: 16 << 20}
+	wantCall := toolrun.Call{Dir: "/w/crates/app", Name: "cargo", Args: []string{"metadata", "--no-deps", "--offline", "--format-version", "1"}, MaxOut: 16 << 20}
 	if !reflect.DeepEqual(call, wantCall) {
 		t.Errorf("ReadMetadata ran %+v, want %+v", call, wantCall)
 	}
@@ -67,7 +69,7 @@ func TestPathDependencies(t *testing.T) {
 		{"name": "a", "kind": "dev"},
 		{"name": "serde", "kind": null}]},
 		{"id": "p", "name": "patched", "manifest_path": "/w/libs/p/Cargo.toml", "targets": []}]}`
-	m, _, err := ReadMetadata(t.Context(), answer(Output{Stdout: []byte(data)}, nil), "/w/a")
+	m, _, err := ReadMetadata(t.Context(), answer(toolrun.Output{Stdout: []byte(data)}, nil), "/w/a")
 	if err != nil {
 		t.Fatalf("ReadMetadata = %v", err)
 	}
@@ -85,19 +87,19 @@ func TestReadMetadataFailures(t *testing.T) {
 	boom := errors.New("boom")
 	cases := []struct {
 		name string
-		out  Output
+		out  toolrun.Output
 		err  error
 		want error  // by errors.Is; nil: any error
 		text string // part of the message
 	}{
-		{"cargo exits 101", Output{Code: 101, Stderr: []byte(stderr)}, nil, ErrMetadata, "101"},
-		{"killed by a signal", Output{Code: -1}, nil, ErrMetadata, "-1"},
-		{"deadline", Output{Code: -1}, context.DeadlineExceeded, context.DeadlineExceeded, ""},
-		{"cancelled", Output{Code: -1}, context.Canceled, context.Canceled, ""},
-		{"no cargo", Output{}, exec.ErrNotFound, exec.ErrNotFound, ""},
-		{"another start error", Output{}, boom, boom, ""},
-		{"not JSON", Output{Stdout: []byte("warning: x")}, nil, nil, "parse cargo metadata"},
-		{"over the cap", Output{Stdout: bytes.Repeat([]byte(" "), 16<<20), StdoutTruncated: true}, nil, nil, "over the cap"},
+		{"cargo exits 101", toolrun.Output{Code: 101, Status: "exit status 101", Stderr: []byte(stderr)}, nil, ErrMetadata, "101"},
+		{"killed by a signal", toolrun.Output{Code: -1, Status: "signal: killed"}, nil, ErrMetadata, "signal: killed"},
+		{"deadline", toolrun.Output{Code: -1}, context.DeadlineExceeded, context.DeadlineExceeded, ""},
+		{"cancelled", toolrun.Output{Code: -1}, context.Canceled, context.Canceled, ""},
+		{"no cargo", toolrun.Output{}, exec.ErrNotFound, exec.ErrNotFound, ""},
+		{"another start error", toolrun.Output{}, boom, boom, ""},
+		{"not JSON", toolrun.Output{Stdout: []byte("warning: x")}, nil, nil, "parse cargo metadata"},
+		{"over the cap", toolrun.Output{Stdout: bytes.Repeat([]byte(" "), 16<<20), StdoutTruncated: true}, nil, nil, "over the cap"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,7 +119,7 @@ func TestReadMetadataFailures(t *testing.T) {
 
 // TestReadMetadataCutStderr: a cut stderr is no reason to call stdout over the cap.
 func TestReadMetadataCutStderr(t *testing.T) {
-	_, _, err := ReadMetadata(t.Context(), answer(Output{Stdout: []byte("{"), StderrTruncated: true}, nil), "d")
+	_, _, err := ReadMetadata(t.Context(), answer(toolrun.Output{Stdout: []byte("{"), StderrTruncated: true}, nil), "d")
 	if err == nil || strings.Contains(err.Error(), "over the cap") {
 		t.Errorf("ReadMetadata = %v, want a parse error that names no cap", err)
 	}
@@ -196,7 +198,7 @@ func TestRequiredFeatures(t *testing.T) {
 		t.Run(tc.required, func(t *testing.T) {
 			doc := `{"workspace_root":"/w","packages":[{"manifest_path":"/w/app/Cargo.toml","features":` + features + `,"dependencies":` + deps +
 				`,"targets":[{"name":"x","kind":["bin"],"required-features":` + tc.required + `}]}]}`
-			m, _, err := ReadMetadata(t.Context(), answer(Output{Stdout: []byte(doc)}, nil), "d")
+			m, _, err := ReadMetadata(t.Context(), answer(toolrun.Output{Stdout: []byte(doc)}, nil), "d")
 			if err != nil {
 				t.Fatalf("ReadMetadata = %v", err)
 			}

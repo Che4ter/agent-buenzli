@@ -129,7 +129,7 @@ func TestInitGoElixirRoot(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d: %s", code, stderr)
 	}
-	if want := "stacks  = [\"elixir\", \"go\"]\notp_app = \"demo\"\n\n[elixir]\n\n[code]\ngo = [\"auth/**/*.go\"]\n"; cfg != want {
+	if want := "stacks = [\"elixir\", \"go\"]\notp_app = \"demo\"\n\n[elixir]\n\n[code]\ngo = [\"auth/**/*.go\"]\n"; cfg != want {
 		t.Errorf("config %q, want %q", cfg, want)
 	}
 }

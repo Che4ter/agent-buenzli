@@ -92,9 +92,8 @@ func runInit(ctx context.Context, inits map[string]InitFunc, binary, root string
 		for _, p := range parts {
 			pin = cmp.Or(pin, p.Pin)
 		}
-		// the Elixir form: mix.lock pins the playbook, so no repo or ref; `stacks  =` with two
-		// spaces is the bytes the Elixir init has always written
-		text.WriteString("stacks  = " + jsonList(stacks) + "\n")
+		// the stack's lock file pins the playbook, so no repo or ref
+		text.WriteString("stacks = " + jsonList(stacks) + "\n")
 	} else {
 		// fetched from the playbook repository (core-only included): repo and ref name where from
 		text.WriteString("repo   = " + jsonStr(DefaultRepo) + "\n")
@@ -155,4 +154,12 @@ func validateInit(text string) string {
 		return err.Error()
 	}
 	return ""
+}
+
+func jsonList(items []string) string {
+	parts := make([]string, len(items))
+	for i, s := range items {
+		parts[i] = jsonStr(s)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
 }

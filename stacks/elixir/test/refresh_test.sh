@@ -3,11 +3,11 @@
 # from anywhere in this repo:
 #   sh stacks/elixir/test/refresh_test.sh
 # A temp playbook repo (this tree's core/ and stacks/) has two tags: an older one and the release of
-# VERSION. A temp Mix project pins the older one by git: and a local URL; a binary built here with the
-# release version moves it. Cases: success (one commit with the tag, one lock entry and the rules; the
-# project's tree, index, deps and _build as before; rules_sync --check passes on the branch), a second
-# run (refused, exit 1), an umbrella with the dependency in one app, a release tag that does not exist
-# (exit 2, no branch).
+# VERSION. A temp Mix project pins the older one by git: and a local URL and lists its rule files as
+# before 0.15; a binary built here with the release version moves it. Cases: success (one commit with
+# the tag, one lock entry, the rules and the short buenzli.toml; the project's tree, index, deps and
+# _build as before; rules_sync --check passes on the branch), a second run (refused, exit 1), an umbrella
+# with the dependency in one app, no list, `otp_app` and a rule file of its own, a release tag that does not exist (exit 2, no branch).
 # Needs elixir/mix, go and git; fetches Credo from Hex unless the Hex cache holds it. It writes below
 # its temp folder only (HOME, MIX_HOME, HEX_HOME and TMPDIR are in it; the Go build cache is not).
 # BUENZLI_REFRESH_TEST_KEEP=1 keeps the temp folder and prints its path.
@@ -52,7 +52,8 @@ hex_home=${HEX_HOME:-$HOME/.hex}
 mkdir -p "$tmp/home" "$tmp/mix" "$tmp/hex" "$tmp/tmp" || die "setup: temp folders"
 if [ -d "$mix_home" ]; then cp -R "$mix_home/." "$tmp/mix" || die "setup: copy the Mix home"; fi
 if [ -d "$hex_home/packages" ]; then cp -R "$hex_home/packages" "$tmp/hex" || die "setup: copy the Hex cache"; fi
-unset MIX_ENV MIX_TARGET MIX_EXS MIX_DEPS_PATH MIX_BUILD_PATH MIX_BUILD_ROOT MIX_LOCKFILE MIX_XDG \
+# Mise sets MIX_ARCHIVES, which wins over MIX_HOME: Hex would be replaced for every Mix on the machine.
+unset MIX_ENV MIX_TARGET MIX_EXS MIX_DEPS_PATH MIX_BUILD_PATH MIX_BUILD_ROOT MIX_LOCKFILE MIX_XDG MIX_ARCHIVES \
   XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 : >"$tmp/gitconfig"
 export HOME="$tmp/home" MIX_HOME="$tmp/mix" HEX_HOME="$tmp/hex" TMPDIR="$tmp/tmp" \
@@ -78,9 +79,8 @@ printf '# Changelog\n\n## %s\n\n### Upgrading from 0.1.0\n\nDo what the newer re
 
 dependency="{:buenzli_elixir, git: \"file://$play\", tag: \"$old\", subdir: \"stacks/elixir/checks\",
       only: [:dev, :test], runtime: false}"
-# rules_file <project>: the buenzli.toml and .gitignore of every project here
-rules_file() {
-  printf '/deps/\n/_build/\n' >"$1/.gitignore"
+# list_file <project>: the buenzli.toml as a project has it before 0.15, with one of the rule files
+list_file() {
   cat >"$1/buenzli.toml" <<'TOML'
 stacks  = ["elixir"]
 otp_app = "demo"
@@ -93,14 +93,24 @@ sources = ["stacks/elixir/rules/elixir.md"]
 paths   = ["lib/**"]
 TOML
 }
+# no_list <project>: what 0.14 took from an umbrella that wants the core rules only
+no_list() {
+  printf 'stacks  = ["elixir"]\notp_app = "web"\n' >"$1/buenzli.toml"
+  (cd "$1/.claude/rules" && find . -name '*.md' ! -name 'core-*' -exec rm {} +)
+  echo "# Our own words" >"$1/.claude/rules/testing.md"
+}
 # Mix's lock is off for the calls of the test itself, as `buenzli refresh` has it for its own: in a new
 # folder the second call can wait for itself for ever (childEnv in stacks/elixir/hooks/mixrefresh).
-# set_up <project>: fetches, writes the rules of the older release and commits all
+# set_up <project> <function that writes its config>: fetches, writes the rules of the older release and commits all. The older release is
+# this tree, so its generator gets the short form, and the config of the case takes its place for the commit.
 set_up() {
+  printf '/deps/\n/_build/\n' >"$1/.gitignore"
+  printf 'stacks = ["elixir"]\n' >"$1/buenzli.toml"
   if ! (cd "$1" && export MIX_OS_CONCURRENCY_LOCK=0 && mix deps.get && mix buenzli.rules_sync) >"$tmp/setup.log" 2>&1; then
     cat "$tmp/setup.log" >&2
     die "setup: the project at the older release"
   fi
+  "$2" "$1"
   commit "$1" project || die "setup: commit the project"
 }
 # refresh <project>: sets code; the report is in $tmp/out, the rest in $tmp/err
@@ -120,13 +130,13 @@ nothing_left() { # nothing_left <case> <project>
   [ -z "$(find "$TMPDIR" -maxdepth 1 -name 'buenzli-refresh-*')" ] || die "$1: a temp folder is left"
 }
 # moved <case> <project> <mix.exs of the dependency>: the branch is one commit on HEAD that changes the
-# tag, one lock entry and the rules, and nothing else
+# tag, one lock entry, the rules and the form of buenzli.toml, and nothing else; $config is that file
 moved() {
   [ "$code" = 0 ] || shown "$1: exit $code, want 0"
   grep -qx "Branch: $branch" "$tmp/out" || shown "$1: the report names no branch"
   [ "$(git -C "$2" rev-parse "$branch^")" = "$(git -C "$2" rev-parse HEAD)" ] || die "$1: the branch is not one commit on HEAD"
   files=$(git -C "$2" diff --name-only HEAD "$branch") || die "$1: diff"
-  other=$(printf '%s\n' "$files" | grep -v -e "^$3\$" -e '^mix\.lock$' -e '^\.claude/rules/')
+  other=$(printf '%s\n' "$files" | grep -v -e "^$3\$" -e '^mix\.lock$' -e '^buenzli\.toml$' -e '^\.claude/rules/')
   [ -z "$other" ] || die "$1: the commit changes $other"
   git -C "$2" show "HEAD:$3" | sed "s/tag: \"$old\"/tag: \"$new\"/" >"$tmp/want"
   git -C "$2" show "$branch:$3" | cmp -s - "$tmp/want" || die "$1: $3 differs in more or less than the tag"
@@ -134,6 +144,7 @@ moved() {
     die "$1: mix.lock does not differ in one line"
   git -C "$2" diff HEAD "$branch" -- mix.lock | grep -q '^+ *"buenzli_elixir":' || die "$1: the lock entry is another's"
   git -C "$2" grep -q 'A line that the newer release adds.' "$branch" -- .claude/rules || die "$1: the rules are not the new ones"
+  config=$(git -C "$2" show "$branch:buenzli.toml") || die "$1: buenzli.toml"
   nothing_left "$1" "$2"
 }
 
@@ -152,15 +163,20 @@ defmodule Demo.MixProject do
   end
 end
 MIX
-rules_file "$proj"
 echo "a project" >"$proj/README.md"
-set_up "$proj"
+set_up "$proj" list_file
 echo "changed, not committed" >>"$proj/README.md"
 echo "not tracked" >"$proj/notes.txt"
 
 state "$proj" >"$tmp/before" || die "setup: the state of the project"
 refresh "$proj"
 moved success "$proj" mix.exs
+case $config in
+*elixir.files*) die "success: buenzli.toml still lists the files" ;;
+*'[overrides."elixir.md"]'*) ;;
+*) die "success: the globs of elixir.md are gone: $config" ;;
+esac
+grep -q '^- buenzli.toml: 1 entries of ' "$tmp/out" || shown "success: the report does not name the conversion"
 grep -q 'Do what the newer release says.' "$tmp/out" || shown "success: the report lacks the upgrading section"
 state "$proj" >"$tmp/after" || die "success: the state of the project"
 diff "$tmp/before" "$tmp/after" >&2 || die "success: the project changed"
@@ -203,12 +219,14 @@ defmodule Web.MixProject do
   end
 end
 MIX
-rules_file "$umbrella"
 cp -R "$proj/_build" "$umbrella" || die "setup: copy _build"
-set_up "$umbrella"
+set_up "$umbrella" no_list
 state "$umbrella" >"$tmp/before" || die "setup: the state of the umbrella"
 refresh "$umbrella"
 moved umbrella "$umbrella" apps/web/mix.exs
+[ "$config" = "$(printf 'stacks  = ["elixir"]\n\n[overrides."testing.md"]\nskip = true')" ] || die "umbrella: buenzli.toml is $config"
+git -C "$umbrella" diff --quiet HEAD "$branch" -- .claude/rules/testing.md || die "umbrella: its own rule file changed"
+grep -q '^- new, and loaded from now on: .*ecto.md' "$tmp/out" || shown "umbrella: the report does not name the new files"
 state "$umbrella" >"$tmp/after" || die "umbrella: the state of the project"
 diff "$tmp/before" "$tmp/after" >&2 || die "umbrella: the project changed"
 

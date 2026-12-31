@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/refresh"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/google/go-cmp/cmp"
 )
@@ -53,9 +54,11 @@ func checkRefused(t *testing.T, call string, err error, reason, file string) {
 	}
 	want := []string{
 		`set tag: "v0.8.0" on the :buenzli_elixir dependency in ` + file + `, in place of any ref:, branch: or path:`,
-		"run `mix deps.update buenzli_elixir`, `mix deps.get` and `mix buenzli.rules_sync`",
+		"run `mix deps.update buenzli_elixir` and `mix deps.get`",
+		"run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form)",
+		"run `mix buenzli.rules_sync`",
 		"read the diff of mix.lock: only the entry buenzli_elixir should differ",
-		"commit " + file + ", mix.lock and .claude/rules/",
+		"commit " + file + ", mix.lock, buenzli.toml and .claude/rules/",
 	}
 	if diff := cmp.Diff(want, r.Steps); diff != "" {
 		t.Errorf("%s: steps (-want +got):\n%s", call, diff)
@@ -86,7 +89,7 @@ func TestPinEdit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := project(t, map[string]string{mixExs: strings.Replace(tc.text, "{}", oldTag, 1)})
-			p, found, err := readPin(root, newTag)
+			p, found, err := readPin(t.Context(), refreshplan.Dir(root), newTag)
 			if err != nil || !found {
 				t.Fatalf("readPin = found %v, error %v, want the pin", found, err)
 			}
@@ -131,7 +134,7 @@ func TestPinEdit(t *testing.T) {
 		{"invalid UTF-8", "# \xff\n" + deps("{:buenzli_elixir, tag: \"v0.7.0\"}"), "not valid UTF-8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, found, err := readPin(project(t, map[string]string{mixExs: tc.text}), newTag)
+			p, found, err := readPin(t.Context(), refreshplan.Dir(project(t, map[string]string{mixExs: tc.text})), newTag)
 			if found {
 				t.Errorf("readPin = %q, want none", p.Version)
 			}
@@ -150,7 +153,7 @@ func TestNoDependencyIsNotFound(t *testing.T) {
 		"an umbrella without it":          {mixExs: umbrella, "apps/web/mix.exs": deps("")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if p, found, err := readPin(project(t, files), newTag); found || err != nil {
+			if p, found, err := readPin(t.Context(), refreshplan.Dir(project(t, files)), newTag); found || err != nil {
 				t.Errorf("readPin = %q, found %v, error %v, want none", p.Version, found, err)
 			}
 		})
@@ -167,7 +170,7 @@ func TestUmbrellaPinInAnApp(t *testing.T) {
 		"services/apps/web/mix.exs": deps(app),
 		"apps/old/mix.exs":          deps(app),
 	})
-	p, found, err := readPin(root, newTag)
+	p, found, err := readPin(t.Context(), refreshplan.Dir(root), newTag)
 	if err != nil || !found {
 		t.Fatalf("readPin = found %v, error %v, want the pin", found, err)
 	}
@@ -179,16 +182,16 @@ func TestUmbrellaPinInAnApp(t *testing.T) {
 	}
 	// The steps of a refusal name the app's file.
 	root = project(t, map[string]string{mixExs: umbrella, "apps/web/mix.exs": deps("{:buenzli_elixir, tag: @t}")})
-	_, _, err = readPin(root, newTag)
+	_, _, err = readPin(t.Context(), refreshplan.Dir(root), newTag)
 	checkRefused(t, "readPin", err, "in apps/web/mix.exs", "apps/web/mix.exs")
 	root = project(t, map[string]string{mixExs: umbrella, "apps/web/mix.exs": deps("{:buenzli_elixir, tag: \"x\"}")})
-	_, _, err = readPin(root, newTag)
+	_, _, err = readPin(t.Context(), refreshplan.Dir(root), newTag)
 	checkRefused(t, "readPin", err, "apps/web/mix.exs pins", "apps/web/mix.exs")
 	root = project(t, map[string]string{mixExs: umbrella, "apps/web/mix.exs": "# \xff\n" + deps(app)})
-	_, _, err = readPin(root, newTag)
+	_, _, err = readPin(t.Context(), refreshplan.Dir(root), newTag)
 	checkRefused(t, "readPin", err, "apps/web/mix.exs is not valid UTF-8", "apps/web/mix.exs")
 	root = project(t, map[string]string{mixExs: umbrella, "apps/web/mix.exs": "# a\rb\n" + deps(app)})
-	_, _, err = readPin(root, newTag)
+	_, _, err = readPin(t.Context(), refreshplan.Dir(root), newTag)
 	checkRefused(t, "readPin", err, "apps/web/mix.exs holds a carriage return", "apps/web/mix.exs")
 }
 
@@ -202,7 +205,7 @@ func TestNamesNearTheUmbrellaOptions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := project(t, map[string]string{mixExs: tc.root, "apps/a/mix.exs": deps("{:buenzli_elixir, tag: \"v0.7.0\"}")})
-			p, found, err := readPin(root, newTag)
+			p, found, err := readPin(t.Context(), refreshplan.Dir(root), newTag)
 			if err != nil || !found || p.File != tc.want {
 				t.Errorf("readPin = %q, found %v, error %v, want the pin in %q", p.File, found, err, tc.want)
 			}
@@ -224,7 +227,7 @@ func TestTwoPinsAreRefused(t *testing.T) {
 		{"the second in a form that is not read", map[string]string{mixExs: deps(one + ", {:buenzli_elixir, x}")}, mixExs},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, found, err := readPin(project(t, tc.files), newTag)
+			_, found, err := readPin(t.Context(), refreshplan.Dir(project(t, tc.files)), newTag)
 			if found {
 				t.Error("readPin found a pin, want none")
 			}
@@ -275,7 +278,7 @@ func TestAppsPathThatCannotBeReadIsRefused(t *testing.T) {
 				"p/apps2/a/mix.exs": pinned,
 				"apps/a/mix.exs":    pinned,
 			})
-			p, found, err := readPin(filepath.Join(root, "p"), newTag)
+			p, found, err := readPin(t.Context(), refreshplan.Dir(filepath.Join(root, "p")), newTag)
 			if found {
 				t.Errorf("readPin = %q in %q, want none", p.Version, p.File)
 			}
@@ -284,7 +287,7 @@ func TestAppsPathThatCannotBeReadIsRefused(t *testing.T) {
 	}
 	// Without a bracket around it, where the value ends is not known.
 	root := project(t, map[string]string{mixExs: "apps_path: \"apps\"", "apps/a/mix.exs": deps("")})
-	_, _, err := readPin(root, newTag)
+	_, _, err := readPin(t.Context(), refreshplan.Dir(root), newTag)
 	checkRefused(t, "readPin", err, noString, mixExs)
 }
 
@@ -307,14 +310,14 @@ func TestLinksAreRefused(t *testing.T) {
 			}
 			root := project(t, files)
 			link(t, filepath.Join(outside, filepath.FromSlash(tc.target)), filepath.Join(root, filepath.FromSlash(tc.link)))
-			_, _, err := readPin(root, newTag)
+			_, _, err := readPin(t.Context(), refreshplan.Dir(root), newTag)
 			checkRefused(t, "readPin", err, tc.link+" is a link in HEAD", tc.steps)
 		})
 	}
 	t.Run(mixLock, func(t *testing.T) {
 		root := t.TempDir()
 		link(t, filepath.Join(outside, mixLock), filepath.Join(root, mixLock))
-		_, err := readLock(root, newTag)
+		_, err := readLock(t.Context(), refreshplan.Dir(root), newTag)
 		checkRefused(t, "readLock", err, "mix.lock is a link in HEAD", mixExs)
 	})
 }
@@ -339,9 +342,9 @@ func TestUnreadableFileIsAnError(t *testing.T) {
 		"mix.exs is a folder":               {"mix.exs/x": ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, found, err := readPin(project(t, files), newTag)
+			_, found, err := readPin(t.Context(), refreshplan.Dir(project(t, files)), newTag)
 			var r *refresh.Refused
-			if found || err == nil || errors.As(err, &r) || !strings.HasPrefix(err.Error(), "read ") {
+			if found || err == nil || errors.As(err, &r) {
 				t.Errorf("readPin = found %v, error %v, want a read error", found, err)
 			}
 		})

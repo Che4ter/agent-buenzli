@@ -4,15 +4,16 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/elixirlist"
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
@@ -26,9 +27,8 @@ const stacksOff = "core.stacks_off"
 // beside another stack's code, or with `repo` or `ref`. A file with
 // `repo` and `ref`, no `stacks` and no stack at the root is reported too: fetch-rules refuses it.
 // Without a config core.config makes the offer. The vars problem and fix carry the text; applied
-// to the file, the fix gives one that fetch-rules accepts. Where the version the project pins is
-// older than this plugin, the pinned playbook may not have the stack yet, so the fix also moves the
-// pin, or says to merge the refresh branch first (olderPinFix).
+// to the file, the fix gives one that fetch-rules accepts. Where the pinned playbook does not have the
+// stack yet, the fix is to move the pin first (pinFirst).
 func detectStacks(ctx context.Context, p Probe) (Result, error) {
 	root := p.Top
 	if root == "" {
@@ -64,7 +64,7 @@ func detectStacks(ctx context.Context, p Probe) (Result, error) {
 			res.Vars["problem"] += " The empty list also switches off any hooks of that stack."
 			res.DeclineAs = stacksOff
 		}
-		res.Vars["fix"] = olderPinFix(ctx, p, root, cfg, missing, res.Vars["fix"])
+		res.Vars["fix"] = pinFirst(ctx, p, root, cfg, missing, res.Vars["fix"])
 	case !cfg.HasStacks && cfg.HasRepo && cfg.HasRef:
 		res.Missing = true
 		res.Vars = map[string]string{
@@ -91,12 +91,9 @@ func elixirAt(p Probe, root string) bool {
 	return project.SameDir(root)(p.StackRoots["elixir"])
 }
 
-// exampleConfig is the Elixir config with every rule entry, where a file without one takes them.
-const exampleConfig = "https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/buenzli.toml.example"
-
 // missingStacks is the text for the stacks to add. What else the edit needs depends on whether the
-// resulting list holds elixir (the check of projconfig: then `otp_app` with the core rules, no
-// `repo` or `ref`, and the Mix task writes every stack's rules) or not (`repo` and `ref`).
+// resulting list holds elixir (the check of projconfig: then no `repo` or `ref`, and the Mix task
+// writes every stack's rules) or not (`repo` and `ref`).
 func missingStacks(cfg configState, missing []string) map[string]string {
 	names := quotedList(missing)
 	edits, command := stackEdits(cfg, missing)
@@ -122,14 +119,11 @@ func stackEdits(cfg configState, missing []string) ([]string, string) {
 	command := "{buenzli} fetch-rules --root {root}"
 	if listsElixir(cfg, missing) {
 		command = "mix buenzli.rules_sync in {root}"
-		if !cfg.CoreOff && !cfg.HasOTPApp {
+		if len(elixirlist.Names(cfg.parsed)) > 0 && !cfg.CoreOff && !cfg.HasOTPApp {
 			edits = append(edits, "add `otp_app = \"<app>\"` (the `app:` of mix.exs)")
 		}
 		if cfg.HasRepo || cfg.HasRef {
 			edits = append(edits, "remove "+repoAndRef(cfg))
-		}
-		if len(cfg.ElixirFiles) == 0 {
-			edits = append(edits, "add the [[elixir.files]] rule entries of "+exampleConfig+" (not its modules), with the app's name for demo_app")
 		}
 	} else {
 		edits = append(edits, elixirOnly(cfg)...)
@@ -143,111 +137,85 @@ func stackEdits(cfg configState, missing []string) ([]string, string) {
 	return edits, command
 }
 
-// olderPinFix is the fix for the missing stacks, told the version the project pins: today, the fix
-// without it, unless that version is older than this binary's release or cannot be compared with it.
-// A pin that `buenzli refresh` can move is moved by it before the edits, one whose refresh branch
-// waits is merged first (branchThere), and any other is set among the edits.
-func olderPinFix(ctx context.Context, p Probe, root string, cfg configState, missing []string, today string) string {
+// pinFirst is the fix for the missing stacks, told the version the project pins: add, the edit of
+// `stacks`, wherever the pinned playbook has them. Else the pin moves first, and the edit follows in a
+// later session; only where no refresh can be planned the edit moves the pin too.
+func pinFirst(ctx context.Context, p Probe, root string, cfg configState, missing []string, add string) string {
 	// The pin that holds after the edits: a list with elixir loses `ref`, and mix.lock pins.
 	elixir := listsElixir(cfg, missing)
-	pin, ref, kept := cfg.Ref, cfg.Ref, "`ref`"
+	pin := cfg.Ref
 	if elixir {
-		pin, ref, kept = "", "", "the tag of `buenzli_elixir` in mix.exs"
-		if read, ok := p.pinned["elixir"]; ok {
+		pin = ""
+		if pinner, ok := p.pinners["elixir"]; ok {
 			var err error
-			if pin, err = read(root); err != nil {
-				skipFile(p, filepath.Join(root, "mix.lock"), err) // no version: today's text
-				return today
+			if pin, err = pinner.Pinned(root); err != nil {
+				skipFile(p, filepath.Join(root, "mix.lock"), err) // no version
 			}
 		}
 	}
 	if pin == "" {
-		return today
+		return add
 	}
-	to, tag, release := versions.Release(cmp.Or(p.binary, version.String()))
-	target := strconv.Quote(tag)
-	if !release {
-		target = "the newest release tag (not a -rc one)"
+	target := "the newest release tag (not a -rc one)"
+	if _, tag, ok := versions.Release(cmp.Or(p.binary, version.String())); ok {
+		target = strconv.Quote(tag)
 	}
 	from, err := versions.Parse(pin)
 	switch {
-	case (err != nil || !release) && elixir:
-		return today + " If the Mix task answers `stacks/<name>/ not found in the dependency checkout`, set the tag of `buenzli_elixir` in mix.exs to " +
-			target + ", run `mix deps.update buenzli_elixir` and the Mix task again."
-	case err != nil || !release:
-		return today + " If `fetch-rules` answers that `stacks/<name>/ does not exist`, set `ref` to " + target + " and run it again."
-	case from.Compare(to) >= 0:
-		return today
+	case err != nil && elixir:
+		return add + " If the Mix task answers `stacks/<name>/ not found in the dependency checkout`, set the tag of `buenzli_elixir` in mix.exs to " +
+			target + ", run `mix deps.update buenzli_elixir`, " + elixirlist.ConvertByHand + " and the Mix task again."
+	case err != nil:
+		return add + " If `fetch-rules` answers that `stacks/<name>/ does not exist`, set `ref` to " + target + " and run it again."
+	}
+	younger := slices.DeleteFunc(slices.Clone(missing), func(stack string) bool {
+		if stack == "elixir" { // which files arrive without a list only a newer version knows
+			return len(elixirlist.Names(cfg.parsed)) > 0 || !elixirlist.NeedsList(pin)
+		}
+		since, err := versions.Parse(p.since[stack])
+		return err != nil || from.Compare(since) >= 0
+	})
+	first := "The pinned playbook " + pin + " does not have " + quotedList(younger) + " yet, so the pin moves first. "
+	if u, ok := p.upgrade(root, pin); ok {
+		if plan, ok := p.plan(ctx, root, u); ok {
+			waiting := plan.Earlier
+			if plan.State == refreshplan.Waiting {
+				waiting = plan.Branch
+			}
+			if len(younger) == 0 {
+				// Both write buenzli.toml or the rules, so the second one would conflict with the branch.
+				if waiting != "" {
+					return add + " The branch " + waiting + " is there and changes the same files: if the user wants it, merge it before this edit."
+				}
+				if _, speaks := p.Refresh(ctx, root, pin); speaks {
+					return add + " If an item on this pin is in this session too, ask for that one first; on a yes this edit comes after the merge of its branch."
+				}
+				return add
+			}
+			if waiting != "" && plan.State == refreshplan.Ready {
+				return first +
+					tellUser("the branch "+waiting+" is there already and moves it: merge it, or delete it if you do not want it") +
+					" Do not run the refresh before that. " + stacksAfter
+			}
+			u.onNo = " On a no change nothing for this item."
+			return first + refreshFix(plan, u) +
+				" If an item on this pin is in this session too, it is the same move: do it once for both. " +
+				stacksAfter
+		}
+	}
+	if len(younger) == 0 {
+		return add
 	}
 	edits, command := stackEdits(cfg, missing)
-	var refresh Refresh
-	var refreshes bool
 	if !elixir {
-		refresh, refreshes = p.Refresh(ctx, root, pin, ref)
-	} else if of := p.pinRefresh["elixir"]; of != nil {
-		refresh, refreshes = of(ctx, p, root)
+		return stacksFix(append(edits, "set `ref` to "+target), command)
 	}
-	if refreshes && refresh.Uncommitted {
-		return refresh.Fix + " The new entry of `stacks` comes after that: start a new session then, and the check says how."
-	}
-	if refreshes && refresh.Moved != "" {
-		return "The pinned playbook may be older than the stack, so the pin moves first. " + refresh.Fix +
-			" If an item on this pin is in this session too, it is the same run: do it once for both. Then ask the user; on a yes " +
-			editStep(edits) + thenRun(command)
-	}
-	if refreshes && !refresh.Waiting {
-		merged := "that branch"
-		if refresh.ByHand != "" {
-			merged = "that"
-		}
-		return refreshFirst(refresh) + " Only after " + merged + " is merged, ask the user; on a yes " + editStep(edits) + thenRun(command)
-	}
-	branch, err := p.refreshBranch(ctx, root, pin)
-	if branch != "" {
-		// a branch whose commit is here already is in nobody's way: the edits move the pin
-		if old := p.branchThere(ctx, root, branch, pin); old.step != "" {
-			return old.tell + " On their yes " + old.step + " first; do not run the refresh again and leave " +
-				kept + " as it is. After that " + editStep(edits) + thenRun(command)
-		}
-	}
-	var first string
-	if err != nil {
-		skipFile(p, root, err)
-		first = fmt.Sprintf("If a branch buenzli/refresh-v%d.%d.<patch> exists, merge that one first, on the user's yes, and leave %s as it is in place of the step below that sets it. ",
-			to.Major, to.Minor, kept)
-	}
-	if !elixir {
-		return first + stacksFix(append(edits, "set `ref` to "+target), command)
-	}
-	return first + "Ask the user; on a yes " + editStep(edits) +
-		". Set the tag of `buenzli_elixir` in mix.exs to " + target + " and run `mix deps.update buenzli_elixir`" + thenRun(command)
+	return "Ask the user; on a yes " + editStep(edits) +
+		". Set the tag of `buenzli_elixir` in mix.exs to " + target + " and run `mix deps.update buenzli_elixir`; " + elixirlist.ConvertByHand + thenRun(command)
 }
 
-// refreshFirst is the refresh that comes before the edits of `stacks`. The item on the pin speaks
-// of the same run, so it asks what that item asks and no more.
-func refreshFirst(refresh Refresh) string {
-	const (
-		older = "The pinned playbook may be older than the stack, so the pin moves first. "
-		run   = "run {buenzli} refresh --root {root}."
-		onNo  = " On a no, here or to that item, change nothing for this item: the stack needs the newer pin."
-	)
-	if refresh.ByHand != "" {
-		return older + askMove(refresh.To) + " " + refresh.ByHand + " If an item on this pin is in this session too, it is the same move: do it once for both." + onNo
-	}
-	var first, no string
-	switch refresh.consent {
-	case runAuto:
-		first = autoRun + run
-	case runAsk:
-		first = refresh.ask + " {buenzli} refresh --root {root}."
-		no = onNo
-	default:
-		first = "Run {buenzli} refresh --root {root}."
-	}
-	return older + first + " It moves the pin to " + refresh.To +
-		" and commits it with the rules on a new branch; the merge is the user's decision. If an item on this pin is in this session too, " +
-		"it is the same run: do it once for both, as that item says." + no + refreshRefused
-}
+// stacksAfter ends a fix that moves the pin first.
+const stacksAfter = "The entry in `stacks` comes after that: start a new session then, and the check says how."
 
 // quotedList is names as the items of a TOML array.
 func quotedList(names []string) string {

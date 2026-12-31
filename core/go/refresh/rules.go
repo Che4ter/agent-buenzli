@@ -12,7 +12,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
-	"github.com/Che4ter/agent-buenzli/core/go/versions"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
 )
 
 // rulesMover moves the `ref` of a buenzli.toml.
@@ -20,46 +20,7 @@ type rulesMover struct {
 	rules fetchrules.Options
 }
 
-// Pin implements Mover. A project whose config has no `ref` is one whose stack pins the playbook
-// elsewhere.
-func (r rulesMover) Pin(root, to string) (string, bool, error) {
-	path := filepath.Join(root, projconfig.Name)
-	info, err := os.Lstat(path)
-	if fileio.IsNotExist(err, path) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, fmt.Errorf("read the pin: %w", err)
-	}
-	if !info.Mode().IsRegular() { // a link could lead to the user's working tree
-		return "", false, &Refused{Reason: projconfig.Name + " is not a regular file in HEAD", Steps: refSteps(to)}
-	}
-	cfg, err := projconfig.Load(root)
-	if err != nil {
-		return "", false, fmt.Errorf("read the pin: %w", err)
-	}
-	if cfg.Ref == "" {
-		return "", false, nil
-	}
-	if _, err := versions.Parse(cfg.Ref); err != nil {
-		return "", false, &Refused{
-			Reason: fmt.Sprintf("%s pins the commit or branch %q, not a release", projconfig.Name, cfg.Ref),
-			Steps:  refSteps(to),
-		}
-	}
-	if cfg.Ref != to { // a `ref` that Move could not edit is refused before anything is made
-		data, err := fileio.Read(path, fetchrules.MaxReadBytes)
-		if err != nil {
-			return "", false, fmt.Errorf("read the pin: %w", err)
-		}
-		if _, err := replaceRef(data, to); err != nil {
-			return "", false, err
-		}
-	}
-	return cfg.Ref, true, nil
-}
-
-// Move implements Mover.
+// Move is Mover.Move for the `ref`.
 func (r rulesMover) Move(ctx context.Context, m Move, stderr io.Writer) (Moved, error) {
 	var out Moved
 	req := fetchrules.WriteRequest{Root: m.Root, RepoBase: m.UserRoot}
@@ -74,7 +35,7 @@ func (r rulesMover) Move(ctx context.Context, m Move, stderr io.Writer) (Moved, 
 	if err != nil {
 		return Moved{}, fmt.Errorf("move the pin: %w", err)
 	}
-	if data, err = replaceRef(data, m.New); err != nil {
+	if data, err = refreshplan.EditRef(data, m.New); err != nil {
 		return Moved{}, err
 	}
 	if err := os.WriteFile(config, data, 0o600); err != nil { // the file exists, so it keeps its mode
@@ -87,7 +48,7 @@ func (r rulesMover) Move(ctx context.Context, m Move, stderr io.Writer) (Moved, 
 	if link := linkedFolder(m.Root, written); link != "" {
 		return Moved{}, &Refused{
 			Reason: link + " is a link in HEAD, and Git commits no file through a link",
-			Steps:  append(refSteps(m.New)[:2], fmt.Sprintf("commit %s and the folder that %s links to", projconfig.Name, link)),
+			Steps:  append(refreshplan.RefSteps(m.New)[:2], fmt.Sprintf("commit %s and the folder that %s links to", projconfig.Name, link)),
 		}
 	}
 	out.Paths = append(written, projconfig.Name)

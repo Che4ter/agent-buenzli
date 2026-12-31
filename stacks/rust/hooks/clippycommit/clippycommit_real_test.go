@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/internal/rusttest"
 )
@@ -54,7 +55,7 @@ var realFiles = map[string]string{
 // project is a repository that the cases change and reset; its build folder stays.
 type project struct {
 	root  string
-	calls []cargoproj.Call // of cargo, in the last run
+	calls []toolrun.Call // of cargo, in the last run
 }
 
 func newProject(t *testing.T) *project {
@@ -78,11 +79,11 @@ func newProject(t *testing.T) *project {
 	return p
 }
 
-func (p *project) cargo(t *testing.T, args ...string) (cargoproj.Output, error) {
+func (p *project) cargo(t *testing.T, args ...string) (toolrun.Output, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	return cargoproj.Run(ctx, cargoproj.Call{Dir: p.root, Name: "cargo", Args: args})
+	return cargoproj.Run(ctx, toolrun.Call{Dir: p.root, Name: "cargo", Args: args})
 }
 
 // reset brings the files back to the committed ones.
@@ -97,7 +98,7 @@ func (p *project) reset(t *testing.T) {
 func (p *project) hook(t *testing.T, data string, budget time.Duration) []string {
 	t.Helper()
 	p.calls = nil
-	h := check(cargoproj.Seams{Run: func(ctx context.Context, c cargoproj.Call) (cargoproj.Output, error) {
+	h := check(cargoproj.Seams{Run: func(ctx context.Context, c toolrun.Call) (toolrun.Output, error) {
 		p.calls = append(p.calls, c)
 		return cargoproj.Run(ctx, c)
 	}})
@@ -135,7 +136,7 @@ func (p *project) expect(t *testing.T, got, want []string) {
 
 func (p *project) usesLib(t *testing.T) bool {
 	t.Helper()
-	i := slices.IndexFunc(p.calls, func(c cargoproj.Call) bool { return c.Args[0] == "clippy" })
+	i := slices.IndexFunc(p.calls, func(c toolrun.Call) bool { return c.Args[0] == "clippy" })
 	if i < 0 {
 		t.Fatalf("Clippy did not run: %v", p.calls)
 	}

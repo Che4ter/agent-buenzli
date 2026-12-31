@@ -19,6 +19,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
 
@@ -65,6 +66,12 @@ deps.update)
   echo "$lock" >mix.lock ;;
 deps.get) ;;
 buenzli.rules_sync)
+  if [ "$2" = --convert ]; then
+    echo 'stacks = ["elixir"]' >buenzli.toml
+    printf 'Compiling 3 files (.ex)\nbuenzli.toml: 1 entries became short\n  a.md: kept\n'
+    exit 0
+  fi
+  grep -q elixir.files buenzli.toml 2>/dev/null && fail "the list is there"
   echo two >.claude/rules/a.md
   rm .claude/rules/b.md
   echo '{}' >.claude/rules/glob-table.json ;;
@@ -230,6 +237,25 @@ func TestMoveMakesTheBranch(t *testing.T) {
 	}
 }
 
+// TestListIsConverted: the branch holds the config in the form the new version reads, and the report
+// says what the conversion printed.
+func TestListIsConverted(t *testing.T) {
+	r := newRepo(t, ".", map[string]string{"buenzli.toml": "stacks = [\"elixir\"]\notp_app = \"demo\"\n[[elixir.files]]\nname = \"a.md\"\nsources = [\"stacks/elixir/rules/a.md\"]\n"})
+	got, _, err := r.run(t, t.Context(), r.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got.Files, "buenzli.toml") {
+		t.Errorf("Files = %q, want buenzli.toml among them", got.Files)
+	}
+	if diff := cmp.Diff([]string{"buenzli.toml: 1 entries became short", "a.md: kept"}, got.Notes[1:]); diff != "" {
+		t.Errorf("notes after the first (-want +got):\n%s", diff)
+	}
+	if text := refreshtest.Git(t, r.top, "show", branch+":buenzli.toml"); text != "stacks = [\"elixir\"]\n" {
+		t.Errorf("buenzli.toml of the branch = %q", text)
+	}
+}
+
 func TestUnknownChecksAreANote(t *testing.T) {
 	r := newRepo(t, ".", map[string]string{"config/.credo.exs": "# Buenzli.Credo\n"})
 	t.Setenv("FAKE_DO", `[ "$1" = deps.get ] && mkdir -p deps/buenzli_elixir/stacks/elixir/checks && `+
@@ -356,7 +382,7 @@ func TestMovedPlacesAreRefused(t *testing.T) {
 	} {
 		t.Run(tc.option, func(t *testing.T) {
 			text := strings.Replace(deps(pinned), "app: :demo", "app: :demo, "+tc.option, 1)
-			_, found, err := readPin(project(t, map[string]string{mixExs: text}), newTag)
+			_, found, err := readPin(t.Context(), refreshplan.Dir(project(t, map[string]string{mixExs: text})), newTag)
 			if found {
 				t.Error("readPin found the pin, want a refusal")
 			}
@@ -365,7 +391,7 @@ func TestMovedPlacesAreRefused(t *testing.T) {
 	}
 	t.Run("in the root, the pin in an app", func(t *testing.T) {
 		root := project(t, map[string]string{mixExs: strings.Replace(umbrella, `"apps"`, `"apps", lockfile: "x"`, 1), "apps/web/mix.exs": deps(pinned)})
-		_, _, err := readPin(root, newTag)
+		_, _, err := readPin(t.Context(), refreshplan.Dir(root), newTag)
 		checkRefused(t, "readPin", err, "mix.exs has the option lockfile:", "apps/web/mix.exs")
 	})
 	t.Run("in an app, a comment and another name", func(t *testing.T) {
@@ -373,7 +399,7 @@ func TestMovedPlacesAreRefused(t *testing.T) {
 			mixExs:             "# lockfile: \"x\", \"deps_path\": 1\n" + strings.Replace(umbrella, `"apps"`, `"apps", my_lockfile: "x"`, 1),
 			"apps/web/mix.exs": strings.Replace(deps(pinned), "app: :demo", `app: :demo, lockfile: "../../mix.lock"`, 1),
 		})
-		if _, found, err := readPin(root, newTag); !found || err != nil {
+		if _, found, err := readPin(t.Context(), refreshplan.Dir(root), newTag); !found || err != nil {
 			t.Errorf("readPin = found %v, %v, want the pin", found, err)
 		}
 	})
@@ -716,7 +742,7 @@ func TestMiseThatMovesAPlaceIsRefused(t *testing.T) {
 // The refresh ends at each step in turn; repo.run compares the user's state.
 func TestUserStateUnchanged(t *testing.T) {
 	for _, step := range []refresh.Step{
-		refresh.StepLooked, refresh.StepWorktreeAdded, refresh.StepPinRead, refresh.StepMoved, refresh.StepCommitted, refresh.StepWorktreeRemoved,
+		refresh.StepLooked, refresh.StepPlanned, refresh.StepWorktreeAdded, refresh.StepMoved, refresh.StepCommitted, refresh.StepWorktreeRemoved,
 	} {
 		t.Run("cancel after "+string(step), func(t *testing.T) {
 			r := newRepo(t, ".", nil)
@@ -737,7 +763,7 @@ func TestUserStateUnchanged(t *testing.T) {
 		r := newRepo(t, ".", nil)
 		o := r.options()
 		o.After = func(s refresh.Step) {
-			if s != refresh.StepPinRead {
+			if s != refresh.StepWorktreeAdded {
 				return
 			}
 			found, err := filepath.Glob(filepath.Join(r.temp, "*", "wt", mixExs))

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 )
 
 // pwdProbe as the first argument turns the test binary into a child that prints its PWD and its
@@ -38,7 +40,7 @@ func TestRunSetsPWD(t *testing.T) {
 	if runtime.GOOS == "windows" { // Windows has no PWD to keep: os/exec leaves it alone there
 		want = stale + "|yes"
 	}
-	res, err := Run(t.Context(), Child{Dir: dir, Env: os.Environ(), Argv: []string{self, pwdProbe}, OutputCap: 1 << 12})
+	res, err := Run(t.Context(), toolrun.Call{Dir: dir, Env: os.Environ(), Name: self, Args: []string{pwdProbe}, MaxOut: 1 << 12})
 	if err != nil || res.Stdout != want {
 		t.Errorf("Run(%q) = %q, %v, want %q", dir, res.Stdout, err, want)
 	}

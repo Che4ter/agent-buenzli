@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/ruleids"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
@@ -85,6 +87,84 @@ func TestModuleRootsCancelled(t *testing.T) {
 // enabling is a staticcheck.conf that enables the six checks the Go rules cite.
 const enabling = `checks = ["inherit", "ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"]` + "\n"
 
+const (
+	allNames = "ST1000, ST1003, ST1016, ST1020, ST1021, ST1022"
+	allList  = `"ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"`
+)
+
+// confMissing is the item's result for the module mod with the checks it asks for.
+func confMissing(mod, names, list string) setup.Result {
+	return setup.Result{Missing: true, Root: mod, Vars: map[string]string{"module": mod, "checks": names, "list": list}}
+}
+
+// A check is not asked for when the project replaces every rule that cites it, at the Git root or at
+// the module.
+func TestStaticcheckConfLeavesOutReplacedRules(t *testing.T) {
+	own := func(ids string) string { return "- **OWN-01** a *(replaces " + ids + ")*\n" }
+	const file = ".claude/rules/own.md"
+	for _, tc := range []struct {
+		name        string
+		files       map[string]string
+		names, list string // "" = present
+	}{
+		{"one of two rules", map[string]string{file: own("GO-02")}, allNames, allList},
+		{"both rules", map[string]string{file: own("GO-02, GO-03")}, "ST1000, ST1016, ST1020, ST1021, ST1022", `"ST1000", "ST1016", "ST1020", "ST1021", "ST1022"`},
+		{"at the module and the root", map[string]string{file: own("GO-02"), "svc/" + file: own("GO-03, GO-31")}, "ST1000, ST1016", `"ST1000", "ST1016"`},
+		{"between the root and the module", map[string]string{"back/" + file: own("GO-19"), "back/api/go.mod": "module z\n", "svc/staticcheck.conf": enabling}, "ST1000, ST1003, ST1020, ST1021, ST1022", `"ST1000", "ST1003", "ST1020", "ST1021", "ST1022"`},
+		{"in an overlay", map[string]string{"rules/house/x.md": own("GO-19"), "buenzli.toml": "stacks = [\"elixir\", \"go\"]\n"}, "ST1000, ST1003, ST1020, ST1021, ST1022", `"ST1000", "ST1003", "ST1020", "ST1021", "ST1022"`},
+		{"the rest is on", map[string]string{file: own("GO-19"), "staticcheck.conf": `checks = ["all", "-ST1016"]`}, "", ""},
+		{"every rule", map[string]string{file: own("GO-02, GO-03, GO-19, GO-31, GO-32")}, "", ""},
+		{"a config that is refused", map[string]string{file: own("GO-19"), "buenzli.toml": "stacks = 1\n"}, "ST1000, ST1003, ST1020, ST1021, ST1022", `"ST1000", "ST1003", "ST1020", "ST1021", "ST1022"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.files["svc/go.mod"] = "module y\n"
+			root := gitRepo(t, tc.files)
+			res, err := detectStaticcheckConf(t.Context(), setup.Probe{Start: root, Top: root})
+			want := setup.Result{}
+			if tc.names != "" {
+				mod := "svc"
+				if tc.files["back/api/go.mod"] != "" {
+					mod = "back/api"
+				}
+				want = confMissing(filepath.Join(root, mod), tc.names, tc.list)
+			}
+			if err != nil || !cmp.Equal(res, want) {
+				t.Errorf("detectStaticcheckConf = %+v, %v; want %+v", res, err, want)
+			}
+		})
+	}
+}
+
+// citedChecks names for each check the rules whose text says it checks them.
+func TestCitedChecksAreThoseOfTheRules(t *testing.T) {
+	files, err := filepath.Glob("../../rules/*.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("rule files = %v, %v", files, err)
+	}
+	cited := regexp.MustCompile(`\(planned check: staticcheck ([^)]*) via staticcheck\.conf`)
+	want := map[string][]string{}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range ruleids.Parse(string(data)) {
+			if m := cited.FindStringSubmatch(l.Item()); m != nil {
+				for id := range strings.SplitSeq(m[1], ", ") {
+					want[id] = append(want[id], l.ID)
+				}
+			}
+		}
+	}
+	got := map[string][]string{}
+	for _, c := range citedChecks {
+		got[c.id] = c.rules
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("citedChecks (-the rules +citedChecks):\n%s", diff)
+	}
+}
+
 func TestStaticcheckConf(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -113,7 +193,7 @@ func TestStaticcheckConf(t *testing.T) {
 			want := setup.Result{}
 			if tc.want != "" {
 				mod := filepath.Join(root, tc.want)
-				want = setup.Result{Missing: true, Root: mod, Vars: map[string]string{"module": mod}}
+				want = confMissing(mod, allNames, allList)
 			}
 			if err != nil || !cmp.Equal(res, want) {
 				t.Errorf("detectStaticcheckConf(%v) = %+v, %v; want %+v", tc.files, res, err, want)
@@ -149,7 +229,7 @@ func TestStaticcheckConfWithoutGit(t *testing.T) {
 	root := build(t, map[string]string{"go.mod": "module x\n"})
 	p := setup.Probe{Start: root, StackRoots: map[string]string{"go": root}}
 	res, err := detectStaticcheckConf(t.Context(), p)
-	want := setup.Result{Missing: true, Root: root, Vars: map[string]string{"module": root}}
+	want := confMissing(root, allNames, allList)
 	if err != nil || !cmp.Equal(res, want) {
 		t.Errorf("detectStaticcheckConf(no git) = %+v, %v; want %+v", res, err, want)
 	}
@@ -268,8 +348,8 @@ func TestChecksEnabled(t *testing.T) {
 		{"parent disables, child re-enables", [][]string{{"all", "-ST*"}, {"inherit", "ST1*"}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := checksEnabled(tc.lists); got != tc.want {
-				t.Errorf("checksEnabled(%q) = %v, want %v", tc.lists, got, tc.want)
+			if got := len(checksOff(tc.lists)) == 0; got != tc.want {
+				t.Errorf("checksOff(%q) is empty = %v, want %v", tc.lists, got, tc.want)
 			}
 		})
 	}

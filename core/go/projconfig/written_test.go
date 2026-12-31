@@ -24,7 +24,7 @@ func TestWritten(t *testing.T) {
 			Written{HasRepo: true, HasRef: true, HasOTPApp: true, HasElixir: true}, false},
 		"unknown key": {"zz = 1\nstacks = [\"go\"]\n", Written{Stacks: []string{"go"}, HasStacks: true}, false},
 		"elixir": {"core = false\n[[elixir.files]]\nname = \"a.md\"\n[[elixir.files]]\nsources = []\n",
-			Written{CoreOff: true, HasElixir: true, ElixirFiles: []string{"a.md", ""}}, false},
+			Written{CoreOff: true, HasElixir: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pc, err := Parse([]byte(c.text))

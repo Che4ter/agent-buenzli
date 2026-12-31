@@ -11,7 +11,6 @@ import (
 
 // The validator's refusals, byte for byte, one case per message (every message the validator can give is pinned here or in config_test.go).
 func TestValidateMessagesPinned(t *testing.T) {
-	const files = "[[elixir.files]]\nname = \"liveview.md\"\nsources = [\"x\"]\n"
 	cases := []struct{ name, text, want string }{
 		{"stacks absent", "repo = \"x\"\nref = \"v\"\n", "buenzli.toml: `stacks` must be a list of strings (an empty list means core rules only)"},
 		{"stacks not a list", "stacks = 3\n", "buenzli.toml: `stacks` must be a list of strings (an empty list means core rules only)"},
@@ -20,8 +19,7 @@ func TestValidateMessagesPinned(t *testing.T) {
 		{"core type", androidCfg + "core = 1\n", "buenzli.toml: `core` must be true or false"},
 		{"elixir with repo", elixirCfg + "repo = \"x\"\n", "buenzli.toml: `repo` is refused when \"elixir\" is listed: mix.lock pins the playbook sha (the dependency checkout); remove it"},
 		{"elixir with ref", elixirCfg + "ref = \"x\"\n", "buenzli.toml: `ref` is refused when \"elixir\" is listed: mix.lock pins the playbook sha (the dependency checkout); remove it"},
-		{"otp_app absent", "stacks = [\"elixir\"]\n", "buenzli.toml: \"elixir\" with core rules needs `otp_app = \"<otp_app>\"` (a lowercase letter, then lowercase letters, digits and _): it replaces `my_app` in the core globs"},
-		{"otp_app bad without core", "stacks = [\"elixir\"]\ncore = false\notp_app = 1\n", "buenzli.toml: \"elixir\" with core rules needs `otp_app = \"<otp_app>\"` (a lowercase letter, then lowercase letters, digits and _): it replaces `my_app` in the core globs"},
+		{"otp_app", "stacks = [\"elixir\"]\notp_app = 1\n", "buenzli.toml: `otp_app` must be the name of the app's folder below lib/ (a lowercase letter, then lowercase letters, digits and _); without the key it is the app's name in mix.exs"},
 		{"repo absent", "stacks = [\"a\"]\nref = \"v\"\n", "buenzli.toml: `repo` must be a non-empty string"},
 		{"repo empty", "stacks = [\"a\"]\nrepo = \"\"\nref = \"v\"\n", "buenzli.toml: `repo` must be a non-empty string"},
 		{"ref not a string", "stacks = [\"a\"]\nrepo = \"x\"\nref = 1\n", "buenzli.toml: `ref` must be a non-empty string"},
@@ -30,31 +28,27 @@ func TestValidateMessagesPinned(t *testing.T) {
 		{"otp_app without elixir", androidCfg + "otp_app = \"x\"\n", "buenzli.toml: `otp_app` is allowed only with \"elixir\" in `stacks`"},
 		{"elixir table without elixir", androidCfg + "[elixir]\n", "buenzli.toml: [elixir] is allowed only with \"elixir\" in `stacks`"},
 		{"modules not a table", androidCfg + "modules = 3\n", "buenzli.toml: [modules] maps a listed stack to a list of module names"},
-		{"modules elixir key", androidCfg + "[modules]\nelixir = []\n", "buenzli.toml: [modules] takes no `elixir` key: the Elixir rule files are listed in [[elixir.files]]"},
 		{"modules unlisted stack", androidCfg + "[modules]\ngo = []\n", "buenzli.toml: [modules] maps a listed stack to a list of module names"},
 		{"modules not a list", androidCfg + "[modules]\nandroid = \"x\"\n", "buenzli.toml: [modules] maps a listed stack to a list of module names"},
 		{"module name", androidCfg + "[modules]\nandroid = [\"Bad\"]\n", "buenzli.toml: invalid module name 'Bad' for stack 'android' (a-z, 0-9, _ and -)"},
 		{"overrides not a table", androidCfg + "overrides = 3\n", "buenzli.toml: [overrides] maps an output name to a table"},
 		{"override name", androidCfg + "[overrides.\"Bad\"]\n", "buenzli.toml: invalid override name 'Bad' (an output name such as android-testing.md)"},
-		{"override not a table", androidCfg + "[overrides]\n\"a.md\" = 1\n", "buenzli.toml: [overrides.\"a.md\"] allows only `paths` and `skip`"},
+		{"override not a table", androidCfg + "[overrides]\n\"a.md\" = 1\n", "buenzli.toml: [overrides.\"a.md\"] allows only `paths`, `add_paths` and `skip`"},
 		{"override paths", androidCfg + "[overrides.\"a.md\"]\npaths = \"x\"\n", "buenzli.toml: [overrides.\"a.md\"] paths must be a list of strings"},
-		{"override of an elixir file", elixirCfg + files + "[overrides.\"liveview.md\"]\nskip = true\n", "buenzli.toml: [overrides.\"liveview.md\"] names an [[elixir.files]] file: set its `paths` in [[elixir.files]] (the mix task writes it)"},
+		{"override paths and add_paths", androidCfg + "[overrides.\"a.md\"]\npaths = []\nadd_paths = [\"x\"]\n", "buenzli.toml: [overrides.\"a.md\"] sets both `paths` and `add_paths`: `paths` replaces the playbook's globs, `add_paths` adds to them; keep one"},
+		{"override add_paths", androidCfg + "[overrides.\"a.md\"]\nadd_paths = []\n", "buenzli.toml: [overrides.\"a.md\"] add_paths must be a non-empty list of non-empty strings"},
+		{"override upstream type", elixirCfg + "[overrides.\"a.md\"]\nupstream = \"x\"\n", "buenzli.toml: [overrides.\"a.md\"] upstream must be a non-empty list of non-empty strings"},
+		{"override upstream form", elixirCfg + "[overrides.\"a.md\"]\nupstream = [\"x\"]\n", "buenzli.toml: [overrides.\"a.md\"] upstream 'x' must be \"<package>:<name>\", the file usage-rules/<name>.md of that package"},
+		{"override house", elixirCfg + "[overrides.\"a.md\"]\nhouse = 1\n", "buenzli.toml: [overrides.\"a.md\"] house must be the name of a file in the house folder, without whitespace"},
+		{"override shorthand", elixirCfg + "[overrides.\"a.md\"]\nadd_paths = [\":foo\"]\n", "buenzli.toml: [overrides.\"a.md\"] unknown `add_paths` shorthand ':foo'; the only shorthand is :oban_workers"},
+		{"override key with elixir", elixirCfg + "[overrides.\"a.md\"]\nx = 1\n", "buenzli.toml: [overrides.\"a.md\"] allows only `paths`, `add_paths`, `skip`, `upstream` and `house`"},
+		{"upstream of a core file", elixirCfg + "[overrides.\"core-a.md\"]\nupstream = [\"a:b\"]\n", "buenzli.toml: [overrides.\"core-a.md\"] allows only `paths`, `add_paths` and `skip`"},
+		{"house of another stack's file", "stacks = [\"elixir\", \"go\"]\n[overrides.\"go-a.md\"]\nhouse = \"b.md\"\n", "buenzli.toml: [overrides.\"go-a.md\"] allows only `paths`, `add_paths` and `skip`"},
 		{"elixir not a table", elixirCfg + "elixir = 3\n", "buenzli.toml: `elixir` must be the [elixir] table"},
-		{"elixir unknown key", elixirCfg + "[elixir]\nx = 1\n", "buenzli.toml: [elixir]: unknown key(s) 'x'; allowed: edits_file, files, house_dir"},
+		{"elixir unknown key", elixirCfg + "[elixir]\nx = 1\n", "buenzli.toml: [elixir]: unknown key(s) 'x'; allowed: edits_file, house_dir"},
 		{"house_dir empty", elixirCfg + "[elixir]\nhouse_dir = \"\"\n", "buenzli.toml: [elixir] `house_dir` must be a non-empty string"},
 		{"edits_file type", elixirCfg + "[elixir]\nedits_file = 1\n", "buenzli.toml: [elixir] `edits_file` must be a non-empty string"},
 		{"house_dir outside", elixirCfg + "[elixir]\nhouse_dir = \"../x\"\n", "buenzli.toml: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got '../x'; the header names it)"},
-		{"files not a list", elixirCfg + "[elixir]\nfiles = 3\n", "buenzli.toml: [elixir] `files` must be [[elixir.files]] tables"},
-		{"files item not a table", elixirCfg + "[elixir]\nfiles = [1]\n", "buenzli.toml: [elixir] `files` must be [[elixir.files]] tables"},
-		{"file name", elixirCfg + "[[elixir.files]]\nname = \"x.txt\"\nsources = [\"x\"]\n", "buenzli.toml: [[elixir.files]] #1: `name` must be a file name such as liveview.md (a-z, 0-9, then also _ . -, ending .md), got 'x.txt'"},
-		{"file name absent", elixirCfg + "[[elixir.files]]\nsources = [\"x\"]\n", "buenzli.toml: [[elixir.files]] #1: `name` must be a file name such as liveview.md (a-z, 0-9, then also _ . -, ending .md), got None"},
-		{"file name collides", elixirCfg + "[[elixir.files]]\nname = \"core-x.md\"\nsources = [\"x\"]\n", "buenzli.toml: [[elixir.files]] 'core-x.md': the name collides with the core-*.md files that fetch-rules writes; pick another name"},
-		{"file name duplicate", elixirCfg + files + files, "buenzli.toml: [[elixir.files]] 'liveview.md': duplicate name"},
-		{"file unknown key", elixirCfg + files + "x = 1\n", "buenzli.toml: [[elixir.files]] 'liveview.md': unknown key(s) 'x'; allowed: house, name, paths, sources"},
-		{"file sources", elixirCfg + "[[elixir.files]]\nname = \"liveview.md\"\n", "buenzli.toml: [[elixir.files]] 'liveview.md': `sources` must be a non-empty list of strings"},
-		{"file paths", elixirCfg + files + "paths = \"x\"\n", "buenzli.toml: [[elixir.files]] 'liveview.md': `paths` must be a list of strings"},
-		{"file paths shorthand", elixirCfg + files + "paths = [\":foo\"]\n", "buenzli.toml: [[elixir.files]] 'liveview.md': unknown `paths` shorthand ':foo'; the only shorthand is :oban_workers"},
-		{"file house", elixirCfg + files + "house = 1\n", "buenzli.toml: [[elixir.files]] 'liveview.md': `house` must be a string"},
 		{"spec not a table", androidCfg + "spec = 3\n", "buenzli.toml: `spec` must be the [spec] table"},
 		{"spec unknown key", androidCfg + "[spec]\nx = 1\n", "buenzli.toml: [spec]: unknown key(s) 'x'; allowed: choice, format, gate_allow, plans, specs, ui"},
 		{"spec ui not a bool", androidCfg + "[spec]\nui = \"no\"\n", "buenzli.toml: [spec]: ui must be true or false"},
@@ -70,7 +64,7 @@ func TestValidateMessagesPinned(t *testing.T) {
 		{"docs format without choice", androidCfg + "[docs]\nformat = 1\n", "buenzli.toml: [docs] `format` is set without `choice`: add [docs] choice = \"own\" or \"playbook\", or remove `format`"},
 		{"duplicate key", androidCfg + "stacks = [\"b\"]\n", "buenzli.toml: toml: line 4 (last key \"stacks\"): Key 'stacks' has already been defined."},
 		{"key too deep", androidCfg + strings.Repeat("a.", 32) + "a = 1\n", "buenzli.toml: line 4: keys nested deeper than 32 levels; shorten the dotted key"},
-		{"core_stack", androidCfg + "core_stack = \"x\"\n", "buenzli.toml: `core_stack` was removed in 0.4.0: list \"elixir\" in `stacks` with `otp_app` and run `mix buenzli.rules_sync`, which writes the core rules too (the 0.4.0 entry of CHANGELOG.md describes the conversion)"},
+		{"core_stack", androidCfg + "core_stack = \"x\"\n", "buenzli.toml: `core_stack` was removed in 0.4.0: list \"elixir\" in `stacks` and run `mix buenzli.rules_sync`, which writes the core rules too (the 0.4.0 entry of CHANGELOG.md describes the conversion)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -94,27 +88,17 @@ func TestValidateTwoFaultsReportTheFirstCheck(t *testing.T) {
 		{"ref before otp_app", "otp_app = \"x\"\nstacks = [\"a\"]\nrepo = \"x\"\n", "buenzli.toml: `ref` must be a non-empty string"},
 		{"otp_app before elixir table", androidCfg + "otp_app = \"x\"\n[elixir]\n", "buenzli.toml: `otp_app` is allowed only with \"elixir\" in `stacks`"},
 		{"elixir table before modules", androidCfg + "[elixir]\n[modules]\ngo = []\n", "buenzli.toml: [elixir] is allowed only with \"elixir\" in `stacks`"},
-		{"modules elixir key before unlisted stack", androidCfg + "[modules]\ngo = []\nelixir = []\n", "buenzli.toml: [modules] takes no `elixir` key: the Elixir rule files are listed in [[elixir.files]]"},
 		{"modules before overrides", androidCfg + "[overrides.\"Bad\"]\n[modules]\ngo = []\n", "buenzli.toml: [modules] maps a listed stack to a list of module names"},
 		{"module names in document order", "stacks = [\"a\", \"b\"]\nrepo = \"x\"\nref = \"v\"\n[modules]\nb = [\"B2\"]\na = [\"A1\"]\n", "buenzli.toml: invalid module name 'B2' for stack 'b' (a-z, 0-9, _ and -)"},
-		{"overrides in document order", androidCfg + "[overrides.\"zz.md\"]\nbad = 1\n[overrides.\"Bad\"]\n", "buenzli.toml: [overrides.\"zz.md\"] allows only `paths` and `skip`"},
-		{"override keys before paths type", androidCfg + "[overrides.\"a.md\"]\npaths = 1\nbad = 1\n", "buenzli.toml: [overrides.\"a.md\"] allows only `paths` and `skip`"},
+		{"overrides in document order", androidCfg + "[overrides.\"zz.md\"]\nbad = 1\n[overrides.\"Bad\"]\n", "buenzli.toml: [overrides.\"zz.md\"] allows only `paths`, `add_paths` and `skip`"},
+		{"override keys before paths type", androidCfg + "[overrides.\"a.md\"]\npaths = 1\nbad = 1\n", "buenzli.toml: [overrides.\"a.md\"] allows only `paths`, `add_paths` and `skip`"},
 		{"overrides before elixir table", elixirCfg + "[elixir]\nx = 1\n[overrides.\"Bad\"]\n", "buenzli.toml: invalid override name 'Bad' (an output name such as android-testing.md)"},
-		{"elixir unknown key before house_dir", elixirCfg + "[elixir]\nhouse_dir = \"\"\nx = 1\n", "buenzli.toml: [elixir]: unknown key(s) 'x'; allowed: edits_file, files, house_dir"},
+		{"elixir unknown key before house_dir", elixirCfg + "[elixir]\nhouse_dir = \"\"\nx = 1\n", "buenzli.toml: [elixir]: unknown key(s) 'x'; allowed: edits_file, house_dir"},
 		{"house_dir before edits_file", elixirCfg + "[elixir]\nedits_file = 1\nhouse_dir = 1\n", "buenzli.toml: [elixir] `house_dir` must be a non-empty string"},
 		{"edits_file before house_dir path", elixirCfg + "[elixir]\nhouse_dir = \"/abs\"\nedits_file = 1\n", "buenzli.toml: [elixir] `edits_file` must be a non-empty string"},
-		{"house_dir path before files", elixirCfg + "[elixir]\nfiles = 3\nhouse_dir = \"/abs\"\n", "buenzli.toml: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got '/abs'; the header names it)"},
-		{"files shape before a file's name", elixirCfg + "[elixir]\nfiles = [{ name = \"X\" }, 1]\n", "buenzli.toml: [elixir] `files` must be [[elixir.files]] tables"},
-		{"first file before second", elixirCfg + "[[elixir.files]]\nname = \"a.md\"\n[[elixir.files]]\nname = \"X\"\n", "buenzli.toml: [[elixir.files]] 'a.md': `sources` must be a non-empty list of strings"},
-		{"file name before unknown key", elixirCfg + "[[elixir.files]]\nx = 1\nname = \"X\"\n", "buenzli.toml: [[elixir.files]] #1: `name` must be a file name such as liveview.md (a-z, 0-9, then also _ . -, ending .md), got 'X'"},
-		{"file collision before unknown key", elixirCfg + "[[elixir.files]]\nx = 1\nname = \"core-a.md\"\n", "buenzli.toml: [[elixir.files]] 'core-a.md': the name collides with the core-*.md files that fetch-rules writes; pick another name"},
-		{"file duplicate before unknown key", elixirCfg + "[[elixir.files]]\nname = \"a.md\"\nsources = [\"x\"]\n[[elixir.files]]\nx = 1\nname = \"a.md\"\n", "buenzli.toml: [[elixir.files]] 'a.md': duplicate name"},
-		{"file unknown key before sources", elixirCfg + "[[elixir.files]]\nname = \"a.md\"\nx = 1\n", "buenzli.toml: [[elixir.files]] 'a.md': unknown key(s) 'x'; allowed: house, name, paths, sources"},
-		{"file sources before paths", elixirCfg + "[[elixir.files]]\nhouse = 1\npaths = 1\nname = \"a.md\"\n", "buenzli.toml: [[elixir.files]] 'a.md': `sources` must be a non-empty list of strings"},
-		{"file paths before house", elixirCfg + "[[elixir.files]]\nhouse = 1\npaths = 1\nname = \"a.md\"\nsources = [\"x\"]\n", "buenzli.toml: [[elixir.files]] 'a.md': `paths` must be a list of strings"},
-		{"file shorthand before house", elixirCfg + "[[elixir.files]]\nhouse = 1\npaths = [\":x\"]\nname = \"a.md\"\nsources = [\"x\"]\n", "buenzli.toml: [[elixir.files]] 'a.md': unknown `paths` shorthand ':x'; the only shorthand is :oban_workers"},
-		{"elixir table before override collision", elixirCfg + "[overrides.\"liveview.md\"]\n[elixir]\nx = 1\n", "buenzli.toml: [elixir]: unknown key(s) 'x'; allowed: edits_file, files, house_dir"},
-		{"override collision before spec", elixirCfg + "[spec]\nx = 1\n[overrides.\"a.md\"]\n[[elixir.files]]\nname = \"a.md\"\nsources = [\"x\"]\n", "buenzli.toml: [overrides.\"a.md\"] names an [[elixir.files]] file: set its `paths` in [[elixir.files]] (the mix task writes it)"},
+		{"elixir table before override collision", elixirCfg + "[overrides.\"liveview.md\"]\n[elixir]\nx = 1\n", "buenzli.toml: [elixir]: unknown key(s) 'x'; allowed: edits_file, house_dir"},
+		{"override paths and add_paths before shorthand", elixirCfg + "[overrides.\"a.md\"]\npaths = [\":x\"]\nadd_paths = [\":y\"]\n", "buenzli.toml: [overrides.\"a.md\"] sets both `paths` and `add_paths`: `paths` replaces the playbook's globs, `add_paths` adds to them; keep one"},
+		{"elixir table before spec", elixirCfg + "[spec]\nx = 1\n[elixir]\ny = 1\n", "buenzli.toml: [elixir]: unknown key(s) 'y'; allowed: edits_file, house_dir"},
 		{"spec unknown key before specs", androidCfg + "[spec]\nspecs = []\nx = 1\n", "buenzli.toml: [spec]: unknown key(s) 'x'; allowed: choice, format, gate_allow, plans, specs, ui"},
 		{"spec specs before plans", androidCfg + "[spec]\nplans = []\nspecs = []\n", "buenzli.toml: [spec] `specs` must be a non-empty list of strings"},
 		{"spec lists before choice", androidCfg + "[spec]\nchoice = 1\ngate_allow = []\n", "buenzli.toml: [spec] `gate_allow` must be a non-empty list of strings"},
@@ -167,8 +151,6 @@ func TestValidatedConfigFields(t *testing.T) {
 		"[modules]\nandroid = [\"compose\", \"room\"]\n" +
 		"[overrides.\"zz.md\"]\nskip = 1\n[overrides.\"aa.md\"]\npaths = []\n[overrides.\"bb.md\"]\npaths = [\"x/**\"]\nskip = \"\"\n" +
 		"[elixir]\nhouse_dir = \"rules/mine\"\n" +
-		"[[elixir.files]]\nname = \"liveview.md\"\nsources = [\"phoenix:liveview\"]\n" +
-		"[[elixir.files]]\nname = \"oban.md\"\nsources = [\"oban:workers\", \"x\"]\npaths = [\":oban_workers\"]\nhouse = \"\"\n" +
 		"[spec]\ngate_allow = [\"docs/**\"]\nchoice = \"own\"\nformat = 1\n" +
 		"[docs]\nchoice = \"playbook\"\n"
 	root := t.TempDir()
@@ -179,7 +161,7 @@ func TestValidatedConfigFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otp, empty := "demo_app", ""
+	otp := "demo_app"
 	want := &Config{
 		Stacks: []string{"elixir", "android"}, Core: true, OTPApp: &otp,
 		Modules:       map[string][]string{"android": {"compose", "room"}},
@@ -189,11 +171,8 @@ func TestValidatedConfigFields(t *testing.T) {
 			"aa.md": {Paths: []string{}, HasPaths: true},
 			"bb.md": {Paths: []string{"x/**"}, HasPaths: true},
 		},
-		Elixir: &ElixirTable{HouseDir: "rules/mine", HouseDirSet: true, EditsFile: "rules/upstream_edits.exs", Files: []ElixirFile{
-			{Name: "liveview.md", Sources: []string{"phoenix:liveview"}, Paths: []string{}},
-			{Name: "oban.md", Sources: []string{"oban:workers", "x"}, Paths: []string{":oban_workers"}, House: &empty},
-		}},
-		Spec: &SpecTable{GateAllow: []string{"docs/**"}, Choice: Choice{Value: "own", Format: 1, Set: true}},
+		Elixir: &ElixirTable{HouseDir: "rules/mine", HouseDirSet: true, EditsFile: "rules/upstream_edits.exs"},
+		Spec:   &SpecTable{GateAllow: []string{"docs/**"}, Choice: Choice{Value: "own", Format: 1, Set: true}},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("Load(full config) mismatch (-want +got):\n%s", diff)
@@ -208,7 +187,7 @@ func TestValidatedConfigFields(t *testing.T) {
 		t.Errorf("empty module list = %#v, %v, want a nil list under the key", names, ok)
 	}
 	got = accepted(t, elixirCfg)
-	if got.Elixir == nil || got.Elixir.Files != nil || got.Elixir.HouseDir != "rules/house" {
+	if got.Elixir == nil || got.Elixir.HouseDir != "rules/house" {
 		t.Errorf("elixir defaults = %#v", got.Elixir)
 	}
 }

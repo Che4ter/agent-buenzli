@@ -2,11 +2,11 @@ package cargoproj
 
 import (
 	"cmp"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
 )
@@ -176,20 +176,16 @@ func reasonOf(text string) Reason {
 
 // NoticeKey is what a hook offers to reported.Set for "not checked: r" in the workspace folder
 // root, so both hooks tell a reason once between them. root is taken with its symbolic links
-// resolved, or cleaned when it cannot be (it may be missing or a file). detail is the error line
+// resolved (fileio.Real; it may be missing or a file). detail is the error line
 // for Unknown, the file for SyntaxError, the path of the package's Cargo.toml relative to root for
 // NotAMember and EditionUnknown, the package name for DoesNotCompile, DeniedLint and DependencyNotBuilt, the hook
 // for GitFailed (each names its own files), else "".
 func NoticeKey(root string, r Reason, detail string) reported.Key {
-	resolved, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		resolved = filepath.Clean(root)
-	}
 	message := "not checked: " + string(r)
 	if detail = notchecked.OneLine(threadNumber.ReplaceAllString(detail, "$1"), maxText); detail != "" {
 		message += ": " + detail
 	}
-	return reported.Key{File: resolved, Message: message}
+	return reported.Key{File: fileio.Real(root), Message: message}
 }
 
 // Notice is the line that tells a reason once: where the check was skipped (see Where), why, and

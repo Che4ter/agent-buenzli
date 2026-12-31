@@ -29,7 +29,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.13.0\"\n"
+      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.14.0\"\n"
     }
   ],
   "calls": [
@@ -46,7 +46,7 @@
           "event": "SessionStart",
           "contains": [
             "does not list (\"elixir\", \"go\")",
-            "add `stacks = [\"elixir\", \"go\"]`; add `otp_app = \"<app>\"` (the `app:` of mix.exs); remove `repo` and `ref`; add the [[elixir.files]] rule entries of https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/buenzli.toml.example (not its modules), with the app's name for demo_app. Then run mix buenzli.rules_sync in @PROJECT_Q@ and propose the commit."
+            "add `stacks = [\"elixir\", \"go\"]`; remove `repo` and `ref`. Then run mix buenzli.rules_sync in @PROJECT_Q@ and propose the commit."
           ]
         }
       }

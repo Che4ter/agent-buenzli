@@ -237,7 +237,7 @@ func TestCommitLooksUpAfterTheTool(t *testing.T) {
 		}
 		return eachBad(ctx, job, u)
 	})
-	c.Budget = 300
+	c.Budget = 2000 // Git lists the files first and needs some 300 ms for it on a slow Windows machine
 	if got, want := commit(t, c, event(root, "git commit"), model.HookEnv{}), header+"\n- a/a.x:1: bad\nNot checked by lint (time): b"; got != want {
 		t.Errorf("Commit = %q, want %q", got, want)
 	}

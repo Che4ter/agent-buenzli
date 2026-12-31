@@ -33,7 +33,9 @@ defmodule Buenzli.Credo.ForbiddenCall do
         * `marker` (`"repo-transaction-ok"` or nil): `# <marker>: <reason>` on the line or in
           the comment block directly above exempts; an empty reason does not
         * `locals` (names of imported, unqualified calls), `first_arg_var` (only calls whose
-          first argument is that variable, also when it is piped in)
+          first argument is that variable, also when it is piped in; a call that sets the key
+          `:__changed__` alone is exempt: it switches LiveView's change tracking off, which
+          `assign` cannot do)
         * `arity` (an integer; absent: every arity): only a call with that many arguments is a
           hit, the piped argument of a pipeline step counted (`job |> Worker.perform()` is
           `perform/1`), a capture by its written arity (`&Worker.perform/1`); TEST-13's row
@@ -504,6 +506,11 @@ defmodule Buenzli.Credo.ForbiddenCall do
 
   defp option_pair?({option, true}, option), do: true
   defp option_pair?(_term, _option), do: false
+
+  defp first_arg_var?({_, _, [_var, :__changed__ | _]}, %{first_arg_var: _}), do: false
+
+  defp first_arg_var?({_, _, [_var, {:%{}, _, [{:__changed__, _}]}]}, %{first_arg_var: _}),
+    do: false
 
   defp first_arg_var?({_, _, [{name, _, ctx} | _]}, %{first_arg_var: var}) when is_atom(ctx),
     do: name == var

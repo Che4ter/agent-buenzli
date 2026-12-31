@@ -9,7 +9,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/golayout"
-	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
@@ -76,8 +75,8 @@ func (m module) belowConfig(config []diagnostic) (below, rest []string) {
 			if d.Location.File == "" {
 				return false
 			}
-			top := gonotice.Resolve(filepath.Dir(gotool.InModule(m.root, filepath.FromSlash(d.Location.File))))
-			resolved := gonotice.Resolve(dir)
+			top := fileio.Real(filepath.Dir(gotool.InModule(m.root, filepath.FromSlash(d.Location.File))))
+			resolved := fileio.Real(dir)
 			return resolved == top || gotool.RelTo(top, resolved) != resolved
 		}) {
 			below = append(below, dir)

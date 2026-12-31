@@ -31,6 +31,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
@@ -149,7 +150,7 @@ type run struct {
 // metadata is what `cargo metadata` answered.
 type metadata struct {
 	meta cargoproj.Metadata
-	out  cargoproj.Output
+	out  toolrun.Output
 	err  error
 }
 
@@ -218,7 +219,7 @@ func (r *run) check(ctx context.Context, file string) {
 // rustfmt runs rustfmt on data, the content of the file, and notes what came of it.
 func (r *run) rustfmt(ctx context.Context, file, edition string, data []byte) {
 	t0 := r.job.Now()
-	out, err := r.Runner()(ctx, cargoproj.Call{
+	out, err := r.Runner()(ctx, toolrun.Call{
 		Dir:    filepath.Dir(file),
 		Name:   "rustfmt",
 		Args:   rustfmtArgs(edition),
@@ -253,7 +254,7 @@ func (r *run) rustfmt(ctx context.Context, file, edition string, data []byte) {
 
 // read notes what the output of rustfmt says about data, the content of the file, and reports whether
 // that is a whole answer. Differences are exit 0 too: only the output says.
-func (r *run) read(ctx context.Context, file string, data []byte, out cargoproj.Output) bool {
+func (r *run) read(ctx context.Context, file string, data []byte, out toolrun.Output) bool {
 	cut := out.StdoutTruncated
 	hunks, clean := readOutput(out.Stdout, data, cut)
 	if len(hunks) > 0 {

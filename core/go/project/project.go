@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"iter"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
@@ -63,6 +65,25 @@ func Ancestors(start, top string) iter.Seq[string] {
 			}
 		}
 	}
+}
+
+// Nearest is the first folder of Ancestors(start, top) that holds a regular file of one of names, ""
+// when none does. A stat error other than "not there" is returned only when no folder was found: the
+// caller then cannot tell.
+func Nearest(start, top string, names ...string) (string, error) {
+	var firstErr error
+	for dir := range Ancestors(start, top) {
+		for _, name := range names {
+			info, err := os.Stat(filepath.Join(dir, name))
+			switch {
+			case err == nil && info.Mode().IsRegular():
+				return dir, nil
+			case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) && firstErr == nil:
+				firstErr = err
+			}
+		}
+	}
+	return "", firstErr
 }
 
 // Inside reports whether p or one of its ancestors is the same folder (os.SameFile) as root,

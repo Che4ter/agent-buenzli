@@ -4,6 +4,60 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release says 
 and lists its changes in one subsection per area (core, elixir, android, go, rust, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.15.0 (2026-12-31)
+
+### Upgrading from 0.14.0
+
+- **Update the plugin first, everywhere the project is worked on.** An older plugin cannot read the new `buenzli.toml` of an Elixir project: its hooks still deliver the rules, but its setup check calls the pin too new.
+- **Elixir: `buenzli.toml` no longer lists the rule files.** `buenzli refresh` rewrites the file on its branch and says in its report what it kept; look at each line, since a glob or a left-out file that nobody meant shows up there too. When you move the version by hand, run `mix buenzli.rules_sync --convert` after `mix deps.get`, then `mix buenzli.rules_sync`. Until then the task stops with exit 2 and names that command. Comments inside the old list are printed, not kept; those of the old example config are dropped.
+- **Elixir, two files in one:** an entry that put a rule file and a module into one output (`pubsub.md` with a payload module) becomes two files. The other way round, one rule file can no longer go into two outputs: put the globs of both entries into one before you convert.
+- **Elixir with `stacks = ["elixir"]` and no list:** such a project got only the core rules. It now gets the Elixir files too, and the report names them; `skip = true` in `[overrides."<file>"]` leaves one out. Where the project has a rule file of its own with such a name, the conversion writes that `skip` for it.
+- **Elixir, umbrella:** `otp_app` has to go, and the overrides with `apps/...` globs for the core rules can; the conversion removes both, also in a `buenzli.toml` without a list. The globs now follow the apps that Mix names.
+
+- **A project with own rules that say `*(replaces <id>)*`** gets a note in the generated files at its next refresh. Raise the `buenzli` version of the CI in the same change, since an older one reports the note as drift. After you add, change or drop such a rule, write the rules again (`buenzli fetch-rules`, Elixir `mix buenzli.rules_sync`); `--check` fails until then.
+
+### core
+
+- Supported range: 0.14 to 0.15 (package pins and generated-header version 1); outside it the setup check names the fix.
+- **One generator writes all rules** ([ADR 0015](docs/decisions/0015-one-generator-for-the-rules.md)). `buenzli fetch-rules` now also builds the Elixir files, which the Mix package did with code of its own. `fetch-rules --elixir-config`, `--checkout` and `--sha` are gone; only the Mix task used them.
+- **`add_paths` in `[overrides."<file>"]`** adds globs to the playbook's instead of replacing them, for every stack.
+- **`fetch-rules --init`** writes a short file for Elixir, in an umbrella too. Where `mix.lock` pins a version that does not read it, it writes nothing and says to move the pin first.
+- **The setup check and `buenzli refresh` share one plan for a pin** ([ADR 0014](docs/decisions/0014-one-plan-for-a-refresh.md)). Each had its own answer to what can be done about an old pin, and they could differ. Now the check names the command only where the command works:
+  - another branch or ref that keeps Git from making the refresh branch (a branch named `buenzli`) is named, with what to do; before, the item sent you into a refusal;
+  - a `buenzli.toml` that is not committed yet is said to be that;
+  - a pin line rewritten but not committed no longer counts as one the command cannot move, since it starts from `HEAD`.
+- **`buenzli refresh` refuses before it makes a worktree** wherever it can know, and refuses a project whose `mix.exs` is moved but whose `mix.lock` is not, with the two steps that finish it; it said there was nothing to do.
+- **A stack that `stacks` does not list is just added.** For every pin older than the plugin the item sent you through a refresh first, because the pinned playbook "may be older than the stack". It now knows since when each stack exists; only for an older pin the pin moves first, and the entry follows in a later session. Where the pin is old too, or a refresh branch is there, the item says which of the two comes first, since both change the same files.
+- **A tool that ends and leaves a process behind counts with its answer in every stack.** Where that process still held the output, the Rust hooks read what the tool had said; go vet, staticcheck, gofmt and Credo were told as failed. The tools of all stacks now start in one place.
+- **Two old pins in one folder** get the same text from both items, with the reason and the steps.
+- **A rule that the project replaces says so where the agent reads it** ([ADR 0016](docs/decisions/0016-a-replaced-rule-says-so.md)). An own rule with `*(replaces <id>)*` stood beside ours, and the agent got two orders. `buenzli fetch-rules` now writes behind the id of our rule which own rule counts and where it stands, and at the end of each digest line that cites it. It warns when an own rule replaces an id that no generated file has. The checks of a replaced rule stay on.
+- **A retired own rule replaces nothing any more**, also in the report of `buenzli refresh`.
+- **A tool that a signal killed is told as that** (`signal: killed`) in the messages and logs of every stack, not as exit code -1.
+
+### elixir
+
+- **`buenzli.toml` holds only what the project decides.** Every rule file arrives by itself with its globs for the app, and so does a file or a glob that a later release adds. `[modules] elixir = [...]` names the opt-in files, `[overrides."<file>"]` what differs: `skip`, `paths`, `add_paths`, `upstream` (texts of other packages) and `house` (another overlay). The name of the app comes from Mix. `stacks/elixir/checks/buenzli.toml.example` shows every key.
+- **Umbrellas are supported.** The globs are written for each app with the folder Mix names. The example config, copied as documented, left most rule files without a single file there.
+- **`otp.md` and `choosing-the-tool.md` load on the web app's `application.ex` too;** in an umbrella the web app has its own.
+- **A warning names an app whose code is in another folder below `lib/` than its name says.** The rules for the app's own code would load for no file.
+- **The setup item `elixir.review_file` is gone,** since `review.md` arrives like every other file.
+- **ForbiddenCall, LV-08:** `assigns |> Map.put(:__changed__, nil)` is no finding any more. It switches change tracking off, which `assign` cannot do; 0.14.0 reported it since it reads piped calls.
+
+### android
+
+- **Structure test: a file or folder whose name the JVM cannot read fails the test.** In a container without a UTF-8 locale the JVM cannot open a folder such as `über`. The test left it out and said nothing. A project that owns a copy takes `undecodable` and its call in `problems` over from the template.
+- **ANDDATA-23 (new, Room module):** a write through `withWriteTransaction` or `useWriterConnection` that can be cancelled after the commit is saved, but no open screen hears of it. It runs in `NonCancellable` or in the application scope.
+- **GRADLE-05:** a Kotlin or Java module without Android needs the plugin `com.android.lint`. Without it `checkDependencies` leaves the module out, and only the build log says so.
+- **ANDARCH-32:** the spec says where back leads from each new destination, also when a link, a notification or a widget opened it.
+
+### go
+
+- **The setup item `go.staticcheck_conf` asks only for checks of rules that the project keeps.** Where own rules replace all rules that cite a check, for example GO-02 and GO-03 for ST1003, the item leaves it out.
+
+### rust
+
+- **The setup items look only at manifests that are there.** A `Cargo.toml` that Git tracks and that is deleted in the working tree no longer counts.
+
 ## v0.14.0 (2026-12-31)
 
 ### Upgrading from 0.13.0

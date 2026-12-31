@@ -54,8 +54,8 @@
           "event": "SessionStart",
           "contains": [
             "1 missing",
-            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.13 to 0.14.",
-            "Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync.",
+            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.14 to 0.15.",
+            "Set the newest release tag as in the adopt skill, step 1, and run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form); run `mix buenzli.rules_sync`.",
             "setup decline elixir.version --root @PROJECT_Q@"
           ]
         }
@@ -92,6 +92,20 @@
         {
           "write": "@PROJECT@/mix.lock",
           "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.3.1\", depth: 1]},\n}\n"
+        },
+        {
+          "git": [
+            "add",
+            "-A"
+          ]
+        },
+        {
+          "git": [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "pin"
+          ]
         }
       ],
       "expect": {
@@ -99,7 +113,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.13 to 0.14.",
+            "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.14 to 0.15.",
             "Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session."
           ],
           "not_contains": [
@@ -120,7 +134,21 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.lock",
-          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.15.0\", depth: 1]},\n}\n"
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.16.0\", depth: 1]},\n}\n"
+        },
+        {
+          "git": [
+            "add",
+            "-A"
+          ]
+        },
+        {
+          "git": [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "pin"
+          ]
         }
       ],
       "expect": {
@@ -128,7 +156,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.15.0, which is newer than this plugin supports (0.13 to 0.14).",
+            "buenzli_elixir is pinned to v0.16.0, which is newer than this plugin supports (0.14 to 0.15).",
             "claude plugin marketplace update agent-buenzli"
           ],
           "not_contains": [
@@ -150,6 +178,20 @@
         {
           "write": "@PROJECT@/mix.lock",
           "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v@VERSION@-rc.2\", depth: 1]},\n}\n"
+        },
+        {
+          "git": [
+            "add",
+            "-A"
+          ]
+        },
+        {
+          "git": [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "pin"
+          ]
         }
       ],
       "expect": {
@@ -172,7 +214,21 @@
         },
         {
           "write": "@PROJECT@/deps/buenzli_elixir/stacks/elixir/checks/mix.exs",
-          "text": "defmodule Buenzli.MixProject do\n  @version \"0.13.1\"\nend\n"
+          "text": "defmodule Buenzli.MixProject do\n  @version \"0.14.1\"\nend\n"
+        },
+        {
+          "git": [
+            "add",
+            "-A"
+          ]
+        },
+        {
+          "git": [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "pin"
+          ]
         }
       ],
       "expect": {

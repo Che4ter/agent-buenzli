@@ -2,22 +2,18 @@ package setup
 
 import "github.com/Che4ter/agent-buenzli/core/go/versions"
 
-// The pinned-version readers: for a stack whose buenzli.toml carries no `ref` (the Elixir form; its
-// mix.lock pins the version), Options.PinnedVersions says how to read the pin at a root. The docs and spec offers
-// read the Git-root config's `ref`, else the reader of a stack the config lists (core/process/rule-delivery.md section 5).
-
 // pinnedVersion is the version the config at root pins: its `ref`, else the first non-empty answer
-// of a reader (readers, by stack) of a listed stack. "" when none is known.
-func pinnedVersion(readers map[string]func(root string) (string, error), root string, cfg configState) (string, error) {
+// of the Pinner (by stack) of a listed stack. "" when none is known.
+func pinnedVersion(pinners map[string]Pinner, root string, cfg configState) (string, error) {
 	if cfg.Ref != "" {
 		return cfg.Ref, nil
 	}
 	for _, stack := range cfg.Stacks {
-		f, ok := readers[stack]
+		pinner, ok := pinners[stack]
 		if !ok {
 			continue
 		}
-		v, err := f(root)
+		v, err := pinner.Pinned(root)
 		if err != nil {
 			return "", err
 		}

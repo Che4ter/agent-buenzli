@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
@@ -61,13 +62,11 @@ func excludes(ctx context.Context, modRoot string, env []string, limit time.Dura
 
 // workFile is the path of the go.work in effect in modRoot, "" when there is none.
 func workFile(ctx context.Context, modRoot string, env []string, limit time.Duration) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	res, err := gotool.Run(ctx, gotool.Child{Dir: modRoot, Env: env, Argv: []string{"go", "env", "GOWORK"}, OutputCap: outputCap})
+	res, err := gotool.Run(ctx, toolrun.Call{Dir: modRoot, Env: env, Name: "go", Args: []string{"env", "GOWORK"}, MaxOut: outputCap, Limit: limit})
+	if err == nil && res.Code != 0 {
+		err = errors.New(res.Status)
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err()
-		}
 		return "", fmt.Errorf("go env GOWORK: %w: %s", err, gotool.FirstLine(res.Stderr))
 	}
 	path := strings.TrimRight(res.Stdout, "\r\n")

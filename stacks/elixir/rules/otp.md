@@ -3,9 +3,9 @@ paths:
   - "lib/my_app/**"
   - "lib/mix/tasks/**"
   - "lib/my_app_web/channels/**"
-  - "lib/my_app_web/{presence,telemetry,endpoint}.ex"
+  - "lib/my_app_web/{application,presence,telemetry,endpoint}.ex"
 ---
-<!-- stacks/elixir/rules/otp.md · loads on context code, mix tasks, channels, presence/telemetry/endpoint · Paths use `my_app` as a placeholder; rewrite it to the app name when copying (see `stacks/elixir/rules/README.md`). -->
+<!-- stacks/elixir/rules/otp.md · loads on context code, mix tasks, channels, application/presence/telemetry/endpoint · Paths use `my_app` as a placeholder; rewrite it to the app name when copying (see `stacks/elixir/rules/README.md`). -->
 
 # OTP
 

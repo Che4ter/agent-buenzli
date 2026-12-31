@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 )
 
 const (
@@ -87,10 +88,10 @@ func (m Metadata) Package(manifest string) (Package, bool) {
 // ReadMetadata asks cargo, through run, for the workspace of the folder dir; it takes at most 5 s.
 // A cargo that exits with a failure is an error wrapping ErrMetadata, and the Output holds its
 // stderr; an error of run (exec.ErrNotFound, the errors of ctx) comes back as it is.
-func ReadMetadata(ctx context.Context, run RunFunc, dir string) (Metadata, Output, error) {
+func ReadMetadata(ctx context.Context, run RunFunc, dir string) (Metadata, toolrun.Output, error) {
 	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
-	out, err := run(ctx, Call{
+	out, err := run(ctx, toolrun.Call{
 		Dir:    dir,
 		Name:   "cargo",
 		Args:   []string{"metadata", "--no-deps", "--offline", "--format-version", "1"},
@@ -100,7 +101,7 @@ func ReadMetadata(ctx context.Context, run RunFunc, dir string) (Metadata, Outpu
 		return Metadata{}, out, err
 	}
 	if out.Code != 0 {
-		return Metadata{}, out, fmt.Errorf("%w: exit %d", ErrMetadata, out.Code)
+		return Metadata{}, out, fmt.Errorf("%w: %s", ErrMetadata, out.Status)
 	}
 	m, err := parseMetadata(out.Stdout)
 	if err != nil {

@@ -20,7 +20,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
-	"github.com/Che4ter/agent-buenzli/core/go/refreshbranch"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
 )
 
 const (
@@ -237,7 +237,7 @@ func TestRefusals(t *testing.T) {
 		}
 	}
 	linkSteps := func(folder string) []string {
-		return append(refSteps("v0.8.0")[:2], "commit buenzli.toml and the folder that "+folder+" links to")
+		return append(refreshplan.RefSteps("v0.8.0")[:2], "commit buenzli.toml and the folder that "+folder+" links to")
 	}
 	for _, tc := range []struct {
 		name    string
@@ -245,8 +245,8 @@ func TestRefusals(t *testing.T) {
 		reason  string
 		steps   []string // nil: not compared
 	}{
-		{"TestPinByCommit", pinned(commitID), "commit or branch \"" + commitID, refSteps("v0.8.0")},
-		{"a pin by branch", pinned("main"), "commit or branch \"main\"", refSteps("v0.8.0")},
+		{"TestPinByCommit", pinned(commitID), "commit or branch \"" + commitID, refreshplan.RefSteps("v0.8.0")},
+		{"a pin by branch", pinned("main"), "commit or branch \"main\"", refreshplan.RefSteps("v0.8.0")},
 		{"TestPinNewerThanPlugin", pinned("v0.8.1"), "v0.8.1 is newer than this binary (v0.8.0)", nil},
 		{"a pre-release binary", binary("0.8.0-rc.1"), "\"0.8.0-rc.1\", not a final release", nil},
 		{"a binary without a version", binary("x"), "\"x\", not a final release", nil},
@@ -279,11 +279,11 @@ func TestRefusals(t *testing.T) {
 			refreshtest.Git(t, p.top, "config", "core.symlinks", "true")
 			refreshtest.Git(t, p.top, "update-index", "--cacheinfo", "120000,"+blob+","+projconfig.Name)
 			refreshtest.Git(t, p.top, "commit", "-q", "-m", "link")
-		}, "buenzli.toml is not a regular file in HEAD", refSteps("v0.8.0")},
+		}, "buenzli.toml is not a regular file in HEAD", refreshplan.RefSteps("v0.8.0")},
 		{"a ref that is no line of its own", func(t *testing.T, p *project, _ *Options) {
 			p.setConfig(t, strings.Replace(config(p.playbook, "v0.7.0"), "ref =", "\"ref\" =", 1))
 			p.commit(t, projconfig.Name)
-		}, "is not written as one line", refSteps("v0.8.0")},
+		}, "is not written as one line", refreshplan.RefSteps("v0.8.0")},
 		{"two pins", func(_ *testing.T, _ *project, o *Options) {
 			o.Movers = map[string]Mover{"other": &fakeMover{pin: "v0.7.0"}}
 		}, "pins agent-buenzli twice", nil},
@@ -407,16 +407,6 @@ func TestRefInTheWayIsRefusedBeforeTheMove(t *testing.T) {
 				t.Errorf("Refused (-want +got):\n%s", diff)
 			}
 		})
-	}
-}
-
-// The branch that another session made between the two look-ups is refused as one that is there.
-func TestBranchMadeBetweenTheLookups(t *testing.T) {
-	repo := refreshtest.Fixture(t)
-	refreshtest.CommitBranch(t, repo, branch080)
-	err := refuseObstacle(t.Context(), repo, branch080, refreshbranch.Obstacle{Ref: "refs/heads/" + branch080})
-	if diff := cmp.Diff(refuseTaken(t.Context(), repo, branch080), err); err == nil || diff != "" {
-		t.Errorf("refuseObstacle (-refuseTaken +got):\n%s", diff)
 	}
 }
 
@@ -704,16 +694,15 @@ func TestTwoRunsMakeOneBranch(t *testing.T) {
 
 // fakeMover records the folders it gets and calls move, if set, in place of a move.
 type fakeMover struct {
-	pin   string // "": it finds none
-	roots []string
+	pin   string   // "": it finds none
+	roots []string // the folders Move was called with
 	last  Move
 	move  func(m Move) (Moved, error)
 	err   error // returned by Pin
 }
 
-func (f *fakeMover) Pin(root, _ string) (string, bool, error) {
-	f.roots = append(f.roots, root)
-	return f.pin, f.pin != "", f.err
+func (f *fakeMover) Pin(context.Context, refreshplan.Files, string) (refreshplan.Pin, bool, error) {
+	return refreshplan.Pin{File: "pin.txt", Version: f.pin}, f.pin != "", f.err
 }
 
 func (f *fakeMover) Move(_ context.Context, m Move, _ io.Writer) (Moved, error) {
@@ -746,8 +735,8 @@ func TestMoverSeesOnlyTheWorktree(t *testing.T) {
 	if err != nil || !slices.Equal(got.Files, []string{"pin.txt"}) || !slices.Equal(got.Notes, []string{"a note"}) {
 		t.Errorf("Run = %+v, %v, want only the named file and the note", got, err)
 	}
-	if len(f.roots) != 2 {
-		t.Fatalf("folders of the mover = %q, want one of Pin and one of Move", f.roots)
+	if len(f.roots) != 1 {
+		t.Fatalf("folders of the mover = %q, want one", f.roots)
 	}
 	for _, root := range f.roots {
 		if rel, err := filepath.Rel(p.temp, root); err != nil || !filepath.IsLocal(rel) || rel == "." {
@@ -778,40 +767,4 @@ func TestMoverFailures(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The setup check asks the look at the pins that the command itself takes.
-func TestRefusalIsWhatTheCommandSays(t *testing.T) {
-	for name, tc := range map[string]struct {
-		files map[string]string
-		want  string
-	}{
-		"one pin":       {map[string]string{"buenzli.toml": goConfig("ref = \"v0.7.0\"")}, ""},
-		"at the target": {map[string]string{"buenzli.toml": goConfig("\"ref\" = \"v0.8.0\"")}, ""},
-		"a commit":      {map[string]string{"buenzli.toml": goConfig("ref = \"main\"")}, "not a release"},
-		"an odd line":   {map[string]string{"buenzli.toml": goConfig("\"ref\" = \"v0.7.0\"")}, "is not written as one line"},
-		"no pin":        {nil, "HEAD holds no agent-buenzli pin in this folder"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			for file, text := range tc.files {
-				writeFile(t, filepath.Join(root, file), text)
-			}
-			reason, steps, err := Options{Version: "0.8.0"}.Refusal(root)
-			if err != nil || !strings.Contains(reason, tc.want) || (reason == "") != (tc.want == "") || (len(steps) == 0) != (reason == "") {
-				t.Errorf("Refusal = %q, %q, %v; want a reason with %q", reason, steps, err, tc.want)
-			}
-		})
-	}
-	// a file that does not read is an error, no refusal
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "buenzli.toml"), "stacks = 1\n")
-	if reason, _, err := (Options{Version: "0.8.0"}).Refusal(root); err == nil || reason != "" {
-		t.Errorf("Refusal of a config that is not valid = %q, %v; want an error", reason, err)
-	}
-}
-
-// goConfig is a buenzli.toml of a go project with the line that pins it.
-func goConfig(line string) string {
-	return "repo = \"https://example.invalid/r.git\"\n" + line + "\nstacks = [\"go\"]\n"
 }

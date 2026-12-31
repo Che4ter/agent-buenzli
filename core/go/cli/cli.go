@@ -56,18 +56,31 @@ type Wiring struct {
 	// SetupDetectors are the stacks' setup detectors by the `detect` names of their setup items
 	// (the core items' detectors are built into package setup).
 	SetupDetectors map[string]setup.Detector
-	// PinnedVersions are, by stack, how a project without `ref` in buenzli.toml pins its version.
-	PinnedVersions map[string]func(root string) (string, error)
-	// PinRefreshes are, by stack, the refresh answer for such a pin (setup.Options.PinRefreshes).
-	PinRefreshes map[string]func(context.Context, setup.Probe, string) (setup.Refresh, bool)
+	// Pinners are, by stack, how a project whose buenzli.toml has no `ref` pins its version: how the
+	// pin is found, read and moved.
+	Pinners map[string]Pinner
+	// Since is, by stack, the first release whose playbook has the stack (setup.Options.Since).
+	Since map[string]string
 	// Inits are the stacks' contributors to `fetch-rules --init`, by stack name.
 	Inits map[string]fetchrules.InitFunc
-	// UmbrellaReader is fetch-rules' mix.exs reader for the umbrella warning.
-	UmbrellaReader fetchrules.UmbrellaReader
 	// Resolvers are the stacks' spec resolvers, each with its stack and detector name.
 	Resolvers []speccheck.StackResolver
-	// Movers are, by stack, how `refresh` moves a pin that buenzli.toml does not hold.
-	Movers map[string]refresh.Mover
+}
+
+// A Pinner is the one entry of a stack that pins the playbook in a file of its own: the setup check
+// reads the pin with it and `refresh` moves it.
+type Pinner interface {
+	refresh.Mover
+	setup.Pinner
+}
+
+// SetupOptions are o with the tables of w that the setup check looks stacks up in.
+func (w Wiring) SetupOptions(o setup.Options) setup.Options {
+	o.Detectors, o.Since, o.Pinners = w.SetupDetectors, w.Since, map[string]setup.Pinner{}
+	for stack, p := range w.Pinners {
+		o.Pinners[stack] = p
+	}
+	return o
 }
 
 // Main runs one invocation under ctx (the binary's signal context) with w's tables and returns the
@@ -92,7 +105,7 @@ func (w Wiring) Main(ctx context.Context, args []string, stdin io.Reader, stdout
 	case "setup":
 		return setupCmd(ctx, args[1:], w.SetupDetectors, stdout, stderr)
 	case "fetch-rules":
-		return fetchrules.Options{Inits: w.Inits, UmbrellaReader: w.UmbrellaReader}.Main(ctx, args[1:], stdout, stderr)
+		return fetchrules.Options{Inits: w.Inits}.Main(ctx, args[1:], stdout, stderr)
 	case "spec-check":
 		return speccheck.Options{Stacks: w.StackDetectors, Resolvers: w.Resolvers}.Main(ctx, args[1:], stdout, stderr)
 	case "rules":
@@ -106,7 +119,13 @@ func (w Wiring) Main(ctx context.Context, args []string, stdin io.Reader, stdout
 	return 2
 }
 
-func (w Wiring) refreshOptions() refresh.Options { return refresh.Options{Movers: w.Movers} }
+func (w Wiring) refreshOptions() refresh.Options {
+	movers := map[string]refresh.Mover{}
+	for stack, p := range w.Pinners {
+		movers[stack] = p
+	}
+	return refresh.Options{Movers: movers}
+}
 
 // exeHooksDir is where the hook files sit: <folder of the binary>/../hooks, symlinks resolved.
 func exeHooksDir() (string, error) {

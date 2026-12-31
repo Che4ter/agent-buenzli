@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/Che4ter/agent-buenzli/core/go/capbuf"
-	"github.com/Che4ter/agent-buenzli/core/go/proctree"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
 )
 
@@ -139,13 +137,7 @@ type mixOutput struct {
 // runMix runs argv in root, at most budget, with its stdout captured up to stdoutCap bytes; errTimeout
 // when the budget ran out or the caller's ctx ended (the run is killed: Unix the process, which Mise
 // and the Elixir launcher exec into the BEAM, Windows the tree), another error when it could not start.
-// A run that a Ctrl-C ended before the caller's ctx was cancelled is classified as the cancel
-// (proctree.AfterExit on the caller's ctx).
-func runMix(parent context.Context, root string, argv []string, budget time.Duration, stdoutCap int) (mixOutput, error) {
-	ctx, cancel := context.WithTimeout(parent, budget)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir = root
+func runMix(ctx context.Context, root string, argv []string, budget time.Duration, stdoutCap int) (mixOutput, error) {
 	// No scheduler busy-wait: a short-lived BEAM otherwise burns ~60 s of CPU across all cores per
 	// run on a machine shared with a running workflow.
 	flags := strings.TrimSpace(os.Getenv("ERL_FLAGS") + " +sbwt none +sbwtdcpu none +sbwtdio none")
@@ -154,28 +146,19 @@ func runMix(parent context.Context, root string, argv []string, budget time.Dura
 	// (https://mise.jdx.dev/configuration/settings.html, exec_auto_install, read 2026-12-24), and a
 	// BEAM that outlives a killed hook writes erl_crash.dump, which it does not attempt with a size
 	// of 0 (https://www.erlang.org/doc/apps/erts/erl_cmd.html, ERL_CRASH_DUMP_BYTES, read 2026-12-25).
-	cmd.Env = append(cmd.Environ(), "ERL_FLAGS="+flags, // Environ, after Dir: it sets PWD to root
-		"MISE_EXEC_AUTO_INSTALL=false", "ERL_CRASH_DUMP_BYTES=0")
-	stdout, stderr := capbuf.New(stdoutCap), &tailBuffer{keep: stderrKeep}
-	cmd.Stdout, cmd.Stderr = stdout, stderr // captured (bounded), never inherited: stdout is the response only
-	cmd.WaitDelay = killWait
-	runErr := proctree.Run(ctx, cmd, proctree.Process)
-	ended := ctx.Err() != nil
-	if !ended {
-		proctree.AfterExit(parent, runErr, true)
-		ended = parent.Err() != nil // the caller's cancel only: the budget's own clock no longer counts
-	}
-	if ended {
+	env := append(os.Environ(), "ERL_FLAGS="+flags, "MISE_EXEC_AUTO_INSTALL=false", "ERL_CRASH_DUMP_BYTES=0")
+	stderr := &tailBuffer{keep: stderrKeep}
+	out, err := toolrun.Run(ctx, toolrun.Call{
+		Dir: root, Env: env, Name: argv[0], Args: argv[1:],
+		MaxOut: int64(stdoutCap), Stderr: stderr, Limit: budget, PipeWait: killWait,
+	})
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return mixOutput{}, errTimeout
+	case err != nil:
+		return mixOutput{}, err
 	}
-	code := 0
-	var exit *exec.ExitError
-	if errors.As(runErr, &exit) {
-		code = exit.ExitCode()
-	} else if runErr != nil {
-		return mixOutput{}, runErr
-	}
-	return mixOutput{stdout: string(stdout.Bytes()), cut: stdout.Cut(), stderr: string(stderr.tail()), stderrBytes: stderr.total, code: code}, nil
+	return mixOutput{stdout: string(out.Stdout), cut: out.StdoutTruncated, stderr: string(stderr.tail()), stderrBytes: stderr.total, code: out.Code}, nil
 }
 
 // runCredo runs Credo on rel in root, at most budget, and returns its issues; errTimeout when the

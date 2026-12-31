@@ -37,7 +37,7 @@ The user installs the plugin and nothing else by hand. The plugin detects what i
 When rtk is missing, the setup check recommends it once; it is installed only after a yes, and a no is remembered. No buenzli feature depends on it.
 
 ### D15 — `fetch-rules --init` writes every Elixir rule file (2026-12-22, owner ruling)  [considered]
-Every Elixir rule file a consumer receives gets an entry with its default globs; modules stay opt-in and are named in a comment. Existing `buenzli.toml` files are not changed. An umbrella is refused: copy `buenzli.toml.example`.
+Every Elixir rule file a consumer receives gets an entry with its default globs; modules stay opt-in and are named in a comment. Existing `buenzli.toml` files are not changed. An umbrella is refused: copy `buenzli.toml.example`. *Since ADR-0015 (2026-12-31) the files arrive without an entry, an umbrella included; modules stay opt-in.*
 
 ### D16 — Adopt offers to fix conflicting `AGENTS.md` lines (2026-12-22, owner ruling)  [considered]
 Step 9 of the adopt skill names the lines of Phoenix's generated `AGENTS.md` that contradict LV-16, LV-20 or JS-03 (read in the text of Phoenix 1.8.19) and offers to correct or remove them; nothing changes without a yes.

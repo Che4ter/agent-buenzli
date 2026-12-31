@@ -1,6 +1,7 @@
 package projconfig
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -12,26 +13,30 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
+// ObanWorkers is the one glob list entry that is no glob: it stands for the worker files the Mix task
+// finds. Only a config that lists "elixir" can use it.
+const ObanWorkers = ":oban_workers"
+
 var (
 	topKeys         = []string{"repo", "ref", "stacks", "core", "otp_app", "modules", "overrides", "code", "elixir", "spec", "docs", "refresh"}
 	specKeys        = []string{"specs", "plans", "gate_allow", "ui", "choice", "format"}
 	docsKeys        = []string{"choice", "format"}
 	refreshKeys     = []string{"auto"}
-	elixirKeys      = []string{"house_dir", "edits_file", "files"}
-	elixirFileKeys  = []string{"name", "sources", "paths", "house"}
-	pathsShorthands = []string{":oban_workers"}
+	elixirKeys      = []string{"house_dir", "edits_file"}
+	overrideKeys    = []string{"paths", "add_paths", "skip"}
+	elixirOverrides = []string{"upstream", "house"} // the further keys of an override of an Elixir file
 
-	nameRe       = regexp.MustCompile(`^[a-z0-9_-]+$`)
-	appNameRe    = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	outNameRe    = regexp.MustCompile(`^[a-z0-9_-]+\.md$`)
-	elixirFileRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*\.md$`)
+	nameRe     = regexp.MustCompile(`^[a-z0-9_-]+$`)
+	appNameRe  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	outNameRe  = regexp.MustCompile(`^[a-z0-9_-][a-z0-9_.-]*\.md$`)
+	upstreamRe = regexp.MustCompile(`^[a-z][a-z0-9_]*:[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$`)
 )
 
 // topKeysErr is the one top-level key check: the removed `core_stack` with its migration hint,
 // then any other unknown key.
 func topKeysErr(cfg map[string]any) error {
 	if _, ok := cfg["core_stack"]; ok {
-		return errf("%s: `core_stack` was removed in 0.4.0: list \"elixir\" in `stacks` with `otp_app` and run `mix buenzli.rules_sync`, which writes the core rules too (%s describes the conversion)", Name, migrate)
+		return errf("%s: `core_stack` was removed in 0.4.0: list \"elixir\" in `stacks` and run `mix buenzli.rules_sync`, which writes the core rules too (%s describes the conversion)", Name, migrate)
 	}
 	if unknown := unknownKeys(cfg, topKeys); len(unknown) > 0 {
 		return errf("%s: unknown key(s) %s; allowed: %s", Name, reprList(unknown), sortedAllowed(topKeys))
@@ -142,13 +147,12 @@ func validate(cfg map[string]any, keys []toml.Key) error {
 	if err != nil {
 		return err
 	}
-	core, err := checkCore(cfg)
-	if err != nil {
+	if err := checkCore(cfg); err != nil {
 		return err
 	}
 	elixir := slices.Contains(stacks, "elixir")
 	if elixir {
-		err = checkElixirTopKeys(cfg, core)
+		err = checkElixirTopKeys(cfg)
 	} else {
 		err = checkRepoAndRef(cfg)
 	}
@@ -158,17 +162,14 @@ func validate(cfg map[string]any, keys []toml.Key) error {
 	if err := checkModules(cfg, keys, stacks); err != nil {
 		return err
 	}
-	if err := checkOverrides(cfg, keys); err != nil {
+	if err := checkOverrides(cfg, keys, stacks); err != nil {
 		return err
 	}
 	if err := checkCode(cfg, keys, stacks); err != nil {
 		return err
 	}
 	if elixir {
-		if err := checkElixirTable(cfg, keys, stacks); err != nil {
-			return err
-		}
-		if err := checkOverrideCollisions(cfg); err != nil {
+		if err := checkElixirTable(cfg); err != nil {
 			return err
 		}
 	}
@@ -204,31 +205,28 @@ func checkStacks(cfg map[string]any) ([]string, error) {
 	return stacks, nil
 }
 
-// checkCore checks `core` and returns its value (true when absent).
-func checkCore(cfg map[string]any) (bool, error) {
-	v, ok := cfg["core"]
-	if !ok {
-		return true, nil
+// checkCore checks `core`: true, false or absent.
+func checkCore(cfg map[string]any) error {
+	if v, ok := cfg["core"]; ok {
+		if _, isBool := v.(bool); !isBool {
+			return errf("%s: `core` must be true or false", Name)
+		}
 	}
-	b, isBool := v.(bool)
-	if !isBool {
-		return false, errf("%s: `core` must be true or false", Name)
-	}
-	return b, nil
+	return nil
 }
 
 // checkElixirTopKeys checks the top-level keys of a config that lists "elixir": no `repo` or
-// `ref`, and an `otp_app` when the core rules are on or the key is set.
-func checkElixirTopKeys(cfg map[string]any, core bool) error {
+// `ref`, and an `otp_app` that can name a folder below lib/.
+func checkElixirTopKeys(cfg map[string]any) error {
 	for _, key := range []string{"repo", "ref"} {
 		if _, ok := cfg[key]; ok {
 			return errf("%s: `%s` is refused when \"elixir\" is listed: mix.lock pins the playbook sha (the dependency checkout); remove it", Name, key)
 		}
 	}
-	otpRaw, has := cfg["otp_app"]
-	otp, isStr := otpRaw.(string)
-	if (core || has) && !(isStr && appNameRe.MatchString(otp)) {
-		return errf("%s: \"elixir\" with core rules needs `otp_app = \"<otp_app>\"` (a lowercase letter, then lowercase letters, digits and _): it replaces `my_app` in the core globs", Name)
+	if v, has := cfg["otp_app"]; has {
+		if otp, isStr := v.(string); !isStr || !appNameRe.MatchString(otp) {
+			return errf("%s: `otp_app` must be the name of the app's folder below lib/ (a lowercase letter, then lowercase letters, digits and _); without the key it is the app's name in mix.exs", Name)
+		}
 	}
 	return nil
 }
@@ -254,8 +252,8 @@ func checkRepoAndRef(cfg map[string]any) error {
 	return nil
 }
 
-// checkModules checks [modules]: a listed stack (not elixir) to a list of module names, the
-// stacks in document order.
+// checkModules checks [modules]: a listed stack to a list of module names, the stacks in document
+// order.
 func checkModules(cfg map[string]any, keys []toml.Key, stacks []string) error {
 	modules := map[string]any{}
 	if v, ok := cfg["modules"]; ok {
@@ -264,9 +262,6 @@ func checkModules(cfg map[string]any, keys []toml.Key, stacks []string) error {
 			return errf("%s: [modules] maps a listed stack to a list of module names", Name)
 		}
 		modules = m
-	}
-	if _, ok := modules["elixir"]; ok {
-		return errf("%s: [modules] takes no `elixir` key: the Elixir rule files are listed in [[elixir.files]]", Name)
 	}
 	for k, v := range modules {
 		if _, isList := v.([]any); !slices.Contains(stacks, k) || !isList {
@@ -290,9 +285,8 @@ func overrideTables(cfg map[string]any) map[string]any {
 	return m
 }
 
-// checkOverrides checks [overrides]: output names to tables of `paths` and `skip`, in document
-// order.
-func checkOverrides(cfg map[string]any, keys []toml.Key) error {
+// checkOverrides checks [overrides]: output names to tables, in document order.
+func checkOverrides(cfg map[string]any, keys []toml.Key, stacks []string) error {
 	overrides := map[string]any{}
 	if v, ok := cfg["overrides"]; ok {
 		m, isMap := v.(map[string]any)
@@ -305,17 +299,76 @@ func checkOverrides(cfg map[string]any, keys []toml.Key) error {
 		if !outNameRe.MatchString(name) {
 			return errf("%s: invalid override name %s (an output name such as android-testing.md)", Name, pycompat.Repr(name))
 		}
-		table, isMap := overrides[name].(map[string]any)
-		if !isMap || len(unknownKeys(table, []string{"paths", "skip"})) > 0 {
-			return errf("%s: [overrides.\"%s\"] allows only `paths` and `skip`", Name, name)
-		}
-		if p, ok := table["paths"]; ok {
-			if _, isList := stringList(p); !isList {
-				return errf("%s: [overrides.\"%s\"] paths must be a list of strings", Name, name)
-			}
+		if err := checkOverride(name, overrides[name], stacks); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// checkOverride checks the table of one override: its keys, then each value.
+func checkOverride(name string, raw any, stacks []string) error {
+	where := fmt.Sprintf("%s: [overrides.\"%s\"]", Name, name)
+	allowed := overrideKeys
+	if isElixirOutput(name, stacks) {
+		allowed = slices.Concat(overrideKeys, elixirOverrides)
+	}
+	table, isMap := raw.(map[string]any)
+	if !isMap || len(unknownKeys(table, allowed)) > 0 {
+		return errf("%s allows only %s", where, backticked(allowed))
+	}
+	if p, ok := table["paths"]; ok {
+		if _, isList := stringList(p); !isList {
+			return errf("%s paths must be a list of strings", where)
+		}
+		if _, both := table["add_paths"]; both {
+			return errf("%s sets both `paths` and `add_paths`: `paths` replaces the playbook's globs, `add_paths` adds to them; keep one", where)
+		}
+	}
+	for _, key := range []string{"add_paths", "upstream"} {
+		v, ok := table[key]
+		if !ok {
+			continue
+		}
+		if list, isList := stringList(v); !isList || len(list) == 0 || slices.Contains(list, "") {
+			return errf("%s %s must be a non-empty list of non-empty strings", where, key)
+		}
+	}
+	if slices.Contains(stacks, "elixir") {
+		for _, key := range []string{"paths", "add_paths"} {
+			globs, _ := stringList(table[key])
+			for _, g := range globs {
+				if strings.HasPrefix(g, ":") && g != ObanWorkers {
+					return errf("%s unknown `%s` shorthand %s; the only shorthand is %s", where, key, pycompat.Repr(g), ObanWorkers)
+				}
+			}
+		}
+	}
+	upstream, _ := stringList(table["upstream"])
+	for _, source := range upstream {
+		if !upstreamRe.MatchString(source) {
+			return errf("%s upstream %s must be \"<package>:<name>\", the file usage-rules/<name>.md of that package", where, pycompat.Repr(source))
+		}
+	}
+	if v, ok := table["house"]; ok {
+		if house, isStr := nonEmptyString(v); !isStr || !insideFolder(house) {
+			return errf("%s house must be the name of a file in the house folder, without whitespace", where)
+		}
+	}
+	return nil
+}
+
+// isElixirOutput reports whether an override of name can be of an Elixir rule file: "elixir" is
+// listed, and name has not the prefix of the core files or of another listed stack.
+func isElixirOutput(name string, stacks []string) bool {
+	return slices.Contains(stacks, "elixir") && !strings.HasPrefix(name, "core-") &&
+		!slices.ContainsFunc(stacks, func(s string) bool { return s != "elixir" && strings.HasPrefix(name, s+"-") })
+}
+
+// backticked is names as the end of a sentence: "`a`, `b` and `c`".
+func backticked(names []string) string {
+	last := len(names) - 1
+	return "`" + strings.Join(names[:last], "`, `") + "` and `" + names[last] + "`"
 }
 
 // checkCode checks [code]: a listed stack (not elixir) to a non-empty list of non-empty globs, the
@@ -334,7 +387,7 @@ func checkCode(cfg map[string]any, keys []toml.Key, stacks []string) error {
 	}
 	for _, stack := range order(keys, []string{"code"}, code) {
 		if stack == "elixir" {
-			return errf("%s: [code] elixir is not supported: the Elixir files take their globs from [[elixir.files]]", Name)
+			return errf("%s: [code] elixir is not supported: set `add_paths` in [overrides.\"<file>\"]", Name)
 		}
 		if !nameRe.MatchString(stack) {
 			return errf("%s: invalid [code] key %s (a stack name: a-z, 0-9, _ and -)", Name, pycompat.Repr(stack))
@@ -345,21 +398,6 @@ func checkCode(cfg map[string]any, keys []toml.Key, stacks []string) error {
 		globs, isList := stringList(code[stack])
 		if !isList || len(globs) == 0 || slices.Contains(globs, "") {
 			return errf("%s: [code] %s must be a non-empty list of non-empty glob strings", Name, stack)
-		}
-	}
-	return nil
-}
-
-// checkOverrideCollisions refuses an override of a file that [[elixir.files]] names, in the order
-// of the files; it runs after checkElixirTable accepted the files.
-func checkOverrideCollisions(cfg map[string]any) error {
-	overrides := overrideTables(cfg)
-	elixir, _ := cfg["elixir"].(map[string]any)
-	files, _ := elixir["files"].([]any)
-	for _, f := range files {
-		name := f.(map[string]any)["name"].(string)
-		if _, ok := overrides[name]; ok {
-			return errf("%s: [overrides.\"%s\"] names an [[elixir.files]] file: set its `paths` in [[elixir.files]] (the mix task writes it)", Name, name)
 		}
 	}
 	return nil
@@ -443,8 +481,8 @@ func checkChoice(name string, table map[string]any) error {
 }
 
 // checkElixirTable checks the [elixir] table of a config that lists "elixir" (absent: the
-// defaults): its keys, the two folder keys, then each [[elixir.files]] table in order.
-func checkElixirTable(cfg map[string]any, keys []toml.Key, stacks []string) error {
+// defaults): its keys, then the two folder keys.
+func checkElixirTable(cfg map[string]any) error {
 	table := map[string]any{}
 	if raw, present := cfg["elixir"]; present {
 		m, ok := raw.(map[string]any)
@@ -456,26 +494,7 @@ func checkElixirTable(cfg map[string]any, keys []toml.Key, stacks []string) erro
 	if unknown := unknownKeys(table, elixirKeys); len(unknown) > 0 {
 		return errf("%s: [elixir]: unknown key(s) %s; allowed: %s", Name, reprList(unknown), sortedAllowed(elixirKeys))
 	}
-	if err := checkElixirFolders(table); err != nil {
-		return err
-	}
-	files, err := elixirFileTables(table)
-	if err != nil {
-		return err
-	}
-	var others []string
-	for _, s := range stacks {
-		if s != "elixir" {
-			others = append(others, s)
-		}
-	}
-	seen := map[string]bool{}
-	for i, f := range files {
-		if err := checkElixirFile(i, f, keys, others, seen); err != nil {
-			return err
-		}
-	}
-	return nil
+	return checkElixirFolders(table)
 }
 
 // checkElixirFolders checks `house_dir` and `edits_file` (a default stands in for an absent key):
@@ -494,74 +513,16 @@ func checkElixirFolders(table map[string]any) error {
 	if !ok {
 		house = elixirDefaults["house_dir"]
 	}
-	if strings.ContainsFunc(house, pycompat.IsPySpace) || fileio.IsRooted(house) || firstSegmentIsParent(house) {
+	if !insideFolder(house) {
 		return errf("%s: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got %s; the header names it)", Name, pycompat.Repr(house))
 	}
 	return nil
 }
 
-// elixirFileTables is the `files` list of the [elixir] table, each element a table.
-func elixirFileTables(table map[string]any) ([]map[string]any, error) {
-	v, ok := table["files"]
-	if !ok {
-		return nil, nil
-	}
-	list, isList := v.([]any)
-	if !isList {
-		return nil, errf("%s: [elixir] `files` must be [[elixir.files]] tables", Name)
-	}
-	files := make([]map[string]any, 0, len(list))
-	for _, f := range list {
-		m, isMap := f.(map[string]any)
-		if !isMap {
-			return nil, errf("%s: [elixir] `files` must be [[elixir.files]] tables", Name)
-		}
-		files = append(files, m)
-	}
-	return files, nil
-}
-
-// checkElixirFile checks the i-th [[elixir.files]] table: its name (against the other stacks'
-// output names and the names seen so far), its keys, `sources`, `paths` and `house`.
-func checkElixirFile(i int, f map[string]any, keys []toml.Key, others []string, seen map[string]bool) error {
-	nameRaw := f["name"]
-	name, isStr := nameRaw.(string)
-	if !isStr || !elixirFileRe.MatchString(name) {
-		return errf("%s: [[elixir.files]] #%d: `name` must be a file name such as liveview.md (a-z, 0-9, then also _ . -, ending .md), got %s", Name, i+1, pycompat.Repr(nameRaw, names(keys)...))
-	}
-	where := "[[elixir.files]] " + pycompat.Repr(name)
-	for _, p := range append([]string{"core"}, others...) {
-		if strings.HasPrefix(name, p+"-") {
-			return errf("%s: %s: the name collides with the %s-*.md files that fetch-rules writes; pick another name", Name, where, p)
-		}
-	}
-	if seen[name] {
-		return errf("%s: %s: duplicate name", Name, where)
-	}
-	seen[name] = true
-	if unknown := unknownKeys(f, elixirFileKeys); len(unknown) > 0 {
-		return errf("%s: %s: unknown key(s) %s; allowed: %s", Name, where, reprList(unknown), sortedAllowed(elixirFileKeys))
-	}
-	if sources, ok := stringList(f["sources"]); !ok || len(sources) == 0 {
-		return errf("%s: %s: `sources` must be a non-empty list of strings", Name, where)
-	}
-	if v, ok := f["paths"]; ok {
-		paths, ok := stringList(v)
-		if !ok {
-			return errf("%s: %s: `paths` must be a list of strings", Name, where)
-		}
-		for _, p := range paths {
-			if strings.HasPrefix(p, ":") && !slices.Contains(pathsShorthands, p) {
-				return errf("%s: %s: unknown `paths` shorthand %s; the only shorthand is %s", Name, where, pycompat.Repr(p), strings.Join(pathsShorthands, ", "))
-			}
-		}
-	}
-	if v, ok := f["house"]; ok {
-		if _, isStr := v.(string); !isStr {
-			return errf("%s: %s: `house` must be a string", Name, where)
-		}
-	}
-	return nil
+// insideFolder reports whether the relative path p stays below the folder it starts from and can
+// stand in the header of a generated file, which takes no whitespace.
+func insideFolder(p string) bool {
+	return !strings.ContainsFunc(p, pycompat.IsPySpace) && !fileio.IsRooted(p) && !firstSegmentIsParent(p)
 }
 
 // firstSegmentIsParent reports whether the first segment of the cleaned path p is "..".

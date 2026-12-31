@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/elixirlist"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
 
@@ -39,7 +40,7 @@ func configProblems(name string, configs []string, expected []string) []string {
 	for _, text := range configs {
 		pc, err := projconfig.Parse([]byte(text))
 		if err == nil {
-			_, err = pc.Validate()
+			_, err = elixirlist.Validate(pc)
 		}
 		if err == nil {
 			continue

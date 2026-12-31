@@ -24,6 +24,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 )
 
@@ -224,13 +225,13 @@ func resolveRef(ctx context.Context, repo, ref string, stderr io.Writer) (string
 	return "", errf("ref %s not found in %s", pycompat.ReprString(ref), repo)
 }
 
-// neededPaths are the playbook folders to read; stacks/elixir never (its files are the mix task's).
+var hex40 = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
+// neededPaths are the playbook folders to read: one per stack and, with core, the core.
 func neededPaths(stacks []string, core bool) []string {
 	var paths []string
 	for _, s := range stacks {
-		if s != "elixir" {
-			paths = append(paths, "stacks/"+s)
-		}
+		paths = append(paths, "stacks/"+s)
 	}
 	if core {
 		paths = append(paths, "core")
@@ -734,25 +735,26 @@ func localCheckout(ctx context.Context, checkout, ref string, paths []string, la
 	return head, nil
 }
 
-// locate returns the playbook dir and sha. mode is {checkout, sha} in Elixir mode, which ignores
-// BUENZLI_CHECKOUT and the cache: the dependency checkout is the only source.
-func locate(ctx context.Context, root string, cfg *projconfig.Config, mode *[2]string, stderr io.Writer) (string, string, error) {
+// locate returns the playbook dir and sha. A request names the checkout, the only source then:
+// BUENZLI_CHECKOUT and the cache are ignored.
+func locate(ctx context.Context, root string, cfg *projconfig.Config, req *rulerequest.Request, stderr io.Writer) (string, string, error) {
 	paths := neededPaths(cfg.Stacks, cfg.Core)
-	if mode != nil {
-		sha, err := localCheckout(ctx, mode[0], mode[1], paths, "the dependency checkout", ": run `mix deps.get` (mix.lock pins the playbook there)")
+	if req != nil {
+		checkout := req.Playbook.Path
+		sha, err := localCheckout(ctx, checkout, req.Playbook.Version, paths, "the dependency checkout", ": run `mix deps.get` (mix.lock pins the playbook there)")
 		if err != nil {
 			return "", "", err
 		}
 		for _, p := range paths {
-			if !fileio.IsDir(filepath.Join(mode[0], p)) {
+			if !fileio.IsDir(filepath.Join(checkout, p)) {
 				cause := ""
 				if strings.HasPrefix(p, "stacks/") {
 					cause = ": " + noSuchStack + "; " + raiseMixTag
 				}
-				return "", "", errf("%s/ not found in the dependency checkout %s%s", p, mode[0], cause)
+				return "", "", errf("%s/ not found in the dependency checkout %s%s", p, checkout, cause)
 			}
 		}
-		return mode[0], sha, nil
+		return checkout, sha, nil
 	}
 	return locatePaths(ctx, origin{root: root, repo: cfg.Repo, ref: cfg.Ref}, paths, nil, stderr)
 }
@@ -790,7 +792,7 @@ type origin struct {
 	root, repo, ref string
 }
 
-// locatePaths is locate outside Elixir mode, for the given playbook paths; a path in optional may
+// locatePaths is locate without a request, for the given playbook paths; a path in optional may
 // be absent.
 func locatePaths(ctx context.Context, from origin, paths []string, optional map[string]bool, stderr io.Writer) (string, string, error) {
 	root, repo, ref := from.root, from.repo, from.ref

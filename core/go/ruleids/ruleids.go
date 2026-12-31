@@ -216,12 +216,13 @@ func commentEnd(lines []string, i int) int {
 }
 
 // ruleLine is the rule line of id with the item text rest at line no; a text that starts with
-// "Retired:" marks it retired, and the ids after its "see" are its successors.
+// "Retired:" marks it retired, and the ids after its "see" are its successors. A note of Annotate is no
+// part of the text.
 func ruleLine(id, rest string, no int) Line {
 	l := Line{
 		ID:     id,
 		Prefix: id[:strings.LastIndex(id, "-")],
-		Text:   collapse(rest),
+		Text:   noteRe.ReplaceAllString(collapse(rest), ""),
 		No:     no,
 		End:    no,
 	}

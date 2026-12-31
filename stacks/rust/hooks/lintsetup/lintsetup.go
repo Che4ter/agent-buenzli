@@ -11,16 +11,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/changes"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
-	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
@@ -95,18 +92,14 @@ func isWorkspace(ws, top string) bool {
 func findWorkspaces(ctx context.Context, top, stackRoot string) ([]string, error) {
 	var manifests []string
 	if top != "" {
-		args := []string{"ls-files", "-z", "--", "*" + manifestName}
-		out, _, code, err := gitrun.Run(ctx, top, args, gitTimeout, false)
+		gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
+		defer cancel()
+		files, err := changes.TrackedNamed(gitCtx, top, manifestName, "testdata", "fixtures", "vendor", "target")
 		if err != nil {
-			return nil, fmt.Errorf("git ls-files: %w", err)
+			return nil, err
 		}
-		if code != 0 {
-			return nil, fmt.Errorf("git ls-files: exit %d", code)
-		}
-		for _, rel := range strings.Split(string(out), "\x00") {
-			m := filepath.Join(top, filepath.FromSlash(rel))
-			if len(manifests) < maxManifests && path.Base(rel) == manifestName &&
-				!slices.ContainsFunc(strings.Split(path.Dir(rel), "/"), skippedFolder) && !cargoproj.Vendored(m, top) {
+		for _, m := range files {
+			if len(manifests) < maxManifests && !cargoproj.Vendored(m, top) {
 				manifests = append(manifests, m)
 			}
 		}
@@ -145,14 +138,6 @@ func findWorkspaces(ctx context.Context, top, stackRoot string) ([]string, error
 	return roots[:min(len(roots), maxWorkspaces)], nil
 }
 
-func skippedFolder(name string) bool {
-	switch name {
-	case "testdata", "fixtures", "vendor", "target":
-		return true
-	}
-	return false
-}
-
 // readTOML is the decoded TOML file at path. The error names the path and never quotes the file.
 func readTOML(path string) (map[string]any, error) {
 	data, err := fileio.Read(path, setup.MaxFileBytes)
@@ -170,12 +155,6 @@ func readTOML(path string) (map[string]any, error) {
 func table(m map[string]any, key string) map[string]any {
 	t, _ := m[key].(map[string]any)
 	return t
-}
-
-// pathVar is a path as a var of an item: one line of printable characters, its braces doubled so
-// that the setup check shows them.
-func pathVar(s string) string {
-	return strings.NewReplacer("{", "{{", "}", "}}").Replace(notchecked.OneLine(s, 4096))
 }
 
 func logSkip(ctx context.Context, item, workspace, reason string) {

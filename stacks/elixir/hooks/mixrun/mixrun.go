@@ -5,21 +5,18 @@ package mixrun
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/capbuf"
-	"github.com/Che4ter/agent-buenzli/core/go/childenv"
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
-	"github.com/Che4ter/agent-buenzli/core/go/proctree"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 )
 
-// probeWaitDelay is how long a timed-out probe waits for pipes a grandchild still holds (unit: time.Duration).
-const probeWaitDelay = 500 * time.Millisecond
+// probeWait is how long a timed-out probe waits for pipes a grandchild still holds (unit: time.Duration).
+const probeWait = 500 * time.Millisecond
 
 // Command is how Mix runs: Runner is its name in a log ("mix" or "mise"), Args the argv before the
 // Mix task.
@@ -37,36 +34,13 @@ func (e *noRunner) Error() string { return e.msg }
 
 // probe runs one short Mise command in root with its output captured, at most timeout. A timeout
 // returns context.DeadlineExceeded, a ctx cancelled by the caller context.Canceled (Mise killed in
-// both cases: Unix the process, Windows the tree). A Mise that a Ctrl-C ended before the caller's
-// ctx was cancelled is classified as the cancel (proctree.AfterExit on the caller's ctx); a Mise that
-// fails on its own before timeout reports its exit, even with less than the grace left.
-func probe(parent context.Context, root string, env []string, timeout time.Duration, name string, args ...string) (stdout []byte, code int, err error) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = root
-	cmd.Env = childenv.WithPWD(env, root)
-	out := capbuf.New(maxProbeBytes)
-	cmd.Stdout = out // captured, never inherited
-	cmd.Stderr = nil
-	cmd.WaitDelay = probeWaitDelay
-	runErr := proctree.Run(ctx, cmd, proctree.Process)
-	ended := ctx.Err() // the timeout or the caller's cancel ended the run
-	if ended == nil {
-		proctree.AfterExit(parent, runErr, true)
-		ended = parent.Err() // the caller's cancel only: the timeout's own clock no longer counts
+// both cases: Unix the process, Windows the tree).
+func probe(ctx context.Context, root string, env []string, timeout time.Duration, name string, args ...string) (stdout []byte, code int, err error) {
+	out, err := toolrun.Run(ctx, toolrun.Call{Dir: root, Env: env, Name: name, Args: args, MaxOut: maxProbeBytes, NoStderr: true, Limit: timeout, PipeWait: probeWait})
+	if err != nil {
+		return nil, -1, err
 	}
-	if ended != nil {
-		return nil, -1, ended
-	}
-	var exit *exec.ExitError
-	if errors.As(runErr, &exit) {
-		return out.Bytes(), exit.ExitCode(), nil
-	}
-	if runErr != nil {
-		return nil, -1, runErr
-	}
-	return out.Bytes(), 0, nil
+	return out.Stdout, out.Code, nil
 }
 
 // maxProbeBytes caps a probe's captured stdout (rule INPUT-03; `mise ls` and `mise which` print a few

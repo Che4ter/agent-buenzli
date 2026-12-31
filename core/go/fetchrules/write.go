@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 )
 
 // Generated-header contract: core/process/rule-delivery.md, section 5. GENERATOR is a contract: it
@@ -148,6 +150,12 @@ func readText(path string) (string, error) {
 	return pycompat.UniversalNewlines(string(data)), nil
 }
 
+// owns reports whether a run for req writes and removes the files with this name in their header;
+// those of any other generator are left alone.
+func owns(req *rulerequest.Request, gen string) bool {
+	return gen == generator || req != nil && req.Wrote(gen)
+}
+
 // generatorOf is the generator named by the file's header; "" for a hand-written, unreadable or
 // non-UTF-8 file.
 func generatorOf(path string) (string, error) {
@@ -196,13 +204,13 @@ func pyJoin(base, rel string) string {
 }
 
 // plan is every file the run writes: the rule files and glob-table.json last.
-func plan(ctx context.Context, r WriteRequest, cfg *projconfig.Config, mode *[2]string, stderr io.Writer) ([]outFile, error) {
+func plan(ctx context.Context, r WriteRequest, cfg *projconfig.Config, req *rulerequest.Request, stderr io.Writer) ([]outFile, error) {
 	root := r.Root
-	playbook, sha, err := locate(ctx, r.RepoBase, cfg, mode, stderr)
+	playbook, sha, err := locate(ctx, r.RepoBase, cfg, req, stderr)
 	if err != nil {
 		return nil, err
 	}
-	files, table, notes, err := build(root, cfg, playbook, sha)
+	files, table, notes, err := job{root: root, cfg: cfg, req: req, playbook: playbook, sha: sha}.build()
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +221,7 @@ func plan(ctx context.Context, r WriteRequest, cfg *projconfig.Config, mode *[2]
 	for _, f := range files {
 		own[filepath.Base(f.rel)] = true
 	}
-	foreign, err := foreignEntries(root, own)
+	foreign, err := foreignEntries(root, own, req)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +230,7 @@ func plan(ctx context.Context, r WriteRequest, cfg *projconfig.Config, mode *[2]
 
 // extras are the own generated files the configuration no longer produces. Every .md file is
 // inspected, so a header of an unknown version anywhere in the folder fails the run.
-func extras(root string, files []outFile) ([]string, error) {
+func extras(root string, files []outFile, req *rulerequest.Request) ([]string, error) {
 	d := filepath.Join(root, outDir)
 	if !fileio.IsDir(d) {
 		return nil, nil
@@ -244,7 +252,7 @@ func extras(root string, files []outFile) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if gen == generator && !planned[outDir+"/"+n] {
+		if owns(req, gen) && !planned[outDir+"/"+n] {
 			stale = append(stale, outDir+"/"+n)
 		}
 	}
@@ -266,8 +274,9 @@ func same(rel, found, expected string) bool {
 // difference is one file that is not what the configuration produces: missing, changed or extra.
 type difference struct{ rel, what string }
 
-// differences compares the files with the disk, sorted by path, the stale files last.
-func differences(root string, files []outFile, stale []string) ([]difference, error) {
+// differences compares the files with the disk, sorted by path, the stale files last. read is what of a
+// text counts.
+func differences(root string, files []outFile, stale []string, read func(string) string) ([]difference, error) {
 	sorted := append([]outFile(nil), files...)
 	slices.SortStableFunc(sorted, func(a, b outFile) int { return cmp.Compare(a.rel, b.rel) })
 	var found []difference
@@ -288,7 +297,7 @@ func differences(root string, files []outFile, stale []string) ([]difference, er
 			found = append(found, difference{f.rel, "changed"})
 			continue
 		}
-		if !same(f.rel, pycompat.UniversalNewlines(string(data)), f.text) {
+		if !same(f.rel, read(pycompat.UniversalNewlines(string(data))), read(f.text)) {
 			found = append(found, difference{f.rel, "changed"})
 		}
 	}
@@ -300,7 +309,7 @@ func differences(root string, files []outFile, stale []string) ([]difference, er
 
 // check compares the files with the disk: 0 up to date, 1 drift.
 func check(root string, files []outFile, stale []string, regenerate string, stdout io.Writer) (int, error) {
-	found, err := differences(root, files, stale)
+	found, err := differences(root, files, stale, func(text string) string { return text })
 	if err != nil {
 		return 0, err
 	}
@@ -350,52 +359,11 @@ func writeFile(path, text string) error {
 	return nil
 }
 
-// UmbrellaReader reads the mix.exs at the given path and reports whether it holds apps_path: as
-// code; the read, its cap and the decode are the reader's.
-type UmbrellaReader func(mixExs string) (bool, error)
-
-// warnUmbrella: in an Elixir umbrella the core globs name lib/ of one app, so each delivered core
-// file needs `paths` (a core file whose globs name no app, such as the spec rules on docs/, does not).
-// umbrellaReader is Options.UmbrellaReader: nil, a run that needs it is an internal error, never a
-// silent skip.
-func warnUmbrella(umbrellaReader UmbrellaReader, root string, cfg *projconfig.Config, files []outFile, stderr io.Writer) error {
-	if cfg.Elixir == nil || !cfg.Core {
-		return nil
-	}
-	if umbrellaReader == nil {
-		return errf("internal error: umbrella reader not wired (fetchrules.Options.UmbrellaReader is nil)")
-	}
-	mixExs := filepath.Join(root, "mix.exs")
-	umbrella, err := umbrellaReader(mixExs)
-	if err != nil {
-		if !fileio.IsNotExist(err, mixExs) {
-			fmt.Fprintf(stderr, "fetch-rules: warning: %v; the umbrella check is skipped\n", err)
-		}
-		return nil
-	}
-	if !umbrella {
-		return nil
-	}
-	var missing []string
-	for _, f := range files {
-		n := filepath.Base(f.rel)
-		if strings.HasPrefix(n, "core-") && f.appScoped && !cfg.Overrides[n].HasPaths {
-			missing = append(missing, n)
-		}
-	}
-	slices.Sort(missing)
-	if len(missing) > 0 {
-		fmt.Fprintf(stderr, "fetch-rules: warning: mix.exs has apps_path (an umbrella) and %s sets no [overrides.\"<file>\"] paths for %s; their globs name lib/ and test/ of one app (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#elixir-umbrellas)\n",
-			projconfig.Name, strings.Join(missing, ", "))
-	}
-	return nil
-}
-
 // prepare plans the files and the stale ones, and refuses, before the first write, everything that
 // must not be written or compared.
-func (o Options) prepare(ctx context.Context, r WriteRequest, cfg *projconfig.Config, mode *[2]string, stderr io.Writer) ([]outFile, []string, error) {
+func prepare(ctx context.Context, r WriteRequest, cfg *projconfig.Config, req *rulerequest.Request, stderr io.Writer) ([]outFile, []string, error) {
 	root := r.Root
-	files, err := plan(ctx, r, cfg, mode, stderr)
+	files, err := plan(ctx, r, cfg, req, stderr)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -408,7 +376,7 @@ func (o Options) prepare(ctx context.Context, r WriteRequest, cfg *projconfig.Co
 		if err != nil {
 			return nil, nil, err
 		}
-		if gen != "" && gen != generator {
+		if gen != "" && !owns(req, gen) {
 			return nil, nil, errf("%s was generated by %s; this script will not overwrite or check it (remove it or skip it)", f.rel, gen)
 		}
 		if gen == "" { // no header: hand-written, unless a non-UTF-8 file whose header reads from a lossy copy
@@ -418,7 +386,7 @@ func (o Options) prepare(ctx context.Context, r WriteRequest, cfg *projconfig.Co
 					return nil, nil, err
 				}
 				switch {
-				case lossy == generator: // its own file with a damaged body: drift, regenerated
+				case owns(req, lossy): // its own file with a damaged body: drift, regenerated
 				case lossy != "":
 					return nil, nil, errf("%s was generated by %s; this script will not overwrite or check it (remove it or skip it)", f.rel, lossy)
 				case olderGenerator(filepath.Join(root, f.rel)):
@@ -434,13 +402,10 @@ func (o Options) prepare(ctx context.Context, r WriteRequest, cfg *projconfig.Co
 		if len(handWritten) > 1 {
 			more = " (the same holds for " + strings.Join(handWritten[1:], ", ") + ")"
 		}
-		return nil, nil, errf("%s has no GENERATED header (a hand-written file); fetch-rules will not overwrite or check it: run the rules-migrate skill if it holds rule ids of the playbook (a new name does not change them), else rename it%s", handWritten[0], more)
+		return nil, nil, errf("%s has no GENERATED header (a hand-written file); fetch-rules will not overwrite or check it: run the rules-migrate skill if it holds rule ids of the playbook (a new name does not change them), else rename it%s. To do without the playbook's file set `skip = true` in [overrides.\"%s\"]", handWritten[0], more, path.Base(handWritten[0]))
 	}
-	stale, err := extras(root, files)
+	stale, err := extras(root, files, req)
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := warnUmbrella(o.UmbrellaReader, root, cfg, files, stderr); err != nil {
 		return nil, nil, err
 	}
 	warnDeadGlobs(ctx, root, cfg, stderr)
@@ -479,20 +444,16 @@ func relsOf(files []outFile) []string {
 	return rels
 }
 
-// generate is the rest of a plain or Elixir-mode run after the option checks: prepare, then
+// generate is the rest of a run after the option checks: prepare, then
 // compare (--check) or write and prune. Returns the exit code.
-func (o Options) generate(ctx context.Context, root string, cfg *projconfig.Config, opts options, stdout, stderr io.Writer) (int, error) {
-	var mode *[2]string
-	if opts.checkout != "" {
-		mode = &[2]string{opts.checkout, strings.ToLower(opts.sha)}
-	}
-	files, stale, err := o.prepare(ctx, WriteRequest{Root: root, RepoBase: root}, cfg, mode, stderr)
+func generate(ctx context.Context, root string, cfg *projconfig.Config, req *rulerequest.Request, onlyCheck bool, stdout, stderr io.Writer) (int, error) {
+	files, stale, err := prepare(ctx, WriteRequest{Root: root, RepoBase: root}, cfg, req, stderr)
 	if err != nil {
 		return 0, err
 	}
-	if opts.check {
+	if onlyCheck {
 		regenerate := "buenzli fetch-rules"
-		if mode != nil {
+		if req != nil {
 			regenerate = "mix buenzli.rules_sync"
 		}
 		return check(root, files, stale, regenerate, stdout)

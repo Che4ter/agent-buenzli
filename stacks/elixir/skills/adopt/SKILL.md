@@ -29,6 +29,8 @@ Add the dependency to `deps/0` in `mix.exs` with that tag as `tag: "v<version>"`
 mix deps.get
 ```
 
+(Moving an older tag: `buenzli refresh` does it on a branch. By hand, update the dependency instead of only fetching it, then run `mix buenzli.rules_sync --convert`, which brings a `buenzli.toml` written before 0.15 to the new form.)
+
 (Keep an existing `:credo` entry; the package needs `~> 1.7`, at least 1.7.16 (update an older one in `mix.lock`), and Elixir `~> 1.20`.) For an umbrella, put it in the root `mix.exs`.
 
 ## 2. Credo config
@@ -55,7 +57,7 @@ Existing sites go into `config/buenzli_baseline.exs`; its counts only fall from 
 
 ## 4. Modules and rules config
 
-Read `modules/README.md` of the stack (https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/modules/README.md) and pick the opt-in modules with the user (exactly one pubsub module). Create `buenzli.toml` with `buenzli fetch-rules --init --root <project root>` (the binary is the one of the plugin, the exact command is in the setup item `elixir.config`; it writes a first file from the detected stacks and never overwrites an existing one, exit 2). For Elixir that file holds every rule file, with the app's name in the globs, and no module: add the chosen modules' entries from `deps/buenzli_elixir/stacks/elixir/checks/buenzli.toml.example` (replace `demo_app`), not a `rules:` key in `mix.exs`. An existing `buenzli.toml` lacks what was never added to it: compare it with that file. In an umbrella `--init` refuses: copy that file, set `otp_app` and replace `demo_app` in the globs (no `repo`, `ref` or `playbook` key: `mix.lock` pins the dependency). The same rule as step 2 applies to every name and glob copied from the examples: real names only, and in an umbrella paths as `apps/<app>/lib/**`.
+Read `modules/README.md` of the stack (https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/modules/README.md) and pick the opt-in modules with the user (exactly one pubsub module). Create `buenzli.toml` with `buenzli fetch-rules --init --root <project root>` (the binary is the one of the plugin, the exact command is in the setup item `elixir.config`; it writes a first file from the detected stacks and never overwrites an existing one, exit 2). Every rule file arrives by itself with its globs for the app, in an umbrella for each app; add the chosen modules to `[modules] elixir`, not a `rules:` key to `mix.exs`. What the project wants different goes into `[overrides."<file>"]`; `deps/buenzli_elixir/stacks/elixir/checks/buenzli.toml.example` shows every key (no `repo` or `ref`: `mix.lock` pins the dependency). When the setup item or `--init` says that the pinned version does not read the file, move the pin first, as it says.
 
 ## 5. Generate the rules
 

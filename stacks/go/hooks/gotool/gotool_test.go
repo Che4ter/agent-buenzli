@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 )
 
 func TestRun(t *testing.T) {
@@ -32,21 +34,17 @@ func TestRun(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			capBytes := 1 << 10
+			capBytes := int64(1 << 10)
 			if tc.wantCut {
 				capBytes = 8
 			}
-			res, err := Run(t.Context(), Child{Dir: t.TempDir(), Env: os.Environ(), Argv: []string{"/bin/sh", "-c", tc.script}, OutputCap: capBytes})
-			code := 0
-			var exit *exec.ExitError
-			if errors.As(err, &exit) {
-				code = exit.ExitCode()
-			} else if err != nil {
-				t.Fatalf("Run(%q) = %v, want an exit or no error", tc.script, err)
+			res, err := Run(t.Context(), toolrun.Call{Dir: t.TempDir(), Env: os.Environ(), Name: "/bin/sh", Args: []string{"-c", tc.script}, MaxOut: capBytes})
+			if err != nil {
+				t.Fatalf("Run(%q) = %v, want no error", tc.script, err)
 			}
-			if code != tc.wantExit || res.Stdout != tc.wantOut || res.Cut != tc.wantCut || errors.Is(res.Toolchain, ErrToolchain) != tc.wantToolchain {
-				t.Errorf("Run(%q) = %+v, exit %d, want stdout %q, cut %v, toolchain %v, exit %d",
-					tc.script, res, code, tc.wantOut, tc.wantCut, tc.wantToolchain, tc.wantExit)
+			if res.Code != tc.wantExit || res.Stdout != tc.wantOut || res.Cut != tc.wantCut || errors.Is(res.Toolchain, ErrToolchain) != tc.wantToolchain {
+				t.Errorf("Run(%q) = %+v, want stdout %q, cut %v, toolchain %v, exit %d",
+					tc.script, res, tc.wantOut, tc.wantCut, tc.wantToolchain, tc.wantExit)
 			}
 		})
 	}
@@ -69,8 +67,10 @@ func TestEnvToolchain(t *testing.T) {
 	t.Setenv("GOMODCACHE", t.TempDir())
 	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
 	list := func() Output {
-		// The error is the exit code; the cases look at what was printed.
-		res, _ := Run(t.Context(), Child{Dir: mod, Env: Env(), Argv: []string{"go", "list"}, OutputCap: 1 << 10})
+		res, err := Run(t.Context(), toolrun.Call{Dir: mod, Env: Env(), Name: "go", Args: []string{"list"}, MaxOut: 1 << 10})
+		if err != nil {
+			t.Fatal(err)
+		}
 		return res
 	}
 	if res := list(); !errors.Is(res.Toolchain, ErrToolchain) || !strings.Contains(res.Toolchain.Error(), "go1.999.1") {

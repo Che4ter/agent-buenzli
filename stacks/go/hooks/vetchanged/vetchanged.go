@@ -107,7 +107,7 @@ func statePaths(dataDir, mod string) (lock, queue string) {
 		}
 		dir = filepath.Join(cache, "buenzli", "go-vet")
 	}
-	sum := sha256.Sum256([]byte(gonotice.Resolve(mod))) // one lock however an agent reached the module
+	sum := sha256.Sum256([]byte(fileio.Real(mod))) // one lock however an agent reached the module
 	name := hex.EncodeToString(sum[:])[:16]
 	return filepath.Join(dir, name+".lock"), filepath.Join(dir, name+".queue")
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/internal/rusttest"
 )
@@ -82,14 +83,14 @@ func edit(root, changed string, files ...string) model.Event {
 
 // fake is the run function of a test: it records the calls and answers them.
 type fake struct {
-	calls  []cargoproj.Call
-	answer func(c cargoproj.Call) (cargoproj.Output, error)
+	calls  []toolrun.Call
+	answer func(c toolrun.Call) (toolrun.Output, error)
 }
 
-func (f *fake) run(_ context.Context, c cargoproj.Call) (cargoproj.Output, error) {
+func (f *fake) run(_ context.Context, c toolrun.Call) (toolrun.Output, error) {
 	f.calls = append(f.calls, c)
 	if f.answer == nil {
-		return cargoproj.Output{}, nil
+		return toolrun.Output{}, nil
 	}
 	return f.answer(c)
 }
@@ -103,8 +104,8 @@ func (f *fake) names() []string {
 }
 
 func answering(code int, stdout, stderr string) *fake {
-	return &fake{answer: func(cargoproj.Call) (cargoproj.Output, error) {
-		return cargoproj.Output{Code: code, Stdout: []byte(stdout), Stderr: []byte(stderr)}, nil
+	return &fake{answer: func(toolrun.Call) (toolrun.Output, error) {
+		return toolrun.Output{Code: code, Stdout: []byte(stdout), Stderr: []byte(stderr)}, nil
 	}}
 }
 
@@ -180,11 +181,11 @@ func TestFmtEdition(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f := &fake{answer: func(c cargoproj.Call) (cargoproj.Output, error) {
+		f := &fake{answer: func(c toolrun.Call) (toolrun.Output, error) {
 			if c.Name == "cargo" {
-				return cargoproj.Output{Stdout: doc}, nil
+				return toolrun.Output{Stdout: doc}, nil
 			}
-			return cargoproj.Output{}, nil
+			return toolrun.Output{}, nil
 		}}
 		handle(t, f, edit(root, "let c=2;", "a/src/lib.rs", "b/src/lib.rs"), model.HookEnv{})
 		if diff := cmp.Diff([]string{"cargo", "rustfmt", "rustfmt"}, f.names()); diff != "" {
@@ -334,7 +335,7 @@ func TestFmtNotCheckedOnce(t *testing.T) {
 	}
 	const see = "Run the command there to see the whole error"
 	failing := func(err error) *fake {
-		return &fake{answer: func(cargoproj.Call) (cargoproj.Output, error) { return cargoproj.Output{Code: -1}, err }}
+		return &fake{answer: func(toolrun.Call) (toolrun.Output, error) { return toolrun.Output{Code: -1}, err }}
 	}
 	inherited := "[package]\nname = \"app\"\nedition.workspace = true\n"
 	tests := []struct {
@@ -356,9 +357,9 @@ func TestFmtNotCheckedOnce(t *testing.T) {
 			skip("Cargo.toml is below a workspace that does not list it", "Add its folder to members or exclude of that workspace")},
 		{"inherited, package not in the metadata", inherited, answering(0, `{"workspace_root":"","packages":[]}`, ""),
 			skip("the edition could not be read from Cargo.toml", "Fix that file or set edition in it")},
-		{"inherited, package without an edition in the metadata", inherited, &fake{answer: func(c cargoproj.Call) (cargoproj.Output, error) {
+		{"inherited, package without an edition in the metadata", inherited, &fake{answer: func(c toolrun.Call) (toolrun.Output, error) {
 			doc := fmt.Sprintf(`{"workspace_root":"","packages":[{"name":"app","manifest_path":%q}]}`, filepath.Join(c.Dir, "Cargo.toml"))
-			return cargoproj.Output{Stdout: []byte(doc)}, nil
+			return toolrun.Output{Stdout: []byte(doc)}, nil
 		}}, skip("the edition could not be read from Cargo.toml", "Fix that file or set edition in it")},
 		{"inherited, metadata does not parse", inherited, answering(0, "{", ""),
 			skip("parse cargo metadata: unexpected end of JSON input", see)},
@@ -380,12 +381,12 @@ func TestFmtNotCheckedOnce(t *testing.T) {
 			skip("rustfmt: fork: resource temporarily unavailable", see)},
 		{"output of an unknown form", manifest, answering(0, "Changes in <stdin> line 3\n-x\n+y\n", ""),
 			skip("rustfmt's output has an unknown form", see)},
-		{"output cut without a hunk on a changed line", manifest, &fake{answer: func(c cargoproj.Call) (cargoproj.Output, error) {
-			return cargoproj.Output{Stdout: []byte(strings.Repeat("x", int(c.MaxOut))), StdoutTruncated: true}, nil
+		{"output cut without a hunk on a changed line", manifest, &fake{answer: func(c toolrun.Call) (toolrun.Output, error) {
+			return toolrun.Output{Stdout: []byte(strings.Repeat("x", int(c.MaxOut))), StdoutTruncated: true}, nil
 		}}, skip("rustfmt printed more than 1 MiB for src/a.rs", see)},
-		{"output cut with a hunk on an unchanged line only", manifest, &fake{answer: func(c cargoproj.Call) (cargoproj.Output, error) {
+		{"output cut with a hunk on an unchanged line only", manifest, &fake{answer: func(c toolrun.Call) (toolrun.Output, error) {
 			out := hunkAt(8) + strings.Repeat(" ", int(c.MaxOut))
-			return cargoproj.Output{Stdout: []byte(out[:c.MaxOut]), StdoutTruncated: true}, nil
+			return toolrun.Output{Stdout: []byte(out[:c.MaxOut]), StdoutTruncated: true}, nil
 		}}, skip("rustfmt printed more than 1 MiB for src/a.rs", see)},
 	}
 	for _, tc := range tests {
@@ -416,8 +417,8 @@ func TestFmtCutOutput(t *testing.T) {
 	logs := logLines(t)
 	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source})
 	cut := func(stdout string) *fake {
-		return &fake{answer: func(cargoproj.Call) (cargoproj.Output, error) {
-			return cargoproj.Output{Stdout: []byte(stdout), StdoutTruncated: true}, nil
+		return &fake{answer: func(toolrun.Call) (toolrun.Output, error) {
+			return toolrun.Output{Stdout: []byte(stdout), StdoutTruncated: true}, nil
 		}}
 	}
 	if got := handle(t, cut(""), edit(root, "let c=2;", "src/a.rs"), model.HookEnv{}); len(got) != 0 {
@@ -573,13 +574,13 @@ func TestFmtBudget(t *testing.T) {
 	logs := logLines(t)
 	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source, "src/b.rs": source, "src/c.rs": source})
 	calls := 0
-	h := check(cargoproj.Seams{Run: func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
+	h := check(cargoproj.Seams{Run: func(ctx context.Context, _ toolrun.Call) (toolrun.Output, error) {
 		calls++
 		if calls == 1 {
-			return cargoproj.Output{Stdout: []byte(hunkAt(3))}, nil
+			return toolrun.Output{Stdout: []byte(hunkAt(3))}, nil
 		}
 		<-ctx.Done()
-		return cargoproj.Output{Code: -1}, ctx.Err()
+		return toolrun.Output{Code: -1}, ctx.Err()
 	},
 		// the run started all but 2 s of its 10 s ago; Git looks up the changed lines in them first
 		Clock: func() time.Time { return time.Now().Add(-10*time.Second + 2*time.Second) },
@@ -604,9 +605,9 @@ func TestFmtBudget(t *testing.T) {
 
 func TestFmtBudgetOption(t *testing.T) {
 	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source})
-	h := check(cargoproj.Seams{Run: func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
+	h := check(cargoproj.Seams{Run: func(ctx context.Context, _ toolrun.Call) (toolrun.Output, error) {
 		<-ctx.Done()
-		return cargoproj.Output{Code: -1}, ctx.Err()
+		return toolrun.Output{Code: -1}, ctx.Err()
 	}})
 	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": json.Number("50")})}
 	for range 2 { // told at every run
@@ -625,8 +626,8 @@ func TestFmtBudgetOption(t *testing.T) {
 func TestFmtMetadataTimeout(t *testing.T) {
 	const inherited = "[package]\nname = \"app\"\nedition.workspace = true\n"
 	root := tree(t, map[string]string{"Cargo.toml": inherited, "src/a.rs": source, "src/b.rs": source})
-	f := &fake{answer: func(cargoproj.Call) (cargoproj.Output, error) {
-		return cargoproj.Output{Code: -1}, context.DeadlineExceeded
+	f := &fake{answer: func(toolrun.Call) (toolrun.Output, error) {
+		return toolrun.Output{Code: -1}, context.DeadlineExceeded
 	}}
 	got := handle(t, f, edit(root, "let c=2;", "src/a.rs", "src/b.rs"), model.HookEnv{DataDir: t.TempDir()})
 	want := []string{"Not checked by rustfmt (time): src/a.rs, src/b.rs"}
@@ -755,8 +756,8 @@ func TestFmtOutput(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": tc.source})
-			f := &fake{answer: func(cargoproj.Call) (cargoproj.Output, error) {
-				return cargoproj.Output{Stdout: []byte(tc.out), StdoutTruncated: tc.cut, StderrTruncated: true}, nil
+			f := &fake{answer: func(toolrun.Call) (toolrun.Output, error) {
+				return toolrun.Output{Stdout: []byte(tc.out), StdoutTruncated: tc.cut, StderrTruncated: true}, nil
 			}}
 			ev := edit(root, tc.source, "src/a.rs")
 			if diff := cmp.Diff(tc.want, handle(t, f, ev, model.HookEnv{})); diff != "" {
@@ -828,11 +829,11 @@ func TestFmtRootOfMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fake{answer: func(c cargoproj.Call) (cargoproj.Output, error) {
+	f := &fake{answer: func(c toolrun.Call) (toolrun.Output, error) {
 		if c.Name == "cargo" {
-			return cargoproj.Output{Stdout: doc}, nil
+			return toolrun.Output{Stdout: doc}, nil
 		}
-		return cargoproj.Output{Code: 1, Stderr: []byte(syntaxError)}, nil
+		return toolrun.Output{Code: 1, Stderr: []byte(syntaxError)}, nil
 	}}
 	ev := edit(filepath.Join(root, "app"), "let c=2;", "src/a.rs", "src/b.rs")
 	got := handle(t, f, ev, model.HookEnv{DataDir: t.TempDir()})
@@ -866,12 +867,12 @@ func TestFmtRustfmtTimeout(t *testing.T) {
 		name string
 		run  cargoproj.RunFunc
 	}{
-		{"the run's own deadline", func(context.Context, cargoproj.Call) (cargoproj.Output, error) {
-			return cargoproj.Output{Code: -1}, context.DeadlineExceeded
+		{"the run's own deadline", func(context.Context, toolrun.Call) (toolrun.Output, error) {
+			return toolrun.Output{Code: -1}, context.DeadlineExceeded
 		}},
-		{"killed when the budget ended", func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
+		{"killed when the budget ended", func(ctx context.Context, _ toolrun.Call) (toolrun.Output, error) {
 			<-ctx.Done()
-			return cargoproj.Output{Code: -1}, nil
+			return toolrun.Output{Code: -1}, nil
 		}},
 	}
 	for _, tc := range tests {
@@ -891,7 +892,7 @@ func TestFmtRustfmtTimeout(t *testing.T) {
 // TestFmtLeftInSeveralWorkspaces: files left in two workspaces are named from the project root.
 func TestFmtLeftInSeveralWorkspaces(t *testing.T) {
 	root := tree(t, map[string]string{"x/Cargo.toml": manifest, "x/a.rs": source, "y/Cargo.toml": manifest, "y/b.rs": source})
-	f := &fake{answer: func(cargoproj.Call) (cargoproj.Output, error) { return cargoproj.Output{}, context.DeadlineExceeded }}
+	f := &fake{answer: func(toolrun.Call) (toolrun.Output, error) { return toolrun.Output{}, context.DeadlineExceeded }}
 	got := handle(t, f, edit(root, "let c=2;", "x/a.rs", "y/b.rs"), model.HookEnv{})
 	if diff := cmp.Diff([]string{"Not checked by rustfmt (time): x/a.rs, y/b.rs"}, got); diff != "" {
 		t.Errorf("context (-want +got):\n%s", diff)
@@ -907,15 +908,15 @@ func TestFmtRoomForEveryPart(t *testing.T) {
 	// a.rs does not parse, b.rs has a finding, c.rs runs out of time.
 	parts := func() *fake {
 		n := 0
-		return &fake{answer: func(cargoproj.Call) (cargoproj.Output, error) {
+		return &fake{answer: func(toolrun.Call) (toolrun.Output, error) {
 			n++
 			switch n % 3 {
 			case 1:
-				return cargoproj.Output{Code: 1, Stderr: []byte(syntaxError)}, nil
+				return toolrun.Output{Code: 1, Stderr: []byte(syntaxError)}, nil
 			case 2:
-				return cargoproj.Output{Stdout: []byte(hunkAt(3))}, nil
+				return toolrun.Output{Stdout: []byte(hunkAt(3))}, nil
 			}
-			return cargoproj.Output{}, context.DeadlineExceeded
+			return toolrun.Output{}, context.DeadlineExceeded
 		}}
 	}
 	whole := handle(t, parts(), ev, model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: 10000})
@@ -948,10 +949,10 @@ func TestFmtRecordedAfterTheBudget(t *testing.T) {
 	var released atomic.Bool
 	done := make(chan struct{})
 	calls := 0
-	h := check(cargoproj.Seams{Run: func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
+	h := check(cargoproj.Seams{Run: func(ctx context.Context, _ toolrun.Call) (toolrun.Output, error) {
 		calls++
 		if calls == 1 {
-			return cargoproj.Output{Stdout: []byte(hunkAt(3))}, nil
+			return toolrun.Output{Stdout: []byte(hunkAt(3))}, nil
 		}
 		<-ctx.Done()
 		go func() {
@@ -960,7 +961,7 @@ func TestFmtRecordedAfterTheBudget(t *testing.T) {
 			released.Store(true)
 			release()
 		}()
-		return cargoproj.Output{Code: -1}, ctx.Err()
+		return toolrun.Output{Code: -1}, ctx.Err()
 	}})
 	d, err := h.Edits()(t.Context(), edit(root, "let c=2;", "src/b.rs", "src/c.rs"), env)
 	after := released.Load()

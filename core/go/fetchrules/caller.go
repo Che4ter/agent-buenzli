@@ -9,7 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
+	"github.com/Che4ter/agent-buenzli/core/go/elixirlist"
+	"github.com/Che4ter/agent-buenzli/core/go/ruleids"
 )
 
 // WriteRequest names the project Write and Drift work on.
@@ -34,14 +35,15 @@ func (o Options) Write(ctx context.Context, r WriteRequest, stderr io.Writer) ([
 }
 
 // Drift returns the paths that `fetch-rules --check` would report for the project at r.Root
-// (missing, changed or extra), relative to r.Root; it writes nothing below r.Root. It refuses what
+// (missing, changed or extra), relative to r.Root, but not a file that differs only in the notes on
+// rules that the project replaces: nobody edited it. It writes nothing below r.Root. It refuses what
 // Write refuses.
 func (o Options) Drift(ctx context.Context, r WriteRequest, stderr io.Writer) ([]string, error) {
 	files, stale, err := o.prepareRequest(ctx, r, stderr)
 	if err != nil {
 		return nil, err
 	}
-	found, err := differences(r.Root, files, stale)
+	found, err := differences(r.Root, files, stale, ruleids.WithoutNotes)
 	if err != nil {
 		return nil, err
 	}
@@ -52,16 +54,16 @@ func (o Options) Drift(ctx context.Context, r WriteRequest, stderr io.Writer) ([
 	return paths, nil
 }
 
-// prepareRequest is prepare for the buenzli.toml at r.Root, outside Elixir mode.
+// prepareRequest is prepare for the buenzli.toml at r.Root, of a project without Elixir.
 func (o Options) prepareRequest(ctx context.Context, r WriteRequest, stderr io.Writer) ([]outFile, []string, error) {
-	cfg, err := projconfig.Load(r.Root)
+	cfg, err := elixirlist.LoadConverted(r.Root)
 	if err != nil {
 		return nil, nil, err
 	}
 	if cfg.Elixir != nil {
 		return nil, nil, errElixirConfig()
 	}
-	return o.prepare(ctx, r, cfg, nil, stderr)
+	return prepare(ctx, r, cfg, nil, stderr)
 }
 
 const changelogName = "CHANGELOG.md"

@@ -25,7 +25,21 @@
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.13.0\", depth: 1]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.14.0\", depth: 1]},\n}\n"
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "pin"
+      ]
     }
   ],
   "calls": [
@@ -43,7 +57,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.13.0; this plugin is v@VERSION@. Fix: mix.exs pins v@VERSION@ already, mix.lock does not: run mix deps.update buenzli_elixir and mix buenzli.rules_sync.",
+            "buenzli_elixir is pinned to v0.14.0; this plugin is v@VERSION@. Fix: Tell the user: \"mix.exs pins v@VERSION@ already, mix.lock does not\". Ask whether to finish that; on a yes run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form); run `mix buenzli.rules_sync`; commit mix.exs, mix.lock, buenzli.toml and .claude/rules/. On a no run this item's decline command: a no holds for v0.15.",
             "setup decline elixir.rules_refresh --root"
           ],
           "not_contains": [
@@ -65,7 +79,21 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.exs",
-          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.13.1\"}]\nend\n"
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.14.1\"}]\nend\n"
+        },
+        {
+          "git": [
+            "add",
+            "-A"
+          ]
+        },
+        {
+          "git": [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "pin"
+          ]
         }
       ],
       "expect": {

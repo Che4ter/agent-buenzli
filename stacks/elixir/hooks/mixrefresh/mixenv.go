@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,18 +14,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/capbuf"
-	"github.com/Che4ter/agent-buenzli/core/go/childenv"
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/proctree"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
 )
 
 // Bounds, all policy: unmeasured.
 const (
 	probeTimeout = 30 * time.Second // each lookup of mixrun.Resolve; Mise may start cold
-	killWait     = 2 * time.Second  // for the pipes of a killed child
 	maxOutput    = 16 << 20         // bytes kept of what a child prints
 	shownLines   = 50               // the last lines of a failed task that are shown
 )
@@ -228,25 +227,30 @@ func worktreeTop(root string) (string, error) {
 
 // task runs one Mix task. When it fails, stderr gets the end of its output and the error its message.
 func (x mixIn) task(ctx context.Context, stderr io.Writer, args ...string) error {
+	_, err := x.report(ctx, stderr, args...)
+	return err
+}
+
+// report is task for a task whose output counts.
+func (x mixIn) report(ctx context.Context, stderr io.Writer, args ...string) (string, error) {
 	name := "mix " + strings.Join(args, " ")
 	fmt.Fprintf(stderr, "running %s\n", name)
 	out, err := x.run(ctx, slices.Concat(x.command.Args, args)...)
 	if err == nil {
-		return nil
+		return out, nil
 	}
 	lines := slices.Collect(strings.Lines(out))
 	for _, line := range lines[max(0, len(lines)-shownLines):] {
 		fmt.Fprintln(stderr, refresh.Printable(line))
 	}
-	return fmt.Errorf("%s: %w: %s", name, err, errorLine(out))
+	return "", fmt.Errorf("%s: %w: %s", name, err, errorLine(out))
 }
 
 // run runs argv as start does and returns what it printed on stdout and stderr.
 func (x mixIn) run(ctx context.Context, argv ...string) (string, error) {
-	out := capbuf.New(maxOutput)
-	err := x.start(ctx, out, out, argv)
-	text := out.String()
-	if out.Cut() {
+	out, err := x.start(ctx, toolrun.Call{Merged: true}, argv)
+	text := string(out.Stdout)
+	if out.StdoutTruncated {
 		text += "\n(the rest of the output was dropped)\n"
 	}
 	return text, err
@@ -255,23 +259,25 @@ func (x mixIn) run(ctx context.Context, argv ...string) (string, error) {
 // answer runs argv as start does and returns what it printed on stdout; the error names what it said
 // on stderr, where a script of the project's may print at any time.
 func (x mixIn) answer(ctx context.Context, argv ...string) (string, error) {
-	out, said := capbuf.New(maxOutput), capbuf.New(maxOutput)
-	if err := x.start(ctx, out, said, argv); err != nil {
-		return "", fmt.Errorf("%w: %s", err, errorLine(said.String()))
+	out, err := x.start(ctx, toolrun.Call{}, argv)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, errorLine(string(out.Stderr)))
 	}
-	return out.String(), nil
+	return string(out.Stdout), nil
 }
 
-// start runs argv in x.dir until it ends. The child has no input and, on Unix, no terminal to ask on.
-// The end of ctx, whose error it then returns, ends the child with everything it started.
-func (x mixIn) start(ctx context.Context, stdout, stderr io.Writer, argv []string) error {
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir = x.dir
-	cmd.Env = childenv.WithPWD(append(slices.Clip(x.env), "MISE_QUIET=1"), x.dir) // only Mise's own notices
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.WaitDelay = killWait
-	err := proctree.Run(ctx, cmd, proctree.Session)
-	return cmp.Or(ctx.Err(), err)
+// start runs argv in x.dir as c until it ends; a non-zero exit is an error. The child has no input
+// and, on Unix, no terminal to ask on. The end of ctx, whose error it then returns, ends the child
+// with everything it started.
+func (x mixIn) start(ctx context.Context, c toolrun.Call, argv []string) (toolrun.Output, error) {
+	c.Dir, c.Name, c.Args = x.dir, argv[0], argv[1:]
+	c.Env = append(slices.Clip(x.env), "MISE_QUIET=1") // only Mise's own notices
+	c.MaxOut, c.MaxErr, c.Scope = maxOutput, maxOutput, proctree.Session
+	out, err := toolrun.Run(ctx, c)
+	if err == nil && out.Code != 0 {
+		err = errors.New(out.Status)
+	}
+	return out, err
 }
 
 // errorLine returns the line of out that says what failed: the last one that Mix marks as an error,

@@ -399,7 +399,7 @@ def test_rules_migrate_configures_the_source_of_every_removed_row():
         "`stacks/<s>/modules/<x>.md` needs `<x>` in `[modules] <s>`",
         "`stacks/<s>/rules/<x>.md` needs `<s>` in `stacks`",
         "core-only row",
-        "`[[elixir.files]]` entry whose `sources` name it",
+        "a module needs its name in `[modules] elixir`",
         "Tell the owner the modules and files this adds before commit 2.",
     ):
         assert want in step3, want
@@ -501,10 +501,7 @@ def test_rules_migrate_checks_generated_names_before_commit2():
 
 def test_rules_migrate_takes_paths_from_the_hand_copy():
     step3 = _step(text(RM), 3)
-    assert (
-        "the entry's `paths` are the globs of the hand copy's front matter when it had one (the project's own "
-        "choice), else those of `buenzli.toml.example`"
-    ) in step3
+    assert ('write `[overrides."<x>.md"]` with `paths` (the copy\'s globs) when they want theirs kept') in step3
 
 
 FETCH = (

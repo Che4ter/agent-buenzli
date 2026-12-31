@@ -239,8 +239,8 @@ end
 
 defmodule Buenzli.TomlFixture do
   @moduledoc """
-  Writes a `buenzli.toml` fixture and a playbook checkout (a folder with `core/`), so
-  `Buenzli.RulesSync.Config.load/2` runs the real parser: the binary of `BUENZLI_BIN`.
+  Writes a `buenzli.toml` fixture and a playbook checkout, for a run of the task with the real
+  binary, the one of `BUENZLI_BIN`.
   """
 
   @doc "Writes `body` as `<root>/buenzli.toml`; returns `root`."
@@ -249,23 +249,15 @@ defmodule Buenzli.TomlFixture do
     root
   end
 
-  @doc "Creates `<playbook>/core/` (what a playbook checkout is told by); returns `playbook`."
-  def checkout!(playbook) do
-    File.mkdir_p!(Path.join(playbook, "core"))
-    playbook
-  end
-
   @doc """
   Writes a fake `buenzli` binary (a shell script) at `path`: it writes `stderr` to stderr and
-  `stdout` to stdout, appends its arguments (one per line) to `<path>.args`, and exits
-  `status`. Returns `path`.
+  `stdout` to stdout and exits `status`. Returns `path`.
   """
   def fake_bin!(path, stdout, status, stderr \\ "") do
     File.mkdir_p!(Path.dirname(path))
 
     File.write!(path, """
     #!/bin/sh
-    printf '%s\\n' "$@" >> '#{path}.args'
     printf '%s' #{sh_quote(stderr)} >&2
     printf '%s' #{sh_quote(stdout)}
     exit #{status}
@@ -305,13 +297,10 @@ defmodule Buenzli.TomlFixture do
   ]
 
   @doc """
-  Makes `playbook` a git checkout of the playbook: `checkout!/1`, then `files` (relative
-  path to content), committed
-  with a synthetic identity. Returns the HEAD sha.
+  Makes `playbook` a git checkout of the playbook with `files` (relative path to content),
+  committed with a synthetic identity. Returns the HEAD sha.
   """
   def checkout!(playbook, files) do
-    checkout!(playbook)
-
     Enum.each(files, fn {rel, content} ->
       path = Path.join(playbook, rel)
       File.mkdir_p!(Path.dirname(path))

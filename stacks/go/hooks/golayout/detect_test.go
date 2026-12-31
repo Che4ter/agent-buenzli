@@ -3,9 +3,11 @@ package golayout
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -125,6 +127,21 @@ func TestDetectorNamesAtMostFive(t *testing.T) {
 	}
 }
 
+// The globs go into the config, so the list is whole however long it is.
+func TestDetectorNamesEveryGlob(t *testing.T) {
+	files := map[string]string{}
+	var want []string
+	for i := range 200 {
+		name := fmt.Sprintf("service-number-%03d", i)
+		files[name+"/x.go"] = pkg("x")
+		want = append(want, `"`+name+`/**/*.go"`)
+	}
+	_, res, err := detectTree(t, files, goConfig, codeRow)
+	if err != nil || res.Vars["globs"] != strings.Join(want, ", ") {
+		t.Errorf("globs = %q, %v, want all 200", res.Vars["globs"], err)
+	}
+}
+
 func TestDetectorUnclearOnlyIsSilent(t *testing.T) {
 	_, res, err := detectTree(t, map[string]string{"prog1/main.go": pkg("main"), "prog2/main.go": pkg("main"), "examples/e.go": pkg("x")}, goConfig, codeRow)
 	silent(t, res, err)
@@ -149,12 +166,6 @@ func TestDetectorUnsafeNamesLeftOut(t *testing.T) {
 func TestDetectorBoundFailsOpen(t *testing.T) {
 	_, res, err := detectTreeWithin(t, hitTree, goConfig, codeRow, 3)
 	silent(t, res, err)
-}
-
-func TestBraceValuesDoubled(t *testing.T) {
-	if got := braces("a{b}c"); got != "a{{b}}c" {
-		t.Fatalf("got %q", got)
-	}
 }
 
 func TestModuleRoot(t *testing.T) {

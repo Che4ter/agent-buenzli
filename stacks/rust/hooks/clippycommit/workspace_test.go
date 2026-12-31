@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
@@ -54,9 +55,9 @@ func (s *cargoStub) asked(ps ...cargoproj.Package) (out [][]string) {
 }
 
 // inTurn answers the Clippy runs with ps, one after the other.
-func inTurn(ps ...printed) func(cargoproj.Call) printed {
+func inTurn(ps ...printed) func(toolrun.Call) printed {
 	i := -1
-	return func(cargoproj.Call) printed { i++; return ps[i%len(ps)] }
+	return func(toolrun.Call) printed { i++; return ps[i%len(ps)] }
 }
 
 func TestCommitBreaksADependent(t *testing.T) {
@@ -64,7 +65,7 @@ func TestCommitBreaksADependent(t *testing.T) {
 	s.clippy = inTurn(
 		printed{lines: append(built(t, core), lint(t, core, "warning", unwrap, unwrapText, "core/src/lib.rs", 2), ended(true))},
 		printed{lines: append(built(t, core, mid), lint(t, app, "error", "E0425", "cannot find function `f`", "app/src/main.rs", 7), ended(false)),
-			out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bin "app"`))}},
+			out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bin "app"`))}},
 	)
 	env := model.HookEnv{DataDir: t.TempDir()}
 	want(t, "first commit", handle(t, s, root, env), header, "- core/src/lib.rs:2: "+unwrap+": "+unwrapText,
@@ -96,7 +97,7 @@ func TestCommitCompilesWithItsDependents(t *testing.T) {
 			root, core, mid, app, s := chain(t, file)
 			s.clippy = inTurn(
 				printed{lines: [][]byte{artifact(t, core, 0, false), about(t, core, 1, "error", "E0433", "cannot find crate `x`", span("core/tests/it.rs", 1, 1, 1, nil)), ended(false)},
-					out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("core", `test "it"`))}},
+					out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("core", `test "it"`))}},
 				printed{lines: append(built(t, core, mid, app), lint(t, core, "warning", unwrap, unwrapText, file, 2), ended(true))},
 			)
 			want(t, "commit", handle(t, s, root, model.HookEnv{}), header, "- "+file+":2: "+unwrap+": "+unwrapText)
@@ -108,7 +109,7 @@ func TestCommitCompilesWithItsDependents(t *testing.T) {
 func TestCommitBrokenWithItsDependents(t *testing.T) {
 	root, core, _, _, s := chain(t, "core/src/lib.rs")
 	s.clippy = always(printed{lines: [][]byte{lint(t, core, "error", "E0308", "mismatched types", "core/src/lib.rs", 2), ended(false)},
-		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("core", "lib", "lib test"))}})
+		out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("core", "lib", "lib test"))}})
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked by cargo clippy (does not compile): core (core/src/lib.rs:2: mismatched types)")
 }
 
@@ -119,7 +120,7 @@ func TestCommitDependentsOverTime(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		s.clippy = inTurn(printed{lines: append(built(t, core), ended(true))},
-			printed{lines: built(t, core, mid), after: cancel, out: cargoproj.Output{Code: -1}, err: context.DeadlineExceeded})
+			printed{lines: built(t, core, mid), after: cancel, out: toolrun.Output{Code: -1}, err: context.DeadlineExceeded})
 		return handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), env)
 	}
 	want(t, "first commit", run(), noTime+"app"+buildAll+continues)
@@ -144,7 +145,7 @@ func TestCommitNoTimeForDependents(t *testing.T) {
 func TestCommitDependentThatCannotBeBuiltHere(t *testing.T) {
 	root, core, mid, app, s := chain(t, "core/src/lib.rs")
 	s.clippy = inTurn(printed{lines: append(built(t, core), ended(true))},
-		printed{lines: append(built(t, core, mid), ended(false)), out: cargoproj.Output{Code: 101,
+		printed{lines: append(built(t, core, mid), ended(false)), out: toolrun.Output{Code: 101,
 			Stderr: []byte("error: failed to run custom build command for `app v0.1.0 (" + filepath.Dir(app.Manifest) + ")`\n")}})
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), notBuilt+"app")
 }
@@ -155,7 +156,7 @@ func TestCommitBreaksADependentAgain(t *testing.T) {
 	env := model.HookEnv{DataDir: t.TempDir()}
 	for _, text := range []string{"cannot find function `f`", "cannot find function `g`"} {
 		s.clippy = inTurn(printed{lines: append(built(t, core), ended(true))},
-			printed{lines: append(built(t, core, mid), lint(t, app, "error", "E0425", text, "app/src/main.rs", 7), ended(false)), out: cargoproj.Output{Code: 101}})
+			printed{lines: append(built(t, core, mid), lint(t, app, "error", "E0425", text, "app/src/main.rs", 7), ended(false)), out: toolrun.Output{Code: 101}})
 		want(t, text, handle(t, s, root, env), wholeBroken+"app (app/src/main.rs:7: "+text+")")
 	}
 }
@@ -164,7 +165,7 @@ func TestCommitBreaksADependentAgain(t *testing.T) {
 func TestCommitBrokenOnlyWithItsDependents(t *testing.T) {
 	root, core, _, _, s := chain(t, "core/src/lib.rs")
 	s.clippy = inTurn(printed{lines: append(built(t, core), ended(true))},
-		printed{lines: [][]byte{lint(t, core, "error", "E0308", "mismatched types", "core/src/lib.rs", 2), ended(false)}, out: cargoproj.Output{Code: 101}})
+		printed{lines: [][]byte{lint(t, core, "error", "E0308", "mismatched types", "core/src/lib.rs", 2), ended(false)}, out: toolrun.Output{Code: 101}})
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), wholeBroken+"core (core/src/lib.rs:2: mismatched types)")
 }
 
@@ -270,9 +271,9 @@ func TestCommitDependentsNotBuilt(t *testing.T) {
 		second printed
 		want   string
 	}{
-		"not started": {printed{out: cargoproj.Output{Code: 101, Stderr: []byte("error: no matching package named `x` found\n")}}, "app, mid"},
+		"not started": {printed{out: toolrun.Output{Code: 101, Stderr: []byte("error: no matching package named `x` found\n")}}, "app, mid"},
 		"a denied lint": {printed{lines: append(built(t, core), lint(t, mid, "error", unwrap, unwrapText, "mid/src/lib.rs", 1), ended(false)),
-			out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("mid", "lib", "lib test"))}}, "app"},
+			out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("mid", "lib", "lib test"))}}, "app"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s.clippy = inTurn(alone, tc.second)
@@ -285,7 +286,7 @@ func TestCommitDependentsNotBuilt(t *testing.T) {
 func TestCommitDependentWithABrokenConfig(t *testing.T) {
 	root, core, mid, app, s := chain(t, "core/src/lib.rs")
 	s.clippy = inTurn(printed{lines: append(built(t, core), ended(true))},
-		printed{lines: append(built(t, core, mid), lint(t, app, "error", "", "unknown field `x`", "app/clippy.toml", 1), ended(false)), out: cargoproj.Output{Code: 101}})
+		printed{lines: append(built(t, core, mid), lint(t, app, "error", "", "unknown field `x`", "app/clippy.toml", 1), ended(false)), out: toolrun.Output{Code: 101}})
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), notBuilt+"app")
 }
 
@@ -295,8 +296,8 @@ func TestCommitJudgesEachPackageByItsRun(t *testing.T) {
 	lacks, right := ps[0], ps[1]
 	s.workspaces[0].Packages = append(s.workspaces[0].Packages, member(filepath.Join(root, "other"), "other", "lib"))
 	s.clippy = inTurn(
-		printed{lines: append(built(t, right), lint(t, lacks, "error", "E0433", "no x", "lacks/src/lib.rs", 1), ended(false)), out: cargoproj.Output{Code: 101}},
-		printed{lines: append(built(t, lacks), lint(t, right, "error", "", "x and y exclude each other", "right/src/lib.rs", 1), ended(false)), out: cargoproj.Output{Code: 101}},
+		printed{lines: append(built(t, right), lint(t, lacks, "error", "E0433", "no x", "lacks/src/lib.rs", 1), ended(false)), out: toolrun.Output{Code: 101}},
+		printed{lines: append(built(t, lacks), lint(t, right, "error", "", "x and y exclude each other", "right/src/lib.rs", 1), ended(false)), out: toolrun.Output{Code: 101}},
 	)
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), wholeBroken+"right (right/src/lib.rs:1: x and y exclude each other)")
 }
@@ -311,7 +312,7 @@ func TestCommitDependentsOverTimeOfAnotherLibrary(t *testing.T) {
 	run := func(p cargoproj.Package) []string {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		s.clippy = inTurn(printed{lines: append(built(t, p), ended(true))}, printed{after: cancel, out: cargoproj.Output{Code: -1}, err: context.DeadlineExceeded})
+		s.clippy = inTurn(printed{lines: append(built(t, p), ended(true))}, printed{after: cancel, out: toolrun.Output{Code: -1}, err: context.DeadlineExceeded})
 		return handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), env)
 	}
 	write(t, root, "b/src/lib.rs", old)
@@ -327,7 +328,7 @@ func TestCommitDependentsOverTimeOfAnotherLibrary(t *testing.T) {
 func TestCommitADependencyLacksAFeatureAlone(t *testing.T) {
 	root, _, mid, app, s := chain(t, "app/src/main.rs")
 	s.clippy = inTurn(
-		printed{lines: [][]byte{lint(t, mid, "error", "E0433", "no x", "mid/src/lib.rs", 1), ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("mid", "lib"))}},
+		printed{lines: [][]byte{lint(t, mid, "error", "E0433", "no x", "mid/src/lib.rs", 1), ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("mid", "lib"))}},
 		printed{lines: append(built(t, s.workspaces[0].Packages...), lint(t, app, "warning", unwrap, unwrapText, "app/src/main.rs", 2), ended(true))},
 	)
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), header, "- app/src/main.rs:2: "+unwrap+": "+unwrapText)
@@ -341,21 +342,21 @@ func TestCommitUsersNotBuiltBesideAnError(t *testing.T) {
 	stderr := []byte(stoppedBuild("mid", "lib", "lib test"))
 	t.Run("alone only", func(t *testing.T) {
 		s.clippy = inTurn(
-			printed{lines: [][]byte{artifact(t, core, 0, false), about(t, core, 1, "error", "E0433", "no x", span("core/tests/it.rs", 1, 1, 1, nil)), ended(false)}, out: cargoproj.Output{Code: 101}},
-			printed{lines: append(slices.Clone(midDenies), ended(false)), out: cargoproj.Output{Code: 101, Stderr: stderr}})
+			printed{lines: [][]byte{artifact(t, core, 0, false), about(t, core, 1, "error", "E0433", "no x", span("core/tests/it.rs", 1, 1, 1, nil)), ended(false)}, out: toolrun.Output{Code: 101}},
+			printed{lines: append(slices.Clone(midDenies), ended(false)), out: toolrun.Output{Code: 101, Stderr: stderr}})
 		want(t, "commit", handle(t, s, root, model.HookEnv{}), notBuilt+"app")
 	})
 	t.Run("of an unrelated package", func(t *testing.T) {
 		write(t, root, "other/src/lib.rs", "fn new() {}\n")
 		defer func() { write(t, root, "other/src/lib.rs", "") }()
 		bad := lint(t, other, "error", "E0308", "mismatched types", "other/src/lib.rs", 1)
-		s.clippy = inTurn(printed{lines: append(built(t, core), bad, ended(false)), out: cargoproj.Output{Code: 101}},
-			printed{lines: append(slices.Clone(midDenies), bad, ended(false)), out: cargoproj.Output{Code: 101, Stderr: stderr}})
+		s.clippy = inTurn(printed{lines: append(built(t, core), bad, ended(false)), out: toolrun.Output{Code: 101}},
+			printed{lines: append(slices.Clone(midDenies), bad, ended(false)), out: toolrun.Output{Code: 101, Stderr: stderr}})
 		want(t, "commit", handle(t, s, root, model.HookEnv{}), notBuilt+"app", "Not checked by cargo clippy (does not compile): other (other/src/lib.rs:1: mismatched types)")
 	})
 	t.Run("of what they use", func(t *testing.T) {
 		s.clippy = inTurn(printed{lines: append(built(t, core), ended(true))},
-			printed{lines: append(built(t, core), lint(t, mid, "error", "E0425", "no f", "mid/src/lib.rs", 1), ended(false)), out: cargoproj.Output{Code: 101}})
+			printed{lines: append(built(t, core), lint(t, mid, "error", "E0425", "no f", "mid/src/lib.rs", 1), ended(false)), out: toolrun.Output{Code: 101}})
 		want(t, "commit", handle(t, s, root, model.HookEnv{}), wholeBroken+"mid (mid/src/lib.rs:1: no f)")
 	})
 }
@@ -367,10 +368,10 @@ func TestCommitUsersLateThenNotBuilt(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	alone := printed{lines: append(built(t, core), ended(true))}
-	s.clippy = inTurn(alone, printed{lines: built(t, core, mid), after: cancel, out: cargoproj.Output{Code: -1}, err: context.DeadlineExceeded})
+	s.clippy = inTurn(alone, printed{lines: built(t, core, mid), after: cancel, out: toolrun.Output{Code: -1}, err: context.DeadlineExceeded})
 	want(t, "first commit", handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), env), noTime+"app"+buildAll+continues)
 	s.clippy = inTurn(alone, printed{lines: append(built(t, core), lint(t, mid, "error", unwrap, unwrapText, "mid/src/lib.rs", 1), ended(false)),
-		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("mid", "lib", "lib test"))}})
+		out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("mid", "lib", "lib test"))}})
 	want(t, "second commit", handle(t, s, root, env), notBuilt+"app")
 }
 
@@ -388,6 +389,6 @@ func TestCommitTargetBuiltAloneOnly(t *testing.T) {
 	s.workspaces[0].Packages[1] = core
 	write(t, root, "core/tests/it.rs", "fn new() {}\n")
 	s.clippy = inTurn(printed{lines: append(built(t, core), artifact(t, core, 1, true), ended(true))},
-		printed{lines: [][]byte{lint(t, core, "error", "", "x and y exclude each other", "core/src/lib.rs", 1), ended(false)}, out: cargoproj.Output{Code: 101}})
+		printed{lines: [][]byte{lint(t, core, "error", "", "x and y exclude each other", "core/src/lib.rs", 1), ended(false)}, out: toolrun.Output{Code: 101}})
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), wholeBroken+"core (core/src/lib.rs:1: x and y exclude each other)")
 }

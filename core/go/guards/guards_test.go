@@ -561,15 +561,11 @@ func TestEverySubprocessIsBounded(t *testing.T) {
 		"stacks/rust/hooks/internal/rusttest/tools_rusttools.go": "test helper: asks cargo for its version",
 	})
 	only(t, "exec.CommandContext", hits(t, root, files, regexp.MustCompile(`exec\.CommandContext\(`)), map[string]string{
-		"core/go/gitrun/gitrun.go":                   "RunEnv: the one Git runner",
-		"stacks/elixir/hooks/credochanged/runner.go": "the Credo run",
-		"stacks/elixir/hooks/mixrefresh/mixenv.go":   "the Mix tasks of a refresh and what it asks Mise, under the deadline of the move",
-		"stacks/elixir/hooks/mixrun/mixrun.go":       "the Mise probe",
-		"stacks/go/hooks/gotool/gotool.go":           "the one Go tool child, under its caller's deadline (gowork 5 s; the hooks 30 s)",
-		"stacks/rust/hooks/cargoproj/run.go":         "the one child of the Rust hooks: output capped, under its caller's deadline, its process group killed",
-		"harnesses/golden/runner_test.go":            "the golden runner's steps, through runBounded (process group, WaitDelay)",
-		"harnesses/golden/golden_test.go":            "the one binary build under a 10-minute context, and one go env under a 1-minute one",
-		"harnesses/golden/proc_unix_test.go":         "the test of runBounded's group kill",
+		"core/go/gitrun/gitrun.go":           "RunEnv: the one Git runner",
+		"core/go/toolrun/toolrun.go":         "Run: the one runner of every other tool",
+		"harnesses/golden/runner_test.go":    "the golden runner's steps, through runBounded (process group, WaitDelay)",
+		"harnesses/golden/golden_test.go":    "the one binary build under a 10-minute context, and one go env under a 1-minute one",
+		"harnesses/golden/proc_unix_test.go": "the test of runBounded's group kill",
 	})
 }
 
@@ -614,10 +610,11 @@ func TestGitEnvironmentIsChosen(t *testing.T) {
 		"core/go/refresh/git.go":                          "the writing calls of a refresh: ForeignEnv, so a hook's variables never name another repository",
 		"core/go/refresh/refreshtest/snapshot.go":         "the Git of the refresh tests, with ForeignEnv",
 		"core/go/refreshbranch/refreshbranch.go":          "the branch lookup of a refresh, with ForeignEnv",
+		"core/go/refreshplan/files.go":                    "the committed files a refresh starts from, with ForeignEnv",
 		"stacks/rust/hooks/internal/rusttest/rusttest.go": "the Git of the Rust hook tests, with ForeignEnv",
 	})
 	for _, file := range []string{"core/go/fetchrules/fetch.go", "core/go/refresh/git.go", "core/go/refresh/refreshtest/snapshot.go",
-		"core/go/refreshbranch/refreshbranch.go", "scripts/ruleload/playbook.go", "stacks/elixir/hooks/mixrefresh/mixenv.go",
+		"core/go/refreshbranch/refreshbranch.go", "core/go/refreshplan/files.go", "scripts/ruleload/playbook.go", "stacks/elixir/hooks/mixrefresh/mixenv.go",
 		"stacks/rust/hooks/internal/rusttest/rusttest.go"} {
 		t.Run(file, func(t *testing.T) {
 			src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))

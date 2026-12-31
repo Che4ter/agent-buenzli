@@ -800,8 +800,9 @@ class Init(Base):
         self.assertIn("wrote " + path + " (stacks: elixir)", r.stdout)
         with open(path) as f:
             text = f.read()
-        self.assertIn('otp_app = "demo_app"', text)
-        r = self.fr("--elixir-config")
+        self.assertIn('stacks = ["elixir"]', text)
+        self.assertNotIn("otp_app", text)
+        r = self.fr("--needs")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = self.fr("--init")
         self.assertEqual(r.returncode, 2, r.stdout)
@@ -816,26 +817,6 @@ class Init(Base):
             text = f.read()
         self.assertIn("stacks = []\n", text)
         self.assertIn('repo   = "', text)
-
-
-class Umbrella(Base):
-    """Elixir mode reads mix.exs through the Elixir stack's one reader: apps_path in a heredoc is no umbrella."""
-
-    def mix(self, body):
-        self.config('stacks = ["elixir"]\notp_app = "demo_app"\n')
-        with open(os.path.join(self.proj, "mix.exs"), "w") as f:
-            f.write("defmodule Demo.MixProject do\n" + body + "end\n")
-        return self.fr("--checkout", self.repo, "--sha", self.sha)
-
-    def test_apps_path_in_a_heredoc_gives_no_warning(self):
-        r = self.mix('  @moduledoc """\n  apps_path: "apps"\n  """\n  def project, do: [app: :demo_app]\n')
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("umbrella", r.stderr)
-
-    def test_apps_path_as_code_warns(self):
-        r = self.mix('  def project, do: [apps_path: "apps"]\n')
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("(an umbrella)", r.stderr)
 
 
 class CoreOnly(Base):

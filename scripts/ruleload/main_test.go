@@ -128,53 +128,6 @@ func TestExitCode(t *testing.T) {
 	}
 }
 
-func TestRenderElixir(t *testing.T) {
-	src := "---\npaths:\n  - \"lib/**\"\n---\n<!-- note -->\n\n# T\n"
-	body := strings.TrimSpace(stripPreamble(src)) + "\n"
-	if body != "# T\n" {
-		t.Errorf("stripPreamble(%q) trimmed = %q, want %q", src, body, "# T\n")
-	}
-	tests := []struct {
-		name  string
-		paths []string
-		want  string
-	}{
-		{"with paths", []string{"lib/**"}, "---\npaths:\n  - \"lib/**\"\n---\n<!-- GENERATED v1 by mix buenzli.rules_sync; do not edit. Edit the playbook or rules/house/. Sources, in order:\n  buenzli_elixir abc s.md\n-->\n\n# T\n"},
-		{"always loaded", nil, "<!-- GENERATED v1 by mix buenzli.rules_sync; do not edit. Edit the playbook or rules/house/. Sources, in order:\n  buenzli_elixir abc s.md\n-->\n\n# T\n"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := renderElixir(tt.paths, []string{"  buenzli_elixir abc s.md"}, body); got != tt.want {
-				t.Errorf("renderElixir(%v) = %q, want %q", tt.paths, got, tt.want)
-			}
-		})
-	}
-}
-
-// The #rules set is what `fetch-rules --init` lists: the rule files, no opt-in module.
-func TestElixirSetIncludes(t *testing.T) {
-	rule := elixirFile{Name: "ecto.md", Sources: []string{"stacks/elixir/rules/ecto.md"}}
-	module := elixirFile{Name: "oban.md", Sources: []string{"stacks/elixir/modules/oban.md"}}
-	tests := []struct {
-		name string
-		set  ruleSet
-		file elixirFile
-		want bool
-	}{
-		{"all takes a rule", setAll, rule, true},
-		{"all takes a module", setAll, module, true},
-		{"rules takes a rule", setRules, rule, true},
-		{"rules leaves a module", setRules, module, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.set.includes(tt.file); got != tt.want {
-				t.Errorf("set %d includes(%s) = %v, want %v", tt.set, tt.file.Name, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestPlaybookUsage(t *testing.T) {
 	var out, errOut bytes.Buffer
 	err := run(t.Context(), []string{"-playbook", "cobol", "a.cob"}, &out, &errOut)

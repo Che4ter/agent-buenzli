@@ -3,9 +3,10 @@ paths:
   - "docs/**/specs/**"
   - "docs/**/plans/**"
   - "lib/my_app/application.ex"
+  - "lib/my_app_web/application.ex"
   - "lib/**/*supervisor*.ex"
 ---
-<!-- stacks/elixir/rules/choosing-the-tool.md · loads on specs, plans, the application module and supervisors (design time; also a brief read for plan writers and reviewers) · Paths use `my_app` as a placeholder; rewrite it to the app name when copying (see `stacks/elixir/rules/README.md`). -->
+<!-- stacks/elixir/rules/choosing-the-tool.md · loads on specs, plans, the application modules and supervisors (design time; also a brief read for plan writers and reviewers) · Paths use `my_app` as a placeholder; rewrite it to the app name when copying (see `stacks/elixir/rules/README.md`). -->
 
 # Choosing the tool
 

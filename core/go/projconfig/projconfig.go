@@ -10,6 +10,7 @@ package projconfig
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,17 +45,15 @@ func errf(format string, a ...any) *Error { return &Error{fmt.Sprintf(format, a.
 
 // Override is one `[overrides."<file>"]` table.
 type Override struct {
-	Paths    []string
+	Paths    []string // in place of the playbook's globs
 	HasPaths bool
-	Skip     bool // whether `skip` has any value but false, zero or an empty one
-}
-
-// ElixirFile is one `[[elixir.files]]` table of a validated config.
-type ElixirFile struct {
-	Name    string
-	Sources []string
-	Paths   []string
-	House   *string
+	AddPaths []string // beside the playbook's globs; never set together with Paths
+	Skip     bool     // whether `skip` has any value but false, zero or an empty one; it wins over every other key
+	// Upstream names the texts of other packages that come before the playbook's own, each as
+	// "<package>:<name>"; House is the overlay in place of the one with the file's name ("" for that
+	// one). Only a config that lists "elixir" has them, and only for a file of that stack.
+	Upstream []string
+	House    string
 }
 
 // ElixirTable is the validated `[elixir]` table with the defaults filled.
@@ -65,7 +64,6 @@ type ElixirTable struct {
 	HouseDirSet bool
 	// EditsFileSet is whether buenzli.toml wrote `edits_file`: a written one must exist, the default may not.
 	EditsFileSet bool
-	Files        []ElixirFile
 }
 
 // SpecTable is the validated `[spec]` table: the globs of `buenzli spec-check` and the spec hook.
@@ -97,7 +95,7 @@ type Config struct {
 	Repo, Ref string // empty when "elixir" is listed
 	Stacks    []string
 	Core      bool
-	OTPApp    *string
+	OTPApp    *string // nil when not set; only with "elixir" listed
 	Modules   map[string][]string
 	// OverrideNames is the document order of the override tables.
 	OverrideNames []string
@@ -113,6 +111,15 @@ type Config struct {
 // Load reads and validates <root>/buenzli.toml. Every refusal is an *Error; a file that cannot be
 // read as a file or is not UTF-8 is an error for which IsReadFailure is true.
 func Load(root string) (*Config, error) {
+	pc, err := Open(root)
+	if err != nil {
+		return nil, err
+	}
+	return pc.Validate()
+}
+
+// Open is Load without the validation: the file has to be there, at its place, and to parse.
+func Open(root string) (*Parsed, error) {
 	if _, err := os.Lstat(filepath.Join(root, oldConfig)); err == nil {
 		return nil, errf("%s is no longer read: the config is %s at the project root (%s describes the move)", oldConfig, Name, migrate)
 	}
@@ -120,11 +127,7 @@ func Load(root string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	pc, err := Parse(data)
-	if err != nil {
-		return nil, err
-	}
-	return pc.Validate()
+	return Parse(data)
 }
 
 // LoadSpec reads <root>/buenzli.toml with the same reader as Load but validates only the `[spec]`
@@ -185,6 +188,26 @@ func Parse(data []byte) (*Parsed, error) {
 		raw = map[string]any{}
 	}
 	return &Parsed{text: string(data), raw: raw, keys: md.Keys(), topErr: topKeysErr(raw)}, nil
+}
+
+// WithoutElixirKey returns the value of key in the [elixir] table and the config without that key;
+// found is false, and rest is pc, where the table does not have it. It is for the reader of a key that
+// this package refuses.
+func (pc *Parsed) WithoutElixirKey(key string) (value any, rest *Parsed, found bool) {
+	if pc == nil {
+		return nil, pc, false
+	}
+	table, _ := pc.raw["elixir"].(map[string]any)
+	value, found = table[key]
+	if !found {
+		return nil, pc, false
+	}
+	table = maps.Clone(table)
+	delete(table, key)
+	without := *pc
+	without.raw = maps.Clone(pc.raw)
+	without.raw["elixir"] = table
+	return value, &without, true
 }
 
 // Validate is the full validation of Load on the parsed text; a nil config (an absent file) is

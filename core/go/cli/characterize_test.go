@@ -18,11 +18,9 @@ import (
 // `-root`, an interspersed positional, `-h` and `--help=x`. The cases pin the parsers' behaviour,
 // differences between the subcommands included; their expectations do not change.
 
-// fetchUsage and fetchHelp are copies of fetch-rules' usage and help text (kept byte-identical with
-// 0.4.0 output).
-const fetchUsage = "usage: fetch-rules [-h] [--check] [--root ROOT] [--elixir-config]\n" +
-	"                   [--checkout CHECKOUT] [--sha SHA] [--init]\n" +
-	"                   [--stack NAME]\n"
+// fetchUsage and fetchHelp are copies of fetch-rules' usage and help text.
+const fetchUsage = "usage: fetch-rules [-h] [--check] [--root ROOT] [--needs]\n" +
+	"                   [--request FILE] [--convert] [--init] [--stack NAME]\n"
 
 const fetchHelp = fetchUsage + `
 fetch-rules: write .claude/rules/ from the agent-buenzli playbook.
@@ -32,12 +30,14 @@ options:
   --check               exit 1 when a generated file is missing, changed or
                         stale
   --root ROOT           project root (default: the current directory)
-  --elixir-config       print the validated Elixir config as JSON for ` + "`mix\n" +
-	"                        buenzli.rules_sync`" + ` (machine mode)
-  --checkout CHECKOUT   Elixir mode: the dependency checkout of the playbook
-                        (with --sha)
-  --sha SHA             Elixir mode: the sha mix.lock pins; HEAD of --checkout
-                        must be it
+  --needs               print as JSON what the config of an Elixir project
+                        needs in the file of --request
+  --request FILE        what ` + "`mix buenzli.rules_sync`" + ` knows about the Elixir
+                        project, as JSON; writes every rule file, the
+                        Elixir ones too
+  --convert             with --needs or --request: for a buenzli.toml that
+                        still lists the Elixir files; rewrites it and writes
+                        no rule file
   --init                write a first buenzli.toml for the stacks found at
                         --root, or a core-only one (never overwrites; takes
                         no other option than --root and --stack)
@@ -130,8 +130,6 @@ func TestCharacterizeFetchRules(t *testing.T) {
 		{name: "-h as a value", args: []string{"fetch-rules", "--root", "-h"}, code: 2, stderr: "<FETCH_USAGE>fetch-rules: error: argument --root: expected one argument\n"},
 		{name: "--help=x", args: []string{"fetch-rules", "--help=x"}, code: 2, stderr: "<FETCH_USAGE>fetch-rules: error: argument -h/--help: ignored explicit argument 'x'\n"},
 		{name: "-h=x", args: []string{"fetch-rules", "-h=x"}, code: 2, stderr: "<FETCH_USAGE>fetch-rules: error: unrecognized arguments: -h=x\n"},
-		{name: "machine mode usage error", args: []string{"fetch-rules", "--elixir-config", "--bogus"}, code: 2, stdout: "{\"error\": \"fetch-rules: unrecognized arguments: --bogus\", \"kind\": \"config\"}\n"},
-		{name: "machine mode missing value", args: []string{"fetch-rules", "--sha", "--elixir-config"}, code: 2, stdout: "{\"error\": \"fetch-rules: argument --sha: expected one argument\", \"kind\": \"config\"}\n"},
 	})
 }
 

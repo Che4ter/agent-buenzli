@@ -20,6 +20,20 @@
       "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.3.1\"\nstacks = [\"go\"]\n"
     },
     {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "pin"
+      ]
+    },
+    {
       "write": "@PROJECT@/.claude/rules/go-a.md",
       "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
     },
@@ -49,7 +63,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "pins v0.3.1; this plugin supports 0.13 to 0.14.",
+            "pins v0.3.1; this plugin supports 0.14 to 0.15.",
             "refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@"
           ]
         }
@@ -65,7 +79,21 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0\"\nstacks = [\"go\"]\n"
+        },
+        {
+          "git": [
+            "add",
+            "-A"
+          ]
+        },
+        {
+          "git": [
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "pin"
+          ]
         }
       ],
       "expect": {

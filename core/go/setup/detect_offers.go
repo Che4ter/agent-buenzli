@@ -70,7 +70,7 @@ func detectAgentFile(_ context.Context, p Probe) (Result, error) {
 }
 
 // offerRoot is the root of the docs and spec offers: the Git root, with a buenzli.toml that pins
-// 0.5 or newer (its ref, else a stack reader of Options.PinnedVersions; core/process/rule-delivery.md section 5: a 0.4 reader refuses the
+// 0.5 or newer (its ref, else the Pinner of a stack; core/process/rule-delivery.md section 5: a 0.4 reader refuses the
 // answer keys). ok is false when there is nothing to offer (no Git, no config, an older or unknown
 // pin). An unparsable config, a reader error and an invalid [docs] or [spec] answer are errors:
 // the item is skipped with one log line (fail open).
@@ -83,7 +83,7 @@ func offerRoot(p Probe) (root string, cfg configState, ok bool, err error) {
 	if err != nil || !cfg.exists {
 		return "", cfg, false, err
 	}
-	pin, err := pinnedVersion(p.pinned, root, cfg)
+	pin, err := pinnedVersion(p.pinners, root, cfg)
 	if err != nil {
 		return "", cfg, false, err
 	}

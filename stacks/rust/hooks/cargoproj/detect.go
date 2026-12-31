@@ -4,17 +4,13 @@ package cargoproj
 
 import (
 	"context"
-	"errors"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
 
 // LogVariable names the environment variable that holds the log file of the Rust hooks.
@@ -22,32 +18,10 @@ const LogVariable = "BUENZLI_RUST_LOG"
 
 const manifestName = "Cargo.toml"
 
-// PackageRoot is the stack detector `rust.package_root`: the folder of the nearest regular
-// Cargo.toml at or above start, not above top (without Git, top is "": up to, not including, the
-// home folder, and never the file-system root). The folder is spelled as start is. A stat error
-// other than "not there" is returned when no root was found.
-//
-// A project with Git whose root buenzli.toml lists "rust" counts as a Rust project even when no
-// manifest is found (the crates are nested): the root is then top. Shell events, which detect from
-// the working folder or that of a commit, rely on this.
+// PackageRoot is the stack detector `rust.package_root` (stacks.FileRoot): the folder of the nearest
+// regular Cargo.toml, spelled as start is, else the Git root when its buenzli.toml lists "rust".
 func PackageRoot(ctx context.Context, start, top string) (string, error) {
-	var firstErr error
-	for dir := range project.Ancestors(start, top) {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		info, err := os.Stat(filepath.Join(dir, manifestName))
-		switch {
-		case err == nil && info.Mode().IsRegular():
-			return dir, nil
-		case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) && firstErr == nil:
-			firstErr = err
-		}
-	}
-	if top != "" && ctx.Err() == nil && configListsRust(top) {
-		return top, nil
-	}
-	return "", firstErr
+	return stacks.FileRoot("rust", manifestName)(ctx, start, top)
 }
 
 // NearestManifest is the absolute path of the regular Cargo.toml at or above the folder dir, with
@@ -57,12 +31,11 @@ func NearestManifest(dir, top string) (manifest string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	for d := range project.Ancestors(abs, top) {
-		if m := filepath.Join(d, manifestName); fileio.IsFile(m) {
-			return m, true
-		}
+	root, _ := project.Nearest(abs, top, manifestName) // a folder that cannot be read has none
+	if root == "" {
+		return "", false
 	}
-	return "", false
+	return filepath.Join(root, manifestName), true
 }
 
 // Manifests reads each Cargo.toml once, for a caller that asks for the workspaces of many
@@ -178,11 +151,4 @@ func Vendored(path, top string) bool {
 	}
 	dir := filepath.Dir(manifest)
 	return !project.SameDir(top)(dir) && fileio.IsFile(filepath.Join(dir, ".cargo-checksum.json"))
-}
-
-// configListsRust reports whether the stacks list of <top>/buenzli.toml holds "rust"; a config
-// that cannot be read or parsed lists nothing.
-func configListsRust(top string) bool {
-	pc, err := projconfig.Read(top)
-	return err == nil && pc.Written().Lists("rust")
 }

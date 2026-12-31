@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -268,10 +266,10 @@ func playbookOf(t *testing.T, files map[string]string) (string, string) {
 	return repo, mustGit(t, repo, "rev-parse", "HEAD")
 }
 
-// runMain runs fetch-rules on root with the stub umbrella reader.
+// runMain runs fetch-rules on root.
 func runMain(t *testing.T, root string, args ...string) (int, string, string) {
 	t.Helper()
-	return runMainWith(t, Options{UmbrellaReader: stubReader}, root, args...)
+	return runMainWith(t, Options{}, root, args...)
 }
 
 // runMainWith is runMain with the stack parts o.
@@ -360,72 +358,6 @@ func TestRunRefusesWhatItWouldOverwrite(t *testing.T) {
 	}
 }
 
-// stubReader stands in for the Elixir stack's mix.exs reader, which the binary wires
-// (core/go/cmd/buenzli tests the real one): a mix.exs holding "[apps_path:" is an umbrella.
-func stubReader(mixExs string) (bool, error) {
-	data, err := os.ReadFile(mixExs)
-	return bytes.Contains(data, []byte("[apps_path:")), err
-}
-
-// A mix.exs the reader refuses (over its cap, unreadable) is one warning and no umbrella note; a
-// missing one is silent.
-func TestUmbrellaReaderErrorWarns(t *testing.T) {
-	var asked string
-	o := Options{UmbrellaReader: func(mixExs string) (bool, error) {
-		asked = mixExs
-		if _, err := os.Stat(mixExs); err != nil {
-			return false, err
-		}
-		return true, errors.New("mix.exs is larger than 1048576 bytes")
-	}}
-	repo, sha := playbook(t)
-	root := t.TempDir()
-	writeCfg(t, root, "stacks = [\"elixir\"]\notp_app = \"demo_app\"\n")
-	if code, out, errs := runMainWith(t, o, root, "--checkout", repo, "--sha", sha); code != 0 || errs != "" {
-		t.Errorf("no mix.exs: %d %q %q", code, out, errs)
-	}
-	if asked != filepath.Join(root, "mix.exs") {
-		t.Errorf("reader asked for %q", asked)
-	}
-	if err := os.WriteFile(filepath.Join(root, "mix.exs"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	code, out, errs := runMainWith(t, o, root, "--checkout", repo, "--sha", sha)
-	if want := "fetch-rules: warning: mix.exs is larger than 1048576 bytes; the umbrella check is skipped\n"; code != 0 || errs != want {
-		t.Errorf("refused mix.exs: %d %q %q", code, out, errs)
-	}
-}
-
-func TestRunWarnsAboutAnUmbrella(t *testing.T) {
-	// the real reader is covered by TestUmbrellaReadersAgree in core/go/cmd/buenzli
-	repo, sha := playbook(t)
-	root := t.TempDir()
-	writeCfg(t, root, "stacks = [\"elixir\"]\notp_app = \"demo_app\"\n")
-	if err := os.WriteFile(filepath.Join(root, "mix.exs"), []byte("defmodule X do\n  # apps_path is only a comment here\n  def p, do: [apps_path: \"apps\"]\nend\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	code, out, errs := runMain(t, root, "--checkout", repo, "--sha", strings.ToUpper(sha))
-	if code != 0 || out != "rules: wrote 3 files\n" {
-		t.Fatalf("%d %q %q", code, out, errs)
-	}
-	if want := "fetch-rules: warning: mix.exs has apps_path (an umbrella) and buenzli.toml sets no [overrides.\"<file>\"] paths for core-input.md, core-time.md; their globs name lib/ and test/ of one app (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#elixir-umbrellas)\n"; errs != want {
-		t.Errorf("stderr %q", errs)
-	}
-	if data, _ := os.ReadFile(filepath.Join(root, ".claude/rules/core-time.md")); !strings.Contains(string(data), "  - \"lib/demo_app/**\"\n") || !strings.Contains(string(data), sha) {
-		t.Errorf("otp_app globs or lowercase sha missing: %q", data)
-	}
-	code, out, _ = runMain(t, root, "--check", "--checkout", repo, "--sha", sha)
-	if code != 0 {
-		t.Errorf("elixir check: %d %q", code, out)
-	}
-	if err := os.WriteFile(filepath.Join(root, ".claude/rules/core-time.md"), []byte("<!-- GENERATED v1 by core/scripts/fetch-rules; x\n-->\nedited\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if code, out, _ = runMain(t, root, "--check", "--checkout", repo, "--sha", sha); code != 1 || !strings.HasSuffix(out, "Run `mix buenzli.rules_sync` to regenerate.\n") {
-		t.Errorf("elixir drift: %d %q", code, out)
-	}
-}
-
 func TestRefAndRepoReachGitAfterDoubleDash(t *testing.T) {
 	repo, _ := playbook(t)
 	root := t.TempDir()
@@ -480,12 +412,11 @@ func TestCoreGlobsUnionAndErrors(t *testing.T) {
 		}
 	}
 	write("## Globs per stack\r\n\r\n| Stack | `core-a.md` |\r\n|---|---|\r\n| Android | `x/my_app/**` |\r\n| go | `y/**`, `x/my_app/**` |\r\n")
-	app := "demo"
-	got, err := coreGlobs(pb, []string{"android", "GO"}, &app)
+	got, err := coreGlobs(pb, []string{"android", "GO"})
 	if err != nil {
 		t.Errorf("coreGlobs(android, GO) error = %v", err)
 	}
-	if diff := cmp.Diff(map[string][]string{"core-a.md": {"x/demo/**", "y/**"}}, got); diff != "" {
+	if diff := cmp.Diff(map[string][]string{"core-a.md": {"x/my_app/**", "y/**"}}, got); diff != "" {
 		t.Errorf("coreGlobs(android, GO) mismatch (-want +got):\n%s", diff)
 	}
 	for text, want := range map[string]string{
@@ -496,44 +427,10 @@ func TestCoreGlobsUnionAndErrors(t *testing.T) {
 	} {
 		t.Run(text, func(t *testing.T) {
 			write(text)
-			if _, err := coreGlobs(pb, []string{"android"}, nil); err == nil || !strings.Contains(err.Error(), want) {
+			if _, err := coreGlobs(pb, []string{"android"}); err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("%q: %v, want %q", text, err, want)
 			}
 		})
-	}
-}
-
-func TestWarnUmbrellaSkipsFilesWithoutAppGlobs(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "mix.exs"), []byte("def p, do: [apps_path: \"apps\"]\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	pb := t.TempDir()
-	rules := filepath.Join(pb, "core", "rules")
-	if err := os.MkdirAll(rules, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, text := range map[string]string{
-		"README.md":    "## Globs per stack\n\n| Stack | `core-a.md` | `core-docs.md` |\n|---|---|---|\n| Elixir | `lib/my_app/**` | `docs/**/specs/*.md` |\n",
-		"core-a.md":    "# A\n",
-		"core-docs.md": "# D\n",
-	} {
-		if err := os.WriteFile(filepath.Join(rules, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cfg := &projconfig.Config{Core: true, Stacks: []string{"elixir"}, Elixir: &projconfig.ElixirTable{}}
-	files, _, _, err := build(root, cfg, pb, strings.Repeat("a", 40))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var errb bytes.Buffer
-	if err := warnUmbrella(stubReader, root, cfg, files, &errb); err != nil {
-		t.Fatal(err)
-	}
-	got := errb.String()
-	if !strings.Contains(got, "paths for core-a.md;") || strings.Contains(got, "core-docs.md") {
-		t.Errorf("warning %q", got)
 	}
 }
 
@@ -541,8 +438,7 @@ func TestRealCoreTableDeliversSpecRules(t *testing.T) {
 	want := []string{"docs/**/specs/*.md", "docs/**/plans/*.md"}
 	for _, stack := range []string{"elixir", "go", "rust", "android"} {
 		t.Run(stack, func(t *testing.T) {
-			app := "demo"
-			got, err := coreGlobs(filepath.Join("..", "..", ".."), []string{stack}, &app)
+			got, err := coreGlobs(filepath.Join("..", "..", ".."), []string{stack})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -570,7 +466,7 @@ func TestCoreOnlyWritesCoreSpecOnly(t *testing.T) {
 		}
 	}
 	cfg := &projconfig.Config{Core: true, Stacks: []string{}}
-	files, table, _, err := build(t.TempDir(), cfg, pb, strings.Repeat("a", 40))
+	files, table, _, err := job{root: t.TempDir(), cfg: cfg, playbook: pb, sha: strings.Repeat("a", 40)}.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -589,7 +485,7 @@ func TestCoreOnlyWritesCoreSpecOnly(t *testing.T) {
 	}
 	// with a stack nothing changes: the stack row is used and both files are written
 	cfg = &projconfig.Config{Core: true, Stacks: []string{"go"}}
-	files, _, _, err = build(t.TempDir(), cfg, pb, strings.Repeat("a", 40))
+	files, _, _, err = job{root: t.TempDir(), cfg: cfg, playbook: pb, sha: strings.Repeat("a", 40)}.build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +520,7 @@ func TestMissingGlobsRowNamesTheWayOut(t *testing.T) {
 		"with elixir":    {[]string{"elixir", "rust"}, "raise the tag of `buenzli_elixir` in mix.exs to a release that has it and run `mix deps.update buenzli_elixir`"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := coreGlobs(pb, tt.stacks, nil)
+			_, err := coreGlobs(pb, tt.stacks)
 			if want := start + tt.way + end; err == nil || err.Error() != want {
 				t.Errorf("coreGlobs(%v) = %v, want %q", tt.stacks, err, want)
 			}
@@ -643,29 +539,9 @@ func TestCoreOnlyMissingCoreRowNamesCoreOnly(t *testing.T) {
 	if err := os.WriteFile(p, []byte("## Globs per stack\n| Stack | `core-a.md` |\n|---|---|\n| Go | `x` |\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := coreGlobs(pb, []string{}, nil)
+	_, err := coreGlobs(pb, []string{})
 	if err == nil || !strings.Contains(err.Error(), "has no core-only globs row (`None`)") || strings.Contains(err.Error(), "'None'") {
 		t.Fatalf("got %v", err)
-	}
-}
-
-// Without the wired reader a run that needs it is exit 2 naming the missing wiring, never a silent skip.
-func TestUnwiredUmbrellaReaderIsAnInternalError(t *testing.T) {
-	o := Options{} // no umbrella reader wired
-	repo, sha := playbook(t)
-	root := t.TempDir()
-	writeCfg(t, root, "stacks = [\"elixir\"]\notp_app = \"demo_app\"\n")
-	code, out, errs := runMainWith(t, o, root, "--checkout", repo, "--sha", sha)
-	if code != 2 || errs != "fetch-rules: internal error: umbrella reader not wired (fetchrules.Options.UmbrellaReader is nil)\n" {
-		t.Errorf("%d %q %q", code, out, errs)
-	}
-	if _, err := os.Stat(filepath.Join(root, ".claude")); err == nil {
-		t.Error("an unwired run wrote files")
-	}
-	// a run without an Elixir config never asks the reader
-	cfg := &projconfig.Config{Core: true, Stacks: []string{"android"}}
-	if err := warnUmbrella(nil, root, cfg, nil, io.Discard); err != nil {
-		t.Errorf("android run: %v", err)
 	}
 }
 

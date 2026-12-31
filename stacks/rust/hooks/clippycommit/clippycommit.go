@@ -38,6 +38,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
@@ -180,7 +181,7 @@ var lockWait = regexp.MustCompile(`(?m)^ +Blocking waiting for file lock\b`)
 
 // answer is what one Clippy run told. The zero answer is a run that was not started for want of time.
 type answer struct {
-	out     cargoproj.Output
+	out     toolrun.Output
 	err     error
 	res     result
 	outcome string             // "checked", "failed" or "timeout"; "" when it was not started
@@ -196,7 +197,7 @@ func (r *run) clippy(ctx context.Context, u unit, args []string) answer {
 	}
 	t0 := r.Now()
 	var d decoder
-	out, err := r.Runner()(ctx, cargoproj.Call{Dir: u.meta.Root, Name: "cargo", Args: args, Line: d.Line})
+	out, err := r.Runner()(ctx, toolrun.Call{Dir: u.meta.Root, Name: "cargo", Args: args, Line: d.Line})
 	a := answer{out: out, err: err, res: d.result(), outcome: "checked"}
 	if !a.res.finished {
 		a.outcome = "failed" // before the build, or something ended cargo

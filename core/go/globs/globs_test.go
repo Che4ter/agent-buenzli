@@ -260,6 +260,7 @@ var cases = []triple{
 	{"lib/my_app_web/controllers/user_*", "lib/my_app_web/controllers/user_session.ex", true},
 	{"lib/my_app_web/controllers/user_*/**", "lib/my_app_web/controllers/user_x/a.ex", true},
 	{"lib/my_app_web/{presence,telemetry,endpoint}.ex", "lib/my_app_web/presence.ex", true},
+	{"lib/my_app_web/{application,presence,telemetry,endpoint}.ex", "lib/my_app_web/application.ex", true},
 	{"lib/**/*supervisor*.ex", "lib/demo_app/job_supervisor.ex", true},
 	{"lib/**/*supervisor*.ex", "lib/demo_app/jobs.ex", false},
 	{"lib/**/workers/**", "lib/demo_app/workers/w.ex", true},

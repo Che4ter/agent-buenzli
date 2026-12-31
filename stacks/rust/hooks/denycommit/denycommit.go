@@ -29,6 +29,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
@@ -122,10 +123,10 @@ const timedOut = "timeout"
 // deny runs cargo-deny in the workspace u. The gap of one that ran out of time is run's to tell.
 func deny(ctx context.Context, seams cargoproj.Seams, job checkrun.Job, u checkrun.Unit) (o checkrun.Outcome) {
 	t0 := job.Now()
-	var out cargoproj.Output
+	var out toolrun.Output
 	err := ctx.Err()
 	if err == nil {
-		out, err = seams.Runner()(ctx, cargoproj.Call{Dir: u.Root, Name: "cargo", Args: args, MaxErr: maxOutput})
+		out, err = seams.Runner()(ctx, toolrun.Call{Dir: u.Root, Name: "cargo", Args: args, MaxErr: maxOutput})
 	}
 	rep := decode(out.Stderr)
 	where := job.Where(u.Root)
@@ -168,7 +169,7 @@ func findings(root, where string, errs []denyError) []checkrun.Finding {
 }
 
 // failure is why cargo-deny gave no answer, or none that the hook can read.
-func failure(rep report, out cargoproj.Output, err error, root, config string) (cargoproj.Reason, string) {
+func failure(rep report, out toolrun.Output, err error, root, config string) (cargoproj.Reason, string) {
 	switch {
 	case rep.finished:
 		return cargoproj.Unknown, fmt.Sprintf("cargo deny: it ended with code %d and no error that this hook can read", out.Code)

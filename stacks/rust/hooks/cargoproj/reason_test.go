@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
 )
 
@@ -341,7 +342,7 @@ func TestNoticeKeySharedByHooks(t *testing.T) {
 
 // A workspace folder that package.workspace names may be missing or be a file.
 func TestNoticeKeyWithoutAFolder(t *testing.T) {
-	base := t.TempDir()
+	base := fileio.Real(t.TempDir()) // on Windows the temp folder can come in its short form
 	file := filepath.Join(base, "file")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)

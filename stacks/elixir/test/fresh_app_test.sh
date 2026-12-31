@@ -5,7 +5,8 @@
 # The app: `mix phx.new`, `phx.gen.auth` and `phx.gen.live`, then the steps of the adopt skill, every
 # generator with what it prints to be done, the generated tests with their placeholders filled in, the
 # project tests of TEST_SUPPORT.md and the gate of adopt step 8. Credo may find what it found before the
-# adoption and nothing else. The umbrella: the adopt steps in its root. In both a bad edit must reach the
+# adoption and nothing else. The umbrella: the adopt steps in its root, and each
+# rule file reaches the files it is for (fresh_umbrella_rules.exs). In both a bad edit must reach the
 # plugin's Credo hook. The texts come from the documents (fresh_app.py), so a wrong one fails here. The
 # package's other suites run on fixtures written for them, which can hold what a user does not have.
 # Needs elixir/mix, git, python3, and the network: Hex.
@@ -45,7 +46,8 @@ command -v mix >/dev/null 2>&1 || die "setup: no mix on the PATH"
 hex_home=${HEX_HOME:-$HOME/.hex}
 mkdir -p "$tmp/home" "$tmp/mix" "$tmp/hex" "$tmp/tmp" "$tmp/state" || die "setup: temp folders"
 if [ -d "$hex_home/packages" ]; then cp -R "$hex_home/packages" "$tmp/hex" || die "setup: copy the Hex cache"; fi
-unset MIX_ENV MIX_TARGET MIX_EXS MIX_DEPS_PATH MIX_BUILD_PATH MIX_BUILD_ROOT MIX_LOCKFILE MIX_XDG \
+# Mise sets MIX_ARCHIVES, which wins over MIX_HOME: Hex would be replaced for every Mix on the machine.
+unset MIX_ENV MIX_TARGET MIX_EXS MIX_DEPS_PATH MIX_BUILD_PATH MIX_BUILD_ROOT MIX_LOCKFILE MIX_XDG MIX_ARCHIVES \
   XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME
 export HOME="$tmp/home" MIX_HOME="$tmp/mix" HEX_HOME="$tmp/hex" TMPDIR="$tmp/tmp" XDG_STATE_HOME="$tmp/state" \
   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid \
@@ -156,10 +158,13 @@ umbrella() {
   by_hand umbrella_paths
   step "adopt 2: mix format" mix format
   step "adopt 3: baseline" mix buenzli.credo_baseline --write
-  sed 's/DemoApp/Shop/g; s/demo_app/shop/g' "$checks/buenzli.toml.example" >buenzli.toml || die "$name: copy buenzli.toml"
+  step "adopt 4: buenzli.toml" "$BUENZLI_BIN" fetch-rules --init --root .
+  step "adopt 5: rules_sync" mix buenzli.rules_sync
+  step "each rule file reaches its files" elixir "$here/fresh_umbrella_rules.exs"
   commit adopted
   step "gate: format" mix format --check-formatted
   step "gate: compile" mix compile --warnings-as-errors
+  step "gate: rules_sync --check" mix buenzli.rules_sync --check
   hook_reports apps/shop_web/lib/shop_web/late.ex ShopWeb.Late
   hook_reports apps/shop/lib/shop/late.ex Shop.Late
 }

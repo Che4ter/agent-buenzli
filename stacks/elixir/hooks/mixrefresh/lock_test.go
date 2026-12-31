@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/refresh"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/google/go-cmp/cmp"
 )
@@ -40,7 +41,7 @@ func TestLockComparison(t *testing.T) {
 			locks := make([]map[string]string, 2)
 			for i, text := range []string{tc.before, tc.after} {
 				var err error
-				if locks[i], err = readLock(project(t, map[string]string{mixLock: text}), newTag); err != nil {
+				if locks[i], err = readLock(t.Context(), refreshplan.Dir(project(t, map[string]string{mixLock: text})), newTag); err != nil {
 					t.Fatalf("readLock(%q): %v", text, err)
 				}
 			}
@@ -77,7 +78,7 @@ func TestLockComparison(t *testing.T) {
 		{"invalid UTF-8", lockText(strings.Replace(lockJason, "hexpm", "\xff", 1)), "not valid UTF-8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := readLock(project(t, map[string]string{mixLock: tc.text}), newTag)
+			got, err := readLock(t.Context(), refreshplan.Dir(project(t, map[string]string{mixLock: tc.text})), newTag)
 			if got != nil {
 				t.Errorf("readLock = %v, want nil", got)
 			}
@@ -85,11 +86,11 @@ func TestLockComparison(t *testing.T) {
 		})
 	}
 	t.Run("a missing file", func(t *testing.T) {
-		_, err := readLock(t.TempDir(), newTag)
+		_, err := readLock(t.Context(), refreshplan.Dir(t.TempDir()), newTag)
 		checkRefused(t, "readLock", err, "mix.lock is not in HEAD", mixExs)
 	})
 	t.Run("a file over the cap", func(t *testing.T) {
-		_, err := readLock(project(t, map[string]string{mixLock: strings.Repeat("#", setup.MaxFileBytes+1)}), newTag)
+		_, err := readLock(t.Context(), refreshplan.Dir(project(t, map[string]string{mixLock: strings.Repeat("#", setup.MaxFileBytes+1)})), newTag)
 		var r *refresh.Refused
 		if err == nil || errors.As(err, &r) {
 			t.Errorf("readLock = %v, want a read error", err)
@@ -98,7 +99,7 @@ func TestLockComparison(t *testing.T) {
 }
 
 func TestReadLock(t *testing.T) {
-	got, err := readLock(project(t, map[string]string{mixLock: lockText(lockJason)}), newTag)
+	got, err := readLock(t.Context(), refreshplan.Dir(project(t, map[string]string{mixLock: lockText(lockJason)})), newTag)
 	want := map[string]string{"jason": `{:hex, :jason, "1.4.5", "2e3a", [:mix], [], "hexpm", "940a"}`}
 	if diff := cmp.Diff(want, got); err != nil || diff != "" {
 		t.Errorf("readLock: error %v (-want +got):\n%s", err, diff)
@@ -112,7 +113,7 @@ func TestReadLockOfARealProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := readLock(root, newTag)
+	got, err := readLock(t.Context(), refreshplan.Dir(root), newTag)
 	if want := strings.Count(string(data), "\n") - 2; err != nil || len(got) != want || got["credo"] == "" {
 		t.Errorf("readLock(checks) = %d entries, error %v, want %d with credo", len(got), err, want)
 	}

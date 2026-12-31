@@ -71,7 +71,7 @@ func specText(t *testing.T, stacks []string, ui *bool) (string, []string) {
 	if ui != nil {
 		cfg.Spec = &projconfig.SpecTable{UI: ui}
 	}
-	files, _, notes, err := build(t.TempDir(), cfg, realPlaybook, strings.Repeat("a", 40))
+	files, _, notes, err := job{root: t.TempDir(), cfg: cfg, playbook: realPlaybook, sha: strings.Repeat("a", 40)}.build()
 	if err != nil {
 		t.Fatal(err)
 	}

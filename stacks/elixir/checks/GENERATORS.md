@@ -43,31 +43,20 @@ the app and web namespaces from their module arguments).
 - `buenzli.ratchets` (`--write`): the source ratchet counts of
   `Buenzli.Ratchets` (TEST_SUPPORT.md), paths from its options. `--write` refuses a count that
   rose; `--write --allow-rise` writes it.
-- `buenzli.rules_sync` (`--check` for CI): writes `.claude/rules/*.md` and
-  `glob-table.json` from `buenzli.toml` at the project root (read by `buenzli fetch-rules --elixir-config`, which validates it and prints the Elixir part as JSON; the binary is downloaded and checked by the package, or comes from `BUENZLI_BIN`), then runs `fetch-rules` in Elixir mode for the core rules and any other listed stack: the playbook dependency
-  (its checkout root, `deps/buenzli_elixir` unless `deps_path:` moves it, also for
-  the `subdir:` dependency; a path dependency is refused; sources `stacks/elixir/rules/liveview.md`, short form
-  `rules/liveview.md`), the upstream `deps/<package>/usage-rules/<name>.md` (written
-  `"<package>:<name>"`) and the project's `rules/house/` overlays, under a versioned
-  `<!-- GENERATED v1 by mix buenzli.rules_sync; ... -->` header that names every
-  source and its commit or version. Config keys (`[elixir]` table): `house_dir`,
-  `edits_file` (drop or replace upstream text; a stale entry fails the run); the output is always
-  `.claude/rules` and the playbook always the dependency's checkout (no `playbook:` or `out_dir:`; a `rules:` key in `mix.exs` is refused; output names are `[a-z0-9][a-z0-9_.-]*\.md`, no
-  duplicates; a symlink at a write target fails the run, files are written through a temp
-  file and renamed; the symlink check guards against a stray link, it is not race-proof
-  against an attacker writing into these folders at the same moment), `[[elixir.files]]` (`name`, `sources`, `paths`, `house`; the table order is the output order;
-  `paths` hold globs or `":oban_workers"`, which expands to the files with `use Oban.Worker` or `use Oban.Pro.Worker` under `lib/` and an umbrella's `apps/*/lib/`; `paths` that expand to nothing stop the task, and a token that finds no file beside globs is named in one line;
-  a configured `house` file must exist and be readable). Source paths and
-  `house_dir:` must not contain whitespace. A write deletes generated files the config no
-  longer produces; an unknown generated-header version in the folder fails the run. Never
-  writes when a source is missing or the playbook is not in `mix.lock`
-  (`mix deps.get`). `--check` exits non-zero for a missing, changed or stale file and
-  ignores hand-written files without a header. The header and table contract:
-  `core/process/rule-delivery.md`, section 5; options and grammar:
-  `Buenzli.RulesSync`; the package tests
-  `test/mix/rules_sync_test.exs` and `test/mix/buenzli_rules_sync_task_test.exs`
-  show a fixture. `buenzli.toml.example` is a complete `buenzli.toml` (every rule file
-  and module with its globs; `test/mix/buenzli_toml_example_test.exs` keeps it in step).
+- `buenzli.rules_sync` (`--check` for CI, `--convert` for a `buenzli.toml` from before 0.15): writes
+  `.claude/rules/*.md` and `glob-table.json`. The `buenzli` binary does the work, the task tells it what only Mix
+  knows. What it writes, the config and the header are the contract of `core/process/rule-delivery.md`, section 5;
+  a config with every key is `buenzli.toml.example`. On this side:
+  - `Mix.Tasks.Buenzli.RulesSync` finds the verified binary, asks it with `fetch-rules --needs` what the config names,
+    hands over a JSON file (`fetch-rules --request`), prints the answer and passes on the exit status;
+  - `Buenzli.RulesSync.Request` builds that file: the app or the apps of an umbrella, the checkout and its commit in
+    `mix.lock`, folder and version of each package whose text is taken, the evaluated `rules/upstream_edits.exs`, and the
+    files behind `:oban_workers`;
+  - `Buenzli.Deps` reads `mix.lock` and the dependency folders (`deps_path:`, `MIX_DEPS_PATH`); a path dependency has no
+    commit and is refused.
+
+  The task's own test is `test/mix/buenzli_rules_sync_task_test.exs`; the cases of the generator are in
+  `core/go/fetchrules/`.
 - `buenzli.sync_usage_rules` (**deprecated**, superseded by `buenzli.rules_sync`;
   still works, not extended): vendor `deps/phoenix/usage-rules/*.md` into
   `.claude/rules/phoenix/` with a `paths:` frontmatter derived from the project's

@@ -6,9 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/elixirlist"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
@@ -28,7 +27,6 @@ func Detectors() map[string]setup.Detector {
 		"elixir.package":       detectPackage,
 		"elixir.config":        detectConfig,
 		"elixir.rules":         detectRules,
-		"elixir.review_file":   detectReviewFile,
 		"elixir.version":       detectVersion,
 		"elixir.rules_refresh": detectRulesRefresh,
 		"elixir.ci":            detectCI,
@@ -109,41 +107,7 @@ func detectRules(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	return setup.Result{Missing: missing, Root: root}, nil
 }
 
-// reviewFileMajor and reviewFileMinor name the first :buenzli_elixir minor whose checkout holds
-// stacks/elixir/rules/review.md.
-const reviewFileMajor, reviewFileMinor = 0, 7
-
-// detectReviewFile: buenzli.toml lists at least one [[elixir.files]] entry and none named review.md
-// (a 0.6 config), and the pinned :buenzli_elixir is 0.7.0 or newer (an older checkout has no
-// review.md, and mix buenzli.rules_sync refuses a missing source). Silent without a config
-// (elixir.config covers that), without entries, in a hand-copy project, and while the pin is older,
-// not a version or unreadable (elixir.version speaks for the pin).
-func detectReviewFile(ctx context.Context, p setup.Probe) (setup.Result, error) {
-	root, err := applies(ctx, p)
-	if root == "" {
-		return setup.Result{}, err
-	}
-	cfg, err := projconfig.Read(root)
-	if err != nil {
-		return setup.Result{}, err
-	}
-	if files := cfg.Written().ElixirFiles; len(files) == 0 || slices.Contains(files, "review.md") {
-		return setup.Result{Root: root}, nil
-	}
-	pin, err := PinnedVersion(root)
-	if err != nil || pin == "" {
-		return setup.Result{}, err
-	}
-	v, err := versions.Parse(pin)
-	if err != nil || v.Major < reviewFileMajor || v.Major == reviewFileMajor && v.Minor < reviewFileMinor {
-		return setup.Result{Root: root}, nil
-	}
-	return setup.Result{Missing: true, Root: root}, nil
-}
-
 var (
-	lockTag     = regexp.MustCompile(`^\s*"` + mixscan.Dependency + `":.*\btag:\s*"([^"]*)"`)
-	lockEntry   = regexp.MustCompile(`^\s*"` + mixscan.Dependency + `":`)
 	mixVersion  = regexp.MustCompile(`(?m)^\s*@version\s+"([^"]*)"`)
 	checkoutRel = filepath.Join(mixscan.Dependency, "stacks", "elixir", "checks", "mix.exs")
 )
@@ -161,20 +125,6 @@ func PinnedVersion(root string) (string, error) {
 	return pin.Version, err
 }
 
-// lockedTag is the tag of the :buenzli_elixir entry in lock, the text of a mix.lock; "" for none. The
-// error is always nil (setup.Probe.UncommittedPin takes a reader that can fail).
-func lockedTag(lock []byte) (string, error) {
-	for line := range strings.SplitSeq(string(lock), "\n") {
-		if m := lockTag.FindStringSubmatch(line); m != nil {
-			return m[1], nil
-		}
-		if lockEntry.MatchString(line) {
-			break
-		}
-	}
-	return "", nil
-}
-
 // readPin reads the version the project pins: the tag of the mix.lock entry, else (a sha or branch
 // pin, how 0.4 consumers pin) the @version of the checkout in the deps folder (MIX_DEPS_PATH
 // honoured).
@@ -183,7 +133,7 @@ func readPin(root string) (pinned, error) {
 	lock, err := mixscan.ReadCapped(lockPath)
 	switch {
 	case err == nil:
-		if tag, _ := lockedTag(lock); tag != "" {
+		if tag := mixscan.LockedTag(lock); tag != "" {
 			return pinned{Version: tag, FromTag: true}, nil
 		}
 	case !fileio.IsNotExist(err, lockPath):
@@ -210,33 +160,6 @@ func readPin(root string) (pinned, error) {
 	return pinned{}, nil
 }
 
-// movedTag returns the tag of the one :buenzli_elixir dependency of the mix.exs files of root when
-// it is the release tag to or newer, else "": only mix.lock is behind then, and `buenzli refresh`,
-// which reads mix.exs, has nothing to do. Where the files hold no one readable tag it gives "" too:
-// the command reads them again and says why it cannot move them.
-func movedTag(ctx context.Context, root, to string) string {
-	var tags []string
-	for _, path := range mixFiles(ctx, root) {
-		raw, code := mixscan.Join(mixscan.Lines(ctx, path))
-		for _, open := range mixscan.Dependencies(code) {
-			from, end, reason := mixscan.Tag(raw, code, open)
-			if reason != "" {
-				return ""
-			}
-			tags = append(tags, raw[from:end])
-		}
-	}
-	if len(tags) != 1 {
-		return ""
-	}
-	have, herr := versions.Parse(tags[0])
-	want, werr := versions.Parse(to)
-	if herr != nil || werr != nil || have.Compare(want) < 0 {
-		return ""
-	}
-	return tags[0]
-}
-
 // versionPin is the pin of the project at root and where it lies against the supported range; root
 // is "" where the Elixir items have nothing to say, and for a pin that is not a version (a tag like
 // "nightly") or cannot be read.
@@ -256,42 +179,13 @@ func versionPin(ctx context.Context, p setup.Probe) (root string, pin pinned, ch
 	return root, pin, versions.Check(v), nil
 }
 
-// slowRefresh ends a fix that names the command: it builds every dependency of the project (mixrefresh bounds it
-// to 20 minutes).
-const slowRefresh = " The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made."
-
-// refreshPin is setup.Probe.Refresh for the pin at root, with `mix deps.update` as the fix when
-// mix.exs is moved already, and the uncommitted change where HEAD's mix.lock has another tag. Only a lock tag is a pin `buenzli refresh` moves, so a sha or branch
-// pin gets no offer.
+// refreshPin is setup.Probe.Refresh for the pin at root. Only a lock tag is a pin `buenzli refresh`
+// moves, so a sha or branch pin gets no offer.
 func refreshPin(ctx context.Context, p setup.Probe, root string, pin pinned) (setup.Refresh, bool) {
 	if !pin.FromTag {
 		return setup.Refresh{}, false
 	}
-	refresh, ok := p.Refresh(ctx, root, pin.Version, "")
-	if !ok {
-		return setup.Refresh{}, false
-	}
-	if tag := movedTag(ctx, root, refresh.To); tag != "" {
-		refresh.Moved = tag
-		refresh.Fix = "mix.exs pins " + tag + " already, mix.lock does not: run mix deps.update buenzli_elixir and mix buenzli.rules_sync."
-	} else if !refresh.Waiting && refresh.ByHand == "" {
-		if fix := p.UncommittedPin(ctx, root, "mix.lock", pin.Version, lockedTag); fix != "" {
-			refresh.Fix, refresh.Uncommitted = fix, true
-		} else {
-			refresh.Fix += slowRefresh
-		}
-	}
-	return refresh, true
-}
-
-// PinRefresh is refreshPin for the pin the project at root holds (setup.Options.PinRefreshes), so
-// core.stacks says what the items on that pin say. A pin that cannot be read gets no offer.
-func PinRefresh(ctx context.Context, p setup.Probe, root string) (setup.Refresh, bool) {
-	pin, err := readPin(root)
-	if err != nil {
-		return setup.Refresh{}, false
-	}
-	return refreshPin(ctx, p, root, pin)
+	return p.Refresh(ctx, root, pin.Version)
 }
 
 // detectRulesRefresh: the lock tag is inside the supported range and a refresh is offered for it
@@ -311,27 +205,6 @@ func detectRulesRefresh(ctx context.Context, p setup.Probe) (setup.Result, error
 	}}, nil
 }
 
-// olderFix is the fix for a pin older than the supported range that `buenzli refresh` does not move.
-// Where a `ref` in buenzli.toml is behind too, the item on it speaks in the same session: a refresh
-// branch that waits is merged first, else the two pins move together. A config that cannot be read
-// is left to the core items.
-func olderFix(ctx context.Context, p setup.Probe, root string, pin pinned) string {
-	const steps = " the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync."
-	cfg, err := projconfig.Load(root)
-	if err != nil || cfg.Ref == "" {
-		return "Bump" + steps
-	}
-	refresh, ok := p.Refresh(ctx, root, cfg.Ref, cfg.Ref)
-	switch {
-	case ok && refresh.Waiting:
-		return refresh.Fix + " If mix.lock still pins " + pin.Version + " after the merge, bump" + steps
-	case ok && refresh.ByHand != "":
-		return "Bump" + steps + " `ref` in buenzli.toml is an old pin too: move both to " + refresh.To +
-			" in one change, and ask once for this item and the one on `ref`."
-	}
-	return "Bump" + steps
-}
-
 // detectVersion: the pinned version lies outside the supported range. Where `buenzli refresh` can
 // move a lock tag, that is the fix.
 func detectVersion(ctx context.Context, p setup.Probe) (setup.Result, error) {
@@ -346,7 +219,7 @@ func detectVersion(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	if check == versions.ProjectOlder {
 		return setup.Result{Missing: true, Root: root, Vars: map[string]string{
 			"problem": older,
-			"fix":     olderFix(ctx, p, root, pin),
+			"fix":     "Set the newest release tag as in the adopt skill, step 1, and run `mix deps.update buenzli_elixir`; " + elixirlist.ConvertByHand + "; run `mix buenzli.rules_sync`.",
 		}}, nil
 	}
 	update := p.Options.String("update_"+string(p.Harness), "")

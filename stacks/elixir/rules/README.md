@@ -2,7 +2,7 @@
 
 Project-neutral rule texts, one file per layer, each with `paths:` frontmatter (only `digest.md` has none and is always loaded). House rules live in the project (overlays that append to the copied file, with their own ids); never edit the copy.
 
-**Getting them into a project.** Run `mix buenzli.rules_sync`, which writes `.claude/rules/*.md` (a versioned generated header, the `paths:` from your config, no `my_app` rewrite) and `glob-table.json` from the `:buenzli_elixir` dependency; the contract and the options are in `core/process/rule-delivery.md`, section 5. The config is `buenzli.toml` at the project root; the complete config with every rule file and module is [checks/buenzli.toml.example](../checks/buenzli.toml.example), and a minimal block is in [README.md](../README.md), step 5 of "Adopt". The task also writes the core rules (`core/rules/core-*.md`) from the same checkout (Elixir mode, the package downloads and checks the `buenzli` binary, or `BUENZLI_BIN` names one); a hand copy of them is in [core/rules/README.md](../../../core/rules/README.md).
+**Getting them into a project.** Run `mix buenzli.rules_sync`, which writes `.claude/rules/*.md` (a versioned generated header, the globs below with the app's name in place of `my_app`, in an umbrella for each app) and `glob-table.json` from the `:buenzli_elixir` dependency. It takes every file of this folder; `buenzli.toml` at the project root names the modules and what else the project wants different ([checks/buenzli.toml.example](../checks/buenzli.toml.example); the contract: `core/process/rule-delivery.md`, section 5). The task also writes the core rules (`core/rules/core-*.md`) from the same checkout; a hand copy of them is in [core/rules/README.md](../../../core/rules/README.md).
 
 Project overlays (house rules with their own ids) go in `rules/house/<file>` and are appended; `mix buenzli.rules_sync --check` belongs in CI. Never edit a generated file.
 
@@ -29,7 +29,7 @@ done
 
 3. Record the SHA in the project's docs; on a pin bump, copy again and diff. A copy has no generated header and no `glob-table.json`; the sync task writes both.
 
-**Umbrella projects** are not covered by the globs (`lib/**` never matches `apps/<app>/lib/**`): rewrite every `paths:` glob per app when copying (`apps/<app>/lib/**`, ...), or treat umbrellas as unsupported.
+**A hand copy in an umbrella:** `lib/**` never matches `apps/<app>/lib/**`, so write every glob that starts with `lib/`, `test/`, `priv/` or `assets/` for each app. The task does this itself.
 
 | File | Loads on (`paths:`) |
 |---|---|
@@ -38,7 +38,7 @@ done
 | `ecto.md` | `lib/my_app/**`, `priv/repo/seeds.exs`, `priv/repo/seeds/**`, `test/support/fixtures/**` |
 | `migrations.md` | `priv/repo/migrations/**` |
 | `failure-paths.md` | `lib/**` |
-| `otp.md` | `lib/my_app/**`, `lib/mix/tasks/**`, `lib/my_app_web/channels/**`, `lib/my_app_web/{presence,telemetry,endpoint}.ex` |
+| `otp.md` | `lib/my_app/**`, `lib/mix/tasks/**`, `lib/my_app_web/channels/**`, `lib/my_app_web/{application,presence,telemetry,endpoint}.ex` |
 | `pubsub.md` | `lib/**` (payload style: one module from `modules/`) |
 | `unsafe-apis.md` | `lib/**`, `priv/repo/**`, `test/support/**` |
 | `security.md` | `lib/my_app/**` |
@@ -47,13 +47,13 @@ done
 | `liveview.md` | `lib/my_app_web/**` (includes the form rules) |
 | `testing.md` | `test/**`, `config/test.exs` (Oban worker tests: module `oban.md`) |
 | `assets-js.md` | `assets/js/**`, `assets/css/**` (colocated hooks: LV-29 points here) |
-| `choosing-the-tool.md` | `docs/**/specs/**`, `docs/**/plans/**`, `lib/my_app/application.ex`, `lib/**/*supervisor*.ex` (application module and supervisors, design time) |
+| `choosing-the-tool.md` | `docs/**/specs/**`, `docs/**/plans/**`, `lib/my_app/application.ex`, `lib/my_app_web/application.ex` (the web app of an umbrella has its own), `lib/**/*supervisor*.ex` (supervisors, design time) |
 | `review.md` | `docs/**/specs/*.md`, `docs/**/plans/*.md` (the review entry point and the LiveView self-review checklist: the digest's "For X read Y" names it; it holds no rule lines) |
 | `writing-better-phoenix-code.md` | `lib/my_app_web/live/**`; a pointer without rules (the output name is a contract): its content is in the id'd rules and `review.md` |
 
 **Load per edit:** a LiveView edit loads about 57 KB of generated rules (every file above, core files included), a context edit about 54 KB, a spec or plan about 29 KB (0.8.0; the numbers and how they are measured: [README.md](../README.md)). No rule moved off the edit load: Credo checks are chosen per project (Adopt step 2), so a check does not stand in for the rule text.
 
-Rule ids (`ECTO-06`, `LV-20`, ...) are stable; a project overlay cites them and never reuses one. An own rule that replaces one of these says so at its end, `*(replaces ECTO-06)*`; `buenzli refresh` names it when that rule changes ([template](../../../core/templates/rule-file-template.md)). `(policy)` marks a rule that rests on a project decision rather than a doc.
+Rule ids (`ECTO-06`, `LV-20`, ...) are stable; a project overlay cites them and never reuses one. An own rule that replaces one of these says so at its end, `*(replaces ECTO-06)*`; the generated file then says at ECTO-06 which one counts, and `buenzli refresh` names it when that rule changes ([template](../../../core/templates/rule-file-template.md)). `(policy)` marks a rule that rests on a project decision rather than a doc.
 
 Rule-line grammar (`**ID**`, `*prevents*`, the check annotation, the header comment, frontmatter): `core/templates/rule-file-template.md`.
 

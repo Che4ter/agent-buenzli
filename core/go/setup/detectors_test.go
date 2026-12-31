@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -172,11 +173,11 @@ func TestRulesRef(t *testing.T) {
 		missing bool
 		problem string
 	}{
-		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.13 to 0.14"},
-		{"v0.14.0-rc.2", false, ""},
-		{"v0.13.0", false, ""},
-		{"v0.12.0", true, "pins v0.12.0; this plugin supports 0.13 to 0.14"},
-		{"v0.15.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.14 to 0.15"},
+		{"v0.15.0-rc.2", false, ""},
+		{"v0.14.0", false, ""},
+		{"v0.13.0", true, "pins v0.13.0; this plugin supports 0.14 to 0.15"},
+		{"v0.16.0", true, "newer than this plugin supports"},
 		{"0123456789abcdef0123456789abcdef01234567", false, ""},
 		{"main", false, ""},
 	}
@@ -194,7 +195,7 @@ func TestRulesRef(t *testing.T) {
 
 func TestRulesRefNewerNeedsUpdateOption(t *testing.T) {
 	root := t.TempDir()
-	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"v0.15.0\"\n")
+	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"v0.16.0\"\n")
 	if _, err := detectRulesRef(context.Background(), probe(root, nil)); err == nil {
 		t.Fatal("no update text in options: error, not a guess")
 	}
@@ -815,7 +816,7 @@ func TestSpecGateOfferedSubfolderQuoting(t *testing.T) {
 			p.Stacks = []string{"elixir"}
 			p.StackRoots = map[string]string{"elixir": filepath.Join(root, dir)}
 			res := run(t, detectSpecGate, p)
-			want := escapeBraces(specGateSub("'"+dir+"'", "'"+dir+"/mix.lock'"))
+			want := Literal(specGateSub("'"+dir+"'", "'"+dir+"/mix.lock'"))
 			if !res.Missing || res.Vars["command"] != want {
 				t.Fatalf("command %q, want %q", res.Vars["command"], want)
 			}
@@ -1180,14 +1181,26 @@ func TestConfigMissing(t *testing.T) {
 	}
 }
 
+// fakePinner is a stack that pins in pin.txt; pinned is its Pinned.
+type fakePinner struct {
+	pinned func(root string) (string, error)
+}
+
+func (f fakePinner) Pinned(root string) (string, error) { return f.pinned(root) }
+
+func (f fakePinner) Pin(ctx context.Context, files refreshplan.Files, _ string) (refreshplan.Pin, bool, error) {
+	data, found, err := files.Read(ctx, "pin.txt", 100)
+	return refreshplan.Pin{File: "pin.txt", Version: string(data), Slow: true}, found, err
+}
+
 func TestDocsVersionGate(t *testing.T) {
-	pinned := map[string]func(root string) (string, error){"gatetest": func(root string) (string, error) {
+	pinners := map[string]Pinner{"gatetest": fakePinner{pinned: func(root string) (string, error) {
 		data, err := os.ReadFile(filepath.Join(root, "PIN"))
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
 		return strings.TrimSpace(string(data)), err
-	}}
+	}}}
 	cases := []struct {
 		config, pin string
 		want        bool
@@ -1210,13 +1223,13 @@ func TestDocsVersionGate(t *testing.T) {
 				put(t, filepath.Join(root, "PIN"), c.pin)
 			}
 			p := probe(root, nil)
-			p.pinned = pinned
+			p.pinners = pinners
 			if got := run(t, detectDocs, p).Missing; got != c.want {
 				t.Errorf("docs: config %q pin %q: missing %v, want %v", c.config, c.pin, got, c.want)
 			}
 			put(t, filepath.Join(root, specPath), "# open spec\n")
 			gp := gitProbe(t, root)
-			gp.pinned = pinned
+			gp.pinners = pinners
 			if got := run(t, detectSpecFormat, gp).Missing; got != c.want {
 				t.Errorf("spec_format: config %q pin %q: missing %v, want %v", c.config, c.pin, got, c.want)
 			}
@@ -1545,7 +1558,7 @@ func TestDocsAndSpecChangesCoverEveryFormat(t *testing.T) {
 }
 
 // TestSpecGateBracedRelPrintsLiterally: a Mix root below the Git root whose folder name holds braces
-// gives a command with the braces doubled (escapeBraces), and the rendered text shows the folder
+// gives a command with the braces doubled (Literal), and the rendered text shows the folder
 // literally.
 func TestSpecGateBracedRelPrintsLiterally(t *testing.T) {
 	root := gitRepo(t, map[string]string{
@@ -1977,7 +1990,7 @@ func TestSpecGateCommandQuotesForShOnCodexWindows(t *testing.T) {
 			p.StackRoots = map[string]string{"elixir": filepath.Join(root, tc.dir)}
 			res := run(t, detectSpecGate, p)
 			lock := tc.want[:len(tc.want)-1] + `/mix.lock'`
-			want := escapeBraces(specGateSub(tc.want, lock))
+			want := Literal(specGateSub(tc.want, lock))
 			if !res.Missing || res.Vars["command"] != want {
 				t.Fatalf("detectSpecGate(codex, windows, %q) command = %q, want %q", tc.dir, res.Vars["command"], want)
 			}
@@ -2140,41 +2153,39 @@ func TestSpecGateSubfolderOtherSpelling(t *testing.T) {
 
 func TestDetectStacks(t *testing.T) {
 	const (
-		base  = "repo = \"r\"\nref = \"v0.14.0\"\n"
-		at07  = "repo = \"r\"\nref = \"v0.13.0\"\n"
-		ex    = "stacks = [\"elixir\"]\notp_app = \"demo\"\n"
-		plain = "{buenzli} fetch-rules --root {root}"
-		mix   = "mix buenzli.rules_sync in {root}"
+		base     = "repo = \"r\"\nref = \"v0.15.0\"\n"
+		at07rust = "repo = \"r\"\nref = \"v0.7.0\"\n"
+		at07     = "repo = \"r\"\nref = \"v0.14.0\"\n"
+		ex       = "stacks = [\"elixir\"]\notp_app = \"demo\"\n"
+		plain    = "{buenzli} fetch-rules --root {root}"
+		mix      = "mix buenzli.rules_sync in {root}"
 
-		edit     = "Ask the user; on a yes edit the buenzli.toml at {root}, "
-		refresh  = "The pinned playbook may be older than the stack, so the pin moves first. "
-		waits080 = "Tell the user: \"the branch buenzli/refresh-v0.14.0 waits for your merge\"."
-		unread   = "If a branch buenzli/refresh-v0.14.<patch> exists, merge that one first, on the user's yes, and leave `ref` as it is"
-		setRef   = "set `ref` to \"v0.14.0\""
-		setTag   = "Set the tag of `buenzli_elixir` in mix.exs to \"v0.14.0\" and run `mix deps.update buenzli_elixir`"
-		ifNoRef  = " If `fetch-rules` answers that `stacks/<name>/ does not exist`, set `ref` to "
-		ifNoTag  = " If the Mix task answers `stacks/<name>/ not found in the dependency checkout`, set the tag of `buenzli_elixir` in mix.exs to \"v0.14.0\", run `mix deps.update buenzli_elixir` and the Mix task again."
-		anyTag   = "the newest release tag (not a -rc one)"
+		edit    = "Ask the user; on a yes edit the buenzli.toml at {root}, "
+		setRef  = "set `ref` to \"v0.15.0\""
+		setTag  = "Set the tag of `buenzli_elixir` in mix.exs to \"v0.15.0\" and run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form)"
+		ifNoRef = " If `fetch-rules` answers that `stacks/<name>/ does not exist`, set `ref` to "
+		ifNoTag = " If the Mix task answers `stacks/<name>/ not found in the dependency checkout`, set the tag of `buenzli_elixir` in mix.exs to "
+		again   = ", run `mix deps.update buenzli_elixir`, run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form) and the Mix task again."
+		anyTag  = "the newest release tag (not a -rc one)"
+		later   = "The entry in `stacks` comes after that: start a new session then, and the check says how."
 	)
+	moves := func(pin, names string) string {
+		return "The pinned playbook " + pin + " does not have " + names + " yet, so the pin moves first. Run {buenzli} refresh --root {root}: "
+	}
 	type finding struct{ names, command string } // what problem and fix name
 	missing := func(names, command string) finding { return finding{names, command} }
 	goPlain := missing(`"go"`, plain)
 	goMix := missing(`"go"`, mix)
-	// What only a pin older than the plugin brings.
-	steps := []string{"refresh --root", "waits for your merge", "set `ref`", "mix deps.update", "does not exist", "not found in", "If a branch"}
+	// What only a pin brings that may be older than the stack.
+	steps := []string{"refresh --root", "set `ref`", "mix deps.update", "does not exist", "not found in", later}
 	tests := []struct {
 		name    string
 		config  string // "" = no buenzli.toml
 		stacks  []string
 		nested  []string // stacks whose root is a folder below the Git root
-		binary  string   // "" = 0.14.0
-		lock    string   // the version mix.lock pins
+		binary  string   // "" = 0.15.0
+		lock    string   // the version the lock of elixir pins
 		lockErr error
-		moved   string   // the tag the stack says its files hold already
-		noOffer bool     // the stack's own filters refuse the pin
-		noHook  bool     // the stack wires no pin refresh
-		branch  string   // a branch of the repository
-		noGit   bool     // the branches cannot be read
 		want    finding  // zero: nothing to say
 		first   string   // how the fix begins; "" = with the edit
 		has     []string // in the fix; of steps, only these are in it
@@ -2195,83 +2206,46 @@ func TestDetectStacks(t *testing.T) {
 		{name: "beside elixir", config: "stacks = [\"elixir\"]\n", stacks: []string{"elixir", "go"}, want: goMix},
 		{name: "two missing", config: base + "stacks = []\n", stacks: []string{"go", "rust"}, want: missing(`"go", "rust"`, plain)},
 
-		{name: "older pin, refresh takes it", config: at07 + "stacks = []\n", stacks: []string{"go"}, want: goPlain,
-			first: refresh, has: []string{"refresh --root", "Only after that branch is merged, ask the user; on a yes edit the buenzli.toml"}},
-		{name: "older pin without stacks", config: at07, stacks: []string{"go"}, want: goPlain, has: []string{setRef}},
-		{name: "older pin that refresh refuses", config: "repo = \"r\"\nref = \"v0.13.0-rc.8\"\nstacks = []\n", stacks: []string{"go"}, want: goPlain, has: []string{setRef}},
-		{name: "the refresh branch waits", config: at07 + "stacks = []\n", stacks: []string{"go"}, branch: "buenzli/refresh-v0.14.0", want: goPlain,
-			first: waits080, has: []string{"waits for your merge", "leave `ref` as it is"}},
-		{name: "the refresh branch waits, auto", config: at07 + "stacks = []\n" + autoOn, stacks: []string{"go"}, branch: "buenzli/refresh-v0.14.0", want: goPlain,
-			first: waits080, has: []string{"waits for your merge", "leave `ref` as it is"}},
-		{name: "the branch of an earlier patch waits", config: at07 + "stacks = []\n", stacks: []string{"go"}, binary: "0.14.1", branch: "buenzli/refresh-v0.14.0", want: goPlain,
-			first: waits080, has: []string{"waits for your merge", "leave `ref` as it is"}},
-		{name: "the merged branch of the pin's minor", config: base + "stacks = []\n", stacks: []string{"go"}, binary: "0.14.1", branch: "buenzli/refresh-v0.14.0", want: goPlain,
-			has: []string{"set `ref` to \"v0.14.1\""}},
-		{name: "the refresh branch of the pin's minor waits", config: base + "stacks = []\n", stacks: []string{"go"}, binary: "0.14.1", branch: "buenzli/refresh-v0.14.1", want: goPlain,
-			first: "Tell the user: \"the branch buenzli/refresh-v0.14.1 waits for your merge\".", has: []string{"waits for your merge", "leave `ref` as it is"}},
-		{name: "branches that cannot be read", config: at07 + "stacks = []\n", stacks: []string{"go"}, noGit: true, want: goPlain,
-			first: unread, has: []string{"If a branch", setRef}, logged: true},
-		{name: "a newer pin", config: "repo = \"r\"\nref = \"v0.15.0\"\nstacks = []\n", stacks: []string{"go"}, want: goPlain},
+		// go is there since 0.5.0, rust since 0.8.0
+		{name: "an older pin that has the stack", config: at07 + "stacks = []\n", stacks: []string{"go"}, want: goPlain},
+		{name: "a pin of the release that brought the stack", config: "repo = \"r\"\nref = \"v0.8.0\"\nstacks = []\n", stacks: []string{"rust"}, want: missing(`"rust"`, plain)},
+		{name: "a pin before the stack", config: at07rust + "stacks = []\n", stacks: []string{"rust"}, want: missing(`"rust"`, ""),
+			first: moves("v0.7.0", `"rust"`), has: []string{"refresh --root", later}},
+		{name: "a pin before one of two stacks", config: at07rust + "stacks = []\n", stacks: []string{"go", "rust"}, want: missing(`"go", "rust"`, ""),
+			first: moves("v0.7.0", `"rust"`), has: []string{"refresh --root", later}},
+		{name: "a pin before the stack, a config that is not valid", config: at07rust, stacks: []string{"rust"}, want: missing(`"rust"`, plain), has: []string{setRef}},
+		{name: "a pin before the stack, a pre-release binary", config: at07rust + "stacks = []\n", stacks: []string{"rust"}, binary: "0.15.0-rc.1", want: missing(`"rust"`, plain),
+			has: []string{"set `ref` to " + anyTag}},
 		{name: "a commit", config: "repo = \"r\"\nref = \"0123456789abcdef0123456789abcdef01234567\"\nstacks = []\n", stacks: []string{"go"}, want: goPlain,
-			has: []string{"does not exist", ifNoRef + "\"v0.14.0\" and run it again."}},
-		{name: "no ref", config: "stacks = []\n", stacks: []string{"go"}, want: goPlain},
-		{name: "a pre-release binary", config: at07 + "stacks = []\n", stacks: []string{"go"}, binary: "0.14.0-rc.1", want: goPlain,
+			has: []string{"does not exist", ifNoRef + "\"v0.15.0\" and run it again."}},
+		{name: "a commit, a pre-release binary", config: "repo = \"r\"\nref = \"main\"\nstacks = []\n", stacks: []string{"go"}, binary: "0.15.0-rc.1", want: goPlain,
 			has: []string{"does not exist", ifNoRef + anyTag + " and run it again."}},
-		{name: "branches that cannot be read, a pin refresh refuses", config: "repo = \"r\"\nref = \"v0.13.0-rc.8\"\nstacks = []\n", stacks: []string{"go"}, noGit: true, want: goPlain,
-			first: unread, has: []string{"If a branch", setRef}, logged: true},
-		{name: "elixir, a pre-release binary", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.13.0", binary: "0.14.0-rc.1", want: goMix,
-			has: []string{"not found in", "mix deps.update", "set the tag of `buenzli_elixir` in mix.exs to " + anyTag}},
-		{name: "elixir, refresh takes the lock's version", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.13.0", want: goMix,
-			first: refresh, has: []string{"refresh --root", "Only after that branch is merged"}},
-		{name: "elixir, a version that refresh refuses", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.13.0-rc.8", want: goMix,
+		{name: "no ref", config: "stacks = []\n", stacks: []string{"go"}, want: goPlain},
+		{name: "elixir, an older lock that has the stack", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.14.0", want: goMix},
+		{name: "elixir, a lock before the stack", config: ex, stacks: []string{"elixir", "rust"}, lock: "v0.7.0", want: missing(`"rust"`, ""),
+			first: moves("v0.7.0", `"rust"`), has: []string{"refresh --root", "20 minutes", later}},
+		{name: "elixir, the lock's version counts, not ref", config: at07rust, stacks: []string{"elixir", "rust"}, lock: "v0.7.0", want: missing(`"elixir", "rust"`, mix),
 			has: []string{"mix deps.update", setTag}},
-		{name: "elixir, the refresh branch waits", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.13.0", branch: "buenzli/refresh-v0.14.0", want: goMix,
-			first: waits080, has: []string{"waits for your merge", "leave the tag of `buenzli_elixir` in mix.exs as it is"}},
-		{name: "elixir, branches that cannot be read", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.13.0", noGit: true, want: goMix,
-			first: "If a branch buenzli/refresh-v0.14.<patch> exists, merge that one first, on the user's yes, and leave the tag of `buenzli_elixir` in mix.exs as it is", has: []string{"If a branch", "mix deps.update", setTag}, logged: true},
-		{name: "elixir, the lock's version counts, not ref", config: base, stacks: []string{"elixir"}, lock: "v0.13.0", want: missing(`"elixir"`, mix),
+		{name: "elixir itself, a lock that knows only the list", config: "stacks = []\n", stacks: []string{"elixir"}, lock: "v0.14.0", want: missing(`"elixir"`, mix),
 			has: []string{"mix deps.update", setTag}},
 		{name: "elixir, a lock version that is none", config: ex, stacks: []string{"elixir", "go"}, lock: "main", want: goMix,
-			has: []string{"not found in", ifNoTag}},
-		{name: "elixir, a pin the stack offers no refresh for", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.13.0", noOffer: true, want: goMix,
-			has: []string{"mix deps.update", setTag}},
-		{name: "elixir, mix.exs holds the tag already", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.13.0", moved: "v0.14.0", want: goMix,
-			first: refresh + "the stack's step. If an item on this pin is in this session too, it is the same run: do it once for both. Then ask the user; on a yes edit the buenzli.toml",
-			has:   []string{"the stack's step"}},
-		{name: "elixir, a refused refresh with a tag held already", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.13.0", moved: "v0.14.0", noOffer: true, want: goMix,
-			has: []string{"mix deps.update", setTag}},
-		{name: "elixir, no pin refresh wired", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.13.0", noHook: true, want: goMix,
-			has: []string{"mix deps.update", setTag}},
+			has: []string{"not found in", "mix deps.update", ifNoTag + "\"v0.15.0\"" + again}},
 		{name: "elixir, a lock that cannot be read", config: ex, stacks: []string{"elixir", "go"}, lockErr: errors.New("unreadable"), want: goMix, logged: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			log := logTo(t)
 			root := refreshtest.Fixture(t)
-			if tt.noGit {
-				if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tt.branch != "" {
-				refreshtest.CommitBranch(t, root, tt.branch)
-			}
 			if tt.config != "" {
-				put(t, filepath.Join(root, configName), tt.config)
+				commitFile(t, root, configName, tt.config)
+			}
+			if tt.lock != "" {
+				commitFile(t, root, "pin.txt", tt.lock)
 			}
 			p := probe(root, nil)
-			p.binary = cmp.Or(tt.binary, "0.14.0")
-			p.pinned = map[string]func(string) (string, error){"elixir": func(string) (string, error) { return tt.lock, tt.lockErr }}
-			p.pinRefresh = map[string]func(context.Context, Probe, string) (Refresh, bool){"elixir": func(ctx context.Context, p Probe, root string) (Refresh, bool) {
-				r, ok := p.Refresh(ctx, root, tt.lock, "")
-				if tt.moved != "" {
-					r.Moved, r.Fix = tt.moved, "the stack's step."
-				}
-				return r, ok && !tt.noOffer
-			}}
-			if tt.noHook {
-				p.pinRefresh = nil
-			}
+			p.binary = cmp.Or(tt.binary, "0.15.0")
+			p.pinners = map[string]Pinner{"elixir": fakePinner{func(string) (string, error) { return tt.lock, tt.lockErr }}}
+			p.since = map[string]string{"go": "0.5.0", "rust": "0.8.0"}
 			p.Stacks = tt.stacks
 			p.StackRoots = map[string]string{}
 			for _, name := range tt.stacks {
@@ -2309,7 +2283,7 @@ func TestDetectStacks(t *testing.T) {
 				t.Errorf("problem = %q, DeclineAs = %q, want the hooks named %v", p, got.DeclineAs, off)
 			}
 			fix := got.Vars["fix"]
-			if !strings.Contains(fix, "Then run "+tt.want.command+" and propose the commit.") {
+			if tt.want.command != "" && !strings.Contains(fix, "Then run "+tt.want.command+" and propose the commit.") {
 				t.Errorf("fix = %q, want the run of %s", fix, tt.want.command)
 			}
 			if first := cmp.Or(tt.first, edit); !strings.HasPrefix(fix, first) {
@@ -2362,64 +2336,29 @@ func TestSetupDeepConfigFailsOpen(t *testing.T) {
 	}
 }
 
-// core.stacks and the item on the pin speak of one refresh: the same consent, one run.
+// core.stacks and the item on the pin speak of one refresh in the same words, but for what a no means.
 func TestStacksRefreshFollowsThePinItem(t *testing.T) {
-	const run = "{buenzli} refresh --root {root}"
-	const question = "move the rules to v0.14.0?"
 	tests := []struct {
-		name   string
-		config string
-		pin    Detector
-		asks   bool
-		auto   bool
+		name, pin, extra string
+		item             Detector
+		onNo, stacksNo   string
 	}{
-		{name: "auto", config: "repo = \"r\"\nref = \"v0.13.0\"\nstacks = []\n" + autoOn, pin: detectRulesRefresh, auto: true},
-		{name: "asking", config: "repo = \"r\"\nref = \"v0.13.0\"\nstacks = []\n", pin: detectRulesRefresh, asks: true},
-		{name: "outside the range", config: "repo = \"r\"\nref = \"v0.12.1\"\nstacks = []\n", pin: detectRulesRef},
-		{name: "outside the range, auto", config: "repo = \"r\"\nref = \"v0.12.1\"\nstacks = []\n" + autoOn, pin: detectRulesRef, auto: true},
+		{"auto", "v0.14.0", autoOn, detectRulesRefresh, "", ""},
+		{"asking", "v0.14.0", "", detectRulesRefresh, " On a no run this item's decline command: a no holds for v0.15.", " On a no change nothing for this item."},
+		{"outside the range", "v0.13.1", "", detectRulesRef, "", ""},
+		{"outside the range, auto", "v0.13.1", autoOn, detectRulesRef, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := refreshtest.Fixture(t)
-			put(t, filepath.Join(root, configName), tt.config)
-			p := probe(root, nil)
-			p.binary = "0.14.0"
-			p.Stacks = []string{"go"}
-			p.StackRoots = map[string]string{"go": root}
-			texts := map[string]string{}
-			for name, detect := range map[string]Detector{"pin": tt.pin, "stacks": detectStacks} {
-				res, err := detect(t.Context(), p)
-				if err != nil || !res.Missing {
-					t.Fatalf("%s item = %+v, %v, want a finding", name, res, err)
-				}
-				texts[name] = res.Vars["fix"]
+			root, p := refreshProject(t, tt.pin, tt.extra)
+			said, ok := strings.CutSuffix(run(t, tt.item, p).Vars["fix"], tt.onNo)
+			if !ok || !strings.Contains(said, "{buenzli} refresh --root {root}") {
+				t.Fatalf("fix of the pin = %q, want the command and the end %q", said, tt.onNo)
 			}
-			// What each item says up to the command is what it takes to run it.
-			for name, fix := range texts {
-				before, _, found := strings.Cut(fix, run)
-				if !found {
-					t.Fatalf("%s fix = %q, want %q in it", name, fix, run)
-				}
-				if got := strings.Contains(before, "Ask the user"); got != tt.asks {
-					t.Errorf("%s fix = %q, asks before the run %v, want %v", name, fix, got, tt.asks)
-				}
-				if got := strings.Contains(before, question); got != tt.asks {
-					t.Errorf("%s fix = %q, has the question %v, want %v", name, fix, got, tt.asks)
-				}
-				if got := strings.Contains(before, "[refresh] auto is set: without asking first"); got != tt.auto {
-					t.Errorf("%s fix = %q, says auto %v, want %v", name, fix, got, tt.auto)
-				}
-			}
-			stacks := texts["stacks"]
-			for _, want := range []string{"If an item on this pin is in this session too, it is the same run: do it once for both",
-				"Only after that branch is merged", refreshRefused} {
-				if !strings.Contains(stacks, want) {
-					t.Errorf("stacks fix = %q, want %q in it", stacks, want)
-				}
-			}
-			const declined = "On a no, here or to that item, change nothing for this item"
-			if got := strings.Contains(stacks, declined); got != tt.asks {
-				t.Errorf("stacks fix = %q, says what a no means %v, want %v", stacks, got, tt.asks)
+			want := pinFirstOf(tt.pin) + said + tt.stacksNo + " If an item on this pin is in this session too, it is the same move: do it once for both. " +
+				"The entry in `stacks` comes after that: start a new session then, and the check says how."
+			if got := youngerStackFix(t, p, root); got != want {
+				t.Errorf("detectStacks fix = %q, want %q", got, want)
 			}
 		})
 	}
@@ -2432,5 +2371,11 @@ func TestRulesItemSaysWhatARefusalMeans(t *testing.T) {
 	const want = "Run {buenzli} fetch-rules --root {root}. If it refuses hand-written files, it wrote nothing: show the user which files"
 	if got := run(t, detectRules, probe(root, nil)).Vars["fix"]; !strings.HasPrefix(got, want) {
 		t.Errorf("fix = %q, want it to start with %q", got, want)
+	}
+}
+
+func TestNames(t *testing.T) {
+	if got, want := Names("a{b}\x1b[2J\nc"), "a{{b}} [2J c"; got != want {
+		t.Errorf("Names = %q, want %q", got, want)
 	}
 }

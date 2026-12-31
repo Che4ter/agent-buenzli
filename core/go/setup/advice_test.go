@@ -1,7 +1,6 @@
 package setup
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -9,11 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/elixirlist"
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
-
-const examplePath = "stacks/elixir/checks/buenzli.toml.example"
 
 var (
 	adviceAddLine   = regexp.MustCompile("add `([^`]+)`")
@@ -24,8 +22,7 @@ var (
 )
 
 // applyAdvice does to config what the fix text says: it adds the named top-level lines above the
-// file, extends `stacks`, removes keys and the [elixir] tables and appends the rule entries of the
-// linked example.
+// file, extends `stacks`, and removes keys and the [elixir] tables.
 func applyAdvice(t *testing.T, config, fix string) string {
 	t.Helper()
 	for _, m := range adviceRemove.FindAllStringSubmatch(fix, -1) {
@@ -61,22 +58,10 @@ func applyAdvice(t *testing.T, config, fix string) string {
 	}
 	var top strings.Builder
 	for _, m := range adviceAddLine.FindAllStringSubmatch(fix, -1) {
-		line := strings.NewReplacer("<app>", "demo", "<tag>", "v0.14.0").Replace(m[1])
+		line := strings.NewReplacer("<app>", "demo", "<tag>", "v0.15.0").Replace(m[1])
 		top.WriteString(line + "\n")
 	}
 	config = top.String() + config
-	if strings.Contains(fix, examplePath) {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(examplePath)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, rules, found := strings.Cut(string(data), "# --- rules ---\n")
-		rules, _, more := strings.Cut(rules, "# --- modules")
-		if !found || !more {
-			t.Fatalf("%s: the markers of the rule entries are gone", examplePath)
-		}
-		config += "\n" + strings.ReplaceAll(rules, "demo_app", "demo")
-	}
 	return config
 }
 
@@ -84,13 +69,12 @@ func applyAdvice(t *testing.T, config, fix string) string {
 // that fetch-rules' own config reader accepts.
 func TestAdviceEndsInAValidConfig(t *testing.T) {
 	const (
-		pin   = "repo = \"https://example.invalid/r.git\"\nref = \"v0.14.0\"\n"
+		pin   = "repo = \"https://example.invalid/r.git\"\nref = \"v0.15.0\"\n"
 		old   = "repo = \"https://example.invalid/r.git\"\nref = \"v0.3.0\"\n"
 		docs  = "[docs]\nchoice = \"own\"\nformat = 1\n"
 		spec  = "[spec]\nui = false\n"
 		entry = "[[elixir.files]]\nname = \"digest.md\"\nsources = [\"stacks/elixir/rules/digest.md\"]\n"
 	)
-	link := "https://github.com/Che4ter/agent-buenzli/blob/main/" + examplePath
 	tests := []struct {
 		name   string
 		config string
@@ -100,8 +84,9 @@ func TestAdviceEndsInAValidConfig(t *testing.T) {
 		nested bool     // the config and the Elixir code are in a folder below the Git root
 		ref    string   // the `ref` of the resulting file, "" = not looked at
 	}{
-		{name: "go, older pin without stacks", config: "repo = \"r\"\nref = \"v0.13.0\"\n", stacks: []string{"go"}, stack: []string{"go"}, ref: "v0.14.0"},
-		{name: "go, refused pre-release pin", config: "repo = \"r\"\nref = \"v0.13.0-rc.8\"\nstacks = []\n", stacks: []string{"go"}, stack: []string{"go"}, ref: "v0.14.0"},
+		{name: "go, older pin without stacks", config: "repo = \"r\"\nref = \"v0.14.0\"\n", stacks: []string{"go"}, stack: []string{"go"}, ref: "v0.14.0"},
+		{name: "rust, a pin before the stack without stacks", config: "repo = \"r\"\nref = \"v0.7.0\"\n", stacks: []string{"rust"}, stack: []string{"rust"}, ref: "v0.15.0"},
+		{name: "go, pre-release pin", config: "repo = \"r\"\nref = \"v0.14.0-rc.8\"\nstacks = []\n", stacks: []string{"go"}, stack: []string{"go"}, ref: "v0.14.0-rc.8"},
 		{name: "old ref, elixir listed", config: old + "stacks = [\"elixir\"]\notp_app = \"demo\"\n" + entry, detect: detectRulesRef, stack: []string{"elixir"}},
 		{name: "newer ref, elixir listed", config: "ref = \"v99.0.0\"\nstacks = [\"elixir\"]\notp_app = \"demo\"\n" + entry, detect: detectRulesRef, stack: []string{"elixir"}},
 		{name: "go alone, only docs", config: docs, stacks: []string{"go"}, stack: []string{"go"}},
@@ -109,7 +94,7 @@ func TestAdviceEndsInAValidConfig(t *testing.T) {
 		{name: "go alone, repo only", config: "repo = \"r\"\n", stacks: []string{"go"}, stack: []string{"go"}},
 		{name: "elixir alone, repo and ref", config: pin, stacks: []string{"elixir"}, stack: []string{"elixir"}},
 		{name: "elixir alone, repo only", config: "repo = \"r\"\n", stacks: []string{"elixir"}, stack: []string{"elixir"}},
-		{name: "elixir alone, ref only", config: "ref = \"v0.14.0\"\n", stacks: []string{"elixir"}, stack: []string{"elixir"}},
+		{name: "elixir alone, ref only", config: "ref = \"v0.15.0\"\n", stacks: []string{"elixir"}, stack: []string{"elixir"}},
 		{name: "elixir listed, go missing", config: "stacks = [\"elixir\"]\notp_app = \"demo\"\n", stacks: []string{"elixir", "go"}, stack: []string{"elixir", "go"}},
 		{name: "both, only docs", config: docs, stacks: []string{"elixir", "go"}, stack: []string{"elixir", "go"}},
 		{name: "both, only spec", config: spec, stacks: []string{"elixir", "go"}, stack: []string{"elixir", "go"}},
@@ -139,7 +124,8 @@ func TestAdviceEndsInAValidConfig(t *testing.T) {
 			}
 			put(t, filepath.Join(root, configName), tt.config)
 			p := probe(top, map[string]any{"update_claude": "Update the plugin."})
-			p.binary = "0.14.0"
+			p.binary = "0.15.0"
+			p.since = map[string]string{"rust": "0.8.0"}
 			p.Stacks = tt.stacks
 			p.StackRoots = map[string]string{}
 			for _, name := range tt.stacks {
@@ -159,7 +145,7 @@ func TestAdviceEndsInAValidConfig(t *testing.T) {
 			if err != nil {
 				t.Fatalf("advice %q gives a file that does not parse: %v\n%s", fix, err, result)
 			}
-			cfg, err := pc.Validate()
+			cfg, err := elixirlist.Validate(pc)
 			if err != nil {
 				t.Fatalf("advice %q gives an invalid file: %v\n%s", fix, err, result)
 			}
@@ -168,14 +154,6 @@ func TestAdviceEndsInAValidConfig(t *testing.T) {
 			}
 			if !slices.Equal(cfg.Stacks, tt.stack) {
 				t.Errorf("advice %q gives stacks %v, want %v", fix, cfg.Stacks, tt.stack)
-			}
-			if cfg.Elixir != nil && len(cfg.Elixir.Files) == 0 {
-				t.Errorf("advice %q gives a file that delivers no Elixir rule file", fix)
-			}
-			// a file without rule entries is told where they come from, one with them is not
-			wantLink := slices.Contains(tt.stack, "elixir") && (tt.detect == nil || tt.nested && !strings.Contains(tt.config, "stacks")) && !strings.Contains(tt.config, "[[elixir.files]]")
-			if got := strings.Contains(fix, link); got != wantLink {
-				t.Errorf("fix %q names the example = %v, want %v", fix, got, wantLink)
 			}
 		})
 	}
@@ -188,14 +166,16 @@ func TestStacksAdviceAsksOnlyForWhatIsMissing(t *testing.T) {
 		stacks       []string
 		want, not    []string
 	}{
-		{"go, repo and ref present", "repo = \"r\"\nref = \"v0.14.0\"\nstacks = []\n", []string{"go"},
+		{"go, repo and ref present", "repo = \"r\"\nref = \"v0.15.0\"\nstacks = []\n", []string{"go"},
 			[]string{`add "go" to ` + "`stacks`", "Then run {buenzli} fetch-rules --root {root}"}, []string{"`repo", "`ref", "otp_app", "elixir"}},
 		{"go, neither", "stacks = []\n", []string{"go"},
 			[]string{"add `repo = \"" + fetchrules.DefaultRepo + "\"`", "add `ref = \"<tag>\"`", "newest release tag", "-rc"}, []string{"otp_app"}},
-		{"both, ref only", "ref = \"v0.14.0\"\n", []string{"elixir", "go"},
-			[]string{"remove `ref`", "add `otp_app = \"<app>\"`", "`app:` of mix.exs", "add `stacks = [\"elixir\", \"go\"]`", "Then run mix buenzli.rules_sync in {root}"}, []string{"`repo", "fetch-rules"}},
+		{"both, ref only", "ref = \"v0.15.0\"\n", []string{"elixir", "go"},
+			[]string{"remove `ref`", "add `stacks = [\"elixir\", \"go\"]`", "Then run mix buenzli.rules_sync in {root}"}, []string{"`repo", "fetch-rules", "otp_app"}},
+		{"both, the list of an older version", "[[elixir.files]]\nname = \"a.md\"\n", []string{"elixir", "go"},
+			[]string{"add `otp_app = \"<app>\"`", "`app:` of mix.exs"}, nil},
 		{"both, repo only", "repo = \"r\"\n", []string{"elixir", "go"},
-			[]string{"remove `repo`;"}, []string{"`ref`"}},
+			[]string{"remove `repo`."}, []string{"`ref`"}},
 		{"both, neither", "[docs]\nchoice = \"own\"\n", []string{"elixir", "go"}, nil, []string{"remove"}},
 		{"both, core off", "core = false\n", []string{"elixir", "go"}, nil, []string{"otp_app"}},
 	}
@@ -204,7 +184,7 @@ func TestStacksAdviceAsksOnlyForWhatIsMissing(t *testing.T) {
 			root := t.TempDir()
 			put(t, filepath.Join(root, configName), tt.config)
 			p := probe(root, nil)
-			p.binary = "0.14.0"
+			p.binary = "0.15.0"
 			p.Stacks = tt.stacks
 			p.StackRoots = map[string]string{}
 			for _, name := range tt.stacks {
@@ -235,8 +215,8 @@ func TestStacksAdviceSilent(t *testing.T) {
 	}{
 		{"elixir alone, only docs", "[docs]\nchoice = \"own\"\nformat = 1\n", []string{"elixir"}, false},
 		{"nothing detected, only repo", "repo = \"r\"\n", nil, false},
-		{"nothing detected, only ref", "ref = \"v0.14.0\"\n", nil, false},
-		{"nothing detected, empty stacks", "repo = \"r\"\nref = \"v0.14.0\"\nstacks = []\n", nil, false},
+		{"nothing detected, only ref", "ref = \"v0.15.0\"\n", nil, false},
+		{"nothing detected, empty stacks", "repo = \"r\"\nref = \"v0.15.0\"\nstacks = []\n", nil, false},
 		{"elixir below the root, only docs", "[docs]\nchoice = \"own\"\nformat = 1\n", []string{"elixir"}, true},
 	}
 	for _, tt := range tests {
@@ -357,7 +337,7 @@ func TestRulesRefSaysTheWholeWayWhereStacksIsSilent(t *testing.T) {
 			if err != nil {
 				t.Fatalf("advice %q gives a file that does not parse: %v\n%s", fix, err, result)
 			}
-			cfg, err := pc.Validate()
+			cfg, err := elixirlist.Validate(pc)
 			if err != nil {
 				t.Fatalf("advice %q gives an invalid file: %v\n%s", fix, err, result)
 			}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,42 +57,8 @@ func TestNameOfChangedFolders(t *testing.T) {
 	}
 }
 
-func TestExists(t *testing.T) {
-	const name = "buenzli/refresh-v0.8.0"
-	for _, tc := range []struct {
-		label string
-		ref   string // the one ref to make; "" for none
-		want  bool
-	}{
-		{"neither", "", false},
-		{"local", "refs/heads/" + name, true},
-		{"remote-tracking", "refs/remotes/origin/" + name, true},
-		{"a remote with a slash", "refs/remotes/team/fork/" + name, true},
-		{"a remote branch that ends the same", "refs/remotes/origin/wip/" + name, false},
-		{"a local branch that ends the same", "refs/heads/wip/" + name, false},
-		{"a local branch that starts the same", "refs/heads/" + name + "-api", false},
-		{"a remote branch that starts the same", "refs/remotes/origin/" + name + "-api", false},
-		{"a local branch below the name", "refs/heads/" + name + "/x", false},
-		{"a tag of the name", "refs/tags/" + name, false},
-	} {
-		t.Run(tc.label, func(t *testing.T) {
-			repo := refreshtest.Fixture(t)
-			for _, remote := range []string{"origin", "team/fork"} {
-				refreshtest.Git(t, repo, "config", "remote."+remote+".url", "../elsewhere")
-			}
-			if tc.ref != "" {
-				refreshtest.Git(t, repo, "update-ref", tc.ref, "HEAD")
-			}
-			got, err := Exists(t.Context(), repo, name)
-			if err != nil || got != tc.want {
-				t.Errorf("Exists with %q = %v, %v, want %v, nil", tc.ref, got, err, tc.want)
-			}
-		})
-	}
-}
-
 // Any patch of the minor counts, for the same folder only.
-func TestFindMinor(t *testing.T) {
+func TestOfMinor(t *testing.T) {
 	for _, tc := range []struct {
 		label, ref, rel string
 		want            string
@@ -108,14 +75,20 @@ func TestFindMinor(t *testing.T) {
 		{"a folder that ends the same", "refs/heads/buenzli/refresh-v0.8.0-my-api", "api", ""},
 		{"no patch", "refs/heads/buenzli/refresh-v0.8.x", "", ""},
 		{"a branch that ends the same", "refs/heads/wip/buenzli/refresh-v0.8.0", "", ""},
+		{"a remote with a slash", "refs/remotes/team/fork/buenzli/refresh-v0.8.2", "", "buenzli/refresh-v0.8.2"},
+		{"a remote's branch that ends the same", "refs/remotes/origin/wip/buenzli/refresh-v0.8.2", "", ""},
+		{"a branch below the name", "refs/heads/buenzli/refresh-v0.8.2/x", "", ""},
+		{"a tag of the name", "refs/tags/buenzli/refresh-v0.8.2", "", ""},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			repo := refreshtest.Fixture(t)
-			refreshtest.Git(t, repo, "config", "remote.origin.url", "../elsewhere")
+			for _, remote := range []string{"origin", "team/fork"} {
+				refreshtest.Git(t, repo, "config", "remote."+remote+".url", "../elsewhere")
+			}
 			refreshtest.Git(t, repo, "update-ref", tc.ref, "HEAD")
-			got, err := FindMinor(t.Context(), repo, "v0.8.2", tc.rel)
-			if err != nil || got != tc.want {
-				t.Errorf("FindMinor(v0.8.2, %q) with %s = %q, %v, want %q, nil", tc.rel, tc.ref, got, err, tc.want)
+			got, err := OfMinor(t.Context(), repo, "v0.8.2", tc.rel)
+			if err != nil || strings.Join(got, " ") != tc.want {
+				t.Errorf("OfMinor(v0.8.2, %q) with %s = %q, %v, want %q, nil", tc.rel, tc.ref, got, err, tc.want)
 			}
 		})
 	}
@@ -273,41 +246,41 @@ func TestInTheWayOfABranchMadeMeanwhile(t *testing.T) {
 	}
 }
 
-func TestExistsOfACancelledContext(t *testing.T) {
+func TestOfMinorOfACancelledContext(t *testing.T) {
 	repo := refreshtest.Fixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	got, err := Exists(ctx, repo, "buenzli/refresh-v0.8.0")
-	if got || !errors.Is(err, context.Canceled) {
-		t.Errorf("Exists = %v, %v, want false, context.Canceled", got, err)
+	got, err := OfMinor(ctx, repo, "v0.8.0", "")
+	if got != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("OfMinor = %v, %v, want none, context.Canceled", got, err)
 	}
 }
 
 // A hook's GIT_DIR does not lead the lookup to another repository.
-func TestExistsIgnoresGitDir(t *testing.T) {
+func TestOfMinorIgnoresGitDir(t *testing.T) {
 	const name = "buenzli/refresh-v0.8.0"
 	repo, other := refreshtest.Fixture(t), refreshtest.Fixture(t)
 	refreshtest.Git(t, repo, "branch", name)
 	t.Setenv("GIT_DIR", other+string(os.PathSeparator)+".git")
-	got, err := Exists(t.Context(), repo, name)
-	if err != nil || !got {
-		t.Errorf("Exists = %v, %v, want true, nil", got, err)
+	got, err := OfMinor(t.Context(), repo, "v0.8.0", "")
+	if err != nil || !slices.Equal(got, []string{name}) {
+		t.Errorf("OfMinor = %v, %v, want the branch, nil", got, err)
 	}
 }
 
-func TestExistsOutsideARepository(t *testing.T) {
+func TestOfMinorOutsideARepository(t *testing.T) {
 	refreshtest.Fixture(t) // the isolated Git config
 	dir := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", dir)
-	got, err := Exists(t.Context(), dir, "buenzli/refresh-v0.8.0")
-	if got || err == nil || !strings.Contains(err.Error(), "not a git repository") {
-		t.Errorf("Exists = %v, %v, want false and git's message", got, err)
+	got, err := OfMinor(t.Context(), dir, "v0.8.0", "")
+	if got != nil || err == nil || !strings.Contains(err.Error(), "not a git repository") {
+		t.Errorf("OfMinor = %v, %v, want none and git's message", got, err)
 	}
 }
 
 // A failing Git call is an error, also when the other call of the lookup would answer: each setting
 // is one that only the named subcommand refuses.
-func TestExistsOfAFailingCall(t *testing.T) {
+func TestOfMinorOfAFailingCall(t *testing.T) {
 	const name = "buenzli/refresh-v0.8.0"
 	for _, tc := range []struct{ subcommand, key string }{
 		{"remote", "remote.origin.prune"},
@@ -330,9 +303,9 @@ func TestExistsOfAFailingCall(t *testing.T) {
 			if err := os.WriteFile(config, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			got, err := Exists(t.Context(), repo, name)
-			if want := "git " + tc.subcommand + " failed: "; got || err == nil || !strings.HasPrefix(err.Error(), want) {
-				t.Errorf("Exists = %v, %v, want false and %q", got, err, want)
+			got, err := OfMinor(t.Context(), repo, "v0.8.0", "")
+			if want := "git " + tc.subcommand + " failed: "; got != nil || err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("OfMinor = %v, %v, want none and %q", got, err, want)
 			}
 		})
 	}

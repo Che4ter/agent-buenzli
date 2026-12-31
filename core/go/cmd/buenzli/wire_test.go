@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
+	"github.com/Che4ter/agent-buenzli/core/go/versions"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrefresh"
 )
 
@@ -136,10 +138,21 @@ func TestSetupDetectorsRefusesADuplicateName(t *testing.T) {
 	setupDetectors(m, m)
 }
 
-// TestWireMovesTheElixirPin: `buenzli refresh` reaches the Mix pin.
-func TestWireMovesTheElixirPin(t *testing.T) {
+// TestWirePinsOfElixir: the setup check and `buenzli refresh` reach the Mix pin.
+func TestWirePinsOfElixir(t *testing.T) {
 	want := mixrefresh.Mover{}
-	if got := wire().Movers; len(got) != 1 || got["elixir"] != want {
-		t.Errorf("wire().Movers = %+v, want only %+v for elixir", got, want)
+	if got := wire().Pinners; len(got) != 1 || got["elixir"] != want {
+		t.Errorf("wire().Pinners = %+v, want only %+v for elixir", got, want)
+	}
+}
+
+// Each stack says since which release the playbook has it.
+func TestWireSinceOfEveryStack(t *testing.T) {
+	w := wire()
+	for _, name := range slices.Sorted(maps.Keys(w.StackDetectors)) {
+		stack, _, _ := strings.Cut(name, ".")
+		if _, err := versions.Parse(w.Since[stack]); err != nil && stack != "test" {
+			t.Errorf("Since[%q] = %q, want a release: %v", stack, w.Since[stack], err)
+		}
 	}
 }

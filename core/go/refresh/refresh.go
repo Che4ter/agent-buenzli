@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -15,8 +14,9 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
+	"github.com/Che4ter/agent-buenzli/core/go/ownrules"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
-	"github.com/Che4ter/agent-buenzli/core/go/refreshbranch"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
@@ -47,13 +47,11 @@ func (n Note) String() string {
 	return n.Text + ": " + n.Err.Error()
 }
 
-// A Mover moves one kind of pin. Both methods get a folder of the temporary worktree, which holds
-// the commit HEAD and nothing uncommitted.
+// A Mover finds and moves one kind of pin.
 type Mover interface {
-	// Pin returns the version pinned at root, or found false when the project has no pin of this
-	// kind. A pin the refresh cannot move is a *Refused, whose steps name the release tag to.
-	Pin(root, to string) (version string, found bool, err error)
-	// Move changes the pin and writes the rules of the new version below m.Root.
+	refreshplan.Source
+	// Move changes the pin and writes the rules of the new version below m.Root, a folder of the
+	// temporary worktree, which holds the commit HEAD and nothing uncommitted.
 	Move(ctx context.Context, m Move, stderr io.Writer) (Moved, error)
 }
 
@@ -73,8 +71,8 @@ type Step string
 // first ones.
 const (
 	StepLooked          Step = "looked"
+	StepPlanned         Step = "planned"
 	StepWorktreeAdded   Step = "worktree added"
-	StepPinRead         Step = "pin read"
 	StepMoved           Step = "moved"
 	StepCommitted       Step = "committed"
 	StepWorktreeRemoved Step = "worktree removed"
@@ -135,21 +133,32 @@ func (o Options) Run(ctx context.Context, root string, stderr io.Writer) (Result
 	if err != nil {
 		return Result{}, err
 	}
-	branch := refreshbranch.Name(target.New, at.rel)
 	if err := o.passed(ctx, StepLooked); err != nil {
 		return Result{}, err
 	}
-	res, commit, err := o.commit(ctx, at, target, branch, stderr)
-	if err != nil || commit == "" {
-		return res, err
+	plan, err := o.plan(ctx, at, target)
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{Base: at.head, BaseBranch: at.on, Old: plan.Pin.Version, New: target, ByRef: plan.By == ""}
+	if plan.State == refreshplan.Current {
+		res.ByRef = false
+		return res, nil
+	}
+	if err := o.passed(ctx, StepPlanned); err != nil {
+		return Result{}, err
+	}
+	commit, err := o.commit(ctx, at, plan, &res, stderr)
+	if err != nil {
+		return Result{}, err
 	}
 	if err := o.passed(ctx, StepWorktreeRemoved); err != nil {
 		return Result{}, err
 	}
-	if err := makeBranch(ctx, at.top, branch, commit); err != nil {
+	if err := makeBranch(ctx, at, plan, commit); err != nil {
 		return Result{}, err
 	}
-	res.Branch = branch
+	res.Branch = plan.Branch
 	if o.After != nil {
 		o.After(StepBranchMade)
 	}
@@ -167,22 +176,17 @@ func (o Options) passed(ctx context.Context, s Step) error {
 	return nil
 }
 
-// goal is the version a refresh moves to.
-type goal struct {
-	New string // its release tag
-	v   versions.V
-}
-
-func (o Options) target() (goal, error) {
+// target is the release tag a refresh moves to.
+func (o Options) target() (string, error) {
 	binary := cmp.Or(o.Version, version.String())
-	v, tag, ok := versions.Release(binary)
+	_, tag, ok := versions.Release(binary)
 	if !ok {
-		return goal{}, &Refused{
+		return "", &Refused{
 			Reason: fmt.Sprintf("this binary is %q, not a final release", binary),
-			Steps:  []string{"update the agent-buenzli plugin to a final release", "run `buenzli refresh` again"},
+			Steps:  []string{"update the agent-buenzli plugin to a final release", again},
 		}
 	}
-	return goal{New: tag, v: v}, nil
+	return tag, nil
 }
 
 // look finds the project at root in its repository.
@@ -212,122 +216,125 @@ func look(ctx context.Context, root string) (place, error) {
 	return at, nil
 }
 
+// requireFolder refuses a project whose folder is not in HEAD. Git's own tree is asked, not the disk,
+// so a committed link never leads out of the worktree.
+func (at place) requireFolder(ctx context.Context) error {
+	if at.rel == "" {
+		return nil
+	}
+	out, err := git(ctx, at.top, "ls-tree", "--full-tree", at.head, "--", at.rel)
+	if err != nil {
+		return fmt.Errorf("find the project's folder in HEAD: %w", err)
+	}
+	if !strings.HasPrefix(out, "040000 ") { // the mode of a folder; a submodule has another
+		return &Refused{Reason: fmt.Sprintf("the folder %q is not in HEAD", at.rel), Steps: []string{
+			"commit the folder with its agent-buenzli pin", again,
+		}}
+	}
+	return nil
+}
+
 // again is the last step of a refusal that the user can clear away.
 const again = "run `buenzli refresh` again"
 
-// refuseTaken is a *Refused when Git could not make the refresh branch: it is there already, local or
-// remote, or another ref is in its way.
-func refuseTaken(ctx context.Context, top, branch string) error {
-	found, err := refreshbranch.Exists(ctx, top, branch)
-	if err != nil {
-		return fmt.Errorf("look for the branch %s: %w", branch, err)
+// plan is what to do about the pin of the project at, Ready or Current; every other state is a *Refused.
+func (o Options) plan(ctx context.Context, at place, to string) (refreshplan.Plan, error) {
+	if err := at.requireFolder(ctx); err != nil {
+		return refreshplan.Plan{}, err
 	}
-	if found {
-		return refuseThere(ctx, top, branch)
+	sources := map[string]refreshplan.Source{}
+	for stack, m := range o.Movers {
+		sources[stack] = m
 	}
-	obstacle, err := refreshbranch.InTheWay(ctx, top, branch)
-	if err != nil {
-		return fmt.Errorf("look for refs in the way of the branch %s: %w", branch, err)
-	}
-	return refuseObstacle(ctx, top, branch, obstacle)
+	// It starts from HEAD whatever the working tree holds; the report names what is not committed.
+	plan := refreshplan.Make(ctx, refreshplan.Request{Top: at.top, Rel: at.rel, Commit: at.head, To: to, Sources: sources})
+	return plan, refusal(plan)
 }
 
-// refuseThere is the *Refused for a refresh branch that is there already.
-func refuseThere(ctx context.Context, top, branch string) error {
+// refusal says why the command does not carry out plan, nil when it does.
+func refusal(plan refreshplan.Plan) error {
+	there := "the branch " + plan.Branch + " is there already"
 	const pruned = "if the remote has deleted it already, `git fetch --prune <remote>` removes what is left of it here"
-	there := "the branch " + branch + " is there already"
-	// a look-up that fails says no more than that the branch is there
-	switch merge, _ := refreshbranch.Merged(ctx, top, branch); {
-	case merge.Here:
+	switch plan.State {
+	case refreshplan.Current:
+		return nil
+	case refreshplan.Newer:
+		return &Refused{
+			Reason: fmt.Sprintf("the pin %s is newer than this binary (%s)", plan.Pin.Version, plan.To),
+			Steps:  []string{"update the agent-buenzli plugin instead of the pin"},
+		}
+	case refreshplan.Waiting: // a look-up of its merge that failed says no less
+		if plan.Into != "" {
+			return &Refused{
+				Reason: there + ", and it is merged into " + plan.Into,
+				Steps:  []string{"take " + plan.Into + " into this branch: that brings the refresh"},
+			}
+		}
+		return &Refused{Reason: there, Steps: []string{
+			"read it and merge it, or keep it for later",
+			"to start afresh, delete it, on the remote too, and " + again + "; its commits that are merged nowhere are lost",
+			pruned,
+		}}
+	case refreshplan.LeftOver:
 		return &Refused{
 			Reason: there + ", and this branch holds its commit, but the pin here is older",
 			Steps: []string{
-				"where a remote has the branch too, look again: `git fetch <remote>`, then `git log HEAD..<remote>/" + branch +
+				"where a remote has the branch too, look again: `git fetch <remote>`, then `git log HEAD..<remote>/" + plan.Branch +
 					"`; if that shows a commit, stop, since the next step would lose it",
-				"delete the branch with `git branch -d " + branch + "` (never -D), then on the remote",
+				"delete the branch with `git branch -d " + plan.Branch + "` (never -D), then on the remote",
 				pruned, again,
 			},
 		}
-	case merge.Into != "":
-		return &Refused{
-			Reason: there + ", and it is merged into " + merge.Into,
-			Steps:  []string{"take " + merge.Into + " into this branch: that brings the refresh"},
+	case refreshplan.Blocked:
+		if plan.Obstacle.File != "" {
+			return &Refused{
+				Reason: plan.Obstacle.Ref + ", a ref that Git cannot read, is in the way of the branch " + plan.Branch,
+				Steps:  []string{"delete the file " + plan.Obstacle.File, again},
+			}
 		}
+		return &Refused{
+			Reason: plan.Obstacle.Ref + " is in the way of the branch " + plan.Branch,
+			Steps:  []string{"rename that branch (`git branch -m <old name> <new name>`), or delete it if nobody needs it", again},
+		}
+	case refreshplan.ByHand, refreshplan.LockBehind:
+		return plan.Refused
 	}
-	return &Refused{Reason: there, Steps: []string{
-		"read it and merge it, or keep it for later",
-		"to start afresh, delete it, on the remote too, and " + again + "; its commits that are merged nowhere are lost",
-		pruned,
-	}}
+	return plan.Err
 }
 
-// refuseObstacle is a *Refused for what refreshbranch.InTheWay found, nil for nothing.
-func refuseObstacle(ctx context.Context, top, branch string, obstacle refreshbranch.Obstacle) error {
-	switch {
-	case obstacle.Ref == "":
-		return nil
-	case obstacle.File != "":
-		return &Refused{
-			Reason: obstacle.Ref + ", a ref that Git cannot read, is in the way of the branch " + branch,
-			Steps:  []string{"delete the file " + obstacle.File, again},
-		}
-	case obstacle.Ref == "refs/heads/"+branch:
-		return refuseThere(ctx, top, branch)
-	}
-	return &Refused{
-		Reason: obstacle.Ref + " is in the way of the branch " + branch,
-		Steps:  []string{"rename that branch (`git branch -m <old name> <new name>`), or delete it if nobody needs it", again},
-	}
-}
-
-// commit does everything that needs the temporary worktree and removes it on every way out. The
-// commit is on no branch yet; "" with a nil error is a pin that is at the target already. A pin that
-// has to move is a *Refused when branch cannot be made (refuseTaken), before the mover runs.
-func (o Options) commit(ctx context.Context, at place, to goal, branch string, stderr io.Writer) (res Result, commit string, err error) {
+// commit does everything that needs the temporary worktree and removes it on every way out. It
+// carries out plan and fills res; the commit is on no branch yet.
+func (o Options) commit(ctx context.Context, at place, plan refreshplan.Plan, res *Result, stderr io.Writer) (commit string, err error) {
 	wt, err := addWorktree(ctx, at.top, at.head, o.TempDir)
 	if err != nil {
-		return Result{}, "", err
+		return "", err
 	}
 	defer func() {
 		if rerr := wt.remove(ctx); rerr != nil {
 			if err != nil {
 				rerr = fmt.Errorf("%v; then %w", err, rerr)
 			}
-			res, commit, err = Result{}, "", rerr
+			commit, err = "", rerr
 		}
 	}()
 	if err := wt.checkOut(ctx); err != nil {
-		return Result{}, "", err
+		return "", err
 	}
 	if err := o.passed(ctx, StepWorktreeAdded); err != nil {
-		return Result{}, "", err
-	}
-	if err := wt.requireFolder(ctx, at.rel); err != nil {
-		return Result{}, "", err
+		return "", err
 	}
 	root := filepath.Join(wt.dir, filepath.FromSlash(at.rel))
-	mover, old, err := o.findPin(root, to)
-	if err != nil {
-		return Result{}, "", err
+	move := rulesMover{rules: o.Rules}.Move
+	if plan.By != "" {
+		move = o.Movers[plan.By].Move
 	}
-	res = Result{Base: at.head, BaseBranch: at.on, Old: old, New: to.New}
-	if mover == nil {
-		return res, "", nil
-	}
-	if err := refuseTaken(ctx, at.top, branch); err != nil {
-		return Result{}, "", err
-	}
-	if err := o.passed(ctx, StepPinRead); err != nil {
-		return Result{}, "", err
-	}
-	_, res.ByRef = mover.(rulesMover)
 	before, beforeErr := ruleItems(root)
-	moved, err := mover.Move(ctx, Move{Root: root, UserRoot: at.root, Old: old, New: to.New}, stderr)
+	moved, err := move(ctx, Move{Root: root, UserRoot: at.root, Old: res.Old, New: res.New}, stderr)
 	if err != nil {
 		if ctx.Err() == nil { // else the user stopped it
-			err = &moveError{to: to.New, err: err}
+			err = &moveError{to: res.New, err: err}
 		}
-		return Result{}, "", err
+		return "", err
 	}
 	for _, n := range moved.Notes {
 		res.Notes = append(res.Notes, n.String())
@@ -338,44 +345,44 @@ func (o Options) commit(ctx context.Context, at place, to goal, branch string, s
 		res.Notes = append(res.Notes, fmt.Sprintf("The rule ids could not be compared: %v", err))
 	} else {
 		res.Rules = compareRules(before, after)
-		own, err := ownRules(root)
+		own, err := ownrules.Of(root)
 		if err != nil {
 			res.Notes = append(res.Notes, fmt.Sprintf("Which own rules replace a rule of the playbook is not known: %v", err))
 		}
 		res.Replaced = replacedRules(own, before, after)
 	}
-	ci, ciNotes, unread := ciLines(wt.dir, to.New)
+	ci, ciNotes, unread := ciLines(wt.dir, res.New)
 	res.CIUnread = unread
 	res.CI, res.Notes = ci, append(res.Notes, ciNotes...)
 	res.Auto = autoSet(root)
 	if err := o.passed(ctx, StepMoved); err != nil {
-		return Result{}, "", err
+		return "", err
 	}
-	commit, err = wt.commit(ctx, root, moved.Paths, commitMessage(old, to.New, moved.Notes))
+	commit, err = wt.commit(ctx, root, moved.Paths, commitMessage(res.Old, res.New, moved.Notes))
 	if err != nil {
-		return Result{}, "", err
+		return "", err
 	}
 	if res.Files, err = wt.changed(ctx, commit); err != nil {
-		return Result{}, "", err
+		return "", err
 	}
 	if res.Dirty, err = uncommitted(ctx, at.top, res.Files); err != nil {
-		return Result{}, "", err
+		return "", err
 	}
 	// A pin outside buenzli.toml leaves that file out of the commit, and it still says which rules
 	// are written.
 	if config := path.Join(at.rel, projconfig.Name); !slices.Contains(res.Files, config) {
 		dirty, err := uncommitted(ctx, at.top, []string{config})
 		if err != nil {
-			return Result{}, "", err
+			return "", err
 		}
 		if len(dirty) > 0 {
 			res.DirtyConfig = config
 		}
 	}
 	if err := o.passed(ctx, StepCommitted); err != nil {
-		return Result{}, "", err
+		return "", err
 	}
-	return res, commit, nil
+	return commit, nil
 }
 
 // autoSet reports whether the buenzli.toml at root sets [refresh] auto; no file or a file that
@@ -387,68 +394,6 @@ func autoSet(root string) bool {
 	}
 	auto, err := cfg.RefreshAuto()
 	return err == nil && auto
-}
-
-// Refusal says why Run would refuse the pin of the project at root, with the steps by hand; "" when
-// it would not. It reads the files at root, where Run reads HEAD, and only what the pin needs: a
-// link below deps, a changed branch or a missing commit is still Run's to refuse.
-func (o Options) Refusal(root string) (reason string, steps []string, err error) {
-	to, err := o.target()
-	if err == nil {
-		_, _, err = o.findPin(root, to)
-	}
-	var r *Refused
-	if errors.As(err, &r) {
-		return r.Reason, r.Steps, nil
-	}
-	return "", nil, err
-}
-
-// findPin returns the mover of the one pin at root and the pin, or a nil mover when the pin is at
-// the target already.
-func (o Options) findPin(root string, to goal) (Mover, string, error) {
-	movers := []Mover{rulesMover{rules: o.Rules}}
-	for _, stack := range slices.Sorted(maps.Keys(o.Movers)) {
-		movers = append(movers, o.Movers[stack])
-	}
-	var mover Mover
-	var pin string
-	for _, m := range movers {
-		p, found, err := m.Pin(root, to.New)
-		if err != nil {
-			return nil, "", err
-		}
-		if !found {
-			continue
-		}
-		if mover != nil {
-			return nil, "", &Refused{
-				Reason: fmt.Sprintf("HEAD pins agent-buenzli twice in this folder (%q and %q)", pin, p),
-				Steps:  []string{"move both pins to " + to.New + " and write the rules by hand, as the upgrading section of its CHANGELOG says"},
-			}
-		}
-		mover, pin = m, p
-	}
-	if mover == nil {
-		return nil, "", &Refused{Reason: "HEAD holds no agent-buenzli pin in this folder", Steps: []string{
-			"commit the file that holds the pin, if it is not committed yet",
-			"or name the folder that holds it: `buenzli refresh --root <folder>`",
-		}}
-	}
-	v, err := versions.Parse(pin)
-	if err != nil {
-		return nil, "", fmt.Errorf("read the pin: %w", err)
-	}
-	switch v.Compare(to.v) {
-	case 0:
-		return nil, pin, nil
-	case 1:
-		return nil, "", &Refused{
-			Reason: fmt.Sprintf("the pin %s is newer than this binary (%s)", pin, to.New),
-			Steps:  []string{"update the agent-buenzli plugin instead of the pin"},
-		}
-	}
-	return mover, pin, nil
 }
 
 // uncommitted returns those of files (from the Git top) that differ from HEAD in the user's index
@@ -472,15 +417,15 @@ func uncommitted(ctx context.Context, top string, files []string) ([]string, err
 // that the ref must not exist (git-update-ref(1), DESCRIPTION; Git 2.56.1, read 2026-12-24), so of
 // two refreshes at the same time one is refused. A cancel does not interrupt it: the branch is made
 // or not, and the answer says which.
-func makeBranch(ctx context.Context, top, branch, commit string) error {
+func makeBranch(ctx context.Context, at place, plan refreshplan.Plan, commit string) error {
 	ctx = context.WithoutCancel(ctx)
-	_, err := git(ctx, top, "update-ref", "refs/heads/"+branch, commit, "")
+	_, err := git(ctx, at.top, "update-ref", "refs/heads/"+plan.Branch, commit, "")
 	if err == nil {
 		return nil
 	}
 	var refused *Refused
-	if errors.As(refuseTaken(ctx, top, branch), &refused) {
+	if errors.As(refusal(plan.Look(ctx, at.top, at.rel)), &refused) {
 		return refused
 	}
-	return fmt.Errorf("make the branch %s: %w", branch, err)
+	return fmt.Errorf("make the branch %s: %w", plan.Branch, err)
 }

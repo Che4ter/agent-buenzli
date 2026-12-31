@@ -1,6 +1,6 @@
 ---
 paths:
-  # workers elsewhere: add :oban_workers to this file's `paths:` in `buenzli.toml`
+  # workers elsewhere: `add_paths = [":oban_workers"]` in [overrides."oban.md"] of `buenzli.toml`
   # (every lib/**/*.ex and apps/*/lib/**/*.ex with `use Oban.Worker` or `use Oban.Pro.Worker`); a hand copy lists those files itself
   - "lib/**/workers/**"
   - "config/config.exs"

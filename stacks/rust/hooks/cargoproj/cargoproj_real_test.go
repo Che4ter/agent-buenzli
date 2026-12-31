@@ -7,15 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/internal/rusttest"
 )
 
 // realCargo runs cargo with args in dir, as the hooks start it.
-func realCargo(t *testing.T, dir string, args ...string) Output {
+func realCargo(t *testing.T, dir string, args ...string) toolrun.Output {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	out, err := Run(ctx, Call{Dir: dir, Name: "cargo", Args: args, MaxOut: 1 << 20})
+	out, err := Run(ctx, toolrun.Call{Dir: dir, Name: "cargo", Args: args, MaxOut: 1 << 20})
 	if err != nil {
 		t.Fatalf("cargo %v: %v", args, err)
 	}

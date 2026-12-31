@@ -112,27 +112,6 @@ func AppsDir(lines []Line) string {
 	return ""
 }
 
-// UmbrellaFile reads the mix.exs at path through ReadCapped and reports IsUmbrella of it: the
-// reader fetch-rules' umbrella warning is wired to (a missing file is an fs.ErrNotExist error, one
-// over the cap an error naming it).
-func UmbrellaFile(path string) (bool, error) {
-	data, err := ReadCapped(path)
-	if err != nil {
-		return false, err
-	}
-	return IsUmbrella(data), nil
-}
-
-// IsUmbrella reports a mix.exs that holds apps_path: as code (the fetch-rules umbrella warning).
-func IsUmbrella(mixExs []byte) bool {
-	for _, l := range Decode(mixExs) {
-		if l.IsUmbrella() {
-			return true
-		}
-	}
-	return false
-}
-
 func closerOf(c byte) byte {
 	switch c {
 	case '(':

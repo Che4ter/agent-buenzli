@@ -379,3 +379,43 @@ func TestWorktreeRoot(t *testing.T) {
 		})
 	}
 }
+
+func TestNearest(t *testing.T) {
+	top := t.TempDir()
+	for _, dir := range []string{"a/b/c", "a/b/one"} {
+		if err := os.MkdirAll(filepath.Join(top, filepath.FromSlash(dir)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"one", "a/two"} {
+		if err := os.WriteFile(filepath.Join(top, filepath.FromSlash(file)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := filepath.Join(top, "a", "b", "c")
+	for _, tc := range []struct {
+		name, top string
+		files     []string
+		want      string
+	}{
+		{"a folder of the name is no file", top, []string{"one"}, top},
+		{"the nearest of several names", top, []string{"one", "two"}, filepath.Join(top, "a")},
+		{"not above top", filepath.Join(top, "a"), []string{"one"}, ""},
+		{"none", top, []string{"three"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := Nearest(start, tc.top, tc.files...); got != tc.want || err != nil {
+				t.Errorf("Nearest(%v) = %q, %v, want %q, nil", tc.files, got, err, tc.want)
+			}
+		})
+	}
+	t.Run("a name that cannot be read", func(t *testing.T) {
+		const nul = "\x00" // no name of a file on any system
+		if got, err := Nearest(start, top, nul); got != "" || err == nil {
+			t.Errorf("Nearest(NUL) = %q, %v, want an error", got, err)
+		}
+		if got, err := Nearest(start, top, nul, "one"); got != top || err != nil {
+			t.Errorf("Nearest(NUL, one) = %q, %v, want %q, nil", got, err, top)
+		}
+	})
+}

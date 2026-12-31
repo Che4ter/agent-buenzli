@@ -84,7 +84,7 @@ type result struct {
 }
 
 // decoder reads the lines of `cargo clippy --message-format=json`. The zero value is ready. Line
-// is for cargoproj.Call.Line; result is called after the run.
+// is for toolrun.Call.Line; result is called after the run.
 type decoder struct {
 	res   result
 	known map[string]bool // the findings, as key writes them

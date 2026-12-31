@@ -10,13 +10,13 @@ import (
 // with a config or refused with one *Error by Validate, Spec and Choices alike, never with the
 // "decode after the checks accepted it" error, which would mean a check let a type through.
 func FuzzParse(f *testing.F) {
-	const files = "[[elixir.files]]\nname = \"liveview.md\"\nsources = [\"x\"]\n"
+	const override = "[overrides.\"liveview.md\"]\nupstream = [\"phoenix:liveview\"]\n"
 	for _, seed := range []string{
-		"", androidCfg, elixirCfg, elixirCfg + liveviewT, elixirCfg + files + files,
+		"", androidCfg, elixirCfg, elixirCfg + override, elixirCfg + override + "house = \"x.md\"\n",
 		androidCfg + "[docs]\nchoice = \"own\"\nformat = 1\n[spec]\nspecs = [\"s/*.md\"]\n",
 		androidCfg + "[modules]\nandroid = [\"Bad\"]\n", androidCfg + "[overrides.\"a.md\"]\npaths = [\"x\"]\nskip = true\n",
 		androidCfg + "[spec]\nformat = \"x\"\n", androidCfg + "[docs]\nformat = 1.5\n",
-		elixirCfg + "[elixir]\nhouse_dir = \"../x\"\n", elixirCfg + files + "paths = [\":oban_workers\"]\n",
+		elixirCfg + "[elixir]\nhouse_dir = \"../x\"\n", elixirCfg + override + "add_paths = [\":oban_workers\"]\n",
 		"stacks = 3\n", "stacks = [\"A\"]\n", "repo = 1\n", "[spec\n", "\ufeffstacks = []\n", "\xff",
 	} {
 		f.Add([]byte(seed))

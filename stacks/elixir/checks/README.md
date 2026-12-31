@@ -54,11 +54,10 @@ umbrella app (`apps/<app>/priv/repo/`) needs its own entry here and in the two c
 the ECTO-11 row's `paths`). The plugin's Credo hook names the edited file, so it reports on a
 `priv/repo/` edit without the entry.
 
-Generate `.claude/rules/` with `mix buenzli.rules_sync`: copy `buenzli.toml.example` (every rule
-file and module with its globs; set `otp_app`, replace `demo_app`) to `buenzli.toml` at the
-project root. The playbook is the dependency's checkout, so there is no `repo`, `ref` or
-`playbook:` key. The task runs `buenzli fetch-rules` (it reads `buenzli.toml` and writes the core rules from the same
-checkout) and needs the binary. The package downloads the one of the pinned version, checks it against the `SHA256SUMS` of the pinned commit and caches it in `_build/<env>/buenzli/<version>/`. On an air-gapped machine, or with a binary you built (`go build -o <path> ./core/go/cmd/buenzli`), set `BUENZLI_BIN` to its absolute path; it must match `SHA256SUMS` unless `BUENZLI_BIN_UNVERIFIED=1` (one warning per run). No Python is needed; commit the
+Generate `.claude/rules/` with `mix buenzli.rules_sync`: `buenzli fetch-rules --init` writes the
+`buenzli.toml` at the project root, or copy `buenzli.toml.example`, which shows every key. The playbook is the
+dependency's checkout, so there is no `repo`, `ref` or `playbook:` key. The task runs `buenzli fetch-rules`
+and needs the binary. The package downloads the one of the pinned version, checks it against the `SHA256SUMS` of the pinned commit and caches it in `_build/<env>/buenzli/<version>/`. On an air-gapped machine, or with a binary you built (`go build -o <path> ./core/go/cmd/buenzli`), set `BUENZLI_BIN` to its absolute path; it must match `SHA256SUMS` unless `BUENZLI_BIN_UNVERIFIED=1` (one warning per run). No Python is needed; commit the
 output and run `mix buenzli.rules_sync --check` in CI (CRLF line ends of a Windows checkout are not drift). Each generated header names the pinned
 commit, so a change of the dependency's `ref` or version runs `mix buenzli.rules_sync` and commits its
 output in the same commit (otherwise `--check` fails on the next run). A `rules:` key left in `mix.exs` is refused
@@ -66,7 +65,9 @@ output in the same commit (otherwise `--check` fails on the next run). A `rules:
 
 **Moving to a new release.** With a tag pin, `buenzli refresh` (the binary of the new release) moves
 the `tag:` in `mix.exs`, runs `mix deps.update buenzli_elixir`, `mix deps.get` and `mix buenzli.rules_sync`
-in a temporary worktree and commits `mix.exs`, `mix.lock` and `.claude/rules/` on a branch of its own.
+in a temporary worktree and commits `mix.exs`, `mix.lock` and `.claude/rules/` on a branch of its own. A
+`buenzli.toml` from before 0.15 is rewritten there too (`mix buenzli.rules_sync --convert`), and the report says what
+was kept.
 The first run compiles all dependencies there. Read the diff, merge, then run `mix deps.get` in each
 checkout. It refuses, with the steps by hand, what it cannot move safely, a sha or branch pin included
 ([how it works](../../../core/process/rule-delivery.md#using-the-generators)).

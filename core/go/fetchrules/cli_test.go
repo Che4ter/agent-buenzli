@@ -2,7 +2,6 @@ package fetchrules
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -29,102 +28,18 @@ func writeCfg(t *testing.T, root, text string) {
 	}
 }
 
-func accepted(t *testing.T, text string) *projconfig.Config {
-	t.Helper()
-	root := t.TempDir()
-	writeCfg(t, root, text)
-	cfg, err := projconfig.Load(root)
-	if err != nil {
-		t.Fatalf("config refused: %q: %v", text, err)
-	}
-	return cfg
-}
-
-func elixirJSON(t *testing.T, text string) (string, map[string]any) {
-	t.Helper()
-	out, err := ElixirConfigJSON(accepted(t, text))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(out), &obj); err != nil {
-		t.Fatalf("not JSON: %q", out)
-	}
-	return out, obj
-}
-
-func TestElixirConfigJsonDefaults(t *testing.T) {
-	out, obj := elixirJSON(t, elixirCfg+liveviewT)
-	want := `{"version": 1, "otp_app": "demo_app", "house_dir": "rules/house", "edits_file": "rules/upstream_edits.exs", ` +
-		`"files": [{"name": "liveview.md", "sources": ["phoenix:liveview"], "paths": [], "house": null}]}`
-	if out != want {
-		t.Errorf("got  %s\nwant %s", out, want)
-	}
-	_ = obj
-	_, obj = elixirJSON(t, "stacks = [\"elixir\"]\ncore = false\n")
-	if obj["otp_app"] != nil || len(obj["files"].([]any)) != 0 {
-		t.Errorf("core = false: %v", obj)
-	}
-	_, obj = elixirJSON(t, "stacks = [\"elixir\"]\ncore = false\notp_app = \"demo_app\"\n") // no core: the name stays out
-	if obj["otp_app"] != nil {
-		t.Errorf("otp_app %v", obj["otp_app"])
-	}
-}
-
-func TestElixirConfigJSONMarksAWrittenEditsFile(t *testing.T) {
-	_, obj := elixirJSON(t, elixirCfg+"[elixir]\nedits_file = \"rules/upstream_edits.exs\"\n"+liveviewT)
-	if obj["edits_file_set"] != true {
-		t.Errorf("edits_file written: edits_file_set = %v, want true", obj["edits_file_set"])
-	}
-	_, obj = elixirJSON(t, elixirCfg+"[elixir]\nhouse_dir = \"h\"\n"+liveviewT)
-	if got, ok := obj["edits_file_set"]; ok {
-		t.Errorf("edits_file left out: edits_file_set = %v, want no key", got)
-	}
-}
-
-func TestElixirConfigJSONMarksAWrittenHouseDir(t *testing.T) {
-	_, obj := elixirJSON(t, elixirCfg+"[elixir]\nhouse_dir = \"rules/house\"\n"+liveviewT)
-	if obj["house_dir_set"] != true {
-		t.Errorf("house_dir written: house_dir_set = %v, want true", obj["house_dir_set"])
-	}
-	_, obj = elixirJSON(t, elixirCfg+liveviewT)
-	if got, ok := obj["house_dir_set"]; ok {
-		t.Errorf("house_dir left out: house_dir_set = %v, want no key", got)
-	}
-}
-
-func TestElixirConfigJsonByteEqualToZeroFour(t *testing.T) {
-	text := elixirCfg + "[elixir]\nhouse_dir = \"priv/häus\\\"x\"\nedits_file = \"priv/e.exs\"\n" +
-		"[[elixir.files]]\nname = \"testing.md\"\nsources = [\"a/ü\\\\b\", \"tab\\there\"]\npaths = [\"test/**\", \":oban_workers\"]\nhouse = \"shared.md\"\n" +
-		liveviewT
-	want := `{"version": 1, "otp_app": "demo_app", "house_dir": "priv/häus\"x", "house_dir_set": true, "edits_file": "priv/e.exs", "edits_file_set": true, "files": ` +
-		`[{"name": "testing.md", "sources": ["a/ü\\b", "tab\there"], "paths": ["test/**", ":oban_workers"], "house": "shared.md"}, ` +
-		`{"name": "liveview.md", "sources": ["phoenix:liveview"], "paths": [], "house": null}]}`
-	out, _ := elixirJSON(t, text)
-	if out != want {
-		t.Errorf("got  %s\nwant %s", out, want)
-	}
-}
-
-func TestElixirConfigNeedsElixir(t *testing.T) {
-	if _, err := ElixirConfigJSON(accepted(t, androidCfg)); err == nil || !strings.Contains(err.Error(), "--elixir-config needs") {
-		t.Errorf("err %v", err)
-	}
-}
-
 func TestUnexpectedReadFailuresAnswerLikeZeroFour(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, projconfig.Name), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var out, errb bytes.Buffer
-	if code := (Options{}).Main(t.Context(), []string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
-		t.Fatalf("code %d stderr %q", code, errb.String())
+	if code := (Options{}).Main(t.Context(), []string{"--root", root}, &out, &errb); code != 2 || out.Len() != 0 {
+		t.Fatalf("code %d stdout %q", code, out.String())
 	}
-	msg := "fetch-rules: unexpected IsADirectoryError: [Errno 21] Is a directory: " + pycompat.ReprString(filepath.Join(root, projconfig.Name))
-	want := `{"error": ` + pycompat.JSONString(msg) + `, "kind": "config"}` + "\n"
-	if out.String() != want {
-		t.Errorf("got  %s\nwant %s", out.String(), want)
+	want := "fetch-rules: unexpected IsADirectoryError: [Errno 21] Is a directory: " + pycompat.ReprString(filepath.Join(root, projconfig.Name)) + "\n"
+	if errb.String() != want {
+		t.Errorf("got  %s\nwant %s", errb.String(), want)
 	}
 	root = t.TempDir()
 	for data, want := range map[string]string{
@@ -134,45 +49,22 @@ func TestUnexpectedReadFailuresAnswerLikeZeroFour(t *testing.T) {
 	} {
 		t.Run(data, func(t *testing.T) {
 			writeCfg(t, root, data)
-			out.Reset()
-			Options{}.Main(t.Context(), []string{"--root", root, "--elixir-config"}, &out, &errb)
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("%q: got %s", data, out.String())
+			errb.Reset()
+			Options{}.Main(t.Context(), []string{"--root", root}, &out, &errb)
+			if !strings.Contains(errb.String(), want) {
+				t.Errorf("%q: got %s", data, errb.String())
 			}
 		})
 	}
 }
 
-func TestElixirConfigFloorIsJson(t *testing.T) {
-	// There is no version floor: every
-	// machine-mode answer is a config answer.
-	root := t.TempDir()
-	for _, args := range [][]string{{"--elixir-config", "--bogus"}, {"--elixir-config", "--check"}, {"--elixir-config"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			var out, errb bytes.Buffer
-			if code := (Options{}).Main(t.Context(), append([]string{"--root", root}, args...), &out, &errb); code != 2 || errb.Len() != 0 {
-				t.Fatalf("%v: code %d stderr %q", args, code, errb.String())
-			}
-			var obj map[string]string
-			if err := json.Unmarshal(out.Bytes(), &obj); err != nil || obj["kind"] != "config" || !strings.HasPrefix(obj["error"], "fetch-rules: ") {
-				t.Errorf("%v: %s", args, out.String())
-			}
-		})
-	}
-}
-
-func TestElixirConfigUnexpectedExceptionIsJson(t *testing.T) {
-	root := t.TempDir()
-	writeCfg(t, root, elixirCfg)
+// TestUnexpectedFailureIsAnswered: a crash is exit 2 with one line, never a traceback.
+func TestUnexpectedFailureIsAnswered(t *testing.T) {
 	panicky := func(string) (*projconfig.Config, error) { panic("synthetic") }
 	var out, errb bytes.Buffer
-	if code := (Options{}).mainWith(t.Context(), panicky, []string{"--root", root, "--elixir-config"}, &out, &errb); code != 2 || errb.Len() != 0 {
-		t.Fatalf("code %d stderr %q", code, errb.String())
-	}
-	var obj map[string]string
-	if err := json.Unmarshal(out.Bytes(), &obj); err != nil || obj["kind"] != "config" ||
-		obj["error"] != "fetch-rules: unexpected panic: synthetic" {
-		t.Errorf("%s", out.String())
+	code := Options{}.mainWith(t.Context(), panicky, []string{"--root", t.TempDir()}, &out, &errb)
+	if want := "fetch-rules: unexpected panic: synthetic\n"; code != 2 || out.Len() != 0 || errb.String() != want {
+		t.Errorf("mainWith = %d %q %q, want 2 and %q", code, out.String(), errb.String(), want)
 	}
 }
 
@@ -184,14 +76,11 @@ func TestMainUsageAndModes(t *testing.T) {
 		code := Options{}.Main(t.Context(), append([]string{"--root", root}, args...), &out, &errb)
 		return code, out.String(), errb.String()
 	}
-	if code, out, errs := run("--elixir-conf"); code != 2 || out != "" || !strings.Contains(errs, "unrecognized arguments: --elixir-conf") || !strings.HasPrefix(errs, "usage: fetch-rules") {
+	if code, out, errs := run("--conv"); code != 2 || out != "" || !strings.Contains(errs, "unrecognized arguments: --conv") || !strings.HasPrefix(errs, "usage: fetch-rules") {
 		t.Errorf("abbreviation: %d %q %q", code, out, errs)
 	}
-	if code, out, _ := run("--elixir-config", "--root"); code != 2 || !strings.Contains(out, "argument --root: expected one argument") {
-		t.Errorf("missing value: %d %q", code, out)
-	}
-	if code, out, _ := run("--elixir-config", "--checkout", "x", "--sha", "y"); code != 2 || !strings.Contains(out, "takes no --check, --checkout or --sha") {
-		t.Errorf("flags: %d %q", code, out)
+	if code, _, errs := run("--check", "--root"); code != 2 || !strings.Contains(errs, "argument --root: expected one argument") {
+		t.Errorf("missing value: %d %q", code, errs)
 	}
 	for _, args := range [][]string{{}, {"--check"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -199,12 +88,6 @@ func TestMainUsageAndModes(t *testing.T) {
 				t.Errorf("plain run %v: %d %q", args, code, errs)
 			}
 		})
-	}
-	if code, _, errs := run("--checkout", "x"); code != 2 || !strings.Contains(errs, "go together") {
-		t.Errorf("checkout alone: %d %q", code, errs)
-	}
-	if code, _, errs := run("--checkout", "x", "--sha", "abc"); code != 2 || !strings.Contains(errs, "40-character") {
-		t.Errorf("short sha: %d %q", code, errs)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".claude")); err == nil {
 		t.Error("a refused run wrote .claude")
@@ -215,7 +98,7 @@ func TestMainUsageAndModes(t *testing.T) {
 }
 
 func TestHelpIsAnsweredAsSoonAsSeen(t *testing.T) {
-	for _, args := range [][]string{{"-h", "--bogus"}, {"-h", "--root"}, {"--help", "--check=x"}, {"--bogus", "-h"}, {"--elixir-config", "-h", "--sha"}} {
+	for _, args := range [][]string{{"-h", "--bogus"}, {"-h", "--root"}, {"--help", "--check=x"}, {"--bogus", "-h"}, {"--check", "-h", "--request"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var out, errb bytes.Buffer
 			if code := (Options{}).Main(t.Context(), args, &out, &errb); code != 0 || !strings.HasPrefix(out.String(), "usage: fetch-rules") || errb.Len() != 0 {

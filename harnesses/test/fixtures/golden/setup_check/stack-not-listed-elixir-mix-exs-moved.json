@@ -33,7 +33,7 @@
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.13.0\", depth: 1]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.14.0\", depth: 1]},\n}\n"
     }
   ],
   "calls": [
@@ -52,10 +52,11 @@
           "event": "SessionStart",
           "contains": [
             "does not list (\"go\")",
-            "the pin moves first. mix.exs pins v@VERSION@ already, mix.lock does not: run mix deps.update buenzli_elixir and mix buenzli.rules_sync. If an item on this pin is in this session too, it is the same run: do it once for both. Then ask the user; on a yes edit the buenzli.toml"
+            "Then run mix buenzli.rules_sync in @PROJECT_Q@ and propose the commit."
           ],
           "not_contains": [
-            " refresh --root"
+            " refresh --root",
+            "the pin moves first"
           ]
         }
       }

@@ -15,8 +15,6 @@ type Written struct {
 	// HasRepo, HasRef, HasOTPApp and HasElixir are whether the key is there, with whatever value.
 	HasRepo, HasRef, HasOTPApp, HasElixir bool
 	CoreOff                               bool // `core = false`
-	// ElixirFiles are the names of the [[elixir.files]] entries, "" for an entry without one.
-	ElixirFiles []string
 }
 
 // Lists reports whether `stacks` holds stack.
@@ -44,15 +42,7 @@ func (pc *Parsed) Written() Written {
 		}
 		w.HasStacks, w.StacksRefused = true, !isList || len(w.Stacks) != len(list)
 	}
-	value, ok := pc.raw["elixir"]
-	w.HasElixir = ok
-	table, _ := value.(map[string]any)
-	files, _ := table["files"].([]any)
-	for _, f := range files {
-		entry, _ := f.(map[string]any)
-		name, _ := entry["name"].(string)
-		w.ElixirFiles = append(w.ElixirFiles, name)
-	}
+	_, w.HasElixir = pc.raw["elixir"]
 	return w
 }
 

@@ -282,6 +282,25 @@ defmodule Buenzli.Credo.ForbiddenCallTest do
              lib("defmodule A do\n  def f(other), do: Map.put(other, :k, 1)\nend\n", [@first_var])
   end
 
+  test "first_arg_var passes the key __changed__, which only a map function can set" do
+    for call <- [
+          "Map.put(state, :__changed__, nil)",
+          "state |> Map.put(:__changed__, nil) |> render()",
+          "Map.merge(state, %{__changed__: nil})"
+        ] do
+      assert [] == lib("defmodule A do\n  def f(state), do: #{call}\nend\n", [@first_var])
+    end
+
+    for call <- [
+          "Map.put(state, key, nil)",
+          "state |> Map.put(:k, 1) |> render()",
+          "Map.merge(state, %{__changed__: nil, k: 1})",
+          "Map.merge(state, %{})"
+        ] do
+      assert [_] = lib("defmodule A do\n  def f(state), do: #{call}\nend\n", [@first_var])
+    end
+  end
+
   test "an imported call is reported through locals" do
     assert [_] = lib(one_call("ship(x, 200)"), [@imported])
   end

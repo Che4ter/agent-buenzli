@@ -307,3 +307,23 @@ func TestFilesSkipsTouchedFile(t *testing.T) {
 		t.Errorf("Files = %q, %v, want %q", got, err, want)
 	}
 }
+
+func TestTrackedNamed(t *testing.T) {
+	root := gitRepo(t)
+	writeFiles(t, root, map[string]string{
+		"go.mod": "", "a/go.mod": "", "a/not-go.mod": "", "a/gone/go.mod": "", "vendor/x/go.mod": "", "a/testdata/go.mod": "", "vendored/go.mod": "",
+	})
+	gitIn(t, root, "add", "-A")
+	writeFiles(t, root, map[string]string{"new/go.mod": ""})
+	if err := os.Remove(filepath.Join(root, "a", "gone", "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := TrackedNamed(t.Context(), root, "go.mod", "vendor", "testdata")
+	want := []string{filepath.Join(root, "a", "go.mod"), filepath.Join(root, "go.mod"), filepath.Join(root, "vendored", "go.mod")}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("TrackedNamed(go.mod) = %q, %v, want %q", got, err, want)
+	}
+	if got, err := TrackedNamed(t.Context(), filepath.Join(root, "missing"), "go.mod"); err == nil {
+		t.Errorf("TrackedNamed(no folder) = %q, nil, want an error", got)
+	}
+}

@@ -50,9 +50,9 @@ options = { vars = ["count", "folders", "globs"] }
 id = "staticcheck_conf"
 detect = "go.staticcheck_conf"
 scope = "project"
-message = "The staticcheck configuration of the module at {module} does not enable all the checks the Go rules cite (ST1000, ST1003, ST1016, ST1020, ST1021, ST1022)."
-fix = 'Ask the user; on a yes add the missing checks to the staticcheck.conf at {module}, keeping its other entries, or create it there with checks = ["inherit", "ST1000", "ST1003", "ST1016", "ST1020", "ST1021", "ST1022"] and initialisms = ["inherit"]; then run staticcheck once and show the count of findings.'
-options = { vars = ["module"] }
+message = "The staticcheck configuration of the module at {module} does not enable all the checks the Go rules cite ({checks})."
+fix = 'Ask the user; on a yes add the missing checks to the staticcheck.conf at {module}, keeping its other entries, or create it there with checks = ["inherit", {list}] and initialisms = ["inherit"]; then run staticcheck once and show the count of findings.'
+options = { vars = ["module", "checks", "list"] }
 
 # The commit check (staticcheck_commit) finds no working staticcheck for a module root: no tool
 # directive in go.mod and none on PATH, or the one on PATH is built with an older Go (one probe run

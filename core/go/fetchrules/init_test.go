@@ -19,7 +19,7 @@ func fakeElixir(present bool, err error) InitFunc {
 		if err != nil {
 			return InitPart{}, false, err
 		}
-		return InitPart{Stack: "elixir", Top: []string{`otp_app = "demo"`}, Body: "[elixir]\n\n[[elixir.files]]\nname    = \"digest.md\"\nsources = [\"stacks/elixir/rules/digest.md\"]\n"}, present, nil
+		return InitPart{Stack: "elixir", Top: []string{`otp_app = "demo"`}, Body: "[modules]\nelixir = [\"oban\"]\n"}, present, nil
 	}
 }
 
@@ -60,11 +60,10 @@ func TestInitContributorError(t *testing.T) {
 
 func TestInitOtherFlagRefused(t *testing.T) {
 	inits := map[string]InitFunc{"elixir": fakeElixir(true, nil)}
-	for _, extra := range [][]string{{"--check"}, {"--sha", strings.Repeat("a", 40)}, {"--elixir-config"}, {"--checkout", "x"}} {
+	for _, extra := range [][]string{{"--check"}, {"--needs"}, {"--request", "x"}, {"--convert"}} {
 		t.Run(strings.Join(extra[:1], " "), func(t *testing.T) {
 			root := t.TempDir()
-			code, so, stderr := initMain(t, inits, append([]string{"--init", "--root", root}, extra...)...)
-			stderr += so // --elixir-config answers on stdout (machine mode)
+			code, _, stderr := initMain(t, inits, append([]string{"--init", "--root", root}, extra...)...)
 			if code != 2 || !strings.Contains(stderr, "--init takes no other option than --root and --stack") {
 				t.Errorf("%v: code %d, stderr %q", extra, code, stderr)
 			}
@@ -89,7 +88,7 @@ func TestInitOutputParses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Elixir == nil || cfg.OTPApp == nil || *cfg.OTPApp != "demo" || len(cfg.Elixir.Files) != 1 {
+	if cfg.Elixir == nil || cfg.OTPApp == nil || *cfg.OTPApp != "demo" || len(cfg.Modules["elixir"]) != 1 {
 		t.Errorf("config %+v", cfg)
 	}
 	// the mode is exactly 0644 under the process umask (POSIX only: Windows has no such mode bits)
@@ -168,7 +167,7 @@ func TestInitStackFlagWithElixir(t *testing.T) {
 		t.Fatalf("code %d, stderr %q", code, stderr)
 	}
 	got := readToml(t, root)
-	if !strings.Contains(got, `stacks  = ["elixir", "android"]`) || strings.Contains(got, "repo") || strings.Contains(got, "ref ") {
+	if !strings.Contains(got, `stacks = ["elixir", "android"]`) || strings.Contains(got, "repo") || strings.Contains(got, "ref ") {
 		t.Errorf("got %q", got)
 	}
 	if _, err := projconfig.Load(root); err != nil {
@@ -244,7 +243,12 @@ func TestInitNotesPrintedAndEmptyBodySkipped(t *testing.T) {
 // TestInitSpecCommentTurnsTheUIOff: the commented [spec] lines, uncommented, are a config of a
 // project without a UI, and the comment names the section that takes the flow table's place.
 func TestInitSpecCommentTurnsTheUIOff(t *testing.T) {
-	cfg := accepted(t, "repo = \"r\"\nref = \"v1\"\nstacks = []\n"+strings.ReplaceAll(InitSpecComment, "\n# ", "\n"))
+	root := t.TempDir()
+	writeCfg(t, root, "repo = \"r\"\nref = \"v1\"\nstacks = []\n"+strings.ReplaceAll(InitSpecComment, "\n# ", "\n"))
+	cfg, err := projconfig.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if cfg.Spec.HasUI() {
 		t.Errorf("HasUI() = true after uncommenting %q, want false", InitSpecComment)
 	}

@@ -1,10 +1,12 @@
 package mixrefresh
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
 
@@ -12,10 +14,10 @@ import (
 // dependency, then "}" (Mix.Dep.Lock.write/2, lib/mix/lib/mix/dep/lock.ex, Elixir 1.20.5).
 var lockEntry = regexp.MustCompile(`^  "([^"\\]+)": \{`)
 
-// readLock reads the mix.lock of root: the text of each entry by the name of its dependency. A
+// readLock reads the mix.lock in files: the text of each entry by the name of its dependency. A
 // missing file and one of another shape are a *refresh.Refused.
-func readLock(root, to string) (map[string]string, error) {
-	data, found, err := readSource(root, mixLock, to)
+func readLock(ctx context.Context, files refreshplan.Files, to string) (map[string]string, error) {
+	data, found, err := readSource(ctx, files, mixLock, to)
 	if err != nil {
 		return nil, err
 	}

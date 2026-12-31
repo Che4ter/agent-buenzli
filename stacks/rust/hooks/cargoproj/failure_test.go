@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 )
 
 func TestFailure(t *testing.T) {
@@ -31,7 +33,7 @@ func TestFailure(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, detail := Failure(Output{Code: -1, Stderr: []byte(tc.stderr)}, tc.err, root, manifest)
+			got, detail := Failure(toolrun.Output{Code: -1, Stderr: []byte(tc.stderr)}, tc.err, root, manifest)
 			if got != tc.want || detail != tc.detail {
 				t.Errorf("Failure(%q, %v) = %s, %q, want %s, %q", tc.stderr, tc.err, got, detail, tc.want, tc.detail)
 			}

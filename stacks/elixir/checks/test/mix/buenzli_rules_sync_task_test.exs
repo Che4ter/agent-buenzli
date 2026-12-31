@@ -1,22 +1,49 @@
 defmodule Mix.Tasks.Buenzli.RulesSyncTest do
-  # Changes the working directory and swaps the Mix shell: global state, never async.
+  # Changes the working directory, the Mix project and the Mix shell: global state, never async.
+  # What the files hold, what is refused and what goes stale is tested where it is decided, in
+  # core/go/fetchrules (request_test.go, convert_test.go).
   use ExUnit.Case, async: false
 
   alias Buenzli.TomlFixture
   alias Mix.Tasks.Buenzli.RulesSync, as: Task
 
-  defmodule LegacyProject do
+  defmodule Demo do
+    @moduledoc false
+    def project, do: [app: :demo_app, version: "0.1.0", deps: []]
+  end
+
+  defmodule Legacy do
     @moduledoc false
     def project, do: [app: :demo_legacy, version: "0.1.0", rules: [files: []]]
   end
 
+  defmodule Nameless do
+    @moduledoc false
+    def project, do: [version: "0.1.0"]
+  end
+
+  defmodule Umbrella do
+    @moduledoc false
+    def project, do: [apps_path: "services", version: "0.1.0", deps: []]
+  end
+
+  defmodule PathDep do
+    @moduledoc false
+    def project,
+      do: [
+        app: :demo_app,
+        version: "0.1.0",
+        deps: [{:buenzli_elixir, path: "deps/buenzli_elixir"}]
+      ]
+  end
+
   # A consumer whose deps folder is `vendor/`: Mix reports the dependency at
   # `vendor/buenzli_elixir/stacks/elixir/checks` (the documented `subdir:`).
-  defmodule VendoredProject do
+  defmodule Vendored do
     @moduledoc false
     def project do
       [
-        app: :demo_vendored,
+        app: :demo_app,
         version: "0.1.0",
         deps_path: "vendor",
         deps: [{:buenzli_elixir, git: "u", subdir: "stacks/elixir/checks"}]
@@ -24,654 +51,341 @@ defmodule Mix.Tasks.Buenzli.RulesSyncTest do
     end
   end
 
-  @toml """
-  stacks = ["elixir"]
-  core = false
-
-  [[elixir.files]]
-  name = "testing.md"
-  sources = ["stacks/elixir/rules/testing.md"]
-  paths = ["test/**"]
-  """
-
   @moduletag :tmp_dir
 
-  @compare Path.expand("../fixtures/generators_compare", __DIR__)
+  @playbook %{
+    "core/rules/README.md" =>
+      "## Globs per stack\n\n| Stack | `core-demo.md` |\n|---|---|\n| Elixir | `lib/my_app/**` |\n",
+    "core/rules/core-demo.md" => "# Demo\n",
+    "stacks/elixir/rules/testing.md" => "---\npaths:\n  - \"test/**\"\n---\n# Testing\n",
+    "stacks/elixir/modules/oban.md" => "---\npaths:\n  - \"lib/**/workers/**\"\n---\n# Oban\n"
+  }
 
-  # The legacy generator token of the headers before 0.4.0, built from parts.
-  @legacy_token "mix " <> "guard" <> "rails.rules_sync"
-
-  @core_toml """
-  stacks = ["elixir"]
-  core = true
-  otp_app = "demo_app"
-
-  [[elixir.files]]
-  name = "testing.md"
-  sources = ["stacks/elixir/rules/testing.md"]
-  paths = ["test/**"]
-  """
-
-  setup %{tmp_dir: dir} do
-    # `deps/buenzli_elixir` is a git checkout (fetch-rules, the Elixir rule and the synthetic
-    # core rule of the comparison fixture), locked in mix.lock at its HEAD.
-    files =
-      @compare
-      |> Path.join("core")
-      |> TomlFixture.tree()
-      |> Map.new(fn {rel, text} -> {Path.join("core", rel), text} end)
-      |> Map.put("stacks/elixir/rules/testing.md", "# Testing\n\n- **T-01** x\n")
-
-    sha = TomlFixture.checkout!(Path.join(dir, "deps/buenzli_elixir"), files)
-    TomlFixture.lock!(dir, sha)
-    TomlFixture.write_toml!(dir, @toml)
-
+  setup %{tmp_dir: root} do
+    sha = TomlFixture.checkout!(Path.join(root, "deps/buenzli_elixir"), @playbook)
+    TomlFixture.lock!(root, sha)
+    TomlFixture.write_toml!(root, "stacks = [\"elixir\"]\n")
+    # a repository of its own: the package's one ignores the test folders, which the task tells
+    {_, 0} = System.cmd("git", ["init", "-q"], cd: root)
     Mix.shell(Mix.Shell.Process)
     on_exit(fn -> Mix.shell(Mix.Shell.IO) end)
-
-    config = [
-      files: [{"testing.md", sources: ["stacks/elixir/rules/testing.md"], paths: ["test/**"]}]
-    ]
-
-    {:ok, config: config}
+    {:ok, sha: sha}
   end
 
-  test "writes the files, then --check passes, then drift fails", %{tmp_dir: dir, config: config} do
-    File.cd!(dir, fn ->
-      Task.run([], config)
-      assert_received {:mix_shell, :info, ["rules (elixir): wrote 2 files"]}
+  test "writes, then --check passes, then drift is exit 1", %{tmp_dir: root, sha: sha} do
+    assert run(root, []) == ["rules: wrote 3 files"]
+    testing = read(root, "testing.md")
+    assert testing =~ "<!-- GENERATED v1 by mix buenzli.rules_sync;"
+    assert testing =~ "\n  buenzli_elixir #{sha} stacks/elixir/rules/testing.md\n"
+    assert read(root, "core-demo.md") =~ ~s("lib/demo_app/**")
 
-      assert File.read!(".claude/rules/testing.md") =~
-               "<!-- GENERATED v1 by mix buenzli.rules_sync;"
+    assert run(root, ["--check"]) == ["rules: generated files are up to date"]
 
-      flush_shell()
-      Task.run(["--check"], config)
+    File.write!(Path.join(root, ".claude/rules/testing.md"), testing <> "changed\n")
+    assert catch_exit(run(root, ["--check"])) == {:shutdown, 1}
 
-      # One line per writer: the relayed fetch-rules line unchanged, then the task's own.
-      assert Enum.filter(shell_lines(), &String.starts_with?(&1, "rules")) == [
-               "rules (elixir): generated files are up to date",
-               "rules: generated files are up to date"
-             ]
+    assert lines() == [
+             "rules: .claude/rules/testing.md is changed",
+             "Run `mix buenzli.rules_sync` to regenerate."
+           ]
 
-      edit!(".claude/rules/testing.md")
-      error = assert_raise Mix.Error, fn -> Task.run(["--check"], config) end
-      assert error.message =~ "rules (elixir): .claude/rules/testing.md is changed"
-      assert error.message =~ "mix buenzli.rules_sync"
-    end)
+    assert Path.wildcard(Path.join(Mix.Project.build_path(), "buenzli/request-*")) == []
   end
 
-  describe "a token beside a glob" do
-    @oban [
-      files: [
-        {"oban.md",
-         sources: ["stacks/elixir/rules/testing.md"], paths: [:oban_workers, "config/config.exs"]}
-      ]
-    ]
+  test "packages, edits, an overlay and workers reach the files", %{tmp_dir: root} do
+    write!(root, "deps/phoenix/usage-rules/testing.md", "# Upstream\n\nold\n")
 
-    @told ~s|rules (elixir): .claude/rules/oban.md: ":oban_workers" finds no file with | <>
-            "`use Oban.Worker` or `use Oban.Pro.Worker`; only its globs apply"
-
-    test "a token without a match beside a glob prints one line", %{tmp_dir: dir} do
-      File.cd!(dir, fn ->
-        Task.run([], @oban)
-        assert Enum.filter(shell_lines(), &(&1 =~ ":oban_workers")) == [@told]
-      end)
-    end
-
-    test "--check prints the line too and still passes", %{tmp_dir: dir} do
-      File.cd!(dir, fn ->
-        Task.run([], @oban)
-        flush_shell()
-        Task.run(["--check"], @oban)
-        assert Enum.filter(shell_lines(), &(&1 =~ ":oban_workers")) == [@told]
-      end)
-    end
-
-    test "--check prints the line before it reports drift", %{tmp_dir: dir} do
-      File.cd!(dir, fn ->
-        Task.run([], @oban)
-        flush_shell()
-        edit!(".claude/rules/oban.md")
-        error = assert_raise Mix.Error, fn -> Task.run(["--check"], @oban) end
-        assert error.mix == 1
-        assert Enum.filter(shell_lines(), &(&1 =~ ":oban_workers")) == [@told]
-      end)
-    end
-
-    test "no line when a worker exists", %{tmp_dir: dir} do
-      File.cd!(dir, fn ->
-        File.mkdir_p!("lib/app")
-        File.write!("lib/app/a_worker.ex", "defmodule A do\n  use Oban.Worker\nend\n")
-
-        for argv <- [[], ["--check"]] do
-          Task.run(argv, @oban)
-          refute Enum.any?(shell_lines(), &(&1 =~ ":oban_workers"))
-        end
-      end)
-    end
-
-    test "no line without the token", %{tmp_dir: dir, config: config} do
-      File.cd!(dir, fn ->
-        Task.run([], config)
-        refute Enum.any?(shell_lines(), &(&1 =~ ":oban_workers"))
-      end)
-    end
-  end
-
-  test "a hand-written file at a generated name exits 2 on a write and under --check", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.cd!(dir, fn ->
-      File.mkdir_p!(".claude/rules")
-      File.write!(".claude/rules/testing.md", "# team testing rules\n")
-
-      for argv <- [[], ["--check"]] do
-        error = assert_raise Mix.Error, fn -> Task.run(argv, config) end
-        assert error.mix == 2
-        assert error.message =~ "testing.md has no GENERATED header (a hand-written file)"
-        assert File.read!(".claude/rules/testing.md") == "# team testing rules\n"
-        refute File.exists?(".claude/rules/glob-table.json")
-      end
-    end)
-  end
-
-  test "the unverified warning is printed once per run, not once per fetch-rules call", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.cd!(dir, fn ->
-      for argv <- [[], ["--check"]] do
-        Task.run(argv, config)
-
-        warnings = flush_errors()
-
-        assert warnings ==
-                 [
-                   "buenzli.rules_sync: BUENZLI_BIN is used without a checksum check " <>
-                     "(BUENZLI_BIN_UNVERIFIED=1)"
-                 ]
-
-        flush_shell()
-      end
-    end)
-  end
-
-  test "a missing source exits 2 with the deps.get hint and writes nothing", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.rm_rf!(Path.join(dir, "deps/buenzli_elixir"))
-
-    File.cd!(dir, fn ->
-      error = assert_raise Mix.Error, fn -> Task.run([], config) end
-      assert error.mix == 2
-      assert error.message =~ "mix deps.get"
-      refute File.exists?(".claude/rules")
-    end)
-  end
-
-  test "--check: a setup error exits 2, drift exits 1", %{tmp_dir: dir, config: config} do
-    File.cd!(dir, fn ->
-      Task.run([], config)
-      flush_shell()
-      edit!(".claude/rules/testing.md")
-      drift = assert_raise Mix.Error, fn -> Task.run(["--check"], config) end
-      assert drift.mix == 1
-
-      File.rm_rf!("deps/buenzli_elixir")
-      error = assert_raise Mix.Error, fn -> Task.run(["--check"], config) end
-      assert error.mix == 2
-      assert error.message =~ "mix deps.get"
-    end)
-  end
-
-  test "bad argv and a missing config exit 2", %{tmp_dir: dir, config: config} do
-    File.cd!(dir, fn ->
-      for argv <- [["--nope"], ["extra"], ["--check", "extra"]] do
-        error = assert_raise Mix.Error, fn -> Task.run(argv, config) end
-        assert error.mix == 2
-        assert error.message =~ "usage: mix buenzli.rules_sync [--check]"
-      end
-
-      error = assert_raise Mix.Error, fn -> Task.run([], nil) end
-      assert error.mix == 2
-      assert error.message =~ "no config given"
-    end)
-  end
-
-  test "a malformed rules config exits 2 with a message, for write and --check", %{tmp_dir: dir} do
-    File.cd!(dir, fn ->
-      for config <- [[filez: []], [files: [{"a.md", sources: "x"}]]], argv <- [[], ["--check"]] do
-        error = assert_raise Mix.Error, fn -> Task.run(argv, config) end
-        assert error.mix == 2
-        assert error.message =~ "invalid rule config (buenzli.toml)"
-      end
-    end)
-  end
-
-  test "a write deletes and reports generated files that are no longer configured", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.cd!(dir, fn ->
-      File.mkdir_p!(".claude/rules")
-
-      File.write!(
-        ".claude/rules/retired.md",
-        "<!-- GENERATED v1 by mix buenzli.rules_sync; x. Sources, in order:\n  a b c\n-->\n"
+    lock =
+      String.replace(
+        File.read!(Path.join(root, "mix.lock")),
+        "%{\n",
+        "%{\n  \"phoenix\": {:hex, :phoenix, \"1.8.1\", \"x\"},\n"
       )
 
-      File.write!(".claude/rules/mine.md", "# mine\n")
-      Task.run([], config)
+    write!(root, "mix.lock", lock)
 
-      assert_received {:mix_shell, :info,
-                       ["rules (elixir): deleted .claude/rules/retired.md" <> _]}
-
-      refute File.exists?(".claude/rules/retired.md")
-      assert File.exists?(".claude/rules/mine.md")
-    end)
-  end
-
-  test "an unknown header version in the output folder raises and writes nothing", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.cd!(dir, fn ->
-      File.mkdir_p!(".claude/rules")
-      File.write!(".claude/rules/future.md", "<!-- GENERATED v2 by x; y\n-->\n")
-      error = assert_raise Mix.Error, fn -> Task.run([], config) end
-      assert error.mix == 2
-      assert error.message =~ "unknown generated-header version v2"
-      refute File.exists?(".claude/rules/testing.md")
-    end)
-  end
-
-  test "an unexpected raise exits 2 with a message, never 1 (drift)", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.cd!(dir, fn ->
-      File.mkdir_p!("rules")
-      File.write!("rules/upstream_edits.exs", ~s|raise "boom"|)
-
-      for argv <- [[], ["--check"]] do
-        error = assert_raise Mix.Error, fn -> Task.run(argv, config) end
-        assert error.mix == 2
-        assert error.message =~ "boom"
-      end
-    end)
-  end
-
-  test "a raise while resolving the binary exits 2 with a message, never 1", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.cd!(dir, fn ->
-      for argv <- [[], ["--check"]] do
-        error =
-          assert_raise Mix.Error, fn ->
-            Task.run(argv, config, fn _root, _playbook -> raise "boom" end)
-          end
-
-        assert error.mix == 2
-        assert error.message =~ "unexpected failure resolving the binary (RuntimeError)"
-        assert error.message =~ "Nothing was written."
-      end
-
-      refute File.exists?(".claude/rules/testing.md")
-    end)
-  end
-
-  test "a symlinked target exits 2 and the link target stays untouched", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.cd!(dir, fn ->
-      File.write!("outside.txt", "precious")
-      File.mkdir_p!(".claude/rules")
-      File.ln_s!(Path.join(dir, "outside.txt"), ".claude/rules/testing.md")
-
-      error = assert_raise Mix.Error, fn -> Task.run([], config) end
-      assert error.mix == 2
-      assert error.message =~ "symlink"
-      assert File.read!("outside.txt") == "precious"
-    end)
-  end
-
-  test "run/1 reads buenzli.toml: write, then --check passes", %{tmp_dir: dir} do
-    TomlFixture.write_toml!(dir, @toml)
-    TomlFixture.checkout!(Path.join(dir, "deps/buenzli_elixir"))
-
-    File.cd!(dir, fn ->
-      Task.run([])
-      assert_received {:mix_shell, :info, ["rules (elixir): wrote 2 files"]}
-      assert File.read!(".claude/rules/testing.md") =~ "T-01"
-      assert File.read!(".claude/rules/glob-table.json") =~ "test/**"
-
-      Task.run(["--check"])
-      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
-    end)
-  end
-
-  test "run/1 resolves the checkout through deps_paths (a relocated deps folder)", %{
-    tmp_dir: dir
-  } do
-    TomlFixture.write_toml!(dir, @toml)
-    File.rename!(Path.join(dir, "deps"), Path.join(dir, "vendor"))
-    checkout = Path.join(dir, "vendor/buenzli_elixir")
-    TomlFixture.checkout!(checkout)
-    File.mkdir_p!(Path.join(checkout, "stacks/elixir/checks"))
-
-    as_only_project(VendoredProject, Path.join(dir, "mix.exs"), fn ->
-      File.cd!(dir, fn ->
-        Task.run([])
-        assert_received {:mix_shell, :info, ["rules (elixir): wrote 2 files"]}
-        assert File.read!(".claude/rules/testing.md") =~ "T-01"
-      end)
-    end)
-  end
-
-  test "missing deps/buenzli_elixir exits 2 naming the folder and mix deps.get", %{tmp_dir: dir} do
-    TomlFixture.write_toml!(dir, @toml)
-    File.rm_rf!(Path.join(dir, "deps/buenzli_elixir"))
-
-    File.cd!(dir, fn ->
-      for argv <- [[], ["--check"]] do
-        error = assert_raise Mix.Error, fn -> Task.run(argv) end
-        assert error.mix == 2
-        assert error.message =~ "deps/buenzli_elixir"
-        assert error.message =~ "mix deps.get"
-      end
-
-      refute File.exists?(".claude/rules")
-    end)
-  end
-
-  test "a buenzli.toml error is reported as buenzli.toml, not rules:", %{tmp_dir: dir} do
-    TomlFixture.write_toml!(dir, String.replace(@toml, ~s("test/**"), ~s(":foo")))
-    TomlFixture.checkout!(Path.join(dir, "deps/buenzli_elixir"))
-
-    File.cd!(dir, fn ->
-      error = assert_raise Mix.Error, fn -> Task.run([]) end
-      assert error.mix == 2
-      assert error.message =~ "invalid rule config (buenzli.toml)"
-      assert error.message =~ "':foo'"
-      refute error.message =~ "`rules:`"
-      refute File.exists?(".claude/rules")
-    end)
-  end
-
-  test "a rules: key in mix.exs is refused with the migration pointer", %{tmp_dir: dir} do
-    TomlFixture.write_toml!(dir, @toml)
-    TomlFixture.checkout!(Path.join(dir, "deps/buenzli_elixir"))
-    Mix.Project.push(LegacyProject, Path.join(dir, "mix.exs"))
-
-    try do
-      File.cd!(dir, fn ->
-        error = assert_raise Mix.Error, fn -> Task.run([]) end
-        assert error.mix == 2
-        assert error.message =~ "`rules:` in mix.exs"
-        assert error.message =~ "0.4.0 entry of the playbook's CHANGELOG.md"
-        refute File.exists?(".claude/rules")
-      end)
-    after
-      Mix.Project.pop()
-    end
-  end
-
-  test "one run writes elixir and core files", %{tmp_dir: dir} do
-    TomlFixture.write_toml!(dir, @core_toml)
-
-    File.cd!(dir, fn ->
-      Task.run([])
-      assert File.read!(".claude/rules/testing.md") =~ "T-01"
-      core = File.read!(".claude/rules/core-demo.md")
-      assert core =~ "<!-- GENERATED v1 by core/scripts/fetch-rules;"
-      assert core =~ ~s("lib/demo_app/**")
-      refute core =~ "my_app"
-
-      table = JSON.decode!(File.read!(".claude/rules/glob-table.json"))
-      assert table["testing.md"] == ["test/**"]
-      assert table["core-demo.md"] == ["lib/demo_app/**", "test/**"]
-
-      flush_shell()
-      Task.run(["--check"])
-      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
-    end)
-  end
-
-  test "a symlinked core output exits 2 under --check and a write leaves no partial write", %{
-    tmp_dir: dir
-  } do
-    TomlFixture.write_toml!(dir, @core_toml)
-
-    File.cd!(dir, fn ->
-      Task.run([])
-      # Same content, not a GENERATED *.md: only the symlink differs.
-      File.cp!(".claude/rules/core-demo.md", ".claude/rules/core-demo.keep")
-      kept = File.read!(".claude/rules/core-demo.keep")
-      File.rm!(".claude/rules/core-demo.md")
-      File.ln_s!("core-demo.keep", ".claude/rules/core-demo.md")
-
-      error = assert_raise Mix.Error, fn -> Task.run(["--check"]) end
-      assert error.mix == 2
-      assert error.message =~ "symlink"
-
-      edit!(".claude/rules/testing.md")
-      edited = File.read!(".claude/rules/testing.md")
-      error = assert_raise Mix.Error, fn -> Task.run([]) end
-      assert error.mix == 2
-      assert File.read!(".claude/rules/testing.md") == edited
-      assert File.read!(".claude/rules/core-demo.keep") == kept
-    end)
-  end
-
-  test "core checkout error writes nothing", %{tmp_dir: dir} do
-    TomlFixture.write_toml!(dir, @core_toml)
-    File.write!(Path.join(dir, "deps/buenzli_elixir/core/rules/core-stray.md"), "# stray\n")
-
-    File.cd!(dir, fn ->
-      for argv <- [[], ["--check"]] do
-        error = assert_raise Mix.Error, fn -> Task.run(argv) end
-        assert error.mix == 2
-        assert error.message =~ "fetch-rules: "
-        assert error.message =~ "uncommitted changes"
-      end
-
-      refute File.exists?(".claude/rules")
-    end)
-  end
-
-  test "check reports drift of both generators", %{tmp_dir: dir} do
-    TomlFixture.write_toml!(dir, @core_toml)
-
-    File.cd!(dir, fn ->
-      Task.run([])
-      flush_shell()
-      edit!(".claude/rules/testing.md")
-      edit!(".claude/rules/core-demo.md")
-
-      error = assert_raise Mix.Error, fn -> Task.run(["--check"]) end
-      assert error.mix == 1
-      assert error.message =~ ".claude/rules/testing.md is changed"
-      assert_received {:mix_shell, :info, ["rules: .claude/rules/core-demo.md is changed"]}
-    end)
-  end
-
-  test "check reports core drift alone as exit 1", %{tmp_dir: dir} do
-    TomlFixture.write_toml!(dir, @core_toml)
-
-    File.cd!(dir, fn ->
-      Task.run([])
-      flush_shell()
-      # Only the body changes: the header stays, so the Elixir glob table stays current.
-      File.write!(".claude/rules/core-demo.md", "extra line\n", [:append])
-
-      error = assert_raise Mix.Error, fn -> Task.run(["--check"]) end
-      assert error.mix == 1
-      assert error.message =~ "fetch-rules drifted (listed above)"
-      assert String.starts_with?(error.message, "rules (elixir): ")
-      assert error.message =~ "mix buenzli.rules_sync"
-      refute error.message =~ "glob-table.json"
-      assert_received {:mix_shell, :info, ["rules: .claude/rules/core-demo.md is changed"]}
-      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
-    end)
-  end
-
-  test "a write with drifted core files prints no drift lines", %{tmp_dir: dir} do
-    TomlFixture.write_toml!(dir, @core_toml)
-
-    File.cd!(dir, fn ->
-      Task.run([])
-      edit!(".claude/rules/core-demo.md")
-      flush_shell()
-
-      Task.run([])
-      lines = shell_lines()
-      refute Enum.any?(lines, &(&1 =~ "to regenerate.")), inspect(lines)
-      refute Enum.any?(lines, &(&1 =~ ~r/ is (changed|missing|extra)$/)), inspect(lines)
-      assert File.read!(".claude/rules/core-demo.md") =~ "DEMO-01"
-    end)
-  end
-
-  test "legacy token file is overwritten on write and reported by check", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.cd!(dir, fn ->
-      File.mkdir_p!(".claude/rules")
-
-      File.write!(
-        ".claude/rules/testing.md",
-        "<!-- GENERATED v1 by #{@legacy_token}; x. Sources, in order:\n  a b c\n-->\n\nold\n"
-      )
-
-      error = assert_raise Mix.Error, fn -> Task.run(["--check"], config) end
-      assert error.mix == 1
-      assert error.message =~ ".claude/rules/testing.md is changed"
-
-      Task.run([], config)
-      assert File.read!(".claude/rules/testing.md") =~ "GENERATED v1 by mix buenzli.rules_sync;"
-
-      flush_shell()
-      Task.run(["--check"], config)
-      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
-    end)
-  end
-
-  test "legacy token file no longer configured is pruned, and check exits 0 right after", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    File.cd!(dir, fn ->
-      File.mkdir_p!(".claude/rules")
-
-      File.write!(
-        ".claude/rules/retired.md",
-        "---\npaths:\n  - \"old/**\"\n---\n" <>
-          "<!-- GENERATED v1 by #{@legacy_token}; x. Sources, in order:\n  a b c\n-->\n"
-      )
-
-      File.write!(".claude/rules/glob-table.json", ~s({"retired.md": ["old/**"]}\n))
-
-      error = assert_raise Mix.Error, fn -> Task.run(["--check"], config) end
-      assert error.mix == 1
-      assert error.message =~ ".claude/rules/retired.md is extra"
-
-      Task.run([], config)
-
-      assert_received {:mix_shell, :info,
-                       ["rules (elixir): deleted .claude/rules/retired.md" <> _]}
-
-      refute File.exists?(".claude/rules/retired.md")
-      refute Map.has_key?(JSON.decode!(File.read!(".claude/rules/glob-table.json")), "retired.md")
-
-      flush_shell()
-      Task.run(["--check"], config)
-      assert_received {:mix_shell, :info, ["rules (elixir): generated files are up to date"]}
-    end)
-  end
-
-  test "a fetch-rules exit other than 0, 1, 2 is exit 2", %{tmp_dir: dir, config: config} do
-    TomlFixture.put_bin!(TomlFixture.fake_bin!(Path.join(dir, "fake/buenzli"), "", 120))
-
-    File.cd!(dir, fn ->
-      for argv <- [[], ["--check"]] do
-        error = assert_raise Mix.Error, fn -> Task.run(argv, config) end
-        assert error.mix == 2
-        assert error.message =~ "fetch-rules exited with 120"
-      end
-
-      refute File.exists?(".claude/rules/testing.md")
-    end)
-  end
-
-  test "a fetch-rules failure without an error line reports the exit code, not a warning", %{
-    tmp_dir: dir,
-    config: config
-  } do
-    TomlFixture.put_bin!(
-      TomlFixture.fake_bin!(
-        Path.join(dir, "fake/buenzli"),
-        "fetch-rules: warning: x\nfetch-rules: deleted y\n",
-        2
-      )
+    write!(
+      root,
+      "own/edits.exs",
+      ~s([%{source: "phoenix:testing", action: :drop, match: "old\\n", reason: "r"}])
     )
 
-    File.cd!(dir, fn ->
-      for argv <- [[], ["--check"]] do
-        error = assert_raise Mix.Error, fn -> Task.run(argv, config) end
-        assert error.mix == 2
-        assert error.message =~ "fetch-rules exited with 2"
-        refute error.message =~ "warning: x"
-        refute error.message =~ "deleted y"
-        assert_received {:mix_shell, :info, ["fetch-rules: warning: x"]}
-        flush_shell()
-      end
-    end)
+    write!(root, "rules/house/testing.md", "# House\n")
+    write!(root, "lib/demo_app/a.ex", "defmodule A do\n  use Oban.Worker\nend\n")
+    write!(root, "lib/demo_app/b.ex", "defmodule B do\n  use Oban.Pro.Worker, queue: :b\nend\n")
+    write!(root, "lib/demo_app/c.ex", "defmodule C do\n  use Oban.Pro.WorkerPool\nend\n")
+    write!(root, "lib/demo_app/d.ex", "defmodule D do\n  use Oban.Other.Worker\nend\n")
+
+    TomlFixture.write_toml!(root, """
+    stacks = ["elixir"]
+    [modules]
+    elixir = ["oban"]
+    [elixir]
+    edits_file = "own/edits.exs"
+    [overrides."testing.md"]
+    upstream = ["phoenix:testing"]
+    [overrides."oban.md"]
+    add_paths = [":oban_workers"]
+    """)
+
+    run(root, [])
+    testing = read(root, "testing.md")
+    assert testing =~ "\n  phoenix 1.8.1 usage-rules/testing.md\n"
+    assert String.ends_with?(testing, "-->\n\n# Upstream\n\n# Testing\n\n# House\n")
+
+    assert table(root)["oban.md"] == [
+             "lib/**/workers/**",
+             "lib/demo_app/a.ex",
+             "lib/demo_app/b.ex"
+           ]
   end
 
-  # Mix resolves `deps_paths/0` of a pushed project as a child of the bottom project (this
-  # package, which has no :buenzli_elixir dependency), so the fixture must be the only project
-  # on the stack. The package's own project is pushed back afterwards (its post_config stays
-  # in the Mix state).
-  defp as_only_project(module, file, fun) do
+  test "an umbrella: the globs and the workers per app, with the folder Mix names", %{
+    tmp_dir: root
+  } do
+    for app <- ["shop", "shop_web"] do
+      write!(root, "services/#{app}/mix.exs", """
+      defmodule #{Macro.camelize(app)}.RulesSyncTestProject do
+        use Mix.Project
+        def project, do: [app: :#{app}, version: "0.1.0"]
+      end
+      """)
+    end
+
+    write!(root, "services/shop/lib/shop/a.ex", "defmodule ShopA do\n  use Oban.Worker\nend\n")
+
+    TomlFixture.write_toml!(root, """
+    stacks = ["elixir"]
+    [modules]
+    elixir = ["oban"]
+    [overrides."oban.md"]
+    paths = [":oban_workers"]
+    """)
+
+    run(root, [], Umbrella)
+
+    assert table(root) == %{
+             "core-demo.md" => ["services/shop/lib/shop/**"],
+             "testing.md" => ["services/shop/test/**", "services/shop_web/test/**"],
+             "oban.md" => ["services/shop/lib/shop/a.ex"]
+           }
+  end
+
+  test "a relocated deps folder with the documented subdir", %{tmp_dir: root} do
+    File.rename!(Path.join(root, "deps"), Path.join(root, "vendor"))
+    File.mkdir_p!(Path.join(root, "vendor/buenzli_elixir/stacks/elixir/checks"))
+    assert run(root, [], Vendored) == ["rules: wrote 3 files"]
+  end
+
+  test "--convert rewrites the old list; without it the list is refused by name", %{tmp_dir: root} do
+    toml = """
+    stacks = ["elixir"]
+    otp_app = "demo_app"
+
+    [[elixir.files]]
+    name = "testing.md"
+    sources = ["stacks/elixir/rules/testing.md"]
+    paths = ["test/**", "config/test.exs"]
+    """
+
+    TomlFixture.write_toml!(root, toml)
+
+    for argv <- [[], ["--check"]] do
+      assert refused(root, argv) =~ "run `mix buenzli.rules_sync --convert`"
+    end
+
+    assert ["buenzli.toml: 1 entries of [[elixir.files]] became 0 modules and 0 overrides" | _] =
+             run(root, ["--convert"])
+
+    assert File.read!(Path.join(root, "buenzli.toml")) == "stacks = [\"elixir\"]\n"
+    refute File.exists?(Path.join(root, ".claude"))
+    assert run(root, []) == ["rules: wrote 3 files"]
+  end
+
+  describe "exit 2, nothing written" do
+    test "usage", %{tmp_dir: root} do
+      for argv <- [["--nope"], ["extra"], ["--check", "extra"], ["--check", "--convert"]] do
+        assert refused(root, argv) == "usage: mix buenzli.rules_sync [--check | --convert]"
+      end
+    end
+
+    test "a rules: key in mix.exs", %{tmp_dir: root} do
+      assert refused(root, [], Legacy) =~ "`rules:` in mix.exs is no longer read"
+    end
+
+    test "a project without a name", %{tmp_dir: root} do
+      assert refused(root, [], Nameless) =~ "mix.exs names no `app:`"
+    end
+
+    test "a dependency that is not fetched", %{tmp_dir: root} do
+      File.rm_rf!(Path.join(root, "deps/buenzli_elixir"))
+      message = refused(root, [])
+      assert message =~ "the playbook checkout deps/buenzli_elixir has no core/ folder"
+      assert message =~ "mix deps.get"
+    end
+
+    test "a dependency without a commit", %{tmp_dir: root} do
+      write!(root, "mix.lock", "%{}\n")
+      assert refused(root, []) =~ "is not in mix.lock"
+      assert refused(root, [], PathDep) =~ "path dependencies carry no commit"
+    end
+
+    test "a dirty checkout, in the words of the binary", %{tmp_dir: root} do
+      write!(root, "deps/buenzli_elixir/core/rules/core-stray.md", "# stray\n")
+      assert refused(root, []) =~ ~r/\Afetch-rules: .*uncommitted changes/
+    end
+
+    test "an invalid buenzli.toml, in the words of the binary", %{tmp_dir: root} do
+      TomlFixture.write_toml!(root, "stacks = [\"elixir\"]\nnope = 1\n")
+      assert refused(root, []) =~ ~r/\Afetch-rules: buenzli.toml: .*nope/
+    end
+
+    test "the edits file", %{tmp_dir: root} do
+      write!(root, "rules/upstream_edits.exs", ~s|raise "boom"|)
+      assert refused(root, []) =~ "unexpected failure (RuntimeError): boom"
+
+      for text <- ["%{}", "[1]"] do
+        write!(root, "rules/upstream_edits.exs", text)
+        assert refused(root, []) =~ "rules/upstream_edits.exs must evaluate to a list of maps"
+      end
+
+      write!(
+        root,
+        "rules/upstream_edits.exs",
+        "[%{source: \"a:b\", action: :move, match: \"x\"}]"
+      )
+
+      assert refused(root, []) =~ "edit #1: needs an action, replace or drop"
+
+      File.rm!(Path.join(root, "rules/upstream_edits.exs"))
+      File.mkdir_p!(Path.join(root, "rules/upstream_edits.exs"))
+      assert refused(root, []) =~ "does not exist or is not a file"
+
+      TomlFixture.write_toml!(
+        root,
+        "stacks = [\"elixir\"]\n[elixir]\nedits_file = \"none.exs\"\n"
+      )
+
+      assert refused(root, []) =~ ~s(the edits_file "none.exs" does not exist)
+    end
+
+    test "a binary that fails otherwise, or is of another release", %{tmp_dir: root} do
+      needs = ~s({"version":1,"packages":[],"edits_file":"e","edits_file_set":false,"lists":[]})
+
+      for {stdout, stderr, status, want} <- [
+            {"", "", 120, "fetch-rules exited with 120"},
+            {"", "fetch-rules: warning: x\nfetch-rules: deleted y\n", 2,
+             "fetch-rules exited with 2"},
+            {"{}", "", 0, "does not answer as this version of :buenzli_elixir expects"},
+            {"text", "", 0, "does not answer"},
+            {String.replace(needs, "1", "2", global: false), "", 0, "does not answer"}
+          ] do
+        TomlFixture.put_bin!(
+          TomlFixture.fake_bin!(Path.join(root, "fake/buenzli"), stdout, status, stderr)
+        )
+
+        assert refused(root, []) =~ want
+      end
+    end
+  end
+
+  test "the binary gets the request as a file, and its last failure is the message", %{
+    tmp_dir: root
+  } do
+    needs = ~s({"version":1,"packages":[],"edits_file":"e","edits_file_set":false,"lists":[]})
+    bin = Path.join(root, "fake/buenzli")
+
+    write!(root, "fake/buenzli", """
+    #!/bin/sh
+    case "$*" in
+      *--needs*) printf '%s' '#{needs}' ;;
+      *) cp "$5" '#{bin}.request'; echo 'rules: a line'; echo 'fetch-rules: it is refused'; exit 2 ;;
+    esac
+    """)
+
+    File.chmod!(bin, 0o755)
+    TomlFixture.put_bin!(bin)
+    assert refused(root, ["--check"]) == "fetch-rules: it is refused"
+    assert lines() == ["rules: a line"]
+
+    assert %{
+             "version" => 1,
+             "app" => "demo_app",
+             "formerly" => [_],
+             "edits" => [],
+             "lists" => %{}
+           } =
+             JSON.decode!(File.read!(bin <> ".request"))
+  end
+
+  test "the unverified warning is printed once per run", %{tmp_dir: root} do
+    run(root, [])
+
+    assert errors() == [
+             "buenzli.rules_sync: BUENZLI_BIN is used without a checksum check (BUENZLI_BIN_UNVERIFIED=1)"
+           ]
+  end
+
+  test "no module of the package globs on its own" do
+    lib = Path.expand("../../lib", __DIR__)
+
+    offenders =
+      for rel <- Buenzli.Files.list(lib, "**/*.ex"),
+          rel != "buenzli/files.ex",
+          File.read!(Path.join(lib, rel)) =~ ~r/Path\.wildcard\(|:filelib\./,
+          do: rel
+
+    assert offenders == []
+  end
+
+  # Runs the task in `root` as the only Mix project and returns the lines it printed. Mix resolves
+  # the deps of a pushed project as a child of the bottom one, so the package's own project leaves
+  # the stack and comes back afterwards.
+  defp run(root, argv, project \\ Demo) do
     %{name: name, file: own_file} = Mix.Project.pop()
-    Mix.Project.push(module, file)
+    Mix.Project.push(project, Path.join(root, "mix.exs"))
 
     try do
-      fun.()
+      File.cd!(root, fn -> Task.run(argv) end)
     after
       Mix.Project.pop()
       Mix.Project.push(name, own_file)
     end
+
+    lines()
   end
 
-  defp flush_errors(acc \\ []) do
-    receive do
-      {:mix_shell, :error, [line]} -> flush_errors([line | acc])
-    after
-      0 -> Enum.reverse(acc)
-    end
+  defp refused(root, argv, project \\ Demo) do
+    before = tree(root)
+    error = assert_raise Mix.Error, fn -> run(root, argv, project) end
+    assert error.mix == 2
+    assert tree(root) == before
+    error.message
   end
 
-  defp shell_lines do
+  defp lines do
     receive do
-      {:mix_shell, _, [line]} -> [line | shell_lines()]
+      {:mix_shell, :info, [line]} -> [line | lines()]
     after
       0 -> []
     end
   end
 
-  # Drift keeps the generated header (a header-less file at a generated name is refused instead).
-  defp edit!(path), do: File.write!(path, File.read!(path) <> "changed\n")
-
-  defp flush_shell do
+  defp errors do
     receive do
-      {:mix_shell, _, _} -> flush_shell()
+      {:mix_shell, :error, [line]} -> [line | errors()]
     after
-      0 -> :ok
+      0 -> []
     end
+  end
+
+  defp tree(root), do: root |> TomlFixture.tree() |> Map.reject(fn {rel, _} -> rel =~ "fake/" end)
+  defp read(root, name), do: File.read!(Path.join([root, ".claude/rules", name]))
+  defp table(root), do: JSON.decode!(read(root, "glob-table.json"))
+
+  defp write!(root, rel, text) do
+    path = Path.join(root, rel)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, text)
   end
 end

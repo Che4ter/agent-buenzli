@@ -21,6 +21,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/internal/rusttest"
 )
@@ -158,7 +159,7 @@ func ended(success bool) []byte {
 // printed is what the stub of Clippy prints and returns.
 type printed struct {
 	lines [][]byte
-	out   cargoproj.Output
+	out   toolrun.Output
 	err   error
 	after func() // runs when the lines are out
 }
@@ -168,13 +169,13 @@ type printed struct {
 type cargoStub struct {
 	t          *testing.T
 	workspaces []cargoproj.Metadata
-	metadata   func(cargoproj.Call) (cargoproj.Output, error) // nil: from workspaces
-	clippy     func(cargoproj.Call) printed
-	calls      []cargoproj.Call
+	metadata   func(toolrun.Call) (toolrun.Output, error) // nil: from workspaces
+	clippy     func(toolrun.Call) printed
+	calls      []toolrun.Call
 	deadlines  []time.Time
 }
 
-func (s *cargoStub) run(ctx context.Context, c cargoproj.Call) (cargoproj.Output, error) {
+func (s *cargoStub) run(ctx context.Context, c toolrun.Call) (toolrun.Output, error) {
 	s.calls = append(s.calls, c)
 	dl, _ := ctx.Deadline()
 	s.deadlines = append(s.deadlines, dl)
@@ -185,16 +186,16 @@ func (s *cargoStub) run(ctx context.Context, c cargoproj.Call) (cargoproj.Output
 		for _, m := range s.workspaces {
 			for _, p := range m.Packages {
 				if filepath.Dir(p.Manifest) == c.Dir {
-					return cargoproj.Output{Stdout: metadataOf(s.t, m)}, nil
+					return toolrun.Output{Stdout: metadataOf(s.t, m)}, nil
 				}
 			}
 		}
 		s.t.Errorf("cargo metadata in %s, which is no package", c.Dir)
-		return cargoproj.Output{Code: 101}, nil
+		return toolrun.Output{Code: 101}, nil
 	}
 	if s.clippy == nil {
 		s.t.Errorf("cargo %v ran in %s", c.Args, c.Dir)
-		return cargoproj.Output{Code: 101}, nil
+		return toolrun.Output{Code: 101}, nil
 	}
 	p := s.clippy(c)
 	for _, l := range p.lines {
@@ -207,18 +208,18 @@ func (s *cargoStub) run(ctx context.Context, c cargoproj.Call) (cargoproj.Output
 }
 
 // clippyCalls is the calls of `cargo clippy`.
-func (s *cargoStub) clippyCalls() []cargoproj.Call {
-	return slices.DeleteFunc(slices.Clone(s.calls), func(c cargoproj.Call) bool { return c.Args[0] != "clippy" })
+func (s *cargoStub) clippyCalls() []toolrun.Call {
+	return slices.DeleteFunc(slices.Clone(s.calls), func(c toolrun.Call) bool { return c.Args[0] != "clippy" })
 }
 
 // always answers every Clippy run with p.
-func always(p printed) func(cargoproj.Call) printed {
-	return func(cargoproj.Call) printed { return p }
+func always(p printed) func(toolrun.Call) printed {
+	return func(toolrun.Call) printed { return p }
 }
 
 // failing is a Clippy that ends before the build with stderr.
-func failing(stderr string) func(cargoproj.Call) printed {
-	return always(printed{out: cargoproj.Output{Code: 101, Stderr: []byte(stderr)}})
+func failing(stderr string) func(toolrun.Call) printed {
+	return always(printed{out: toolrun.Output{Code: 101, Stderr: []byte(stderr)}})
 }
 
 const old = "fn old() {}\n"
@@ -393,7 +394,7 @@ func TestCommitNestedWorkspace(t *testing.T) {
 	outer, inner := member(root, "app", "lib"), member(filepath.Join(root, "nested"), "nested", "lib")
 	s := &cargoStub{t: t, workspaces: []cargoproj.Metadata{
 		{Root: root, Packages: []cargoproj.Package{outer}}, {Root: filepath.Join(root, "nested"), Packages: []cargoproj.Package{inner}}}}
-	s.clippy = func(c cargoproj.Call) printed {
+	s.clippy = func(c toolrun.Call) printed {
 		p := outer
 		if c.Dir != root {
 			p = inner
@@ -425,8 +426,8 @@ func toldOnce(t *testing.T, s *cargoStub, root, line string) {
 
 func TestCommitNotAMember(t *testing.T) {
 	root := repo(t, map[string]string{"Cargo.toml": "[workspace]\n", "stray/Cargo.toml": pkg, "stray/src/lib.rs": old})
-	s := &cargoStub{t: t, metadata: func(cargoproj.Call) (cargoproj.Output, error) {
-		return cargoproj.Output{Code: 101, Stderr: []byte(stray)}, nil
+	s := &cargoStub{t: t, metadata: func(toolrun.Call) (toolrun.Output, error) {
+		return toolrun.Output{Code: 101, Stderr: []byte(stray)}, nil
 	}}
 	toldOnce(t, s, root, skipLine("stray/Cargo.toml is below a workspace that does not list it", "Add its folder to members or exclude of that workspace"))
 	if n := len(s.clippyCalls()); n != 0 {
@@ -443,8 +444,8 @@ func TestCommitToolchainMissing(t *testing.T) {
 	line := skipLine(toolchainWhy, toolchainFix)
 	t.Run("told by metadata", func(t *testing.T) {
 		root, _, s := single(t, "lib")
-		s.metadata = func(cargoproj.Call) (cargoproj.Output, error) {
-			return cargoproj.Output{Code: 1, Stderr: []byte(noToolchain)}, nil
+		s.metadata = func(toolrun.Call) (toolrun.Output, error) {
+			return toolrun.Output{Code: 1, Stderr: []byte(noToolchain)}, nil
 		}
 		toldOnce(t, s, root, line)
 	})
@@ -466,10 +467,10 @@ func TestCommitNoCargo(t *testing.T) {
 	missing := &exec.Error{Name: "cargo", Err: exec.ErrNotFound}
 	line := skipLine("cargo is not on PATH", "Put cargo on PATH")
 	root, _, s := single(t, "lib")
-	s.metadata = func(cargoproj.Call) (cargoproj.Output, error) { return cargoproj.Output{Code: -1}, missing }
+	s.metadata = func(toolrun.Call) (toolrun.Output, error) { return toolrun.Output{Code: -1}, missing }
 	toldOnce(t, s, root, line)
 	root, _, s = single(t, "lib")
-	s.clippy = always(printed{out: cargoproj.Output{Code: -1}, err: missing})
+	s.clippy = always(printed{out: toolrun.Output{Code: -1}, err: missing})
 	toldOnce(t, s, root, line)
 }
 
@@ -515,7 +516,7 @@ func TestCommitDoesNotCompile(t *testing.T) {
 	s.clippy = always(printed{lines: append(built(t, web),
 		lint(t, app, "error", "E0308", "mismatched types", "app/src/lib.rs", 4),
 		lint(t, web, "warning", unwrap, unwrapText, "web/src/lib.rs", 2), ended(false)),
-		out: cargoproj.Output{Code: 101, Stderr: []byte("error: could not compile `app` (lib) due to 1 previous error\n")}})
+		out: toolrun.Output{Code: 101, Stderr: []byte("error: could not compile `app` (lib) due to 1 previous error\n")}})
 	env := model.HookEnv{DataDir: t.TempDir()}
 	want(t, "first commit", handle(t, s, root, env), header, "- web/src/lib.rs:2: "+unwrap+": "+unwrapText,
 		"Not checked by cargo clippy (does not compile): app (app/src/lib.rs:4: mismatched types)",
@@ -539,7 +540,7 @@ func TestCommitDoesNotCompilePlaces(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, p, s := single(t, "lib")
-			s.clippy = always(printed{lines: [][]byte{about(t, p, 0, "error", "", tc.text, tc.spans...), ended(false)}, out: cargoproj.Output{Code: 101}})
+			s.clippy = always(printed{lines: [][]byte{about(t, p, 0, "error", "", tc.text, tc.spans...), ended(false)}, out: toolrun.Output{Code: 101}})
 			toldOnce(t, s, root, "Not checked by cargo clippy (does not compile): "+tc.want)
 		})
 	}
@@ -554,7 +555,7 @@ func TestCommitDeniedLint(t *testing.T) {
 	s.clippy = always(printed{lines: [][]byte{
 		lint(t, app, "error", unwrap, unwrapText, "src/lib.rs", 2),
 		lint(t, only, "error", unwrap, unwrapText, "only/src/lib.rs", 2), ended(false)},
-		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", "lib", "lib test") + stoppedBuild("only", "lib test", "lib"))}})
+		out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("app", "lib", "lib test") + stoppedBuild("only", "lib test", "lib"))}})
 	env := model.HookEnv{DataDir: t.TempDir()}
 	want(t, "first commit", handle(t, s, root, env), header,
 		"- only/src/lib.rs:2: "+unwrap+": "+unwrapText, "- src/lib.rs:2: "+unwrap+": "+unwrapText,
@@ -593,7 +594,7 @@ func TestCommitTargets(t *testing.T) {
 			}
 			other := member(filepath.Join(root, "dep"), "dep", "lib") // a member that did not change
 			lines = append(lines, about(t, other, 0, "error", "", "bad"), ended(false))
-			s.clippy = always(printed{lines: lines, out: cargoproj.Output{Code: 101}})
+			s.clippy = always(printed{lines: lines, out: toolrun.Output{Code: 101}})
 			want(t, "commit", handle(t, s, root, model.HookEnv{}), tc.want...)
 		})
 	}
@@ -618,7 +619,7 @@ func TestCommitWhichBuildStopped(t *testing.T) {
 			root, p, s := single(t, "lib")
 			l := lint(t, p, "error", unwrap, unwrapText, "src/lib.rs", 2)
 			found := []string{header, "- src/lib.rs:2: " + unwrap + ": " + unwrapText}
-			s.clippy = always(printed{lines: [][]byte{l, ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(tc.stderr)}})
+			s.clippy = always(printed{lines: [][]byte{l, ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(tc.stderr)}})
 			want(t, "finished", handle(t, s, root, model.HookEnv{}), append(slices.Clone(found), tc.want...)...)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -644,7 +645,7 @@ func TestCommitStoppedTestOrExample(t *testing.T) {
 			library := p
 			library.Targets = p.Targets[:1]
 			lines := append(built(t, library), lint(t, p, "error", unwrap, unwrapText, tc.file, 2), ended(false))
-			s.clippy = always(printed{lines: lines, out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", tc.build))}})
+			s.clippy = always(printed{lines: lines, out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("app", tc.build))}})
 			want(t, "commit", handle(t, s, root, model.HookEnv{}), header, "- "+tc.file+":2: "+unwrap+": "+unwrapText, denied+tc.left)
 		})
 	}
@@ -659,8 +660,8 @@ func TestCommitFeaturedRootBehindALink(t *testing.T) {
 	}
 	p := member(filepath.Join(root, "link"), "app", "bin")
 	p.Targets[0].NeedsFeatures = true
-	s := &cargoStub{t: t, metadata: func(cargoproj.Call) (cargoproj.Output, error) {
-		return cargoproj.Output{Stdout: metadataOf(t, cargoproj.Metadata{Root: root, Packages: []cargoproj.Package{p}})}, nil
+	s := &cargoStub{t: t, metadata: func(toolrun.Call) (toolrun.Output, error) {
+		return toolrun.Output{Stdout: metadataOf(t, cargoproj.Metadata{Root: root, Packages: []cargoproj.Package{p}})}, nil
 	}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -673,7 +674,7 @@ func TestCommitFeaturedRootBehindALink(t *testing.T) {
 func TestCommitBrokenAndDenied(t *testing.T) {
 	root, p, s := single(t, "lib", "test")
 	s.clippy = always(printed{lines: [][]byte{lint(t, p, "error", unwrap, unwrapText, "src/lib.rs", 2),
-		about(t, p, 1, "error", "E0308", "mismatched types", span("tests/it.rs", 1, 1, 1, nil)), ended(false)}, out: cargoproj.Output{Code: 101}})
+		about(t, p, 1, "error", "E0308", "mismatched types", span("tests/it.rs", 1, 1, 1, nil)), ended(false)}, out: toolrun.Output{Code: 101}})
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), header, "- src/lib.rs:2: "+unwrap+": "+unwrapText,
 		"Not checked by cargo clippy (does not compile): app (tests/it.rs:1: mismatched types)")
 }
@@ -684,7 +685,7 @@ func TestCommitBrokenConfig(t *testing.T) {
 	for _, name := range []string{"clippy.toml", ".clippy.toml"} {
 		at := span(filepath.Join(root, name), 3, 3, 1, nil)
 		s.clippy = always(printed{lines: [][]byte{about(t, ps[0], 0, "error", "", "unknown field name", at), about(t, ps[1], 0, "error", "", "unknown field name", at), ended(false)},
-			out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", "lib") + stoppedBuild("web", "lib"))}})
+			out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("app", "lib") + stoppedBuild("web", "lib"))}})
 		toldOnce(t, s, root, skipLine(name+":3: unknown field name", seeError))
 	}
 }
@@ -722,15 +723,15 @@ func TestCommitTargetNotBuilt(t *testing.T) {
 func TestCommitWarningsDenied(t *testing.T) {
 	root, p, s := single(t, "lib")
 	s.clippy = always(printed{lines: append(built(t, p), lint(t, p, "warning", unwrap, unwrapText, "src/lib.rs", 2), ended(true)),
-		out: cargoproj.Output{Code: 101, Stderr: []byte("error: warnings are denied by `build.warnings` configuration\n")}})
+		out: toolrun.Output{Code: 101, Stderr: []byte("error: warnings are denied by `build.warnings` configuration\n")}})
 	env := model.HookEnv{DataDir: t.TempDir()}
 	want(t, "first commit", handle(t, s, root, env), header, "- src/lib.rs:2: "+unwrap+": "+unwrapText)
 	want(t, "second commit", handle(t, s, root, env), stillOpen)
 }
 
 // overBudget is a Clippy that the end of the budget stops after the lines.
-func overBudget(cancel func(), stderr string, lines ...[]byte) func(cargoproj.Call) printed {
-	return always(printed{lines: lines, after: cancel, out: cargoproj.Output{Code: -1, Stderr: []byte(stderr)}, err: context.DeadlineExceeded})
+func overBudget(cancel func(), stderr string, lines ...[]byte) func(toolrun.Call) printed {
+	return always(printed{lines: lines, after: cancel, out: toolrun.Output{Code: -1, Stderr: []byte(stderr)}, err: context.DeadlineExceeded})
 }
 
 func TestCommitLockWait(t *testing.T) {
@@ -820,8 +821,8 @@ func TestCommitBudgetBeforeMetadata(t *testing.T) {
 	})
 	t.Run("metadata at its own cap", func(t *testing.T) {
 		root, _, s := single(t, "lib")
-		s.metadata = func(cargoproj.Call) (cargoproj.Output, error) {
-			return cargoproj.Output{Code: -1}, context.DeadlineExceeded
+		s.metadata = func(toolrun.Call) (toolrun.Output, error) {
+			return toolrun.Output{Code: -1}, context.DeadlineExceeded
 		}
 		env := model.HookEnv{DataDir: t.TempDir()}
 		for range 2 {
@@ -837,8 +838,8 @@ func TestCommitBudgetBeforeMetadata(t *testing.T) {
 			files[dir+"/Cargo.toml"], files[dir+"/src/lib.rs"] = pkg, old
 		}
 		root := repo(t, files)
-		s := &cargoStub{t: t, metadata: func(cargoproj.Call) (cargoproj.Output, error) {
-			return cargoproj.Output{Code: -1}, context.DeadlineExceeded
+		s := &cargoStub{t: t, metadata: func(toolrun.Call) (toolrun.Output, error) {
+			return toolrun.Output{Code: -1}, context.DeadlineExceeded
 		}}
 		want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked by cargo clippy (time): 1 changed Rust file in a, 1 changed Rust file in b, 1 changed Rust file in c")
 		if len(s.calls) != 1 {
@@ -850,11 +851,11 @@ func TestCommitBudgetBeforeMetadata(t *testing.T) {
 		root := repo(t, map[string]string{"a/Cargo.toml": pkg, "a/src/lib.rs": old, "b/Cargo.toml": pkg, "b/src/lib.rs": old})
 		a := member(filepath.Join(root, "a"), "a", "lib")
 		s := &cargoStub{t: t}
-		s.metadata = func(c cargoproj.Call) (cargoproj.Output, error) {
+		s.metadata = func(c toolrun.Call) (toolrun.Output, error) {
 			if filepath.Base(c.Dir) == "a" {
-				return cargoproj.Output{Stdout: metadataOf(t, cargoproj.Metadata{Root: c.Dir, Packages: []cargoproj.Package{a}})}, nil
+				return toolrun.Output{Stdout: metadataOf(t, cargoproj.Metadata{Root: c.Dir, Packages: []cargoproj.Package{a}})}, nil
 			}
-			return cargoproj.Output{Code: -1}, context.DeadlineExceeded
+			return toolrun.Output{Code: -1}, context.DeadlineExceeded
 		}
 		s.clippy = always(printed{lines: append(built(t, a), lint(t, a, "warning", unwrap, unwrapText, "src/lib.rs", 2), ended(true))})
 		want(t, "commit", handle(t, s, root, model.HookEnv{}), header, "- a/src/lib.rs:2: "+unwrap+": "+unwrapText,
@@ -904,35 +905,35 @@ func TestCommitBuildScriptFails(t *testing.T) {
 	}
 	t.Run("of a dependency", func(t *testing.T) {
 		root, _, s := single(t, "lib")
-		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(scriptOfDependency)}})
+		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(scriptOfDependency)}})
 		toldOnce(t, s, root, skipLine("error: failed to run custom build command for `foo-sys v1.0.0` Caused by: process didn't exit successfully: `/w/target/debug/build/foo-sys/build_script_build` (exit status: 1)", seeError))
 	})
 	t.Run("of the package", func(t *testing.T) {
 		root, p, s := single(t, "lib", "custom-build")
-		s.clippy = always(printed{lines: [][]byte{artifact(t, p, 1, false), ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(script(root))}})
+		s.clippy = always(printed{lines: [][]byte{artifact(t, p, 1, false), ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(script(root))}})
 		toldOnce(t, s, root, "Not checked by cargo clippy (does not compile): app (failed to run custom build command: need libfoo)")
 	})
 	t.Run("without a word of its own", func(t *testing.T) {
 		root, _, s := single(t, "lib")
 		stderr := strings.Replace(script(root), "error: app@0.1.0: need libfoo\n", "", 1)
-		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(stderr)}})
+		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(stderr)}})
 		toldOnce(t, s, root, "Not checked by cargo clippy (does not compile): app (failed to run custom build command)")
 	})
 	// A script that says cargo::error= and exits with 0: cargo names no failed command.
 	logged := "   Compiling app v0.1.0\nerror: app@0.1.0: need libfoo\nerror: app@0.1.0: and libbar\nerror: build script logged errors\n"
 	t.Run("errors of its own that it logged", func(t *testing.T) {
 		root, p, s := single(t, "lib", "custom-build")
-		s.clippy = always(printed{lines: [][]byte{artifact(t, p, 1, false), ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(logged)}})
+		s.clippy = always(printed{lines: [][]byte{artifact(t, p, 1, false), ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(logged)}})
 		toldOnce(t, s, root, "Not checked by cargo clippy (does not compile): app (failed to run custom build command: need libfoo)")
 	})
 	t.Run("errors logged by a dependency of another version", func(t *testing.T) {
 		root, _, s := single(t, "lib")
-		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(strings.ReplaceAll(logged, "app@0.1.0", "app@1.0.0"))}})
+		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(strings.ReplaceAll(logged, "app@0.1.0", "app@1.0.0"))}})
 		toldOnce(t, s, root, skipLine("error: app@1.0.0: and libbar", seeError))
 	})
 	t.Run("of a member that another needs", func(t *testing.T) {
 		root, ps, s := several(t, "app", "web")
-		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(script(filepath.Dir(ps[0].Manifest)))}})
+		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(script(filepath.Dir(ps[0].Manifest)))}})
 		env := model.HookEnv{DataDir: t.TempDir()}
 		want(t, "commit", handle(t, s, root, env), "Not checked by cargo clippy (does not compile): app (failed to run custom build command: need libfoo)",
 			"Not checked by cargo clippy (a crate it depends on was not built): web")
@@ -949,23 +950,23 @@ func TestCommitUnknownFailure(t *testing.T) {
 		want   string
 	}{
 		{"cargo's first error line, cut", func(*testing.T, cargoproj.Package) printed {
-			return printed{out: cargoproj.Output{Code: 101, Stderr: []byte("warning: w\n\n" + long + "\n")}}
+			return printed{out: toolrun.Output{Code: 101, Stderr: []byte("warning: w\n\n" + long + "\n")}}
 		}, skipLine("error: "+strings.Repeat("x", 192)+"…", seeError)},
 		{"killed by a signal before the build", func(*testing.T, cargoproj.Package) printed {
-			return printed{out: cargoproj.Output{Code: -1}}
+			return printed{out: toolrun.Output{Code: -1}}
 		}, none},
 		{"killed by a signal when all was built", func(t *testing.T, p cargoproj.Package) printed {
-			return printed{lines: built(t, p), out: cargoproj.Output{Code: -1, Stderr: []byte("    Checking app v0.1.0 (/w)\n")}}
+			return printed{lines: built(t, p), out: toolrun.Output{Code: -1, Stderr: []byte("    Checking app v0.1.0 (/w)\n")}}
 		}, none},
 		{"all built, exit 0, no end", func(t *testing.T, p cargoproj.Package) printed {
 			return printed{lines: built(t, p)}
 		}, none},
 		{"exit 0 without a word", func(*testing.T, cargoproj.Package) printed { return printed{} }, none},
 		{"cannot start", func(*testing.T, cargoproj.Package) printed {
-			return printed{out: cargoproj.Output{Code: -1}, err: errors.New("fork: no memory")}
+			return printed{out: toolrun.Output{Code: -1}, err: errors.New("fork: no memory")}
 		}, skipLine("fork: no memory", seeError)},
 		{"the compiler killed", func(*testing.T, cargoproj.Package) printed {
-			return printed{lines: [][]byte{ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(killedCompiler)}}
+			return printed{lines: [][]byte{ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(killedCompiler)}}
 		}, skipLine("error: could not compile `app` (lib) Caused by: process didn't exit successfully: `clippy-driver rustc --crate-name app` (signal: 9, SIGKILL: kill)", seeError)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -978,7 +979,7 @@ func TestCommitUnknownFailure(t *testing.T) {
 	t.Run("the compiler killed beside a broken package", func(t *testing.T) {
 		root, ps, s := several(t, "app", "web")
 		s.clippy = always(printed{lines: [][]byte{lint(t, ps[1], "error", "", "bad", "web/src/lib.rs", 1), ended(false)},
-			out: cargoproj.Output{Code: 101, Stderr: []byte(killedCompiler + "error: could not compile `web` (lib) due to 1 previous error\n")}})
+			out: toolrun.Output{Code: 101, Stderr: []byte(killedCompiler + "error: could not compile `web` (lib) due to 1 previous error\n")}})
 		got := handle(t, s, root, model.HookEnv{})
 		if len(got) != 1 || !strings.Contains(got[0], "SIGKILL") || !strings.Contains(got[0], "(does not compile): web (") || strings.Contains(got[0], "depends on") {
 			t.Errorf("context = %q, want the killed compiler and the broken package", got)
@@ -991,10 +992,10 @@ func TestCommitPartOfTheOutput(t *testing.T) {
 	const line = "Not checked by cargo clippy (part of the output could not be read): app"
 	for name, tc := range map[string]struct {
 		more []byte
-		out  cargoproj.Output
+		out  toolrun.Output
 	}{
-		"a dropped line":    {nil, cargoproj.Output{StdoutTruncated: true}},
-		"an unread message": {[]byte(`{"reason":"compiler-message"}`), cargoproj.Output{}},
+		"a dropped line":    {nil, toolrun.Output{StdoutTruncated: true}},
+		"an unread message": {[]byte(`{"reason":"compiler-message"}`), toolrun.Output{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, p, s := single(t, "lib")
@@ -1029,14 +1030,14 @@ func TestCommitPartOfTheOutput(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		s.clippy = always(printed{lines: [][]byte{artifact(t, p, 0, false)}, after: cancel,
-			out: cargoproj.Output{Code: -1, StderrTruncated: true}, err: context.DeadlineExceeded})
+			out: toolrun.Output{Code: -1, StderrTruncated: true}, err: context.DeadlineExceeded})
 		got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{})
 		want(t, "commit", got, "Not checked by cargo clippy (time): app in the project root."+afterTime+
 			"cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples"+continues)
 	})
 	t.Run("a package that does not compile", func(t *testing.T) {
 		root, p, s := single(t, "lib")
-		s.clippy = always(printed{lines: [][]byte{lint(t, p, "error", "", "bad", "src/lib.rs", 1), ended(false)}, out: cargoproj.Output{Code: 101, StdoutTruncated: true}})
+		s.clippy = always(printed{lines: [][]byte{lint(t, p, "error", "", "bad", "src/lib.rs", 1), ended(false)}, out: toolrun.Output{Code: 101, StdoutTruncated: true}})
 		want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked by cargo clippy (does not compile): app (src/lib.rs:1: bad)")
 	})
 }
@@ -1134,7 +1135,7 @@ func TestCommitOnlyLinesGone(t *testing.T) {
 	root, p, s := single(t, "lib")
 	write(t, root, "src/lib.rs", "")
 	s.clippy = always(printed{lines: [][]byte{lint(t, p, "warning", unwrap, unwrapText, "src/lib.rs", 1),
-		lint(t, p, "error", "E0425", "cannot find function `old`", "src/a.rs", 3), ended(false)}, out: cargoproj.Output{Code: 101}})
+		lint(t, p, "error", "E0425", "cannot find function `old`", "src/a.rs", 3), ended(false)}, out: toolrun.Output{Code: 101}})
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked by cargo clippy (does not compile): app (src/a.rs:3: cannot find function `old`)")
 }
 
@@ -1160,7 +1161,7 @@ func TestCommitPaths(t *testing.T) {
 	if err := os.Symlink(root, link); err != nil {
 		t.Skip("cannot make a symbolic link:", err)
 	}
-	line := func(p cargoproj.Package, file string) func(cargoproj.Call) printed {
+	line := func(p cargoproj.Package, file string) func(toolrun.Call) printed {
 		return always(printed{lines: append(built(t, p), lint(t, p, "warning", unwrap, unwrapText, file, 2), ended(true))})
 	}
 	told := []string{header, "- src/lib.rs:2: " + unwrap + ": " + unwrapText}
@@ -1169,8 +1170,8 @@ func TestCommitPaths(t *testing.T) {
 	s.clippy = line(p, "src/../src/lib.rs")
 	want(t, "with a step back", handle(t, s, root, model.HookEnv{}), told...)
 	linked := member(link, "app", "lib")
-	s.metadata = func(cargoproj.Call) (cargoproj.Output, error) {
-		return cargoproj.Output{Stdout: metadataOf(t, cargoproj.Metadata{Root: link, Packages: []cargoproj.Package{linked}})}, nil
+	s.metadata = func(toolrun.Call) (toolrun.Output, error) {
+		return toolrun.Output{Stdout: metadataOf(t, cargoproj.Metadata{Root: link, Packages: []cargoproj.Package{linked}})}, nil
 	}
 	s.clippy = line(linked, "src/lib.rs")
 	want(t, "workspace through a link", handle(t, s, root, model.HookEnv{}), told...)
@@ -1184,8 +1185,8 @@ func TestCommitLinks(t *testing.T) {
 		t.Skip("cannot make a symbolic link:", err)
 	}
 	p := member(filepath.Join(root, "link"), "app", "lib")
-	s := &cargoStub{t: t, metadata: func(cargoproj.Call) (cargoproj.Output, error) {
-		return cargoproj.Output{Stdout: metadataOf(t, cargoproj.Metadata{Root: root, Packages: []cargoproj.Package{p}})}, nil
+	s := &cargoStub{t: t, metadata: func(toolrun.Call) (toolrun.Output, error) {
+		return toolrun.Output{Stdout: metadataOf(t, cargoproj.Metadata{Root: root, Packages: []cargoproj.Package{p}})}, nil
 	}}
 	s.clippy = always(printed{lines: append(built(t, p),
 		lint(t, p, "warning", "l1", "m", "link/src/lib.rs", 2),
@@ -1198,8 +1199,8 @@ func TestCommitLinks(t *testing.T) {
 // Of two lines with room for one, the other is told by the next run.
 func TestCommitCutNoticeComesLater(t *testing.T) {
 	root := repo(t, map[string]string{"a/Cargo.toml": pkg, "a/src/lib.rs": old, "b/Cargo.toml": pkg, "b/src/lib.rs": old})
-	s := &cargoStub{t: t, metadata: func(cargoproj.Call) (cargoproj.Output, error) {
-		return cargoproj.Output{Code: 1, Stderr: []byte(lockMissing)}, nil
+	s := &cargoStub{t: t, metadata: func(toolrun.Call) (toolrun.Output, error) {
+		return toolrun.Output{Code: 1, Stderr: []byte(lockMissing)}, nil
 	}}
 	env := model.HookEnv{DataDir: t.TempDir(), Budget: model.Budget{Unit: model.Bytes, Max: 10000}, Room: 150}
 	for _, dir := range []string{"a", "b"} {
@@ -1219,7 +1220,7 @@ func TestCommitManyPackages(t *testing.T) {
 	for _, p := range ps {
 		lines = append(lines, about(t, p, 0, "error", "", ""))
 	}
-	s.clippy = always(printed{lines: append(lines, ended(false)), out: cargoproj.Output{Code: 101}})
+	s.clippy = always(printed{lines: append(lines, ended(false)), out: toolrun.Output{Code: 101}})
 	env := model.HookEnv{DataDir: t.TempDir()}
 	want(t, "first commit", handle(t, s, root, env), "Not checked by cargo clippy (does not compile): "+strings.Join(names[:12], ", ")+", … and 2 more")
 	want(t, "second commit", handle(t, s, root, env), "Not checked by cargo clippy (does not compile): p12, p13")
@@ -1246,7 +1247,7 @@ func TestCommitRecordedAfterTheBudget(t *testing.T) {
 
 // featured is the metadata of the stub with the features and dependencies of its first package and
 // the features that its targets of a kind need.
-func featured(t *testing.T, s *cargoStub, features map[string][]string, required map[string]string) func(cargoproj.Call) (cargoproj.Output, error) {
+func featured(t *testing.T, s *cargoStub, features map[string][]string, required map[string]string) func(toolrun.Call) (toolrun.Output, error) {
 	t.Helper()
 	var doc map[string]any
 	if err := json.Unmarshal(metadataOf(t, s.workspaces[0]), &doc); err != nil {
@@ -1261,7 +1262,7 @@ func featured(t *testing.T, s *cargoStub, features map[string][]string, required
 		}
 	}
 	out := jsonLine(t, doc)
-	return func(cargoproj.Call) (cargoproj.Output, error) { return cargoproj.Output{Stdout: out}, nil }
+	return func(toolrun.Call) (toolrun.Output, error) { return toolrun.Output{Stdout: out}, nil }
 }
 
 // A target whose features are on without a flag is one that cargo builds: an unbuilt one is told.
@@ -1275,7 +1276,7 @@ func TestCommitFeaturesOnByDefault(t *testing.T) {
 			s.metadata = featured(t, s, features, map[string]string{"bin": "cli"})
 			denied := lint(t, p, "error", unwrap, unwrapText, "src/lib.rs", 2)
 			found := []string{header, "- src/lib.rs:2: " + unwrap + ": " + unwrapText}
-			s.clippy = always(printed{lines: [][]byte{denied, ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", "lib", "lib test"))}})
+			s.clippy = always(printed{lines: [][]byte{denied, ended(false)}, out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("app", "lib", "lib test"))}})
 			want(t, "denied", handle(t, s, root, model.HookEnv{}), append(found, "Not checked by cargo clippy (a denied lint stopped the build): app (src/main.rs)")...)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -1298,22 +1299,22 @@ func TestCommitBuiltThoughNotExpected(t *testing.T) {
 	denied := about(t, *p, 1, "error", unwrap, unwrapText, span("src/cli.rs", 1, 1, 5, nil))
 	found := []string{header, "- src/cli.rs:1: " + unwrap + ": " + unwrapText}
 	s.clippy = always(printed{lines: append(slices.Clone(lib), denied, ended(false)),
-		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bin "app"`, `bin "app" test`))}})
+		out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bin "app"`, `bin "app" test`))}})
 	want(t, "a denied lint in a module of it", handle(t, s, root, model.HookEnv{}), found...)
 	s.clippy = always(printed{lines: append(slices.Clone(lib), ended(false)),
-		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bin "app" test`))}})
+		out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bin "app" test`))}})
 	want(t, "stopped", handle(t, s, root, model.HookEnv{}))
 	s.clippy = always(printed{lines: append(slices.Clone(lib), ended(false)),
-		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bin "app"`))}})
+		out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bin "app"`))}})
 	want(t, "the plain build stopped", handle(t, s, root, model.HookEnv{}))
 	s.clippy = always(printed{lines: append(slices.Clone(lib), lint(t, *p, "error", unwrap, unwrapText, "src/lib.rs", 2), ended(false)),
-		out: cargoproj.Output{Code: 101, Stderr: []byte("error: could not compile `app` (bin \"app\")\n")}})
+		out: toolrun.Output{Code: 101, Stderr: []byte("error: could not compile `app` (bin \"app\")\n")}})
 	got := handle(t, s, root, model.HookEnv{})
 	if len(got) != 1 || !strings.Contains(got[0], "Rust check skipped in the project root: error: could not compile `app` (bin") {
 		t.Errorf("the compiler killed beside a denied lint = %q, want it told", got)
 	}
 	s.clippy = always(printed{lines: append(slices.Clone(lib), ended(false)),
-		out: cargoproj.Output{Code: 101, Stderr: []byte("error: could not compile `app` (bin \"app\")\n")}})
+		out: toolrun.Output{Code: 101, Stderr: []byte("error: could not compile `app` (bin \"app\")\n")}})
 	got = handle(t, s, root, model.HookEnv{})
 	if len(got) != 1 || !strings.HasPrefix(got[0], "Rust check skipped in the project root: error: could not compile `app` (bin") {
 		t.Errorf("the compiler killed = %q, want it told", got)
@@ -1355,11 +1356,11 @@ func TestCommitBenchWithTests(t *testing.T) {
 	want(t, "built", handle(t, s, root, model.HookEnv{}))
 	lib := [][]byte{artifact(t, *p, 0, false), artifact(t, *p, 0, true)}
 	s.clippy = always(printed{lines: append(slices.Clone(lib), lint(t, *p, "error", unwrap, unwrapText, "src/lib.rs", 2), ended(false)),
-		out: cargoproj.Output{Code: 101}})
+		out: toolrun.Output{Code: 101}})
 	want(t, "not reached", handle(t, s, root, model.HookEnv{}), header, "- src/lib.rs:2: "+unwrap+": "+unwrapText,
 		"Not checked by cargo clippy (a denied lint stopped the build): app (benches/b.rs)")
 	s.clippy = always(printed{lines: append(slices.Clone(lib), ended(false)),
-		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bench "app"`))}})
+		out: toolrun.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bench "app"`))}})
 	want(t, "stopped by errors", handle(t, s, root, model.HookEnv{}))
 }
 
@@ -1396,17 +1397,17 @@ func TestCommitNamedFileIsRead(t *testing.T) {
 func TestCommitCutStream(t *testing.T) {
 	const line = "Not checked by cargo clippy (part of the output could not be read): app"
 	for name, tc := range map[string]struct {
-		out     cargoproj.Output
+		out     toolrun.Output
 		success bool
 		drop    bool // one build has no artifact
 		want    []string
 	}{
-		"stderr of a success":                 {cargoproj.Output{StderrTruncated: true}, true, false, nil},
-		"stderr of a success, a build unseen": {cargoproj.Output{StderrTruncated: true}, true, true, nil},
-		"stderr of a failure, all built":      {cargoproj.Output{Code: 101, StderrTruncated: true}, false, false, nil},
-		"stderr of a failure, a build unseen": {cargoproj.Output{Code: 101, StderrTruncated: true}, false, true, []string{line}},
-		"stdout of a success":                 {cargoproj.Output{StdoutTruncated: true}, true, false, []string{line}},
-		"stdout of a failure, a build unseen": {cargoproj.Output{Code: 101, StdoutTruncated: true}, false, true, []string{line}},
+		"stderr of a success":                 {toolrun.Output{StderrTruncated: true}, true, false, nil},
+		"stderr of a success, a build unseen": {toolrun.Output{StderrTruncated: true}, true, true, nil},
+		"stderr of a failure, all built":      {toolrun.Output{Code: 101, StderrTruncated: true}, false, false, nil},
+		"stderr of a failure, a build unseen": {toolrun.Output{Code: 101, StderrTruncated: true}, false, true, []string{line}},
+		"stdout of a success":                 {toolrun.Output{StdoutTruncated: true}, true, false, []string{line}},
+		"stdout of a failure, a build unseen": {toolrun.Output{Code: 101, StdoutTruncated: true}, false, true, []string{line}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, p, s := single(t, "lib")

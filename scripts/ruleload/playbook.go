@@ -8,14 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
-	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
+	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 )
 
 // playbookDirs are the folders of a playbook tree that fetch-rules reads, per stack.
@@ -60,21 +59,9 @@ func runPlaybook(ctx context.Context, stdout io.Writer, stack, tree string, path
 	if err != nil {
 		return err
 	}
-	var example []byte
-	if stack == "elixir" {
-		example, err = os.ReadFile(filepath.Join(tree, "stacks/elixir/checks/buenzli.toml.example"))
-		if err != nil {
-			return fmt.Errorf("read buenzli.toml.example: %w", err)
-		}
-	}
 	for _, v := range sets {
 		proj := filepath.Join(tmp, "project-"+strconv.Itoa(int(v)))
-		if stack == "elixir" {
-			err = writeElixirProject(ctx, bin, repo, sha, string(example), proj, v)
-		} else {
-			err = writeModuleProject(ctx, bin, repo, sha, proj, stack, v)
-		}
-		if err != nil {
+		if err := writeProject(ctx, bin, repo, sha, proj, stack, v); err != nil {
 			return err
 		}
 		suffix := [...]string{"", "#rules"}[v]
@@ -170,9 +157,9 @@ func fetchRules(ctx context.Context, bin, repo, proj string, extra ...string) er
 	return nil
 }
 
-// writeModuleProject writes the rule files of a stack whose modules are listed in buenzli.toml:
-// every module for setAll, none for setRules.
-func writeModuleProject(ctx context.Context, bin, repo, sha, proj, stack string, set ruleSet) error {
+// writeProject writes the rule files of a project of stack: with every module for setAll, with none
+// for setRules. In an Elixir project the app is my_app, the name the playbook's globs have for it.
+func writeProject(ctx context.Context, bin, repo, sha, proj, stack string, set ruleSet) error {
 	if err := os.MkdirAll(proj, 0o755); err != nil {
 		return fmt.Errorf("make project: %w", err)
 	}
@@ -187,11 +174,26 @@ func writeModuleProject(ctx context.Context, bin, repo, sha, proj, stack string,
 		}
 	}
 	slices.Sort(names)
-	cfg := fmt.Sprintf("repo = %q\nref = %q\nstacks = [%q]\n\n[modules]\n%s = [%s]\n", repo, sha, stack, stack, strings.Join(names, ", "))
+	cfg := fmt.Sprintf("stacks = [%q]\n\n[modules]\n%s = [%s]\n", stack, stack, strings.Join(names, ", "))
+	var args []string
+	if stack == "elixir" {
+		request, err := json.Marshal(rulerequest.Request{Version: rulerequest.Version, By: "mix buenzli.rules_sync", App: "my_app",
+			Playbook: rulerequest.Package{Name: "buenzli_elixir", Path: repo, Version: sha}})
+		if err != nil {
+			return fmt.Errorf("encode the request: %w", err)
+		}
+		file := filepath.Join(proj, "request.json")
+		if err := os.WriteFile(file, request, 0o644); err != nil {
+			return fmt.Errorf("write the request: %w", err)
+		}
+		args = []string{"--request", file}
+	} else {
+		cfg = fmt.Sprintf("repo = %q\nref = %q\n", repo, sha) + cfg
+	}
 	if err := os.WriteFile(filepath.Join(proj, "buenzli.toml"), []byte(cfg), 0o644); err != nil {
 		return fmt.Errorf("write buenzli.toml: %w", err)
 	}
-	return fetchRules(ctx, bin, repo, proj)
+	return fetchRules(ctx, bin, repo, proj, args...)
 }
 
 // ruleSet is the part of a stack's rule files a measurement takes.
@@ -199,109 +201,5 @@ type ruleSet int
 
 const (
 	setAll   ruleSet = iota // every entry: rules and opt-in modules
-	setRules                // the rule files, no modules: what `fetch-rules --init` lists
+	setRules                // the rule files, no modules: what `fetch-rules --init` gives
 )
-
-func (s ruleSet) includes(f elixirFile) bool {
-	if s == setRules {
-		return len(f.Sources) > 0 && strings.HasPrefix(f.Sources[0], "stacks/elixir/rules/")
-	}
-	return true
-}
-
-type elixirConfig struct {
-	Elixir struct {
-		Files []elixirFile `toml:"files"`
-	} `toml:"elixir"`
-}
-
-type elixirFile struct {
-	Name    string   `toml:"name"`
-	Sources []string `toml:"sources"`
-	Paths   []string `toml:"paths"`
-}
-
-// writeElixirProject writes the rule files of the example config as `mix buenzli.rules_sync`
-// would (playbook sources only), the core files through fetch-rules in Elixir mode, and the
-// merged glob table; set picks which entries of the example are written.
-func writeElixirProject(ctx context.Context, bin, repo, sha, example, proj string, set ruleSet) error {
-	example = strings.ReplaceAll(example, "demo_app", "my_app")
-	if err := os.MkdirAll(proj, 0o755); err != nil {
-		return fmt.Errorf("make project: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(proj, "buenzli.toml"), []byte(example), 0o644); err != nil {
-		return fmt.Errorf("write buenzli.toml: %w", err)
-	}
-	var cfg elixirConfig
-	if _, err := tomlfile.Decode(example, &cfg); err != nil {
-		return fmt.Errorf("parse buenzli.toml.example: %w", err)
-	}
-	if err := fetchRules(ctx, bin, repo, proj, "--checkout", repo, "--sha", sha); err != nil {
-		return err
-	}
-	rules := filepath.Join(proj, ".claude", "rules")
-	tablePath := filepath.Join(rules, "glob-table.json")
-	table := map[string][]string{}
-	if b, err := os.ReadFile(tablePath); err == nil {
-		if err := json.Unmarshal(b, &table); err != nil {
-			return fmt.Errorf("parse glob table: %w", err)
-		}
-	}
-	for _, f := range cfg.Elixir.Files {
-		if !set.includes(f) {
-			continue
-		}
-		var parts []string
-		var origins []string
-		for _, s := range f.Sources {
-			b, err := os.ReadFile(filepath.Join(repo, s))
-			if err != nil {
-				return fmt.Errorf("read source %s: %w", s, err)
-			}
-			parts = append(parts, strings.TrimSpace(stripPreamble(string(b)))+"\n")
-			origins = append(origins, "  buenzli_elixir "+sha+" "+s)
-		}
-		text := renderElixir(f.Paths, origins, strings.Join(parts, "\n"))
-		if err := os.WriteFile(filepath.Join(rules, f.Name), []byte(text), 0o644); err != nil {
-			return fmt.Errorf("write %s: %w", f.Name, err)
-		}
-		if len(f.Paths) > 0 {
-			table[f.Name] = f.Paths
-		}
-	}
-	b, err := json.Marshal(table)
-	if err != nil {
-		return fmt.Errorf("encode glob table: %w", err)
-	}
-	return os.WriteFile(tablePath, b, 0o644)
-}
-
-var (
-	frontmatterRe = regexp.MustCompile(`\A---\n(?:(?:[^\n]*\n)*?)---\n`)
-	leadCommentRe = regexp.MustCompile(`(?s)\A\s*<!--.*?-->\n?`)
-)
-
-// stripPreamble drops a source's frontmatter and leading HTML comment, as rules_sync does.
-func stripPreamble(s string) string {
-	s = frontmatterRe.ReplaceAllString(s, "")
-	return leadCommentRe.ReplaceAllString(s, "")
-}
-
-// renderElixir is the output of `mix buenzli.rules_sync` for one file: frontmatter (when it has
-// paths), the GENERATED header, a blank line and the body.
-func renderElixir(paths, origins []string, body string) string {
-	var b strings.Builder
-	if len(paths) > 0 {
-		b.WriteString("---\npaths:\n")
-		for _, p := range paths {
-			j, _ := json.Marshal(p)
-			b.WriteString("  - " + string(j) + "\n")
-		}
-		b.WriteString("---\n")
-	}
-	b.WriteString("<!-- GENERATED v1 by mix buenzli.rules_sync; do not edit. Edit the playbook or rules/house/. Sources, in order:\n")
-	b.WriteString(strings.Join(origins, "\n"))
-	b.WriteString("\n-->\n\n")
-	b.WriteString(body)
-	return b.String()
-}

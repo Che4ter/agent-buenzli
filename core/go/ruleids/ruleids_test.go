@@ -253,3 +253,54 @@ func TestReplaces(t *testing.T) {
 		})
 	}
 }
+
+// The note of a generated file is no part of the rule: a line with it reads as the one without.
+func TestNoteIsNoPartOfTheRule(t *testing.T) {
+	for _, item := range []string{"text *(check: x)*", "`(policy)` text", "*(replaces KT-01)* text"} {
+		plain := "- **RS-67** " + item + "\n  - body\n"
+		noted, _ := Annotate(plain, map[string]string{"RS-67": "OWN-01 in `a (b).md`"})
+		if want := "- **RS-67** *(replaced by OWN-01 in `a (b).md`: follow that one)* " + item + "\n  - body\n"; noted != want {
+			t.Errorf("Annotate(%q) = %q, want %q", plain, noted, want)
+		}
+		if diff := cmp.Diff(Parse(plain), Parse(noted)); diff != "" {
+			t.Errorf("Parse of the line with a note (-without +with):\n%s", diff)
+		}
+	}
+}
+
+func TestWithoutNotes(t *testing.T) {
+	const rules, digest = "# T\r\n- **RS-01** `(policy)` a\r\n- **RS-02** *(replaces x)* b", "1. One. (RS-01, RS-02)\r\n2. Two.\n"
+	by := map[string]string{"RS-01": "OWN-01 in `a (b).md`, OWN-02 in `c.md`", "RS-02": "OWN-01 in `a.md`"}
+	noted, _ := Annotate(rules, by)
+	for noted, want := range map[string]string{noted: rules, AnnotateDigest(digest, by): digest, rules: rules} {
+		if got := WithoutNotes(noted); got != want {
+			t.Errorf("WithoutNotes(%q) = %q, want %q", noted, got, want)
+		}
+	}
+}
+
+func TestAnnotate(t *testing.T) {
+	const text = "# T\r\n\r\n  * **RS-01** a RS-02\r\n- **RS-02** b\n```\n- **RS-01** code\n```\n- **RS-03** Retired: see RS-01.\n- **RS-011** c"
+	const want = "# T\r\n\r\n  * **RS-01** *(replaced by OWN-01 in `a.md`: follow that one)* a RS-02\r\n- **RS-02** b\n```\n- **RS-01** code\n```\n- **RS-03** Retired: see RS-01.\n- **RS-011** c"
+	got, found := Annotate(text, map[string]string{"RS-01": "OWN-01 in `a.md`", "RS-03": "OWN-02 in `a.md`", "RS-99": "OWN-03 in `a.md`"})
+	if got != want {
+		t.Errorf("Annotate = %q\nwant %q", got, want)
+	}
+	if diff := cmp.Diff([]string{"RS-01", "RS-02", "RS-03", "RS-011"}, found); diff != "" {
+		t.Errorf("Annotate, the ids of the text (-want +got):\n%s", diff)
+	}
+}
+
+// A digest line that cites a replaced rule, by its id or in a range, says so at its end.
+func TestAnnotateDigest(t *testing.T) {
+	const text = "<!-- cites (RS-67)\n1. RS-67\n-->\n# Digest (RS-67)\n\n1. One. (RS-68, RS-67)\r\n2. Two. (RSDESIGN-01 to RSDESIGN-20)\n- Three. (RS-670, XRS-67)\n3. Four. (RS-60 to RSDESIGN-70)\n"
+	const want = "<!-- cites (RS-67)\n1. RS-67\n-->\n# Digest (RS-67)\n\n1. One. (RS-68, RS-67) *(RS-67 replaced by OWN-01 in `a.md`: follow that one)* *(RS-68 replaced by OWN-01 in `a.md`: follow that one)*\r\n" +
+		"2. Two. (RSDESIGN-01 to RSDESIGN-20) *(RSDESIGN-07 replaced by OWN-02 in `a.md`: follow that one)*\n- Three. (RS-670, XRS-67)\n3. Four. (RS-60 to RSDESIGN-70)\n"
+	by := map[string]string{"RS-67": "OWN-01 in `a.md`", "RS-68": "OWN-01 in `a.md`", "RSDESIGN-07": "OWN-02 in `a.md`", "RSDESIGN-21": "OWN-02 in `a.md`"}
+	if got := AnnotateDigest(text, by); got != want {
+		t.Errorf("AnnotateDigest = %q\nwant %q", got, want)
+	}
+	if got := AnnotateDigest(text, nil); got != text {
+		t.Errorf("AnnotateDigest without a replaced rule = %q, want the text", got)
+	}
+}

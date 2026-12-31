@@ -25,7 +25,7 @@
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://github.com/Che4ter/agent-buenzli.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.13.0\"]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://github.com/Che4ter/agent-buenzli.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.14.0\"]},\n}\n"
     },
     {
       "write": "@PROJECT@/buenzli.toml",
@@ -86,7 +86,7 @@
         "exit": 0,
         "context": {
           "event": "SessionStart",
-          "contains": ["pinned to v0.4.0; this plugin supports 0.13 to 0.14"],
+          "contains": ["pinned to v0.4.0; this plugin supports 0.14 to 0.15"],
           "not_contains": ["core.docs"]
         }
       }

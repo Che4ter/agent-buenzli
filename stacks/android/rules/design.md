@@ -31,7 +31,7 @@ Each rule names a decision the spec (or, where the spec leaves it open, the plan
 
 ## Navigation
 
-- **ANDARCH-32** The spec lists the destinations the change adds, each with its navigation key, the ids the key carries and the module that holds the key (the app module as the mediator or the target feature's own module; a feature `api` module only under the split ANDARCH-23 records), plus any deep link it accepts (ANDARCH-08, ANDARCH-09, ANDUI-63, ANDUI-64).
+- **ANDARCH-32** The spec lists the destinations the change adds, each with its navigation key, the ids the key carries and the module that holds the key (the app module as the mediator or the target feature's own module; a feature `api` module only under the split ANDARCH-23 records), plus any deep link it accepts, and where back leads from each, also when a link, a notification or a widget opened it (ANDARCH-08, ANDARCH-09, ANDUI-63, ANDUI-64).
 - **ANDARCH-33** The spec states each ViewModel's scope: its navigation entry, cleared when the entry is popped, or a wider owner with the reason (ANDUI-09, ANDUI-65).
 
 ## Background work

@@ -75,24 +75,6 @@ func removeAll(dir string) error {
 	}
 }
 
-// requireFolder refuses a rel (from the Git top; "" is the top) that is not a folder of the commit.
-// Git's own tree is asked, not the disk, so a committed link never leads out of the worktree.
-func (w worktree) requireFolder(ctx context.Context, rel string) error {
-	if rel == "" {
-		return nil
-	}
-	out, err := git(ctx, w.dir, "ls-tree", "HEAD", "--", rel)
-	if err != nil {
-		return fmt.Errorf("find the project's folder in HEAD: %w", err)
-	}
-	if !strings.HasPrefix(out, "040000 ") { // the mode of a folder; a submodule has another
-		return &Refused{Reason: fmt.Sprintf("the folder %q is not in HEAD", rel), Steps: []string{
-			"commit the folder with its agent-buenzli pin", "run `buenzli refresh` again",
-		}}
-	}
-	return nil
-}
-
 // commit commits paths (relative to root, a folder of the worktree) and returns the commit. Paths
 // that Git ignores are a *Refused.
 func (w worktree) commit(ctx context.Context, root string, paths []string, message string) (string, error) {

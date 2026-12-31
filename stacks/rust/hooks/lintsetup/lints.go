@@ -53,7 +53,7 @@ func (d detectors) lintsTable(ctx context.Context, p setup.Probe) (setup.Result,
 			continue
 		}
 		if vars != nil {
-			vars["workspace"] = pathVar(ws)
+			vars["workspace"] = setup.Names(ws)
 			return setup.Result{Missing: true, Root: ws, Vars: vars}, nil
 		}
 	}
@@ -139,7 +139,7 @@ func list(names []string) string {
 	if more > 0 {
 		names = names[:maxListed]
 	}
-	out := pathVar(strings.Join(names, ", "))
+	out := setup.Names(strings.Join(names, ", "))
 	if more > 0 {
 		out += fmt.Sprintf(" and %d more", more)
 	}

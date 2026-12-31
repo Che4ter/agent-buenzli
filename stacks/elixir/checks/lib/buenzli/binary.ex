@@ -53,8 +53,7 @@ defmodule Buenzli.Binary do
   alias Buenzli.Binary.Download
   alias Buenzli.Binary.Platform
   alias Buenzli.Binary.Sums
-  alias Buenzli.RulesSync.Options
-  alias Buenzli.RulesSync.Sources
+  alias Buenzli.Deps
 
   @version Mix.Project.config()[:version]
   @task "buenzli.rules_sync"
@@ -116,7 +115,7 @@ defmodule Buenzli.Binary do
   @doc false
   @spec resolve_for_task!(Path.t(), String.t(), keyword()) :: Path.t()
   def resolve_for_task!(root, task, opts \\ []) do
-    playbook = Options.playbook(root, Options.mix_deps_paths())
+    playbook = Deps.playbook(root, Deps.paths())
 
     case resolve(root, Path.expand(playbook, root), Keyword.put(opts, :task, task)) do
       {:ok, %{path: path, source: source}} ->
@@ -183,9 +182,9 @@ defmodule Buenzli.Binary do
   """
   @spec warn_unpinned(Path.t(), String.t(), String.t()) :: :ok
   def warn_unpinned(root, version \\ @version, task \\ @task) do
-    lock = root |> Path.join("mix.lock") |> File.read() |> Options.lock_text()
+    lock = Deps.lock(root)
 
-    if Sources.lock_tag(lock, Options.playbook_repo()) == "v" <> version do
+    if Deps.tag(lock, Deps.playbook_name()) == "v" <> version do
       :ok
     else
       Mix.shell().error(
@@ -403,14 +402,7 @@ defmodule Buenzli.Binary do
         {:ok, base}
 
       :error ->
-        url =
-          root
-          |> Path.join("mix.lock")
-          |> File.read()
-          |> Options.lock_text()
-          |> Sources.lock_git_url(Options.playbook_repo())
-
-        with url when is_binary(url) <- url,
+        with url when is_binary(url) <- Deps.git_url(Deps.lock(root), Deps.playbook_name()),
              {:ok, base} <- release_base(url) do
           {:ok, base}
         else

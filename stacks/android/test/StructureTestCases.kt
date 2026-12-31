@@ -669,6 +669,22 @@ class StructureTestCases {
     }
 
     @Test
+    fun a_name_that_this_jvm_cannot_decode_is_told() {
+        val folder = File(root, "app/src/main/kotlin")
+        file("app/src/main/kotlin/A.kt", "val a = 1\n")
+        file("app/src/main/kotlin/Grüsse.kt", "val b = 1\n")
+        val ban = Ban("No", listOf("app/src/main/kotlin/**"), names = listOf("x.Y"))
+        assertEquals(emptyList<String>(), problems(root, listOf(ban)))
+        // one byte that is no UTF-8 is to a JVM in UTF-8 what an umlaut is to one without a UTF-8 locale
+        val made = ProcessBuilder("sh", "-c", "mkdir \"$(printf '\\374ber')\" && echo x > \"$(printf '\\374ber')/B.kt\"").directory(folder).start().waitFor()
+        assertEquals(0, made)
+        assertEquals(
+            listOf("app/src/main/kotlin/\uFFFDber: this JVM cannot read the name, so nothing was checked there. Run the test with LC_ALL=C.UTF-8"),
+            problems(root, listOf(ban)),
+        )
+    }
+
+    @Test
     fun the_names_of_source_sets_cover_variants_and_multiplatform() {
         val main = listOf("main", "commonMain", "androidMain", "iosMain")
         val tests = listOf(

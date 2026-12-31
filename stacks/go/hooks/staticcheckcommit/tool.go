@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
@@ -150,9 +151,8 @@ type result struct {
 // installed), errNoGo (staticcheck finds no go command), ErrToolTooOld, errCut (an output over outputCap), or errFailed (it could not start, or failed without JSON output).
 func runStaticcheck(ctx context.Context, module string, env, argv, patterns []string) (result, error) {
 	args := append(append(append([]string{}, argv[1:]...), "-f", "json"), patterns...)
-	run, runErr := gotool.Run(ctx, gotool.Child{Dir: module, Env: env, Argv: append([]string{argv[0]}, args...), OutputCap: outputCap})
+	run, runErr := gotool.Run(ctx, toolrun.Call{Dir: module, Env: env, Name: argv[0], Args: args, MaxOut: outputCap})
 	stderr := run.Stderr
-	var exit *exec.ExitError
 	switch {
 	case errors.Is(runErr, exec.ErrNotFound):
 		return result{}, ErrNoTool
@@ -166,7 +166,7 @@ func runStaticcheck(ctx context.Context, module string, env, argv, patterns []st
 		return result{}, fmt.Errorf("%w: %s", ErrToolTooOld, gotool.FirstLine(stderr))
 	case run.Cut:
 		return result{}, errCut
-	case runErr != nil && !errors.As(runErr, &exit):
+	case runErr != nil:
 		return result{}, fmt.Errorf("%w: %v", errFailed, runErr)
 	}
 	got, n := parse(run.Stdout)
@@ -175,11 +175,11 @@ func runStaticcheck(ctx context.Context, module string, env, argv, patterns []st
 			return result{}, fmt.Errorf("%w: %s", ErrToolTooOld, gotool.FirstLine(d.Message))
 		}
 	}
-	if exit != nil && n == 0 {
+	if run.Code != 0 && n == 0 {
 		if cause, line, ok := gonotice.ClassifyIn(module, stderr); ok { // e.g. `go tool staticcheck` whose tool module is not cached
 			return result{cause: cause, detail: line}, nil
 		}
-		return result{}, fmt.Errorf("%w: exit %d: %s", errFailed, exit.ExitCode(), gotool.FirstLine(stderr))
+		return result{}, fmt.Errorf("%w: %s: %s", errFailed, run.Status, gotool.FirstLine(stderr))
 	}
 	res := result{findings: got.findings, compile: len(got.compile), config: got.config}
 	if n > 0 && n == res.compile {

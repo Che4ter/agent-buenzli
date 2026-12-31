@@ -33,6 +33,20 @@
     {
       "write": "@PROJECT@/mix.lock",
       "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.3.1\", depth: 1]},\n}\n"
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "pin"
+      ]
     }
   ],
   "calls": [
@@ -50,7 +64,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.13 to 0.14. Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made."
+            "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.14 to 0.15. Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made."
           ]
         }
       }

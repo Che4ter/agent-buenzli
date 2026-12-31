@@ -1,5 +1,5 @@
-// Package refreshbranch names the branch `buenzli refresh` makes, looks it up and reads the files the
-// command starts from. The command and the setup check share it.
+// Package refreshbranch names the branch `buenzli refresh` makes and looks for it, its merge and what
+// is in its way.
 package refreshbranch
 
 import (
@@ -10,7 +10,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -57,16 +56,10 @@ func slug(rel string) string {
 	return fmt.Sprintf("%s-%x", s, sum[:4])
 }
 
-// Exists reports whether the repository of the folder top has the branch name (one of Name), as a
-// local branch or as the remote-tracking ref of one of its remotes. It changes nothing.
-func Exists(ctx context.Context, top, name string) (bool, error) {
-	found, err := findName(ctx, top, name)
-	return len(found) > 0, err
-}
-
-// FindMinor is Exists for the branch of a refresh of the project in rel to any patch of the minor
-// version that version belongs to; it returns the branch's name, "" for none.
-func FindMinor(ctx context.Context, top, version, rel string) (string, error) {
+// OfMinor returns the refresh branches of the project in rel to any patch of the minor version that
+// version belongs to, each once, as a local branch or as the remote-tracking ref of a remote. It
+// changes nothing.
+func OfMinor(ctx context.Context, top, version, rel string) ([]string, error) {
 	name := Name(version, rel)
 	version = strings.TrimPrefix(version, "v")
 	folder := name[len(prefix)+len(version):]
@@ -79,10 +72,16 @@ func FindMinor(ctx context.Context, top, version, rel string) (string, error) {
 		patch, ok = strings.CutSuffix(patch, folder)
 		return ok && patch != "" && strings.Trim(patch, "0123456789") == ""
 	})
-	if err != nil || len(found) == 0 {
-		return "", err
+	if err != nil {
+		return nil, err
 	}
-	return found[0].branch, nil
+	var names []string
+	for _, f := range found {
+		if !slices.Contains(names, f.branch) {
+			names = append(names, f.branch)
+		}
+	}
+	return names, nil
 }
 
 // Merge says where the commits of a refresh branch are merged; the zero value is nowhere, or not all
@@ -200,15 +199,17 @@ func InTheWay(ctx context.Context, top, name string) (Obstacle, error) {
 	// another store of refs has no such file.
 	var unread Obstacle
 	args := []string{"for-each-ref", "--format=%(refname)"}
+	file, err := git(ctx, top, "rev-parse", "--git-path", localRefs)
+	if err != nil {
+		return Obstacle{}, err
+	}
+	folder := strings.TrimSuffix(file, "\n")
+	if !filepath.IsAbs(folder) {
+		folder = filepath.Join(top, folder)
+	}
 	for _, part := range parts {
 		args = append(args, localRefs+part)
-		file, err := git(ctx, top, "rev-parse", "--git-path", localRefs+part)
-		if err != nil {
-			return Obstacle{}, err
-		}
-		if file = strings.TrimSuffix(file, "\n"); !filepath.IsAbs(file) {
-			file = filepath.Join(top, file)
-		}
+		file := filepath.Join(folder, filepath.FromSlash(part))
 		if info, err := os.Lstat(file); err == nil && !info.IsDir() && unread.File == "" {
 			unread = Obstacle{Ref: localRefs + part, File: file}
 		}
@@ -224,33 +225,6 @@ func InTheWay(ctx context.Context, top, name string) (Obstacle, error) {
 		}
 	}
 	return unread, nil
-}
-
-// HeadFile returns the file at name (slash-separated, below the Git top) in the commit HEAD, found
-// false where HEAD has none. One above limit bytes is an error.
-func HeadFile(ctx context.Context, top, name string, limit int64) (data []byte, found bool, err error) {
-	// "<mode> <type> <object> <size>\t<file>\0" (git-ls-tree(1), -l; Git 2.98.0, read 2026-12-28)
-	entry, err := git(ctx, top, "ls-tree", "-l", "-z", "--full-tree", "HEAD", "--", name)
-	if err != nil || entry == "" {
-		return nil, false, err
-	}
-	meta, _, _ := strings.Cut(entry, "\t")
-	fields := strings.Fields(meta)
-	if len(fields) != 4 || fields[1] != "blob" {
-		return nil, false, fmt.Errorf("%s is no file in HEAD", name)
-	}
-	size, err := strconv.ParseInt(fields[3], 10, 64)
-	if err != nil {
-		return nil, false, fmt.Errorf("read the size of %s in HEAD: %w", name, err)
-	}
-	if size > limit {
-		return nil, false, fmt.Errorf("%s in HEAD has %d bytes, above the limit of %d", name, size, limit)
-	}
-	text, err := git(ctx, top, "cat-file", "blob", fields[2])
-	if err != nil {
-		return nil, false, err
-	}
-	return []byte(text), true, nil
 }
 
 // The folders of local branches and of remote-tracking refs.

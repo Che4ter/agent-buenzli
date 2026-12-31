@@ -16,6 +16,48 @@
       ]
     },
     {
+      "write": "@PROJECT@/.claude/settings.json",
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/go-a.md",
+      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
+    },
+    {
+      "write": "@PROJECT@/.claude/rules/glob-table.json",
+      "text": "{}"
+    },
+    {
+      "write": "@PROJECT@/.github/workflows/ci.yml",
+      "text": "run: buenzli fetch-rules --check\n"
+    },
+    {
+      "write": "@PROJECT@/mix.exs",
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.13.0\"}]\nend\n"
+    },
+    {
+      "write": "@PROJECT@/buenzli.toml",
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.13.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+    },
+    {
+      "write": "@PROJECT@/mix.lock",
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.13.0\", depth: 1]},\n}\n"
+    },
+    {
+      "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "pin"
+      ]
+    },
+    {
       "git": [
         "commit",
         "--allow-empty",
@@ -45,34 +87,6 @@
         "-q",
         "-"
       ]
-    },
-    {
-      "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
-    },
-    {
-      "write": "@PROJECT@/.claude/rules/go-a.md",
-      "text": "<!-- GENERATED v1 by core/scripts/fetch-rules; fixture\n-->\n1. Rule. (X-01)\n"
-    },
-    {
-      "write": "@PROJECT@/.claude/rules/glob-table.json",
-      "text": "{}"
-    },
-    {
-      "write": "@PROJECT@/.github/workflows/ci.yml",
-      "text": "run: buenzli fetch-rules --check\n"
-    },
-    {
-      "write": "@PROJECT@/mix.exs",
-      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.12.0\"}]\nend\n"
-    },
-    {
-      "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.12.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
-    },
-    {
-      "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.12.0\", depth: 1]},\n}\n"
     }
   ],
   "calls": [
@@ -90,8 +104,8 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.12.0; this plugin supports 0.13 to 0.14. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again.",
-            "buenzli_elixir is pinned to v0.12.0; this plugin supports 0.13 to 0.14. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again. If mix.lock still pins v0.12.0 after the merge, bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync."
+            "buenzli.toml pins v0.13.0; this plugin supports 0.14 to 0.15. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again.",
+            "buenzli_elixir is pinned to v0.13.0; this plugin supports 0.14 to 0.15. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again. Decline: "
           ],
           "not_contains": [
             " refresh --root",
@@ -153,8 +167,8 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.12.0; this plugin supports 0.13 to 0.14. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ is merged into main already; this branch gets it by taking main in\". Do not run the refresh again.",
-            "buenzli_elixir is pinned to v0.12.0; this plugin supports 0.13 to 0.14. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ is merged into main already; this branch gets it by taking main in\". Do not run the refresh again. If mix.lock still pins v0.12.0 after the merge, bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync."
+            "buenzli.toml pins v0.13.0; this plugin supports 0.14 to 0.15. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ is merged into main already; this branch gets it by taking main in\". Do not run the refresh again.",
+            "buenzli_elixir is pinned to v0.13.0; this plugin supports 0.14 to 0.15. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ is merged into main already; this branch gets it by taking main in\". Do not run the refresh again. Decline: "
           ],
           "not_contains": [
             " refresh --root",

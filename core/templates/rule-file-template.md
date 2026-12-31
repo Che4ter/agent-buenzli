@@ -37,8 +37,9 @@ Rule-line grammar (one line per rule):
   - `*(review: question)*`: no mechanical check; the reviewer asks the question.
 - `*(replaces <ID>)*` (`*(replaces <ID>, <ID>)*` for several; only in a project's own rule file or
   house overlay, never in the playbook): the playbook rules that this own rule replaces. The line
-  has an id with a prefix of the project's own and says why it differs. `buenzli refresh` names the
-  line when one of those rules changes, is retired or is gone.
+  has an id with a prefix of the project's own and says why it differs. The generated files
+  then say at the replaced rule which one counts, and `buenzli refresh` names the line when one of
+  those rules changes, is retired or is gone. The replaced rule's check stays on.
 - One checkable sentence per id; a second clause that can fail on its own gets its own id.
 - Order within a file is by topic, not by number; ids need not ascend, so a script
   must not assume ascending order.

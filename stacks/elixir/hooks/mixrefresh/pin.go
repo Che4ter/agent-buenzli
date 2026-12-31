@@ -2,14 +2,15 @@ package mixrefresh
 
 import (
 	"bytes"
-	"fmt"
-	"os"
+	"context"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
+	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
@@ -46,15 +47,19 @@ func (p pin) replace(to string) []byte {
 
 // readPin finds the pin in the mix.exs of root and, in an umbrella, of its apps. found is false
 // when none of them has the dependency. Every form but one dependency with one literal release tag
-// is a *refresh.Refused, whose steps move the pin to the release tag to by hand.
-func readPin(root, to string) (p pin, found bool, err error) {
-	files, err := mixFiles(root, to)
+// is a *refresh.Refused, whose steps move the pin to the release tag to by hand; p is then the pin as far
+// as it was read.
+func readPin(ctx context.Context, files refreshplan.Files, to string) (p pin, found bool, err error) {
+	names, err := mixFiles(ctx, files, to)
 	if err != nil {
 		return pin{}, false, err
 	}
+	if err := files.Fetch(ctx, names, setup.MaxFileBytes); err != nil {
+		return pin{}, false, err
+	}
 	var holders []string // the file of each dependency
-	for _, file := range files {
-		data, _, err := readSource(root, file, to) // no text when it is not there
+	for _, file := range names {
+		data, _, err := readSource(ctx, files, file, to) // no text when it is not there
 		if err != nil {
 			return pin{}, false, err
 		}
@@ -79,21 +84,21 @@ func readPin(root, to string) (p pin, found bool, err error) {
 		return pin{}, false, nil
 	}
 	if _, err := versions.Parse(p.Version); err != nil {
-		return pin{}, false, refused(p.File, to, "%s pins the tag %q, not a release", p.File, p.Version)
+		return p, false, refused(p.File, to, "%s pins the tag %q, not a release", p.File, p.Version)
 	}
-	name, err := movedPlace(root, to)
+	name, err := movedPlace(ctx, files, to)
 	if err != nil {
 		return pin{}, false, err
 	}
 	if name != "" {
-		return pin{}, false, refused(p.File, to, "%s has the option %s:, so Mix may work outside the temporary copy of the project", mixExs, name)
+		return p, false, refused(p.File, to, "%s has the option %s:, so Mix may work outside the temporary copy of the project", mixExs, name)
 	}
 	return p, true, nil
 }
 
 // movedPlace returns the option of the root's mix.exs that moves mix.lock, deps or _build, "" without one.
-func movedPlace(root, to string) (string, error) {
-	data, _, err := readSource(root, mixExs, to)
+func movedPlace(ctx context.Context, files refreshplan.Files, to string) (string, error) {
+	data, _, err := readSource(ctx, files, mixExs, to)
 	if err != nil {
 		return "", err
 	}
@@ -112,16 +117,16 @@ func movedPlace(root, to string) (string, error) {
 
 // mixFiles returns the mix.exs of root and, in an umbrella, those its apps can have,
 // slash-separated and relative to root.
-func mixFiles(root, to string) ([]string, error) {
-	data, _, err := readSource(root, mixExs, to) // no text when it is not there
+func mixFiles(ctx context.Context, files refreshplan.Files, to string) ([]string, error) {
+	data, _, err := readSource(ctx, files, mixExs, to) // no text when it is not there
 	if err != nil {
 		return nil, err
 	}
-	files := []string{mixExs}
+	names := []string{mixExs}
 	raw, code := mixscan.Join(mixscan.Decode(data))
 	dir, umbrella, reason := appsDir(raw, code)
 	if !umbrella {
-		return files, nil
+		return names, nil
 	}
 	if reason != "" {
 		return nil, refused(mixExs, to, "the umbrella in %s %s", mixExs, reason)
@@ -130,21 +135,17 @@ func mixFiles(root, to string) ([]string, error) {
 	if !filepath.IsLocal(filepath.FromSlash(dir)) {
 		return nil, noFolder
 	}
-	info, found, err := entry(root, dir, to)
+	apps, found, err := files.List(ctx, path.Clean(filepath.ToSlash(dir)))
 	if err != nil {
-		return nil, err
+		return nil, unlinked(err, dir, to)
 	}
-	if !found || !info.IsDir() {
+	if !found {
 		return nil, noFolder
 	}
-	apps, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
-	if err != nil {
-		return nil, fmt.Errorf("read the umbrella's apps: %w", err)
-	}
 	for _, app := range apps {
-		files = append(files, path.Join(dir, app.Name(), mixExs))
+		names = append(names, path.Join(dir, app, mixExs))
 	}
-	return files, nil
+	return names, nil
 }
 
 // appsDir returns the folder of the apps of an umbrella as written, or why the root's mix.exs does not

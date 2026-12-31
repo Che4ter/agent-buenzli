@@ -37,7 +37,7 @@
     },
     {
       "write": "@PROJECT@/deps/buenzli_elixir/stacks/elixir/checks/mix.exs",
-      "text": "defmodule Buenzli.MixProject do\n  @version \"0.13.0\"\nend\n"
+      "text": "defmodule Buenzli.MixProject do\n  @version \"0.14.0\"\nend\n"
     }
   ],
   "calls": [
@@ -56,11 +56,13 @@
           "event": "SessionStart",
           "contains": [
             "does not list (\"go\")",
-            "Set the tag of `buenzli_elixir` in mix.exs to \"v@VERSION@\" and run `mix deps.update buenzli_elixir`"
+            "Then run mix buenzli.rules_sync in @PROJECT_Q@ and propose the commit."
           ],
           "not_contains": [
             " refresh --root",
-            "waits for your merge"
+            "waits for your merge",
+            "Set the tag of",
+            "the pin moves first"
           ]
         }
       }

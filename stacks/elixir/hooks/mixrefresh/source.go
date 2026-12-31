@@ -2,17 +2,20 @@ package mixrefresh
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Che4ter/agent-buenzli/core/go/elixirlist"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh"
-	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
+	"github.com/Che4ter/agent-buenzli/core/go/refreshplan"
+	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
 const (
@@ -24,9 +27,11 @@ const (
 func refused(file, to, format string, args ...any) error {
 	return &refresh.Refused{Reason: fmt.Sprintf(format, args...), Steps: []string{
 		fmt.Sprintf("set tag: %q on the :buenzli_elixir dependency in %s, in place of any ref:, branch: or path:", to, file),
-		"run `mix deps.update buenzli_elixir`, `mix deps.get` and `mix buenzli.rules_sync`",
+		"run `mix deps.update buenzli_elixir` and `mix deps.get`",
+		elixirlist.ConvertByHand,
+		"run `mix buenzli.rules_sync`",
 		"read the diff of " + mixLock + ": only the entry buenzli_elixir should differ",
-		"commit " + file + ", " + mixLock + " and .claude/rules/",
+		"commit " + file + ", " + mixLock + ", " + projconfig.Name + " and .claude/rules/",
 	}}
 }
 
@@ -39,27 +44,14 @@ func stepsFile(rel string) string {
 	return mixExs
 }
 
-// entry returns what rel, a slash-separated path below root, is. A link on the way is a
-// *refresh.Refused: it could lead out of the temporary worktree, and Git commits no file through it.
-func entry(root, rel, to string) (info fs.FileInfo, found bool, err error) {
-	at := ""
-	for part := range strings.SplitSeq(rel, "/") {
-		if info != nil && !info.IsDir() {
-			return nil, false, nil
-		}
-		at = path.Join(at, part)
-		info, err = os.Lstat(filepath.Join(root, filepath.FromSlash(at)))
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, false, nil
-		}
-		if err != nil {
-			return nil, false, fmt.Errorf("read %s: %w", rel, err)
-		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			return nil, false, refused(stepsFile(rel), to, "%s is a link in HEAD", at)
-		}
+// unlinked is err, or for a link that refreshplan.Files does not follow a *refresh.Refused; rel is the
+// name that was asked for.
+func unlinked(err error, rel, to string) error {
+	var other *refreshplan.NotFileError
+	if errors.As(err, &other) && other.Link {
+		return refused(stepsFile(rel), to, "%s is a link in HEAD", other.Name)
 	}
-	return info, true, nil
+	return err
 }
 
 // noLinks is a *refresh.Refused when rel, a folder of root, is or holds a link: Mix writes below it,
@@ -80,15 +72,11 @@ func noLinks(root, rel, to string) error {
 	})
 }
 
-// readSource reads the Mix file rel below root. In a text it accepts, an offset in the lines of
-// mixscan maps to one byte of the file.
-func readSource(root, rel, to string) (data []byte, found bool, err error) {
-	if _, found, err = entry(root, rel, to); err != nil || !found {
-		return nil, false, err
-	}
-	data, err = mixscan.ReadCapped(filepath.Join(root, filepath.FromSlash(rel)))
-	if err != nil {
-		return nil, false, fmt.Errorf("read %s: %w", rel, err)
+// readSource reads the Mix file rel. In a text it accepts, an offset in the lines of mixscan maps to
+// one byte of the file.
+func readSource(ctx context.Context, files refreshplan.Files, rel, to string) (data []byte, found bool, err error) {
+	if data, found, err = files.Read(ctx, rel, setup.MaxFileBytes); err != nil || !found {
+		return nil, false, unlinked(err, rel, to)
 	}
 	if !utf8.Valid(data) {
 		return nil, false, refused(stepsFile(rel), to, "%s is not valid UTF-8", rel)

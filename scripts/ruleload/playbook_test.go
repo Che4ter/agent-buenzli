@@ -71,14 +71,6 @@ func TestPlaybookCommitInHook(t *testing.T) {
 	}
 }
 
-func TestExampleConfigTooDeep(t *testing.T) {
-	err := writeElixirProject(t.Context(), "no-binary", t.TempDir(), "sha", strings.Repeat("a.", 32)+"a = 1\n", filepath.Join(t.TempDir(), "p"), setAll)
-	const want = "parse buenzli.toml.example: line 1: keys nested deeper than 32 levels; shorten the dotted key"
-	if err == nil || err.Error() != want {
-		t.Errorf("writeElixirProject(a key of 33 parts) = %v, want %s", err, want)
-	}
-}
-
 // moduleTree is a playbook tree of one stack with modules: two core files (core-a.md loads on the
 // stack's sources), a rule file and a module file on the same paths.
 func moduleTree(t *testing.T, stack, row, src string) string {
@@ -133,16 +125,27 @@ func TestRunPlaybookGo(t *testing.T) {
 	}
 }
 
-// TestRunPlaybookRust: two lines per path, every module and then none (#rules).
-func TestRunPlaybookRust(t *testing.T) {
-	tree := moduleTree(t, "rust", "Rust", "**/*.rs")
-	got := strings.Fields(playbookOutput(t, "rust", tree, "src/lib.rs"))
+// TestRunPlaybookWithoutModules: two lines per path, every module and then none (#rules).
+func TestRunPlaybookWithoutModules(t *testing.T) {
+	for stack, c := range map[string]struct{ row, glob, path, all, rules string }{
+		"rust":   {"Rust", "**/*.rs", "src/lib.rs", "core-a.md,rust-code.md,rust-extra.md", "core-a.md,rust-code.md"},
+		"elixir": {"Elixir", "lib/my_app/**", "lib/my_app/a.ex", "code.md,core-a.md,extra.md", "code.md,core-a.md"},
+	} {
+		t.Run(stack, func(t *testing.T) {
+			got := strings.Fields(playbookOutput(t, stack, moduleTree(t, stack, c.row, c.glob), c.path))
+			checkSets(t, got, []string{c.path, c.all, c.path + "#rules", c.rules})
+		})
+	}
+}
+
+// checkSets checks the fields of the two lines; want is the path and the files of each.
+func checkSets(t *testing.T, got, want []string) {
+	t.Helper()
 	if len(got) != 10 {
-		t.Fatalf("ruleload -playbook rust = %q, want two lines of five fields", got)
+		t.Fatalf("ruleload -playbook = %q, want two lines of five fields", got)
 	}
 	all, rules := got[:5], got[5:]
 	names := []string{all[0], all[4], rules[0], rules[4]}
-	want := []string{"src/lib.rs", "core-a.md,rust-code.md,rust-extra.md", "src/lib.rs#rules", "core-a.md,rust-code.md"}
 	if !slices.Equal(names, want) {
 		t.Errorf("paths and files = %q, want %q", names, want)
 	}

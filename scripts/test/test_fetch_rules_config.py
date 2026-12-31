@@ -1,6 +1,4 @@
-"""CLI tests for the config of `buenzli fetch-rules` : `buenzli.toml`
-at the project root and the machine mode `--elixir-config` (the config as JSON for
-`mix buenzli.rules_sync`).
+"""CLI tests for the config of `buenzli fetch-rules`: `buenzli.toml` at the project root.
 
 The program is run as a subprocess: FETCH_RULES names it (the binary through a
 wrapper; see fetch_rules_program.py). The validator cases that loaded the script as a
@@ -19,7 +17,6 @@ from fetch_rules_program import REPO, program
 
 ELIXIR = 'stacks = ["elixir"]\notp_app = "demo_app"\n'
 ANDROID = 'repo = "/nowhere"\nref = "v1"\nstacks = ["android"]\n'
-LIVEVIEW = '[[elixir.files]]\nname = "liveview.md"\nsources = ["phoenix:liveview"]\n'
 
 
 def write(root, text, rel="buenzli.toml"):
@@ -32,10 +29,6 @@ def write(root, text, rel="buenzli.toml"):
 def cli(root, *args):
     env = {k: v for k, v in os.environ.items() if k != "BUENZLI_CHECKOUT"}
     return subprocess.run([program(), "--root", str(root), *args], capture_output=True, text=True, env=env)
-
-
-def tree(root):
-    return sorted(os.path.relpath(os.path.join(d, n), str(root)) for d, _, files in os.walk(str(root)) for n in files)
 
 
 def commit_playbook(folder):
@@ -83,74 +76,8 @@ def test_old_location_refused(tmp_path):
     assert r.stderr.startswith("fetch-rules: ") and r.stderr.count("\n") == 1, r.stderr
 
 
-def test_elixir_config_json_cli(tmp_path):
-    write(
-        tmp_path,
-        ELIXIR
-        + '[elixir]\nhouse_dir = "priv/house"\nedits_file = "priv/edits.exs"\n'
-        + '[[elixir.files]]\nname = "testing.md"\nsources = ["stacks/elixir/rules/testing.md"]\n'
-        + 'paths = ["test/**", ":oban_workers"]\nhouse = "shared.md"\n'
-        + LIVEVIEW,
-    )
-    before = tree(tmp_path)
-    r = cli(tmp_path, "--elixir-config")
-    assert (r.returncode, r.stderr) == (0, "")
-    assert json.loads(r.stdout) == {
-        "version": 1,
-        "otp_app": "demo_app",
-        "house_dir": "priv/house",
-        "house_dir_set": True,
-        "edits_file": "priv/edits.exs",
-        "edits_file_set": True,
-        "files": [
-            {
-                "name": "testing.md",
-                "sources": ["stacks/elixir/rules/testing.md"],
-                "paths": ["test/**", ":oban_workers"],
-                "house": "shared.md",
-            },
-            {"name": "liveview.md", "sources": ["phoenix:liveview"], "paths": [], "house": None},
-        ],
-    }
-    assert tree(tmp_path) == before  # nothing written, under .claude/ or anywhere
-
-
-def test_elixir_config_error_is_json_on_stdout(tmp_path):
-    for text in (ELIXIR + '[[elixir.files]]\nname = "Bad.md"\nsources = ["x"]\n', ANDROID, None):
-        if text is not None:
-            write(tmp_path, text)
-        else:
-            os.remove(os.path.join(str(tmp_path), "buenzli.toml"))
-        r = cli(tmp_path, "--elixir-config")
-        assert (r.returncode, r.stderr) == (2, ""), r.stdout
-        err = json.loads(r.stdout)
-        assert set(err) == {"error", "kind"} and err["kind"] == "config"
-        assert err["error"].startswith("fetch-rules: ")
-        assert "unexpected" not in err["error"], err["error"]
-        if text == ANDROID:  # the named refusal, not a KeyError on the missing [elixir] part
-            assert '"elixir"' in err["error"] and "`stacks`" in err["error"], err["error"]
-
-
-def test_elixir_config_refuses_check(tmp_path):
-    write(tmp_path, ELIXIR)
-    r = cli(tmp_path, "--elixir-config", "--check")
-    assert (r.returncode, r.stderr) == (2, "")
-    err = json.loads(r.stdout)
-    assert err["kind"] == "config" and err["error"].startswith("fetch-rules: ") and "--check" in err["error"]
-
-
-def test_elixir_config_unknown_flag_is_json(tmp_path):
-    write(tmp_path, ELIXIR)
-    r = cli(tmp_path, "--elixir-config", "--bogus")
-    assert (r.returncode, r.stderr) == (2, "")
-    err = json.loads(r.stdout)
-    assert err["kind"] == "config" and err["error"].startswith("fetch-rules: ") and "--bogus" in err["error"]
-    r = cli(tmp_path, "--elixir-conf")  # no abbreviation reaches text mode
-    assert (r.returncode, r.stdout) == (2, "")
-
-
 def test_plain_run_with_elixir_points_to_mix(tmp_path):
-    write(tmp_path, ELIXIR + LIVEVIEW)
+    write(tmp_path, ELIXIR)
     for args in ((), ("--check",)):
         r = cli(tmp_path, *args)
         assert r.returncode == 2
@@ -158,29 +85,19 @@ def test_plain_run_with_elixir_points_to_mix(tmp_path):
     assert not os.path.exists(os.path.join(str(tmp_path), ".claude"))
 
 
-def test_spec_table_validated(tmp_path):
-    write(tmp_path, ELIXIR + '[spec]\nspecs = ["specs/*.md"]\ngate_allow = ["docs/**"]\n')
-    r = cli(tmp_path, "--elixir-config")
+def test_tables_validated(tmp_path):
+    accepted = '[spec]\nspecs = ["specs/*.md"]\ngate_allow = ["docs/**"]\n[refresh]\nauto = true\n'
+    write(tmp_path, ELIXIR + accepted)
+    r = cli(tmp_path, "--needs")
     assert (r.returncode, r.stderr) == (0, ""), r.stdout
-    assert "spec" not in json.loads(r.stdout)  # the machine output stays the 0.4.0 shape
-    write(tmp_path, ELIXIR + '[spec]\nspecz = ["a"]\n')
-    r = cli(tmp_path, "--elixir-config")
-    assert r.returncode == 2 and "[spec]: unknown key(s) 'specz'" in json.loads(r.stdout)["error"], r.stdout
-    write(tmp_path, ELIXIR + "[spec]\nplans = []\n")
-    r = cli(tmp_path, "--elixir-config")
-    assert r.returncode == 2 and "`plans` must be a non-empty list of strings" in json.loads(r.stdout)["error"], (
-        r.stdout
-    )
-
-
-def test_refresh_table_accepted_and_validated(tmp_path):
-    write(tmp_path, ELIXIR + "[refresh]\nauto = true\n")
-    r = cli(tmp_path, "--elixir-config")
-    assert (r.returncode, r.stderr) == (0, ""), r.stdout
-    assert "refresh" not in json.loads(r.stdout)  # the machine output keeps its shape
-    write(tmp_path, ELIXIR + "[refresh]\nevery = 1\n")
-    r = cli(tmp_path, "--elixir-config")
-    assert r.returncode == 2 and "[refresh]: unknown key(s) 'every'" in json.loads(r.stdout)["error"], r.stdout
+    for table, message in (
+        ('[spec]\nspecz = ["a"]\n', "[spec]: unknown key(s) 'specz'"),
+        ("[spec]\nplans = []\n", "`plans` must be a non-empty list of strings"),
+        ("[refresh]\nevery = 1\n", "[refresh]: unknown key(s) 'every'"),
+    ):
+        write(tmp_path, ELIXIR + table)
+        r = cli(tmp_path, "--needs")
+        assert (r.returncode, r.stdout) == (2, "") and message in r.stderr, r.stderr
 
 
 @pytest.mark.parametrize("table", ["docs", "spec"])

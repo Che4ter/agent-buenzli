@@ -11,11 +11,12 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 )
 
 // coreGlobs is, per core file, the union of the stack rows of the table in core/rules/README.md.
-func coreGlobs(playbook string, stacks []string, otpApp *string) (map[string][]string, error) {
-	table, _, err := coreGlobsRow(playbook, stacks, otpApp)
+func coreGlobs(playbook string, stacks []string) (map[string][]string, error) {
+	table, _, err := coreGlobsRow(playbook, stacks)
 	return table, err
 }
 
@@ -28,7 +29,7 @@ const coreNone = "None"
 // coreGlobsRow is coreGlobs plus the set of core files the table has no glob for in the chosen
 // row. With no stack the row is coreNone and a file whose cell has no glob is left out (skipped);
 // with stacks, such a cell is an error as before.
-func coreGlobsRow(playbook string, stacks []string, otpApp *string) (map[string][]string, map[string]bool, error) {
+func coreGlobsRow(playbook string, stacks []string) (map[string][]string, map[string]bool, error) {
 	coreOnly := len(stacks) == 0
 	if coreOnly {
 		stacks = []string{coreNone}
@@ -55,7 +56,7 @@ func coreGlobsRow(playbook string, stacks []string, otpApp *string) (map[string]
 			if i+1 >= len(row) {
 				break
 			}
-			globs := cellGlobs(row[i+1], otpApp)
+			globs := cellGlobs(row[i+1])
 			if len(globs) == 0 && coreOnly {
 				skipped[name] = true
 				continue
@@ -116,15 +117,11 @@ func globsRow(rows [][]string, stack string) []string {
 	return nil
 }
 
-// cellGlobs is the backticked globs of a table cell, my_app replaced by otpApp when it is set.
-func cellGlobs(cell string, otpApp *string) []string {
+// cellGlobs is the backticked globs of a table cell.
+func cellGlobs(cell string) []string {
 	var globs []string
 	for _, m := range globRe.FindAllStringSubmatch(cell, -1) {
-		g := m[1]
-		if otpApp != nil && *otpApp != "" {
-			g = strings.ReplaceAll(g, "my_app", *otpApp)
-		}
-		globs = append(globs, g)
+		globs = append(globs, m[1])
 	}
 	return globs
 }
@@ -135,15 +132,22 @@ var globRe = regexp.MustCompile("`([^`]+)`")
 type (
 	outFile struct {
 		rel, text string
-		appScoped bool // a core file whose table globs name the placeholder app (my_app)
 	}
 	tableEntry struct {
 		name  string
 		paths []string
 	}
 	output struct {
-		name, rel string
+		name, rel string   // rel is the playbook file, "" for a file of the project's own
 		corePaths []string // the globs table row of a core file; nil when it has none
+	}
+	// job is what one run works with. req is what the stack's own build tool said about the project;
+	// a project that lists "elixir" has one, any other has none.
+	job struct {
+		root          string
+		cfg           *projconfig.Config
+		req           *rulerequest.Request
+		playbook, sha string
 	}
 )
 
@@ -186,50 +190,78 @@ func OutputName(rel string) (name string, ok bool) {
 	return "", false
 }
 
-// build returns the generated files and the glob-table rows in write order, and the notes for
-// stderr.
-func build(root string, cfg *projconfig.Config, playbook, sha string) ([]outFile, []tableEntry, []string, error) {
-	var outputs []output
-	var appScoped map[string]bool
-	if cfg.Core {
-		var err error
-		if outputs, appScoped, err = coreOutputs(cfg, playbook); err != nil {
-			return nil, nil, nil, err
-		}
+// isElixir reports whether o is a file of the Elixir stack, or one of the project's own, which only
+// that stack has.
+func (o output) isElixir() bool { return o.rel == "" || strings.HasPrefix(o.rel, "stacks/elixir/") }
+
+// layout is where the project's code lies, for the playbook's globs.
+func (j job) layout() rulerequest.Layout {
+	folder := ""
+	if j.cfg.OTPApp != nil {
+		folder = *j.cfg.OTPApp
 	}
-	stackOuts, err := stackOutputs(cfg, playbook, sha)
-	if err != nil {
-		return nil, nil, nil, err
+	if j.req != nil {
+		return j.req.Layout(j.root, folder)
 	}
-	outputs = append(outputs, stackOuts...)
-	if err := checkOverridesMatch(cfg, outputs); err != nil {
-		return nil, nil, nil, err
-	}
-	return render(root, cfg, playbook, sha, outputs, appScoped)
+	return rulerequest.OneApp(folder)
 }
 
-// coreOutputs is the core rule files to write, with their globs, and the set of those whose raw
-// globs name the placeholder app (my_app).
-func coreOutputs(cfg *projconfig.Config, playbook string) ([]output, map[string]bool, error) {
-	globs, skipped, err := coreGlobsRow(playbook, cfg.Stacks, cfg.OTPApp)
+// build returns the generated files and the glob-table rows in write order, and the notes for
+// stderr.
+func (j job) build() ([]outFile, []tableEntry, []string, error) {
+	planned, notes, err := j.plan()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	raw, err := coreGlobs(playbook, cfg.Stacks, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	appScoped := map[string]bool{}
-	for name, gs := range raw {
-		for _, g := range gs {
-			if strings.Contains(g, "my_app") {
-				appScoped[name] = true
-			}
+	files, table, unknown, err := j.render(planned)
+	return files, table, append(notes, unknown...), err
+}
+
+// plan returns the files of the config with their globs, in write order, and the notes for stderr.
+func (j job) plan() ([]plannedFile, []string, error) {
+	var outputs []output
+	if j.cfg.Core {
+		var err error
+		if outputs, err = coreOutputs(j.cfg, j.playbook); err != nil {
+			return nil, nil, err
 		}
+	}
+	stackOuts, err := j.stackOutputs()
+	if err != nil {
+		return nil, nil, err
+	}
+	outputs = append(outputs, stackOuts...)
+	outputs = append(outputs, j.ownOutputs(outputs)...)
+	if err := checkOverridesMatch(j.cfg, outputs); err != nil {
+		return nil, nil, err
+	}
+	if err := checkNames(outputs); err != nil {
+		return nil, nil, err
+	}
+	return j.plannedFiles(outputs)
+}
+
+// checkNames refuses two outputs of one name, such as an Elixir rule file and a module.
+func checkNames(outputs []output) error {
+	seen := map[string]string{}
+	for _, o := range outputs {
+		if first, twice := seen[o.name]; twice {
+			return errf("two rule files would be written to %s: %s and %s", o.name, first, o.rel)
+		}
+		seen[o.name] = o.rel
+	}
+	return nil
+}
+
+// coreOutputs is the core rule files to write, with their globs.
+func coreOutputs(cfg *projconfig.Config, playbook string) ([]output, error) {
+	globs, skipped, err := coreGlobsRow(playbook, cfg.Stacks)
+	if err != nil {
+		return nil, err
 	}
 	names, err := readDirNames(filepath.Join(playbook, "core/rules"))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var outputs []output
 	for _, fname := range names {
@@ -237,24 +269,21 @@ func coreOutputs(cfg *projconfig.Config, playbook string) ([]output, map[string]
 			continue
 		}
 		if strings.ContainsFunc(fname, pycompat.IsPySpace) {
-			return nil, nil, errf("core/rules/%s: whitespace in a file name cannot go in the generated header", fname)
+			return nil, errf("core/rules/%s: whitespace in a file name cannot go in the generated header", fname)
 		}
 		name, _ := OutputName("core/rules/" + fname)
 		outputs = append(outputs, output{name, "core/rules/" + fname, globs[fname]})
 	}
-	return outputs, appScoped, nil
+	return outputs, nil
 }
 
-// stackOutputs is the rule and module files of the listed stacks (not elixir: its files are
-// [[elixir.files]], written by the mix task), in stack order, rules before modules.
-func stackOutputs(cfg *projconfig.Config, playbook, sha string) ([]output, error) {
+// stackOutputs is the rule and module files of the listed stacks, in stack order, rules before
+// modules.
+func (j job) stackOutputs() ([]output, error) {
 	var outputs []output
-	for _, stack := range cfg.Stacks {
-		if stack == "elixir" {
-			continue
-		}
+	for _, stack := range j.cfg.Stacks {
 		for _, sub := range []string{"rules", "modules"} {
-			names, err := stackFileNames(cfg, playbook, stack, sub)
+			names, err := stackFileNames(j.cfg, j.playbook, stack, sub)
 			if err != nil {
 				return nil, err
 			}
@@ -266,11 +295,11 @@ func stackOutputs(cfg *projconfig.Config, playbook, sha string) ([]output, error
 					return nil, errf("stacks/%s/%s/%s.md: whitespace in a file name cannot go in the generated header", stack, sub, name)
 				}
 				rel := "stacks/" + stack + "/" + sub + "/" + name + ".md"
-				if err := inside(playbook, rel); err != nil {
+				if err := inside(j.playbook, rel); err != nil {
 					return nil, err
 				}
-				if fi, err := os.Stat(filepath.Join(playbook, rel)); err != nil || !fi.Mode().IsRegular() {
-					return nil, errf("%s does not exist at %s", rel, sha[:min(12, len(sha))])
+				if fi, err := os.Stat(filepath.Join(j.playbook, rel)); err != nil || !fi.Mode().IsRegular() {
+					return nil, errf("%s does not exist at %s", rel, j.sha[:min(12, len(j.sha))])
 				}
 				out, _ := OutputName(rel)
 				outputs = append(outputs, output{out, rel, nil})
@@ -278,6 +307,22 @@ func stackOutputs(cfg *projconfig.Config, playbook, sha string) ([]output, error
 		}
 	}
 	return outputs, nil
+}
+
+// ownOutputs is the files that the project makes of other packages' texts: an override with
+// `upstream` and `paths` of a name that is not in outputs.
+func (j job) ownOutputs(outputs []output) []output {
+	if j.req == nil {
+		return nil
+	}
+	var own []output
+	for _, name := range j.cfg.OverrideNames {
+		o := j.cfg.Overrides[name]
+		if o.Upstream != nil && o.HasPaths && !slices.ContainsFunc(outputs, func(out output) bool { return out.name == name }) {
+			own = append(own, output{name: name})
+		}
+	}
+	return own
 }
 
 // stackFileNames is the file names (without .md) of a stack's sub folder: the configured modules
@@ -321,7 +366,11 @@ func checkOverridesMatch(cfg *projconfig.Config, outputs []output) error {
 	}
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		return errf("[overrides] names no generated file: %s", strings.Join(unknown, ", "))
+		hint := ""
+		if slices.ContainsFunc(unknown, func(name string) bool { return cfg.Overrides[name].Upstream != nil }) {
+			hint = "; a file of the project's own needs `upstream` and `paths`"
+		}
+		return errf("[overrides] names no generated file: %s%s", strings.Join(unknown, ", "), hint)
 	}
 	return nil
 }
@@ -379,88 +428,155 @@ func checkCodeReached(cfg *projconfig.Config, use map[string]*codeUse) error {
 	return nil
 }
 
-// render reads each output's source and returns the files to write (frontmatter, header, body),
-// the glob-table rows and the notes, skipping the outputs an override skips. A code-layer file
-// (`code: true`) takes the [code] globs after its own. The text is the one for the project's
-// `[spec] ui` (SelectUI).
-func render(root string, cfg *projconfig.Config, playbook, sha string, outputs []output, appScoped map[string]bool) ([]outFile, []tableEntry, []string, error) {
-	var files []outFile
-	var table []tableEntry
-	var notes []string
+// plannedFile is one planned file: its output, the globs it has in this project, and what the playbook
+// says for it (all empty for a file of the project's own).
+type plannedFile struct {
+	output
+	paths    []string
+	playbook []string // the playbook's globs as they stand there
+	body     string   // the playbook file without its frontmatter
+}
+
+// plannedFiles reads each output's source and returns the files to write with their globs, and the
+// notes. An output that an override skips is left out, and so is one that has no place in an
+// umbrella. The body is the one for the project's `[spec] ui` (SelectUI).
+func (j job) plannedFiles(outputs []output) (files []plannedFile, notes []string, err error) {
 	use := map[string]*codeUse{}
+	layout := j.layout()
 	for _, o := range outputs {
-		ov := cfg.Overrides[o.name]
+		ov := j.cfg.Overrides[o.name]
 		if ov.Skip {
-			noteSkippedCode(cfg, playbook, o, use)
+			noteSkippedCode(j.cfg, j.playbook, o, use)
 			continue
 		}
-		src, err := readText(filepath.Join(playbook, o.rel))
-		if err != nil {
-			return nil, nil, nil, err
+		f := plannedFile{output: o}
+		var code bool
+		if o.rel != "" {
+			src, err := readText(filepath.Join(j.playbook, o.rel))
+			if err != nil {
+				return nil, nil, err
+			}
+			src, marked, err := SelectUI(src, j.cfg.Spec.HasUI())
+			if err != nil {
+				return nil, nil, errf("%s: %v", o.rel, err)
+			}
+			if o.rel == specRules && !marked && !j.cfg.Spec.HasUI() {
+				notes = append(notes, fmt.Sprintf("note: [spec] ui = false: %s at this ref predates the text for a project without a UI, written as it is; raise ref (Elixir: the :buenzli_elixir version)", o.name))
+			}
+			if f.playbook, code, f.body, err = splitFrontmatter(src); err != nil {
+				return nil, nil, err
+			}
 		}
-		src, marked, err := SelectUI(src, cfg.Spec.HasUI())
-		if err != nil {
-			return nil, nil, nil, errf("%s: %v", o.rel, err)
-		}
-		if o.rel == specRules && !marked && !cfg.Spec.HasUI() {
-			notes = append(notes, fmt.Sprintf("note: [spec] ui = false: %s at this ref predates the text for a project without a UI, written as it is; raise ref (Elixir: the :buenzli_elixir version)", o.name))
-		}
-		srcPaths, code, body, err := splitFrontmatter(src)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		paths := srcPaths // the output frontmatter holds only `paths:`, written as JSON strings
 		if o.corePaths != nil {
-			paths = o.corePaths
+			f.playbook = o.corePaths
 		}
-		if ov.HasPaths {
-			paths = ov.Paths
+		if len(f.playbook) == 0 && ov.AddPaths != nil {
+			return nil, nil, errf("[overrides.\"%s\"] add_paths: the file has no globs, it loads everywhere; `paths` would limit it", o.name)
 		}
-		if code {
-			applies := codeStacks(cfg, o)
-			for _, s := range applies {
-				if use[s] == nil {
-					use[s] = &codeUse{}
-				}
-				use[s].marked++
-				if !ov.HasPaths {
-					use[s].open++
-				}
-			}
-			switch {
-			case len(applies) == 0:
-			case ov.HasPaths:
-				notes = append(notes, fmt.Sprintf("note: [overrides.\"%s\"] paths replaces the globs; [code] %s is not added to it", o.name, strings.Join(applies, ", ")))
-			default:
-				paths = slices.Clone(paths)
-				for _, s := range applies {
-					added := false
-					for _, g := range cfg.Code[s] {
-						if !slices.Contains(paths, g) {
-							paths = append(paths, g)
-							added = true
-						}
-					}
-					if added {
-						use[s].reached++
-					}
-				}
-			}
+		var more []string
+		if f.paths, more, err = j.globsOf(o, layout.Fit(f.playbook), code, use); err != nil {
+			return nil, nil, err
 		}
-		text := frontmatter(paths) + header(sha, o.rel) + "\n\n" + body
-		if !strings.HasSuffix(text, "\n") {
-			text += "\n"
+		notes = append(notes, more...)
+		if len(f.paths) == 0 && len(f.playbook) > 0 && !ov.HasPaths { // without globs it would load everywhere
+			notes = append(notes, fmt.Sprintf("note: %s is not written: no app of the umbrella has a folder it is for", o.name))
+			continue
 		}
-		if err := inside(filepath.Join(root, outDir), o.name); err != nil {
-			return nil, nil, nil, err
-		}
-		files = append(files, outFile{rel: outDir + "/" + o.name, text: text, appScoped: appScoped[o.name]})
-		if len(paths) > 0 {
-			table = append(table, tableEntry{o.name, paths})
-		}
+		files = append(files, f)
 	}
-	if err := checkCodeReached(cfg, use); err != nil {
+	return files, notes, checkCodeReached(j.cfg, use)
+}
+
+// render returns the files to write, the glob-table rows and the notes for stderr.
+func (j job) render(planned []plannedFile) ([]outFile, []tableEntry, []string, error) {
+	texts, err := j.newTexts()
+	if err != nil {
 		return nil, nil, nil, err
 	}
-	return files, table, notes, nil
+	var files []outFile
+	var table []tableEntry
+	for _, f := range planned {
+		text, err := texts.of(f)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if err := inside(filepath.Join(j.root, outDir), f.name); err != nil {
+			return nil, nil, nil, err
+		}
+		files = append(files, outFile{rel: outDir + "/" + f.name, text: text})
+		if len(f.paths) > 0 {
+			table = append(table, tableEntry{f.name, f.paths})
+		}
+	}
+	return files, table, texts.unknown(), texts.checkEdits()
+}
+
+// globsOf returns the globs of o and what to tell about them. An override's `paths` stand in place of
+// playbook, the globs that o has in this project; else a code-layer file (code) takes the [code]
+// globs after them, and then come the override's `add_paths`.
+func (j job) globsOf(o output, playbook []string, code bool, use map[string]*codeUse) (paths, notes []string, err error) {
+	ov := j.cfg.Overrides[o.name]
+	var applies []string
+	if code {
+		applies = codeStacks(j.cfg, o)
+	}
+	for _, s := range applies {
+		if use[s] == nil {
+			use[s] = &codeUse{}
+		}
+		use[s].marked++
+		if !ov.HasPaths {
+			use[s].open++
+		}
+	}
+	if ov.HasPaths {
+		if len(applies) > 0 {
+			notes = append(notes, fmt.Sprintf("note: [overrides.\"%s\"] paths replaces the globs; [code] %s is not added to it", o.name, strings.Join(applies, ", ")))
+		}
+		paths, more := j.expand(o.name, ov.Paths)
+		if len(paths) == 0 && len(ov.Paths) > 0 { // without globs it would load everywhere
+			return nil, nil, errf("[overrides.\"%s\"] paths: %s stands for no file of the project, so the rule file would have no globs. Add a glob, or remove the entry until the first such file exists", o.name, strings.Join(ov.Paths, ", "))
+		}
+		return paths, append(notes, more...), nil
+	}
+	paths = slices.Clone(playbook)
+	for _, s := range applies {
+		before := len(paths)
+		paths = addNew(paths, j.cfg.Code[s])
+		if len(paths) > before {
+			use[s].reached++
+		}
+	}
+	if ov.AddPaths == nil {
+		return paths, nil, nil
+	}
+	added, notes := j.expand(o.name, ov.AddPaths)
+	return addNew(paths, added), notes, nil
+}
+
+// addNew appends to paths those of more that it does not hold yet.
+func addNew(paths, more []string) []string {
+	for _, g := range more {
+		if !slices.Contains(paths, g) {
+			paths = append(paths, g)
+		}
+	}
+	return paths
+}
+
+// expand returns globs, written in the override of name, with the files of a shorthand in its
+// place, and what to tell about a shorthand that stands for no file.
+func (j job) expand(name string, globs []string) (out, notes []string) {
+	for _, g := range globs {
+		if j.req == nil || !strings.HasPrefix(g, ":") {
+			out = append(out, g)
+			continue
+		}
+		files := j.req.Lists[g]
+		if len(files) == 0 {
+			notes = append(notes, fmt.Sprintf("note: %s: %q stands for no file of the project yet; only the globs apply", name, g))
+		}
+		out = append(out, files...)
+	}
+	return out, notes
 }

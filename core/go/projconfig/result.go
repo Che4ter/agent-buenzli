@@ -27,21 +27,16 @@ type configFile struct {
 }
 
 type overrideFile struct {
-	Paths *[]string `toml:"paths"`
-	Skip  any       `toml:"skip"`
+	Paths    *[]string `toml:"paths"`
+	AddPaths []string  `toml:"add_paths"`
+	Skip     any       `toml:"skip"`
+	Upstream []string  `toml:"upstream"`
+	House    string    `toml:"house"`
 }
 
 type elixirFile struct {
-	HouseDir  string           `toml:"house_dir"`
-	EditsFile string           `toml:"edits_file"`
-	Files     []elixirFileItem `toml:"files"`
-}
-
-type elixirFileItem struct {
-	Name    string    `toml:"name"`
-	Sources []string  `toml:"sources"`
-	Paths   *[]string `toml:"paths"`
-	House   *string   `toml:"house"`
+	HouseDir  string `toml:"house_dir"`
+	EditsFile string `toml:"edits_file"`
 }
 
 type specFile struct {
@@ -89,7 +84,7 @@ func (pc *Parsed) decodeConfig() (*Config, error) {
 	out.OverrideNames = order(pc.keys, []string{"overrides"}, overrideTables(pc.raw))
 	for _, name := range out.OverrideNames {
 		o := f.Overrides[name]
-		ov := Override{Skip: truthy(norm(o.Skip))}
+		ov := Override{AddPaths: o.AddPaths, Skip: truthy(norm(o.Skip)), Upstream: o.Upstream, House: o.House}
 		if o.Paths != nil {
 			ov.Paths, ov.HasPaths = *o.Paths, true
 		}
@@ -110,15 +105,7 @@ func (pc *Parsed) decodeConfig() (*Config, error) {
 
 // elixirResult is the ElixirTable of a checked [elixir] table, the defaults filled.
 func elixirResult(f elixirFile) *ElixirTable {
-	out := &ElixirTable{HouseDir: cmp.Or(f.HouseDir, elixirDefaults["house_dir"]), EditsFile: cmp.Or(f.EditsFile, elixirDefaults["edits_file"]), HouseDirSet: f.HouseDir != "", EditsFileSet: f.EditsFile != ""}
-	for _, item := range f.Files {
-		paths := []string{}
-		if item.Paths != nil {
-			paths = *item.Paths
-		}
-		out.Files = append(out.Files, ElixirFile{Name: item.Name, Sources: item.Sources, Paths: paths, House: item.House})
-	}
-	return out
+	return &ElixirTable{HouseDir: cmp.Or(f.HouseDir, elixirDefaults["house_dir"]), EditsFile: cmp.Or(f.EditsFile, elixirDefaults["edits_file"]), HouseDirSet: f.HouseDir != "", EditsFileSet: f.EditsFile != ""}
 }
 
 // specResult is the SpecTable of a checked [spec] table.

@@ -5,13 +5,14 @@ import (
 	"os/exec"
 
 	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 )
 
 // Failure is why a cargo call gave no answer, as the reason and the detail of NoticeKey and Notice,
 // from what Run or ReadMetadata returned: err, or with a nil err or ErrMetadata the stderr of out.
 // The errors of a ctx that ended are for the caller to tell apart first. root is the workspace
 // folder and manifest the Cargo.toml of the package the call was about.
-func Failure(out Output, err error, root, manifest string) (r Reason, detail string) {
+func Failure(out toolrun.Output, err error, root, manifest string) (r Reason, detail string) {
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
 		return CargoMissing, ""

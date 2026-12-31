@@ -2,11 +2,8 @@
 // own: `buenzli refresh`. It names no language; the binary's wiring hands it the stacks' movers.
 package refresh
 
+import "github.com/Che4ter/agent-buenzli/core/go/refreshplan"
+
 // Refused is a refresh that the project's state does not allow: the command exits 1 and prints the
 // reason and the steps by hand.
-type Refused struct {
-	Reason string
-	Steps  []string
-}
-
-func (r *Refused) Error() string { return r.Reason }
+type Refused = refreshplan.Refused

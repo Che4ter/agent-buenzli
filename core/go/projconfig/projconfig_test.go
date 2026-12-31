@@ -18,7 +18,6 @@ import (
 const (
 	elixirCfg  = "stacks = [\"elixir\"]\notp_app = \"demo_app\"\n"
 	androidCfg = "repo = \"/nowhere\"\nref = \"v1\"\nstacks = [\"android\"]\n"
-	liveviewT  = "[[elixir.files]]\nname = \"liveview.md\"\nsources = [\"phoenix:liveview\"]\n"
 )
 
 func writeCfg(t *testing.T, root, text string) {
@@ -70,8 +69,10 @@ func TestCoreStackRefused(t *testing.T) {
 	refused(t, "repo = \"/nowhere\"\nref = \"v1\"\nstacks = []\ncore_stack = \"elixir\"\notp_app = \"demo_app\"\n", "core_stack", "0.4.0 entry of CHANGELOG.md")
 }
 
-func TestElixirNeedsOtpApp(t *testing.T) {
-	refused(t, "stacks = [\"elixir\"]\n", "otp_app")
+func TestOtpApp(t *testing.T) {
+	if cfg := accepted(t, "stacks = [\"elixir\"]\n"); cfg.OTPApp != nil { // the name in mix.exs then
+		t.Errorf("otp_app without the key = %q, want nil", *cfg.OTPApp)
+	}
 	for _, bad := range []string{"Demo", "1app", "demo-app", "", "demo app", "_demo"} {
 		t.Run(bad, func(t *testing.T) {
 			refused(t, "stacks = [\"elixir\"]\notp_app = \""+bad+"\"\n", "otp_app")
@@ -85,9 +86,6 @@ func TestElixirNeedsOtpApp(t *testing.T) {
 				t.Errorf("otp_app %q read as %v", good, cfg.OTPApp)
 			}
 		})
-	}
-	if accepted(t, "stacks = [\"elixir\"]\ncore = false\n").Core { // no core rules: no globs to fill
-		t.Error("core = false read as true")
 	}
 	refused(t, "stacks = [\"elixir\"]\ncore = false\notp_app = \"Bad-Name\"\n", "otp_app") // checked without core too
 	refused(t, androidCfg+"otp_app = \"demo_app\"\n", "otp_app", `"elixir"`)
@@ -104,58 +102,6 @@ func TestElixirRefusesRepoAndRef(t *testing.T) {
 
 func TestElixirTableWithoutElixirStackRefused(t *testing.T) {
 	refused(t, androidCfg+"[elixir]\nhouse_dir = \"rules/house\"\n", "[elixir]", `"elixir"`)
-	refused(t, androidCfg+liveviewT, "[elixir]")
-}
-
-func TestModulesElixirRefused(t *testing.T) {
-	refused(t, elixirCfg+"[modules]\nelixir = [\"oban\"]\n", "[modules]", "elixir", "[[elixir.files]]")
-}
-
-func TestFileNameRules(t *testing.T) {
-	files := func(names ...string) string {
-		var b strings.Builder
-		for _, n := range names {
-			b.WriteString("[[elixir.files]]\nname = \"" + n + "\"\nsources = [\"x\"]\n")
-		}
-		return b.String()
-	}
-	refused(t, elixirCfg+files("core-x.md"), "core-x.md")
-	refused(t, "stacks = [\"elixir\", \"android\"]\notp_app = \"demo_app\"\n"+files("android-x.md"), "android-x.md")
-	if got := accepted(t, elixirCfg+files("android-x.md")).Elixir.Files[0].Name; got != "android-x.md" { // android not listed: no collision
-		t.Errorf("name %q", got)
-	}
-	refused(t, elixirCfg+files("liveview.md", "liveview.md"), "liveview.md", "duplicate")
-	for _, bad := range []string{"Bad.md", "x.txt", ".md", "-x.md", "a/b.md", "../x.md", "x y.md", "glob-table.json"} {
-		t.Run(bad, func(t *testing.T) {
-			refused(t, elixirCfg+files(bad), "name")
-		})
-	}
-	refused(t, elixirCfg+"[[elixir.files]]\nsources = [\"x\"]\n", "name")
-	refused(t, elixirCfg+"[[elixir.files]]\nname = 1\nsources = [\"x\"]\n", "name")
-	for _, good := range []string{"liveview.md", "a.md", "0x.md", "ecto_queries.md", "oban-workers.md", "v1.2.md"} {
-		t.Run(good, func(t *testing.T) {
-			cfg := accepted(t, elixirCfg+files(good))
-			if len(cfg.Elixir.Files) != 1 || cfg.Elixir.Files[0].Name != good {
-				t.Errorf("good name %q read as %+v", good, cfg.Elixir.Files)
-			}
-		})
-	}
-}
-
-func TestSourcesNonEmpty(t *testing.T) {
-	refused(t, elixirCfg+"[[elixir.files]]\nname = \"a.md\"\n", "sources", "a.md")
-	refused(t, elixirCfg+"[[elixir.files]]\nname = \"a.md\"\nsources = []\n", "sources")
-	refused(t, elixirCfg+"[[elixir.files]]\nname = \"a.md\"\nsources = \"x\"\n", "sources")
-	refused(t, elixirCfg+"[[elixir.files]]\nname = \"a.md\"\nsources = [1]\n", "sources")
-}
-
-func TestOverrideOfElixirFileRefused(t *testing.T) {
-	refused(t, elixirCfg+liveviewT+"[overrides.\"liveview.md\"]\nskip = true\n", "liveview.md", "[overrides")
-	cfg := accepted(t, elixirCfg+liveviewT+"[overrides.\"core-time.md\"]\npaths = [\"lib/demo_app/**\"]\n")
-	want := map[string]Override{"core-time.md": {Paths: []string{"lib/demo_app/**"}, HasPaths: true}}
-	if diff := cmp.Diff(want, cfg.Overrides); diff != "" {
-		t.Errorf("cfg.Overrides mismatch (-want +got):\n%s", diff)
-	}
 }
 
 func TestOverridesMustBeATable(t *testing.T) {
@@ -178,8 +124,7 @@ func TestHouseDirOutsideRootRefused(t *testing.T) {
 	}
 }
 
-func TestUnknownKeyInElixirFileRefused(t *testing.T) {
-	refused(t, elixirCfg+liveviewT+"globs = [\"x\"]\n", "globs", "liveview.md")
+func TestElixirTableShape(t *testing.T) {
 	refused(t, elixirCfg+"[elixir]\nout_dir = \".claude/rules\"\n", "out_dir")
 	refused(t, elixirCfg+"[elixir]\nplaybook = \"deps/x\"\n", "playbook")
 	for _, v := range []string{`"x"`, "1"} {
@@ -187,31 +132,14 @@ func TestUnknownKeyInElixirFileRefused(t *testing.T) {
 			refused(t, elixirCfg+"elixir = "+v+"\n", "must be the [elixir] table")
 		})
 	}
-	refused(t, elixirCfg+"[elixir]\nfiles = \"x\"\n", "files")
-	refused(t, elixirCfg+"[elixir]\nfiles = [\"x\"]\n", "files")
+	refused(t, elixirCfg+"[[elixir.files]]\nname = \"liveview.md\"\n", "[elixir]: unknown key(s) 'files'") // package elixirlist reads it
 }
 
 func TestElixirFieldTypes(t *testing.T) {
-	base := "[[elixir.files]]\nname = \"a.md\"\nsources = [\"x\"]\n"
-	for _, c := range [][2]string{{`paths = "x"`, "paths"}, {"paths = [1]", "paths"}, {"house = 1", "house"}} {
-		t.Run(c[0], func(t *testing.T) {
-			refused(t, elixirCfg+base+c[0]+"\n", "`"+c[1]+"`")
-		})
-	}
 	for _, c := range [][2]string{{"house_dir = []", "house_dir"}, {"edits_file = 1", "edits_file"}} {
 		t.Run(c[0], func(t *testing.T) {
 			refused(t, elixirCfg+"[elixir]\n"+c[0]+"\n", "`"+c[1]+"`")
 		})
-	}
-}
-
-func TestUnknownPathsShorthandRefused(t *testing.T) {
-	base := elixirCfg + "[[elixir.files]]\nname = \"a.md\"\nsources = [\"x\"]\n"
-	refused(t, base+"paths = [\"lib/**\", \":foo\"]\n", ":foo")
-	cfg := accepted(t, base+"paths = [\"lib/demo_app_web/**\", \":oban_workers\"]\n")
-	got := cfg.Elixir.Files[0].Paths
-	if diff := cmp.Diff([]string{"lib/demo_app_web/**", ":oban_workers"}, got); diff != "" {
-		t.Errorf("cfg.Elixir.Files[0].Paths mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -235,8 +163,7 @@ func TestMessagesByteEqualToZeroFour(t *testing.T) {
 		{"stacks = [\"it's\"]\n", `buenzli.toml: invalid stack name "it's"`},
 		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[modules]\na=[\"ok\", 1, \"B\"]\n", "buenzli.toml: invalid module name 1 for stack 'a' (a-z, 0-9, _ and -)"},
 		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[modules]\na=[\"ok\", 1.5e-7, \"B\"]\n", "buenzli.toml: invalid module name 1.5e-07 for stack 'a' (a-z, 0-9, _ and -)"},
-		{elixirCfg + "[[elixir.files]]\nname = 1.5e20\nsources=[\"x\"]\n", "buenzli.toml: [[elixir.files]] #1: `name` must be a file name such as liveview.md (a-z, 0-9, then also _ . -, ending .md), got 1.5e+20"},
-		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[overrides.\"zz.md\"]\npaths=[\"a\"]\n[overrides.\"aa.md\"]\nbad=1\n", "buenzli.toml: [overrides.\"aa.md\"] allows only `paths` and `skip`"},
+		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[overrides.\"zz.md\"]\npaths=[\"a\"]\n[overrides.\"aa.md\"]\nbad=1\n", "buenzli.toml: [overrides.\"aa.md\"] allows only `paths`, `add_paths` and `skip`"},
 		{elixirCfg + "[elixir]\nhouse_dir = \"a b\"\n", "buenzli.toml: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got 'a b'; the header names it)"},
 	}
 	for _, c := range cases {
@@ -292,12 +219,12 @@ func TestReprOfALargeValueIsCut(t *testing.T) {
 		fmt.Fprintf(&tables, "{k%d=1},", i)
 	}
 	start := time.Now()
-	got := refused(t, elixirCfg+"[[elixir.files]]\nname = ["+tables.String()+"]\nsources=[\"x\"]\n")
+	got := refused(t, androidCfg+"[modules]\nandroid = [["+tables.String()+"]]\n")
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("the refusal took %v, want under 2s", took)
 	}
-	if !strings.Contains(got, "got [{'k0': 1}, {'k1': 1}") || !strings.HasSuffix(got, " ...") || len(got) > 2300 {
-		t.Errorf("refusal = %d bytes, %.200q ... %q; want the start of the value and \" ...\"", len(got), got, got[max(0, len(got)-20):])
+	if !strings.Contains(got, "name [{'k0': 1}, {'k1': 1}") || !strings.Contains(got, " ... for stack") || len(got) > 2300 {
+		t.Errorf("refusal = %d bytes, %.200q ... %q; want the start of the value, then \" ...\"", len(got), got, got[max(0, len(got)-20):])
 	}
 }
 
@@ -327,7 +254,6 @@ func TestReprOfDatesAndTablesFollowsPython(t *testing.T) {
 			_ = got
 		})
 	}
-	refused(t, elixirCfg+"[[elixir.files]]\nname = 2020-01-01\nsources = [\"a\"]\n", "got datetime.date(2020, 1, 1)")
 }
 
 func TestConfigSpecTable(t *testing.T) {
@@ -668,7 +594,7 @@ func TestCodeAccepted(t *testing.T) {
 func TestCodeRefusals(t *testing.T) {
 	cases := []struct{ name, text, want string }{
 		{"stack not listed", goCfg + "[code]\nandroid = [\"a/*.kt\"]\n", "[code] names a stack not in stacks: android"},
-		{"elixir", elixirCfg + "[code]\nelixir = [\"lib/**\"]\n", "[code] elixir is not supported: the Elixir files take their globs from [[elixir.files]]"},
+		{"elixir", elixirCfg + "[code]\nelixir = [\"lib/**\"]\n", "[code] elixir is not supported: set `add_paths` in [overrides.\"<file>\"]"},
 		{"empty table", goCfg + "[code]\n", "[code] is empty: add <stack> = [...] or remove the table"},
 		{"empty list", goCfg + "[code]\ngo = []\n", "buenzli.toml: [code] go must be a non-empty list of non-empty glob strings"},
 		{"non-string item", goCfg + "[code]\ngo = [1]\n", "buenzli.toml: [code] go must be a non-empty list of non-empty glob strings"},
@@ -691,7 +617,7 @@ func TestCodeNamesOrder(t *testing.T) {
 }
 
 func TestCodeElixirMode(t *testing.T) {
-	cfg := accepted(t, "stacks = [\"elixir\", \"go\"]\notp_app = \"demo_app\"\n[code]\ngo = [\"auth/*.go\"]\n"+liveviewT)
+	cfg := accepted(t, "stacks = [\"elixir\", \"go\"]\notp_app = \"demo_app\"\n[code]\ngo = [\"auth/*.go\"]\n")
 	if diff := cmp.Diff(map[string][]string{"go": {"auth/*.go"}}, cfg.Code); diff != "" {
 		t.Errorf("cfg.Code mismatch (-want +got):\n%s", diff)
 	}
@@ -759,5 +685,71 @@ func TestDecodeKeepsTheLimits(t *testing.T) {
 	var got *tomlfile.DepthError
 	if err := (&Parsed{text: deep}).decode(&configFile{}); !errors.As(err, &got) {
 		t.Errorf("decode(a key of 33 parts) = %v, want a *tomlfile.DepthError", err)
+	}
+}
+
+// TestElixirOverrides: what an Elixir project says about a rule file stands in its override.
+func TestElixirOverrides(t *testing.T) {
+	cfg := accepted(t, "stacks = [\"elixir\", \"go\"]\n[modules]\nelixir = [\"oban\", \"i18n\"]\n"+
+		"[overrides.\"liveview.md\"]\nupstream = [\"phoenix:liveview\", \"phoenix_live_view:guides/js-interop\"]\nhouse = \"web.md\"\n"+
+		"[overrides.\"oban.md\"]\nadd_paths = [\":oban_workers\", \"lib_dev/**\"]\n"+
+		"[overrides.\"own.v2.md\"]\nupstream = [\"ash:rules\"]\npaths = [\":oban_workers\"]\n"+
+		"[overrides.\"go-api.md\"]\nadd_paths = [\"x/*.go\"]\n[overrides.\"core-fs.md\"]\npaths = []\n")
+	want := map[string]Override{
+		"liveview.md": {Upstream: []string{"phoenix:liveview", "phoenix_live_view:guides/js-interop"}, House: "web.md"},
+		"oban.md":     {AddPaths: []string{":oban_workers", "lib_dev/**"}},
+		"own.v2.md":   {Upstream: []string{"ash:rules"}, Paths: []string{":oban_workers"}, HasPaths: true},
+		"go-api.md":   {AddPaths: []string{"x/*.go"}},
+		"core-fs.md":  {Paths: []string{}, HasPaths: true},
+	}
+	if diff := cmp.Diff(want, cfg.Overrides); diff != "" {
+		t.Errorf("Overrides mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"oban", "i18n"}, cfg.Modules["elixir"]); diff != "" {
+		t.Errorf("Modules[elixir] mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestUpstreamAndHouseNames: both name a file that is read, so neither leads out of its folder.
+func TestUpstreamAndHouseNames(t *testing.T) {
+	override := elixirCfg + "[overrides.\"liveview.md\"]\n"
+	for _, bad := range []string{"liveview", "stacks/elixir/rules/liveview.md", ":x", "phoenix:", "phoenix:../x", "phoenix:/x", "phoenix:a/../../x", "phoenix:a//b", "phoenix:a b", "Phoenix:x", "a:b:c", `phoenix:a\\b`} {
+		t.Run("upstream "+bad, func(t *testing.T) {
+			refused(t, override+"upstream = [\""+bad+"\"]\n", "upstream", "<package>:<name>")
+		})
+	}
+	for _, bad := range []string{"", "../x.md", "/x.md", "a/../../x.md", "my file.md"} {
+		t.Run("house "+bad, func(t *testing.T) {
+			refused(t, override+"house = \""+bad+"\"\n", "house must be the name of a file in the house folder")
+		})
+	}
+}
+
+// TestWithoutElixirKey: the rest is valid by itself, and the config it came from is untouched.
+func TestWithoutElixirKey(t *testing.T) {
+	pc, err := Parse([]byte(elixirCfg + "[elixir]\nhouse_dir = \"h\"\nold = [1]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, rest, found := pc.WithoutElixirKey("old")
+	if diff := cmp.Diff([]any{int64(1)}, value); diff != "" || !found {
+		t.Errorf("value mismatch, found %v (-want +got):\n%s", found, diff)
+	}
+	cfg, err := rest.Validate()
+	if err != nil {
+		t.Fatalf("rest.Validate() = %v, want the config", err)
+	}
+	if cfg.Elixir.HouseDir != "h" {
+		t.Errorf("rest has house_dir %q, want %q", cfg.Elixir.HouseDir, "h")
+	}
+	if _, err := pc.Validate(); err == nil || !strings.Contains(err.Error(), "unknown key(s) 'old'") {
+		t.Errorf("Validate() after WithoutElixirKey = %v, want the refusal of the key", err)
+	}
+	if _, rest, found := pc.WithoutElixirKey("other"); found || rest != pc {
+		t.Errorf("WithoutElixirKey(other) = %p, %v; want the same config and false", rest, found)
+	}
+	var none *Parsed
+	if _, rest, found := none.WithoutElixirKey("old"); found || rest != nil {
+		t.Errorf("nil.WithoutElixirKey = %v, %v; want nil and false", rest, found)
 	}
 }

@@ -47,7 +47,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.13 to 0.14. Fix: Bump the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync."
+            "buenzli_elixir is pinned to 0.3.2; this plugin supports 0.14 to 0.15. Fix: Set the newest release tag as in the adopt skill, step 1, and run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form); run `mix buenzli.rules_sync`."
           ],
           "not_contains": [
             " refresh --root",

@@ -39,11 +39,11 @@ Android: the rules name both layouts of a layer, the package folder under a sour
 
 ## Text for projects with and without a UI
 
-`core-spec.md` holds two texts. The lines `<!-- ui:begin -->` and `<!-- ui:end -->` enclose the text for a project with a UI (the default), `<!-- no-ui:begin -->` and `<!-- no-ui:end -->` the text for `[spec] ui = false` in `buenzli.toml`; everything else is for both. Each marker stands alone on its line, exactly in this form; blocks do not nest. `buenzli fetch-rules`, the spec hook and `buenzli rules compare` take the text of the project's setting and never pass a marker line on; a malformed marker stops `fetch-rules` with the file and line. `mix buenzli.rules_sync` does not do this for the Elixir files it writes itself, so no file under `stacks/elixir/` carries markers.
+`core-spec.md` holds two texts. The lines `<!-- ui:begin -->` and `<!-- ui:end -->` enclose the text for a project with a UI (the default), `<!-- no-ui:begin -->` and `<!-- no-ui:end -->` the text for `[spec] ui = false` in `buenzli.toml`; everything else is for both. Each marker stands alone on its line, exactly in this form; blocks do not nest. `buenzli fetch-rules`, the spec hook and `buenzli rules compare` take the text of the project's setting and never pass a marker line on; a malformed marker stops `fetch-rules` with the file and line.
 
 ## Getting them into a project
 
-**Non-Elixir stacks:** `buenzli fetch-rules` writes the `core-*.md` files with the globs of the table above (`core = true`, the default; `core/process/rule-delivery.md` section 5). **Elixir:** `mix buenzli.rules_sync` writes them with the other Elixir rule files (Elixir mode: it runs `fetch-rules` against the dependency checkout at the `mix.lock` sha; the `buenzli.toml` `otp_app` key replaces `my_app`; the package downloads and checks the `buenzli` binary, or `BUENZLI_BIN` names one). Fallback by hand, from the same pinned SHA:
+`buenzli fetch-rules` writes the `core-*.md` files with the globs of the table above (`core = true`, the default; `core/process/rule-delivery.md` section 5). An Elixir project runs it through `mix buenzli.rules_sync`, with the core files of the dependency's checkout; `my_app` becomes the name of the app, in an umbrella for each app. Fallback by hand, from the same pinned SHA:
 
 ```sh
 src=<scratch>/agent-buenzli          # the playbook clone at the pinned SHA
@@ -59,23 +59,6 @@ grep -l 'my_app' .claude/rules/core-*.md && echo "placeholder left: these files 
 ```
 
 Other stacks replace the whole `paths:` block with the row of the table above. Then verify delivery: edit one file of each layer once and confirm in the transcript that the rule file loaded (`core/process/rule-delivery.md` section 3); a glob that matches nothing raises no error. A drift test compares a copy with its source **without the frontmatter**, because the globs are rewritten on copy, and `core-spec.md` with its source after the same second `sed` step.
-
-### Elixir umbrellas
-
-`core-spec.md` loads on `docs/**`, `core-supply.md` on workflow, manifest and lock files and `core-structure.md` on `lib/**` and `apps/*/lib/**`: they name no app, so the umbrella warning skips them and they need no override. The Elixir row names `lib/<otp_app>/**` of one app. An umbrella sets the globs per file, for **every** other `core-*.md` (`core-writes.md`, `core-time.md`, `core-time-tests.md`, `core-input.md`, `core-fs.md`), with a `paths` override; a file left out keeps globs that match nothing in an umbrella and loads nowhere (use `skip = true` to drop one). The script warns on stderr, naming each such file, when `mix.exs` has `apps_path:` as code (not in a comment, string, heredoc or sigil):
-
-```toml
-[overrides."core-writes.md"]
-paths = ["apps/shop/lib/shop/**", "apps/shop_web/lib/shop_web/live/**", "apps/shop_web/lib/shop_web/controllers/**"]
-[overrides."core-fs.md"]
-paths = ["apps/shop/lib/shop/**", "apps/shop_web/lib/shop_web/live/**", "apps/shop_web/lib/shop_web/controllers/**"]
-[overrides."core-time.md"]
-paths = ["apps/shop/lib/shop/**"]
-[overrides."core-time-tests.md"]
-paths = ["apps/*/test/**"]
-[overrides."core-input.md"]
-paths = ["apps/shop/lib/shop/**", "apps/shop_web/lib/shop_web/live/**", "apps/shop_web/lib/shop_web/components/**", "apps/*/test/**"]
-```
 
 ## Sources of `core-structure.md`
 

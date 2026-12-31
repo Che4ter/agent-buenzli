@@ -14,6 +14,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
@@ -58,7 +59,7 @@ func (d detectors) minPublishAge(ctx context.Context, p setup.Probe) (setup.Resu
 	if !reads {
 		return setup.Result{}, nil
 	}
-	vars := map[string]string{"workspace": pathVar(root), "workspaces": list(below(root, roots))}
+	vars := map[string]string{"workspace": setup.Names(root), "workspaces": list(below(root, roots))}
 	return setup.Result{Missing: true, Root: root, Vars: vars}, nil
 }
 
@@ -80,13 +81,13 @@ func below(root string, dirs []string) []string {
 func (d detectors) readsAge(ctx context.Context, dir string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
-	out, err := d.run(ctx, cargoproj.Call{Dir: dir, Name: "cargo", Args: []string{"--version"}, MaxOut: 4096})
+	out, err := d.run(ctx, toolrun.Call{Dir: dir, Name: "cargo", Args: []string{"--version"}, MaxOut: 4096})
 	if err != nil {
 		return false, fmt.Errorf("cargo --version: %w", err)
 	}
 	if out.Code != 0 {
 		_, line := cargoproj.Classify(string(out.Stderr))
-		return false, fmt.Errorf("cargo --version: exit %d: %s", out.Code, line)
+		return false, fmt.Errorf("cargo --version: %s: %s", out.Status, line)
 	}
 	// "cargo 1.100.1 (3acc79c0c 2026-11-05)", "cargo 1.101.0-nightly (…)"
 	fields := strings.Fields(string(out.Stdout))

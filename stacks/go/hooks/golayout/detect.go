@@ -3,20 +3,16 @@ package golayout
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
-	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
+	"github.com/Che4ter/agent-buenzli/core/go/stacks"
 )
 
 // codeRowName is the generated rule file whose glob-table.json row is the Go code layer.
@@ -25,66 +21,16 @@ const codeRowName = "go-errors.md"
 // maxNamed is how many folders the message names before "…".
 const maxNamed = 5
 
-// ModuleRoot is the stack detector `go.module_root`: the nearest folder holding a regular go.mod
-// or go.work file, from start up to top (without Git: up to, not including, $HOME, and never the
-// file-system root, as the Elixir walk). top and $HOME are matched as the same folder
-// (os.SameFile), whatever their spelling. A stat error other than "not there" is returned when no
-// root was found (the caller counts the stack as absent and logs it, rule INPUT-01).
-//
-// A project with Git whose root buenzli.toml lists "go" counts as a Go project even when the walk
-// finds no go.mod (the modules are nested): the root is the Git root. Shell events, which detect
-// from the working folder or that of a commit, rely on this; the config is read once per call.
+// ModuleRoot is the stack detector `go.module_root` (stacks.FileRoot): the nearest folder holding a
+// regular go.mod or go.work file, else the Git root when its buenzli.toml lists "go".
 func ModuleRoot(ctx context.Context, start, top string) (string, error) {
-	root, err := walkUp(ctx.Err, start, top, "go.mod", "go.work")
-	if root != "" || top == "" || ctx.Err() != nil {
-		return root, err
-	}
-	if pc, cerr := projconfig.Read(top); cerr == nil && pc.Written().Lists("go") {
-		return top, nil
-	}
-	return root, err
+	return stacks.FileRoot("go", "go.mod", "go.work")(ctx, start, top)
 }
 
 // NearestModule is the nearest folder holding a regular go.mod file (a go.work does not count),
-// from start up to top, with the stops of ModuleRoot: the module whose root the Go hooks run
-// `go vet` and `go list` in. "" when there is none; a stat error other than "not there" is
-// returned when no module was found.
+// as project.Nearest finds it: the module whose root the Go hooks run `go vet` and `go list` in.
 func NearestModule(start, top string) (string, error) {
-	return walkUp(func() error { return nil }, start, top, "go.mod")
-}
-
-// walkUp is the walk of ModuleRoot and NearestModule: the first folder from start up holding a
-// regular file of one of names. stop is asked before each folder; its error ends the walk.
-func walkUp(stop func() error, start, top string, names ...string) (string, error) {
-	nogit := top == ""
-	var isBound func(string) bool
-	if nogit {
-		isBound = project.SameDir(userdirs.Home())
-	} else {
-		isBound = project.SameDir(top)
-	}
-	var firstErr error
-	for dir := start; ; dir = filepath.Dir(dir) {
-		if err := stop(); err != nil {
-			return "", err
-		}
-		if nogit && (isBound(dir) || filepath.Dir(dir) == dir) {
-			break
-		}
-		for _, name := range names {
-			info, err := os.Stat(filepath.Join(dir, name))
-			switch {
-			case err == nil && info.Mode().IsRegular():
-				return dir, nil
-			case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) && firstErr == nil:
-				firstErr = err
-			}
-		}
-		if (!nogit && isBound(dir)) || filepath.Dir(dir) == dir {
-			break
-		}
-	}
-	return "", firstErr
+	return project.Nearest(start, top, "go.mod")
 }
 
 // Detectors are the Go stack's setup detectors by their `detect` names (setup.Options.Detectors).
@@ -186,8 +132,8 @@ func codeGlobs(ctx context.Context, root string, maxEntries int) (setup.Result, 
 	}
 	return setup.Result{Missing: true, Root: root, Vars: map[string]string{
 		"count":   strconv.Itoa(count),
-		"folders": braces(strings.Join(names, ", ")),
-		"globs":   braces(strings.Join(quoted, ", ")),
+		"folders": setup.Names(strings.Join(names, ", ")),
+		"globs":   setup.Literal(strings.Join(quoted, ", ")), // whole, since they go into the config; safeName keeps them to one line
 	}}, nil
 }
 
@@ -215,9 +161,4 @@ func tableRow(root string) ([]string, bool) {
 		row = append(row, s)
 	}
 	return row, true
-}
-
-// braces doubles { and } so a var value renders literally (setup's expandText reads {{ and }}).
-func braces(s string) string {
-	return strings.NewReplacer("{", "{{", "}", "}}").Replace(s)
 }

@@ -304,13 +304,13 @@ internal sealed interface Row {
     val owners: List<String>
 }
 
-/** Every place that breaks a row, and every glob, package and owner that no longer fits the project. */
+/** Every place that breaks a row, every glob, package and owner that no longer fits the project, and every name that cannot be read. */
 internal fun problems(root: File, bans: List<Ban>, shapes: List<Shape> = emptyList()): List<String> {
     val files = root.sources()
         .associate { it.pathIn(root) to lazy { READERS.getValue(it.extension)(it.readText().removePrefix("\uFEFF")) } }
         .toSortedMap()
     val packages by lazy { files.values.mapNotNull { (it.value as? KotlinFile)?.itsPackage }.toSet() }
-    return (bans + shapes).flatMap { row ->
+    return root.undecodable() + (bans + shapes).flatMap { row ->
         val matches = row.inside.associateWith { glob -> glob.asGlob().let { files.keys.filter(it::matches) } }
         val hits = matches.values.flatten().distinct().sorted().associateWith { files.getValue(it).value.hits(row) }
         matches.filterValues { it.isEmpty() }.keys
@@ -341,10 +341,18 @@ internal fun unreadSourceSets(root: File, sets: List<String>): List<String> {
         .sorted().toList()
 }
 
-/** The files that a row can read, without hidden folders and build output. */
-private fun File.sources() = walkTopDown()
-    .onEnter { it == this || !it.name.startsWith(".") && !it.isBuildOutput(this) }
+/** The files that a row can read. */
+private fun File.sources() = walk()
     .filter { it.isFile && it.extension in READERS }
+
+/** Without hidden folders and build output. */
+private fun File.walk() = walkTopDown()
+    .onEnter { it == this || !it.name.startsWith(".") && !it.isBuildOutput(this) }
+
+/** Files and folders whose name is not in the encoding of this JVM: it cannot open them, and the walk goes past them. */
+private fun File.undecodable() = walk().filter { '\uFFFD' in it.name && !it.exists() }.map {
+    "${it.pathIn(this)}: this JVM cannot read the name, so nothing was checked there. Run the test with LC_ALL=C.UTF-8"
+}.toList()
 
 private fun File.pathIn(root: File) = relativeTo(root).invariantSeparatorsPath
 

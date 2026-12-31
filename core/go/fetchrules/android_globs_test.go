@@ -13,7 +13,7 @@ import (
 // The Android row of the real "Globs per stack" table reaches both Android layouts: the layer as a
 // package folder of one module, and the layer as a module folder above src.
 func TestAndroidGlobsReachBothLayouts(t *testing.T) {
-	table, err := coreGlobs(filepath.Join("..", "..", ".."), []string{"android"}, nil)
+	table, err := coreGlobs(filepath.Join("..", "..", ".."), []string{"android"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"math/big"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 )
 
 // jsonObject is a decoded JSON object that keeps its key order.
@@ -210,7 +212,7 @@ func jsonEqual(a, b any) bool {
 }
 
 // foreignEntries are the entries of the existing glob table for files another generator wrote, sorted.
-func foreignEntries(root string, own map[string]bool) (*jsonObject, error) {
+func foreignEntries(root string, own map[string]bool, req *rulerequest.Request) (*jsonObject, error) {
 	data, err := fileio.Read(filepath.Join(root, outDir, "glob-table.json"), MaxReadBytes)
 	if err != nil {
 		return nil, nil
@@ -237,10 +239,41 @@ func foreignEntries(root string, own map[string]bool) (*jsonObject, error) {
 		if err != nil {
 			return nil, err
 		}
-		if gen != "" && gen != generator {
+		if gen != "" && !owns(req, gen) {
 			out.keys = append(out.keys, k)
 			out.vals[k] = obj.vals[k]
 		}
 	}
 	return out, nil
+}
+
+// jsonStr is json.dumps(s, ensure_ascii=False): only the quote, the backslash and the control
+// characters are escaped.
+func jsonStr(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\b':
+			b.WriteString(`\b`)
+		case r == '\f':
+			b.WriteString(`\f`)
+		case r < 0x20:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

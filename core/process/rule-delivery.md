@@ -128,15 +128,14 @@ Record the ratio in the run metrics.
 
 ## 5. Contracts for generated rules
 
-A stack's rules reach a project as copies in `.claude/rules/`, written by a
-generator: `mix buenzli.rules_sync` (Elixir, in the `:buenzli_elixir`
-package) or `buenzli fetch-rules` (the Go binary; every other stack, and the core rules of an Elixir project). Tools in the
+A stack's rules reach a project as copies in `.claude/rules/`, written by one
+generator, `buenzli fetch-rules` (a project with Elixir code starts it through
+`mix buenzli.rules_sync` of the `:buenzli_elixir` package). Tools in the
 consuming project parse the output (a rule-reminder hook, a transcript audit, a
 drift test), so three things are contracts: the generated header, the
 `glob-table.json` schema and the output file names. Changing one is a breaking
-change (root `CLAUDE.md`). The two generators do not produce byte-identical
-files; only these formats are shared. This section starts with how to use the
-generators and ends with the contracts: [Using the generators](#using-the-generators),
+change (root `CLAUDE.md`). This section starts with how to use the
+generator and ends with the contracts: [Using the generators](#using-the-generators),
 then [the generated header](#generated-header-version-1), [`glob-table.json`](#glob-tablejson)
 and [the output names](#output-names).
 
@@ -226,14 +225,18 @@ then no delivery is claimed beyond what the docs state.
 
 ### Using the generators
 
+One generator, the `buenzli` binary, writes every rule file
+([ADR 0015](../../docs/decisions/0015-one-generator-for-the-rules.md)). A project with Elixir code starts it
+through a Mix task, the others run it themselves:
+
 | | `mix buenzli.rules_sync` | `buenzli fetch-rules` |
 |---|---|---|
-| For | Elixir (stack rules); it also runs `fetch-rules` in Elixir mode for the core rules and any other listed stack (needs the `buenzli` binary: the package downloads and checks it, or `BUENZLI_BIN` names one) | every other stack, and the validator of `buenzli.toml` for both generators (one Go binary, no other runtime) |
-| Config | `buenzli.toml` at the project root (the `[elixir]` table and `[[elixir.files]]`) | the same file (everything but `[elixir]`) |
+| For | a project with Elixir in `stacks`: the Elixir files, the core rules and every other listed stack (needs the `buenzli` binary: the package downloads and checks it, or `BUENZLI_BIN` names one) | every other project |
+| Config | `buenzli.toml` at the project root | the same |
 | Playbook | the `:buenzli_elixir` dependency's checkout (`deps/buenzli_elixir` unless `deps_path:` or `MIX_DEPS_PATH` moves it; the task walks up from the package directory `stacks/elixir/checks` to the checkout root), a full git checkout (`subdir: "stacks/elixir/checks"`, no `sparse:`), so the dependency holds `core/` too; a path dependency is refused, it has no commit | `repo` + `ref` fetched into `${XDG_CACHE_HOME:-~/.cache}/agent-buenzli/<sha>/` (a relative `XDG_CACHE_HOME` is ignored; with no home folder known it must be set), or `BUENZLI_CHECKOUT=<dir>` (see below) |
-| Globs | per file in the config (`paths:`) | the source's own, replaced per file by `[overrides."<name>"] paths = [...]`; core rules from the per-stack table of `core/rules/README.md` |
-| Text | upstream usage rules, then playbook rules or modules, then `rules/house/<file>` | the playbook file's text for the project's `[spec] ui` (`core/rules/README.md`, "Text for projects with and without a UI"), under a frontmatter rewritten to its `paths:` only |
-| Exit status | 0 ok; 1 drift (`--check` only); 2 every other failure (usage, config, a malformed `buenzli.toml` or an unknown per-file key, a `rules:` key left in `mix.exs`, missing source, unknown header version; `Mix.raise` with `exit_status: 2`) | the same: 0, 1 drift (`--check` only), 2 config, fetch or usage error |
+| Globs | the source's own, with `my_app` replaced by the name of the app (in an umbrella per app, below); then `[overrides."<name>"]` with `paths` (in place of them) or `add_paths` (beside them); core rules from the per-stack table of `core/rules/README.md` | the same, without the app's name |
+| Text | the texts of `upstream`, then the playbook file, then the overlay `rules/house/<file>`; the playbook's text is the one for the project's `[spec] ui` | the playbook file's text for the project's `[spec] ui` (`core/rules/README.md`, "Text for projects with and without a UI"), under a frontmatter rewritten to its `paths:` only |
+| Exit status | 0 ok; 1 drift (`--check` only); 2 every other failure (usage, config, a `rules:` key left in `mix.exs`, missing source, unknown header version; `Mix.raise` with `exit_status: 2`) | the same: 0, 1 drift (`--check` only), 2 config, fetch or usage error |
 | Stale files | a write deletes files whose header names this generator and that the config no longer produces, and logs each | the same (each deletion on stderr) |
 
 `--check` reports every file that is **missing**, **changed** (differs from what
@@ -243,57 +246,65 @@ header are ignored.
 
 `buenzli fetch-rules --init [--root ROOT] [--stack NAME]...` writes a first `buenzli.toml` for any project.
 It lists the stacks it finds at the root (each stack registers a contributor; today `elixir`, present at a
-Mix root, `otp_app` from the first `app:` of its `mix.exs`, one `[[elixir.files]]` entry per rule file with the app's name in the globs and no module; an umbrella is refused), then each other `--stack NAME`
+Mix root, also an umbrella's; it writes no module and names them in a comment, and it writes nothing where `mix.lock` pins a version before 0.15, which does not read this file), then each other `--stack NAME`
 (`^[a-z0-9_-]+$`; a name already found is listed once, with the found stacks, so `--stack android --stack go` at a Go module lists `go` first). With no Elixir part the file starts with `repo` (the
 public playbook) and `ref = "v<version of the binary>"`, so a project with no stack gets the core-only file
 `stacks = []`. It validates the text with the config parser, creates the file exclusively (never overwrites:
 an existing file, a bad name or an invalid composed file is reported, nothing is written, exit status 2) and
 takes no other option. The setup check tells the agent to run it when a project has no `buenzli.toml`. Go is never found on its own: `go` is added only by `--stack go`, after the stacks found at the root. Rust, like Go, is added only by `--stack rust`; its contributor writes nothing beside the stack and prints a note that names the opt-in modules (`library`, `cli`, `async`, `http-client`). The Go contributor then needs a `go.mod` under the root (at the root or nested): it walks the module and adds `[code] go = [...]` for the package folders the default code globs do not reach, with the unclear folders as `# not added (unclear): <dir>/` comment lines under it and as notes printed after the `wrote` line (`stacks/go/README.md`, "Package folders"); `--stack go` with no `go.mod` under the root lists `go` and writes no `[code]`.
 
-**Elixir how-to.** Create `buenzli.toml` at the project root (a complete example with every rule
-file and module: `stacks/elixir/checks/buenzli.toml.example`):
+**Elixir how-to.** Create `buenzli.toml` at the project root (`buenzli fetch-rules --init`; every key with its
+meaning: `stacks/elixir/checks/buenzli.toml.example`). It holds only what the project decides:
 
 ```toml
-stacks  = ["elixir"]
-otp_app = "my_app"                  # the core rules' globs use it; required with "elixir" and core = true
+stacks = ["elixir"]                 # every rule file, with its globs for the app
 
-[elixir]                            # optional keys: house_dir, edits_file
+[modules]
+elixir = ["oban", "pubsub-payload"] # opt-in rule files
 
-[[elixir.files]]
-name    = "digest.md"
-sources = ["stacks/elixir/rules/digest.md"]
+[overrides."liveview.md"]
+upstream = ["phoenix:liveview"]     # deps/phoenix/usage-rules/liveview.md, before our text
 
-[[elixir.files]]
-name    = "liveview.md"
-sources = ["phoenix:liveview", "stacks/elixir/rules/liveview.md"]
-paths   = ["lib/my_app_web/**", "test/my_app_web/**"]
-
-[[elixir.files]]
-name    = "oban.md"
-sources = ["stacks/elixir/modules/oban.md"]
-paths   = [":oban_workers"]
+[overrides."oban.md"]
+add_paths = [":oban_workers"]       # beside the playbook's globs; `paths` replaces them
 ```
 
-then `mix buenzli.rules_sync` (write) and `mix buenzli.rules_sync --check`
-(CI). Optional `[elixir]` keys: `house_dir` (`rules/house`; inside the
-project, an outside path is a config error; a folder you name must exist, the default may
-be missing) and `edits_file`
-(`rules/upstream_edits.exs`, drops or replaces upstream text; a file you name must exist, the default may
-be missing). Per file:
-`name`, `sources` (non-empty), `paths` (default `[]`), `house` (another overlay
-file than `<house_dir>/<name>`; it must exist). The playbook is always the
-dependency's checkout and the output is always `.claude/rules`, so the
-Mix-only keys `playbook:` and `out_dir:` are gone. A source is
-`"<package>:<name>"` (the upstream `deps/<package>/usage-rules/<name>.md`) or a
-path in the playbook; the short forms `rules/x.md` and `modules/x.md` also work.
-`:oban_workers` is the only `paths` shorthand (the files with `use Oban.Worker`
-or `use Oban.Pro.Worker` under `lib/` and `apps/*/lib/`); `paths` that expand to
-nothing are a config error, never a file without `paths:`; a shorthand that finds
-no file beside globs is named in one line, on a write and under `--check`. A `rules:` key left in `mix.exs`
-is refused (exit 2) with a pointer to the 0.4.0 entry of the repo's `CHANGELOG.md` (the migration script of that release);
-so is `.claude/buenzli.toml`. `fetch-rules` is the only TOML reader: the mix task
-runs it with `--elixir-config` and takes the validated Elixir part as JSON.
-Details: `Buenzli.RulesSync` and `stacks/elixir/checks/GENERATORS.md`.
+then `mix buenzli.rules_sync` (write) and `mix buenzli.rules_sync --check` (CI). A rule file or glob that a later
+release adds arrives without a change of the file.
+
+- **App name.** It comes from Mix. `otp_app = "<name>"` is only for a folder below `lib/` with another name; an
+  umbrella refuses it.
+- **Umbrella.** The playbook's globs that start with `lib/`, `test/`, `priv/` or `assets/` are written for each app,
+  with the folder Mix names; the others stay at the root. `lib/my_app/**` becomes `apps/shop/lib/shop/**`, and
+  `lib/my_app_web/**` becomes `apps/shop_web/lib/shop_web/**`. An app whose name ends in `_web` gets the web globs,
+  every other one the domain globs, and the web globs too where it has such a folder. A file that no app has a folder
+  for is not written, and a note says so. A new app is drift until the next run.
+- **Overrides**, per output name: `skip = true` leaves the file out; `paths` replaces the globs and `add_paths` adds to
+  them (not both in one table); `upstream` lists texts of other packages as `"<package>:<name>"`
+  (`usage-rules/<name>.md` of that dependency); `house` names another overlay than `<house_dir>/<file>`, and that one
+  must exist. A name the playbook does not have makes a file of the project's own; it needs `upstream` and `paths`.
+  What the project writes here is taken as it stands, also in an umbrella.
+- **`:oban_workers`** is the only shorthand in `paths` and `add_paths`: the files with `use Oban.Worker` or
+  `use Oban.Pro.Worker` under `lib/` and in the apps of an umbrella. `paths` that expand to nothing are a config
+  error, never a file without `paths:`; a shorthand that finds no file beside globs is named in one line, on a write
+  and under `--check`.
+- **`[elixir]`** takes `house_dir` (`rules/house`; inside the project) and `edits_file` (`rules/upstream_edits.exs`,
+  drops or replaces upstream text). A folder or file you name must exist, the default may be missing.
+
+The playbook is always the dependency's checkout, so there is no `repo` or `ref`. A `rules:` key left in `mix.exs`
+is refused (exit 2) with a pointer to the 0.4.0 entry of the repo's `CHANGELOG.md` (the migration script of that
+release); so is `.claude/buenzli.toml`. A file in the form before 0.15, which lists every rule file, is refused with
+the command that rewrites it, `mix buenzli.rules_sync --convert`; `buenzli refresh` runs it on its branch.
+
+**What the task and the binary say to each other.** `buenzli fetch-rules` alone reads the config, and it runs no
+Elixir code. So the task asks first: `buenzli fetch-rules --needs` prints as JSON which packages, lists and edits the
+config names. The task then writes what only Mix knows into one JSON file (`version` 1) and starts
+`buenzli fetch-rules --request <file> [--check]`: the name of the app or the apps with their folders, the checkout of
+the playbook with the commit of `mix.lock`, the folder and version of each package, the evaluated edits, and the files
+behind each shorthand. An unknown version or key is refused: binary and package belong to one release. The checkout
+must be a clean git work tree whose HEAD is that full 40-character sha (only the folders the config reads are looked
+at). `BUENZLI_CHECKOUT` and the cache play no part. Code: `core/go/rulerequest/`, `Buenzli.RulesSync.Request`; notes on
+the package's side: `stacks/elixir/checks/GENERATORS.md`.
 
 **Other stacks how-to.** Create `buenzli.toml` at the project root:
 
@@ -326,7 +337,7 @@ keys and a non-boolean `core` are refused (exit 2), as is an output file that is
 symlink or a path that resolves outside the root (also with `--check`). A fetched copy in `<cache>/agent-buenzli/<sha>/` is trusted only with its
 stamp in `.stamps/` (the tree sha of the folder, re-checked on every run).
 
-**The `[code]` table.** An optional table in `buenzli.toml` for the code layer of a stack other than Elixir: `[code]` maps a stack listed in `stacks` to a non-empty list of non-empty globs (`[code] go = ["auth/**/*.go"]`). A rule file marks itself as code layer with `code: true` in its source frontmatter (a key beside `paths:`; it is not copied into the output frontmatter, which holds only `paths:`); today ten files carry it: the Go `api`, `errors`, `concurrency` and `security` files, the Go `library` module and `core-writes.md`, `core-time.md`, `core-input.md`, `core-fs.md`, `core-structure.md`. `fetch-rules` appends the listed globs to the `paths` of every marked file of that stack, and of every marked core file when a stack has a `[code]` entry; a glob already in the file is not added twice. `[overrides."<file>"] paths` wins: a file with its own paths keeps exactly them and `fetch-rules` prints `note: [overrides."<file>"] paths replaces the globs; [code] <stack> is not added to it`. Refusals (exit 2): `[code]` that is not a table; an empty `[code]` table (`[code] is empty: add <stack> = [...] or remove the table`); `[code] elixir` (the Elixir files take their globs from `[[elixir.files]]`); a key that is not a stack name or not in `stacks`; an empty list, a non-list or an empty glob; and, after the files are built, `no generated file takes [code] <stack> (the ref predates [code]); raise ref or remove the line`, `[code] <stack> reaches no file: every code-layer file has [overrides] paths or skip` and `[code] <stack> adds nothing: every glob is already in the defaults`. Version skew: a `buenzli` binary before v0.5.0-rc.8 refuses the `[code]` key as unknown; a `ref` before rc.8 has no marked files, so the third refusal names it. In Elixir mode the binary comes from the `:buenzli_elixir` dependency (its version in `mix.lock`), so that package must be rc.8 or newer too. Raise the binary (the plugin and the CI setup version) and `ref` together. `buenzli fetch-rules --init --stack go` writes the table (`stacks/go/README.md`, "Package folders").
+**The `[code]` table.** An optional table in `buenzli.toml` for the code layer of a stack other than Elixir: `[code]` maps a stack listed in `stacks` to a non-empty list of non-empty globs (`[code] go = ["auth/**/*.go"]`). A rule file marks itself as code layer with `code: true` in its source frontmatter (a key beside `paths:`; it is not copied into the output frontmatter, which holds only `paths:`); today ten files carry it: the Go `api`, `errors`, `concurrency` and `security` files, the Go `library` module and `core-writes.md`, `core-time.md`, `core-input.md`, `core-fs.md`, `core-structure.md`. `fetch-rules` appends the listed globs to the `paths` of every marked file of that stack, and of every marked core file when a stack has a `[code]` entry; a glob already in the file is not added twice. `[overrides."<file>"] paths` wins: a file with its own paths keeps exactly them and `fetch-rules` prints `note: [overrides."<file>"] paths replaces the globs; [code] <stack> is not added to it`. Refusals (exit 2): `[code]` that is not a table; an empty `[code]` table (`[code] is empty: add <stack> = [...] or remove the table`); `[code] elixir` (`add_paths` of an override adds globs to an Elixir file); a key that is not a stack name or not in `stacks`; an empty list, a non-list or an empty glob; and, after the files are built, `no generated file takes [code] <stack> (the ref predates [code]); raise ref or remove the line`, `[code] <stack> reaches no file: every code-layer file has [overrides] paths or skip` and `[code] <stack> adds nothing: every glob is already in the defaults`. Version skew: a `buenzli` binary before v0.5.0-rc.8 refuses the `[code]` key as unknown; a `ref` before rc.8 has no marked files, so the third refusal names it. In an Elixir project the binary comes from the `:buenzli_elixir` dependency (its version in `mix.lock`), so that package must be rc.8 or newer too. Raise the binary (the plugin and the CI setup version) and `ref` together. `buenzli fetch-rules --init --stack go` writes the table (`stacks/go/README.md`, "Package folders").
 
 **The `[spec]` table (spec phase).** An optional table in the same `buenzli.toml` sets where
 `buenzli spec-check` and the spec hook look. The spec phase reads it with `projconfig.LoadSpec`: the
@@ -347,8 +358,8 @@ gate_allow = ["docs/**", "test/fixtures/**", "**/testdata/**"]  # what a spec co
 ui         = false                                           # no screens: "Structure and boundaries" in place of the data-flow table (default true)
 ```
 
-Globs use the one matcher of `core/go/globs`. The table never reaches `--elixir-config`; its one
-effect on a generated file is `ui = false`: `fetch-rules` (Elixir mode too) then writes `core-spec.md`
+Globs use the one matcher of `core/go/globs`. Its one
+effect on a generated file is `ui = false`: `fetch-rules` then writes `core-spec.md`
 without the screen rules (SPEC-01 to SPEC-04, SPEC-06 to SPEC-08, SPEC-12) and with SPEC-10, the section
 `## Structure and boundaries`. A `ref` older than 0.8.0 has no such text: the file is written as it is
 and a note on stderr says so. A missing file or table means the defaults; an invalid `[spec]` is exit 2 for the
@@ -394,9 +405,21 @@ whose name and arguments do not name `buenzli`, by hand.
 **A project's own rule that replaces one of ours.** The own rule carries an id with a prefix of the
 project's own and names what it replaces, with the reason in its text:
 `- **OWN-04** Times are stored in local time, because the till prints them. *(replaces TIME-01)*`, or
-`*(replaces TIME-01, TIME-02)*` for several. The generated file keeps the playbook's rule, and the agent
-reads both. `buenzli refresh` reads these lines in the `.md` files below `.claude/rules/` without a
-`GENERATED` header and in the house overlays of an Elixir project, as committed in `HEAD`. Its report names
+`*(replaces TIME-01, TIME-02)*` for several. They are read in the `.md` files below `.claude/rules/`
+without a `GENERATED` header and in the house overlays of an Elixir project; a retired own rule replaces
+nothing, and a file that is a link is not read ([ADR 0016](../../docs/decisions/0016-a-replaced-rule-says-so.md)).
+
+- **The generator** keeps the playbook's rule and writes behind its id which one counts:
+  ``- **TIME-01** *(replaced by OWN-04 in `.claude/rules/own.md`: follow that one)* …``. A digest line that
+  cites the id, alone or in a range, gets such a note at its end. After a change of the own rule write the
+  rules again; `--check` fails until then, so commit the own file with the generated ones. An id that no
+  generated file has, and an own file that cannot be read, are warnings.
+- **The checks of a replaced rule stay on.** An own rule often changes a rule and rests on the same check.
+  A project that wants a check off says so where the tool reads it (`.credo.exs`, `staticcheck.conf`, the
+  lint table, the row of the structure test), with the reason. Only the setup item `go.staticcheck_conf`
+  no longer asks for a check when all rules that cite it are replaced.
+
+`buenzli refresh` reads the own rules as committed in `HEAD`. Its report names
 the own rules (id and file) whose replaced rule is changed, retired or gone with the refresh, so that
 someone looks whether the reason still holds; an id that is in no rule file of the project is named as
 unknown. An unchanged rule, and the words in code or in a comment, are not reported. It is advice:
@@ -422,27 +445,16 @@ file holds the core rules, the stacks at the root (or `stacks = []`) and the `[d
 answers; a stack below the root keeps its own file, carries no `[docs]` and never asks. Each root
 generates its own `.claude/rules/` with the core rules.
 
-**Elixir mode (the core rules of an Elixir project).** There is no separate step:
-Elixir mode: `mix buenzli.rules_sync` runs `fetch-rules --checkout <dependency dir> --sha <mix.lock sha>
-[--check]`. The checkout must be a clean git work tree whose HEAD is that full 40-character sha (only
-`core/rules` and the other listed stacks' folders are checked; `stacks/elixir` is the mix task's and never
-read). It reads the checkout only, ignoring `BUENZLI_CHECKOUT` and the cache, and the header stamps the
-checkout's HEAD sha. The two flags go together, need `"elixir"` in `stacks`, and cannot be combined with
-`--elixir-config`.
-Where both generators write into one project:
+**The files in `.claude/rules/`.**
 
-- Each generator stamps its own `by` token: Elixir files `mix buenzli.rules_sync`,
+- The header of a file names a `by` token: Elixir files `mix buenzli.rules_sync`,
   core and other-stack files `core/scripts/fetch-rules` (the token kept from 0.4.0, written by `buenzli fetch-rules`), also for an Elixir
   project's core files (readers never key on the token). A file stamped with the
   generator name of releases before 0.4.0 (the old package's `rules_sync` task) counts as
   the Elixir generator's own: a write overwrites or prunes it, its table entry
   goes with it, and `--check` reports it as changed or extra.
-- `glob-table.json` is one shared file; no schema change was needed. Each
-  generator rewrites only its own entries and keeps the entries of files whose
-  header names another generator (see `glob-table.json` below), so
-  `rules_sync` and `fetch-rules` run in any order and the table stays one valid
-  object. The two generators own disjoint file names (Elixir's unprefixed, core's
-  `core-*`), and neither deletes the other's files.
+- One run writes all of them and the table. `glob-table.json` keeps the entries of files whose header names a
+  generator that is not ours.
 - A core file with no column in the "Globs per stack" table exits 2 naming the
   file, in every mode, unless `[overrides."core-<x>.md"] paths` supplies its
   globs. A target file whose header names another generator is refused (exit 2),
@@ -457,20 +469,13 @@ Where both generators write into one project:
   same way, and the message says to remove that generator and delete its files
   instead of naming the rules-migrate skill; `core.hand_copy` does not count it as
   a hand copy.
-- A glob of `[code]` or of `[overrides."<file>"] paths` that matches no file of the project (tracked,
+- A glob of `[code]` or of `[overrides."<file>"]` (`paths` or `add_paths`) that matches no file of the project (tracked,
   or new and not ignored) is named in a warning on stderr, also with `--check`; the exit code stays.
   Outside Git nothing is said.
-- Umbrellas: the Elixir row names one app's `lib/<otp_app>/**`. An umbrella sets
-  `[overrides."core-<x>.md"] paths` per file for every core file that takes that row
-  (`core-writes.md`, `core-time.md`, `core-time-tests.md`, `core-input.md`,
-  `core-fs.md`; for example `apps/<app>/lib/<app>/**`; example in
-  `core/rules/README.md`); with `apps_path:` as code in `mix.exs` and no override, the
-  script warns on stderr (not an error). `core-structure.md` needs no override,
-  although it is `code: true`: its own globs, which come first, include
-  `apps/*/lib/**`; neither do `core-spec.md` and `core-supply.md`, which name no app.
-- `--check` and the exit codes (0, 1 drift, 2 error), the stale-file pruning and
-  the symlink and root checks are the same as in the multi-stack mode; a file the
-  mix task wrote is neither compared nor pruned.
+- An Elixir app whose code is in another folder below `lib/` than its name says is named in a warning
+  too, since the rules for its own code load for no file; `otp_app` sets the folder, in an umbrella
+  `paths` in an override does.
+- `buenzli fetch-rules` started by hand in a project that lists Elixir is refused with a pointer to the Mix task.
 
 **A local `repo` path.** A full sha already in `<cache>/agent-buenzli/<sha>/`
 (with its completion stamps) is used without contacting `repo`. On a cache miss
@@ -542,8 +547,8 @@ Grammar:
   `usage-rules/<name>.md`, whatever the dependency directory is called or where it lies.
 - The header **ends at the first line that is exactly `-->`**.
 - A **reader refuses a version it does not know**: it reports "unknown
-  generated-header version" and does not guess at the lines. Both generators
-  apply this to every `.md` file in the output folder: one such header fails the
+  generated-header version" and does not guess at the lines. The generator
+  applies this to every `.md` file in the output folder: one such header fails the
   run (`--check` too) before anything is written, exit 2 / `Mix.Error`, and the
   file is neither overwritten nor deleted. A reader that needs only the globs
   of the generated files reads `glob-table.json` and ignores the header. The
@@ -561,8 +566,8 @@ Grammar:
 - A file whose first comment is not a `GENERATED` header is hand-written; a
   reader treats it as the project's own and does not touch it.
 
-A change of the grammar raises `<N>`. Both generators write the version they
-implement; there is no other negotiation.
+A change of the grammar raises `<N>`. The generator writes the version it
+implements; there is no other negotiation.
 
 ### `glob-table.json`
 
@@ -570,22 +575,12 @@ implement; there is no other negotiation.
 final newline; `{}` when empty). Key: the output file name (`liveview.md`).
 Value: the list of `paths:` globs of that file, as in its frontmatter. Files
 without `paths` have no entry. Key order and glob order are not part of the
-contract (compare as JSON), but each generator is deterministic:
-
-- `mix buenzli.rules_sync`: keys in the order of `[[elixir.files]]` in `buenzli.toml`; globs in
-  the order of that file's `paths` (`:oban_workers` expands to the matching files,
-  sorted).
-- `buenzli fetch-rules` (token `core/scripts/fetch-rules`): keys in this order: the core rules (sorted by
-  name), then for each stack in the order of `stacks`, its `rules/` (sorted by
-  name) and then its `[modules]` (in the order listed in the config). Globs: for a core rule,
-  the union of the stack rows of the "Globs per stack" table in the order of
-  `stacks`, duplicates dropped; otherwise the source file's own `paths:` order, or
-  the override's.
-
-Entries of
-files another generator wrote (found by the header's `by` value) are kept when a
-generator rewrites the table, after its own entries, sorted by name; a
-multi-stack project therefore runs both generators in any order. Compare two
+contract (compare as JSON), but the order is the same on each run: the core rules (sorted by name), then for each
+stack in the order of `stacks` its `rules/` (sorted by name) and its `[modules]` (in the order of the config), then
+files of the project's own. Globs: for a core rule, the union of the stack rows of the "Globs per stack" table in the
+order of `stacks`, duplicates dropped; otherwise the source file's own `paths:` order, or the override's (a shorthand
+expands to its files, sorted). Entries of files that a generator of someone else's wrote (found by the header's `by`
+value) stay, after ours, sorted by name. Compare two
 tables as parsed JSON, not as bytes. Frontmatter globs are written as JSON strings
 (valid YAML double-quoted scalars); a source path, overlay folder or playbook file name that contains
 whitespace is refused, because the header's source lines are space-separated.
@@ -598,6 +593,5 @@ them). Every other stack prefixes its files with the stack (`android-testing.md`
 (`core-time.md`). `.claude/rules/` stays flat, so the audit and reminder regexes
 keep working.
 
-Adding a generator or a reader: a reader gets a fixture test over one directory
-written by each generator (`test/mix/rules_sync_test.exs` in the checks package
-and `scripts/test/fetch-rules-test.sh` show how to build one).
+Adding a reader: it gets a fixture test over a folder the generator wrote
+(`scripts/test/fetch-rules-test.sh` shows how to build one).

@@ -1,4 +1,4 @@
-> **Status (2026-12-30):** current — the decision log index (MADR, https://adr.github.io/madr/).
+> **Status (2026-12-31):** current — the decision log index (MADR, https://adr.github.io/madr/).
 
 # Decisions
 
@@ -6,7 +6,7 @@ One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.m
 
 | ADR | Title | Category | Status | Date |
 |---|---|---|---|---|
-| ADR-0001 | [One rule config at the consumer root](0001-one-rule-config.md) | architecture | accepted | 2026-12-08 |
+| ADR-0001 | [One rule config at the consumer root](0001-one-rule-config.md) | architecture | accepted; partly superseded by ADR-0015 (two generators) | 2026-12-08 |
 | ADR-0002 | [One hook implementation for both harnesses](0002-one-hook-implementation.md) | architecture | superseded by ADR-0006 | 2026-12-08 |
 | ADR-0003 | [The export log is kept in the maintainers' repo](0003-export-log-in-the-maintainers-repo.md) | process | accepted | 2026-12-08 |
 | ADR-0004 | [Hooks in Go from 0.5.0](0004-hooks-in-go-from-0-5-0.md) | architecture | accepted | 2026-12-08 |
@@ -19,5 +19,8 @@ One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.m
 | ADR-0011 | [A rule refresh goes on a branch of its own that the project merges](0011-rule-refresh-on-a-branch.md) | architecture | accepted | 2026-12-25 |
 | ADR-0012 | [Rust: a strict lint profile, rustfmt after an edit and Clippy before a commit](0012-rust-lints-and-hooks.md) | architecture | accepted | 2026-12-25 |
 | ADR-0013 | [The core runs every check hook; a stack brings only its tool](0013-one-check-run-for-the-hooks.md) | architecture | accepted | 2026-12-30 |
+| ADR-0014 | [The setup check and `buenzli refresh` share one plan for a pin](0014-one-plan-for-a-refresh.md) | architecture | accepted | 2026-12-31 |
+| ADR-0015 | [The binary builds every rule file, and an Elixir project lists only what differs](0015-one-generator-for-the-rules.md) | architecture | accepted | 2026-12-31 |
+| ADR-0016 | [A replaced rule says so in the generated files, and its check stays on](0016-a-replaced-rule-says-so.md) | architecture | accepted | 2026-12-31 |
 
 **Category legend** (every category a record uses is listed here; extend as needed): `architecture`, `process`.

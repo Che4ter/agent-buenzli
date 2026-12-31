@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,6 +49,28 @@ func TestAppsPathWithFileSeparatorChar(t *testing.T) {
 	path = mixFile(t, "defmodule U do\n  @s \"apps_path: \\\"x\\\"\"\nend\n")
 	if lines := Lines(context.Background(), path); AppsDir(lines) != "" || lines[1].IsUmbrella() {
 		t.Errorf("a string is not apps_path: %+v", lines)
+	}
+}
+
+// TestAppsPathOnlyAsCode: a text that names apps_path: makes no umbrella.
+func TestAppsPathOnlyAsCode(t *testing.T) {
+	const one, umbrella = "  def project, do: [app: :demo_app]\n", "  def project, do: [apps_path: \"apps\"]\n"
+	for name, c := range map[string]struct {
+		body string
+		want bool
+	}{
+		"heredoc":       {"  @moduledoc \"\"\"\n  apps_path: \"apps\"\n  \"\"\"\n" + one, false},
+		"sigil":         {"  @x ~s(apps_path: \"apps\")\n" + one, false},
+		"interpolation": {"  @x \"#{?\"} apps_path: \\\"apps\\\"\"\n" + one, false},
+		"comment":       {"  #" + umbrella + one, false},
+		"code":          {"  @x \"#{?\"}\"\n" + umbrella, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lines := Decode([]byte("defmodule Demo.MixProject do\n" + c.body + "end\n"))
+			if got := slices.ContainsFunc(lines, Line.IsUmbrella); got != c.want {
+				t.Errorf("IsUmbrella of a line of %q = %v, want %v", c.body, got, c.want)
+			}
+		})
 	}
 }
 

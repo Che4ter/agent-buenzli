@@ -14,6 +14,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
@@ -286,7 +287,7 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 				return Result{}, fmt.Errorf("the Elixir root %s is not below the Git root", r)
 			}
 			gateRoot = r
-			command = mixSpecGate(escapeBraces(posixQuote(rel)), escapeBraces(posixQuote(rel+"/mix.lock")))
+			command = mixSpecGate(Literal(posixQuote(rel)), Literal(posixQuote(rel+"/mix.lock")))
 		}
 	}
 	gateCfg, err := readConfig(p, gateRoot)
@@ -294,7 +295,7 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		return Result{}, err
 	}
 	if command == "" {
-		command, note = escapeBraces(binarySpecGate(gateCfg.Ref)), binaryGateNote
+		command, note = Literal(binarySpecGate(gateCfg.Ref)), binaryGateNote
 	}
 	g, err := gateCfg.globs()
 	if err != nil {
@@ -335,7 +336,7 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		commandPresent(string(data), []string{"buenzli.spec_check", "--staged"}):
 		return Result{Root: top}, nil
 	}
-	return Result{Missing: true, Root: top, Vars: map[string]string{"command": command, "hook": escapeBraces(sh.quote(hook)), "note": note}}, nil
+	return Result{Missing: true, Root: top, Vars: map[string]string{"command": command, "hook": Literal(sh.quote(hook)), "note": note}}, nil
 }
 
 func isRegular(path string) bool {
@@ -415,8 +416,15 @@ func anySpecTracked(ctx context.Context, top string, g speccheck.Globs, prefix s
 	return false, err
 }
 
-// escapeBraces makes a path-derived var value print literally: expandText renders {{ and }} in a
-// var value as { and }, so a path holding a brace needs them doubled where the value is produced.
-func escapeBraces(s string) string {
+// Literal makes a value of Result.Vars print as it is: {{ and }} in a var value stand for { and }, so
+// a path holding a brace needs them doubled where the value is produced.
+func Literal(s string) string {
 	return strings.NewReplacer("{", "{{", "}", "}}").Replace(s)
 }
+
+// maxNames is the longest text Names returns (unit: characters; unmeasured).
+const maxNames = 4096
+
+// Names is Literal for folders and names of the repository that an item shows: one line of
+// characters that print.
+func Names(s string) string { return Literal(notchecked.OneLine(s, maxNames)) }

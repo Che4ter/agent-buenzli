@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/internal/rusttest"
 )
@@ -49,7 +50,7 @@ func TestRealDeny(t *testing.T) {
 	}
 	lock := func(t *testing.T) {
 		t.Helper()
-		out, err := cargoproj.Seams{}.Runner()(t.Context(), cargoproj.Call{Dir: root, Name: "cargo", Args: []string{"generate-lockfile", "--offline"}})
+		out, err := cargoproj.Seams{}.Runner()(t.Context(), toolrun.Call{Dir: root, Name: "cargo", Args: []string{"generate-lockfile", "--offline"}})
 		if err != nil || out.Code != 0 {
 			t.Fatalf("cargo generate-lockfile: %v\n%s", err, out.Stderr)
 		}

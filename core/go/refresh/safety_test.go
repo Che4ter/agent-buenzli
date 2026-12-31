@@ -17,7 +17,7 @@ import (
 )
 
 // steps are all steps in their order.
-var steps = []Step{StepLooked, StepWorktreeAdded, StepPinRead, StepMoved, StepCommitted, StepWorktreeRemoved, StepBranchMade}
+var steps = []Step{StepLooked, StepPlanned, StepWorktreeAdded, StepMoved, StepCommitted, StepWorktreeRemoved, StepBranchMade}
 
 func TestStepsInOrder(t *testing.T) {
 	p := newProject(t, ".")
@@ -47,7 +47,7 @@ func TestUserStateUnchanged(t *testing.T) {
 			defer cancel()
 			o := p.options()
 			o.After = at(step, cancel)
-			if step == StepLooked {
+			if step == StepLooked || step == StepPlanned {
 				o.TempDir = filepath.Join(p.temp, "missing") // not looked at any more
 			}
 			got, err := p.run(t, ctx, o)
@@ -98,12 +98,14 @@ func TestErrorAfterEachStep(t *testing.T) {
 		want   string
 	}{
 		{StepLooked, func(t *testing.T, p project) {
+			fakegit.Install(t, fakegit.Rule{Sub: "ls-tree", Exit: 3})
+		}, "read the pin: git ls-tree failed"},
+		{StepPlanned, func(t *testing.T, p project) {
 			if err := os.Remove(filepath.Join(p.temp, "own")); err != nil {
 				t.Error(err)
 			}
 		}, "make a temp folder: "},
-		{StepWorktreeAdded, breakConfig, "read the pin: "},
-		{StepPinRead, breakConfig, "read buenzli.toml: "},
+		{StepWorktreeAdded, breakConfig, "read buenzli.toml: "},
 		{StepMoved, func(t *testing.T, p project) {
 			writeFile(t, gitPath(t, p, "--git-path", "index")+".lock", "")
 		}, "commit the new rules: git add failed: "},
@@ -117,7 +119,7 @@ func TestErrorAfterEachStep(t *testing.T) {
 		t.Run(string(tc.step), func(t *testing.T) {
 			p := newProject(t, ".")
 			o := p.options()
-			if tc.step == StepLooked {
+			if tc.step == StepPlanned {
 				o.TempDir = filepath.Join(p.temp, "own")
 				if err := os.Mkdir(o.TempDir, 0o700); err != nil {
 					t.Fatal(err)

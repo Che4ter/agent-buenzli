@@ -19,6 +19,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/internal/rusttest"
 )
@@ -86,20 +87,20 @@ type fakeCargo struct {
 	versionsIn []string
 }
 
-func (f *fakeCargo) run(_ context.Context, c cargoproj.Call) (cargoproj.Output, error) {
+func (f *fakeCargo) run(_ context.Context, c toolrun.Call) (toolrun.Output, error) {
 	if f.version == "" {
-		return cargoproj.Output{Code: -1}, fmt.Errorf("start: %w", exec.ErrNotFound)
+		return toolrun.Output{Code: -1}, fmt.Errorf("start: %w", exec.ErrNotFound)
 	}
 	switch {
 	case slices.Equal(c.Args, []string{"--version"}):
 		f.mu.Lock()
 		f.versionsIn = append(f.versionsIn, c.Dir)
 		f.mu.Unlock()
-		return cargoproj.Output{Stdout: []byte("cargo " + f.version + " (3acc79c0c 2026-11-05)\n")}, nil
+		return toolrun.Output{Stdout: []byte("cargo " + f.version + " (3acc79c0c 2026-11-05)\n")}, nil
 	case len(c.Args) > 0 && c.Args[0] == "metadata":
 		ms, ok := f.members[c.Dir]
 		if !ok {
-			return cargoproj.Output{Code: 101, Stderr: []byte("error: broken workspace\n")}, nil
+			return toolrun.Output{Code: 101, Stderr: []byte("error: broken workspace\n")}, nil
 		}
 		pkgs := []map[string]any{}
 		for _, m := range ms {
@@ -111,9 +112,9 @@ func (f *fakeCargo) run(_ context.Context, c cargoproj.Call) (cargoproj.Output, 
 			pkgs = append(pkgs, map[string]any{"name": m.name, "manifest_path": filepath.Join(dir, "Cargo.toml"), "targets": targets})
 		}
 		data, err := json.Marshal(map[string]any{"workspace_root": stdcmp.Or(f.root, c.Dir), "packages": pkgs})
-		return cargoproj.Output{Stdout: data}, err
+		return toolrun.Output{Stdout: data}, err
 	}
-	return cargoproj.Output{}, fmt.Errorf("unexpected call %q", c.Args)
+	return toolrun.Output{}, fmt.Errorf("unexpected call %q", c.Args)
 }
 
 func probe(top string) setup.Probe { return setup.Probe{Start: top, Top: top} }

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
-	"github.com/Che4ter/agent-buenzli/core/go/refresh"
 )
 
 func TestVersion(t *testing.T) {
@@ -23,8 +22,8 @@ func TestVersion(t *testing.T) {
 
 func TestFetchRulesIsRouted(t *testing.T) {
 	var out, errb bytes.Buffer
-	code := Wiring{}.Main(t.Context(), []string{"fetch-rules", "--elixir-config", "--bogus"}, strings.NewReader(""), &out, &errb)
-	if code != 2 || errb.Len() != 0 || !strings.Contains(out.String(), `"kind": "config"`) {
+	code := Wiring{}.Main(t.Context(), []string{"fetch-rules", "--bogus"}, strings.NewReader(""), &out, &errb)
+	if code != 2 || out.Len() != 0 || !strings.HasPrefix(errb.String(), "usage: fetch-rules") {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errb.String())
 	}
 }
@@ -222,8 +221,8 @@ func TestRefreshIsRouted(t *testing.T) {
 	if code := (Wiring{}).Main(t.Context(), []string{"--help"}, strings.NewReader(""), &out, &errb); code != 0 || !strings.Contains(out.String(), "buenzli refresh [--root <dir>]") || !strings.Contains(out.String(), "rules and refresh") {
 		t.Errorf("--help = %q, want it to list refresh", out.String())
 	}
-	movers := map[string]refresh.Mover{"other": nil}
-	if got := (Wiring{Movers: movers}).refreshOptions().Movers; len(got) != 1 {
+	pinners := map[string]Pinner{"other": nil}
+	if got := (Wiring{Pinners: pinners}).refreshOptions().Movers; len(got) != 1 {
 		t.Errorf("movers of the refresh = %v, want the wiring's", got)
 	}
 }

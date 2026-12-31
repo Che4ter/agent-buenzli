@@ -11,6 +11,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/globs"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
+	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 )
 
 // ignoreTimeout bounds the one git call of IgnoredPaths: the setup check runs it at session start.
@@ -49,10 +50,33 @@ func IgnoredPaths(ctx context.Context, root string, paths []string) []string {
 	return ignored
 }
 
+// warnMissingFolders tells on stderr the apps whose folder below lib/ has another name than the app:
+// the playbook's globs name a folder that is not there, so their rules load never. An app whose
+// real folder the config names in an override is settled.
+func warnMissingFolders(root string, cfg *projconfig.Config, req *rulerequest.Request, stderr io.Writer) {
+	folder := ""
+	if cfg.OTPApp != nil {
+		folder = *cfg.OTPApp
+	}
+	for _, m := range req.MissingFolders(root, folder) {
+		if slices.ContainsFunc(cfg.OverrideNames, func(name string) bool {
+			o := cfg.Overrides[name]
+			return slices.ContainsFunc(slices.Concat(o.Paths, o.AddPaths), func(g string) bool { return strings.HasPrefix(g, m.Lib+"/"+m.Other+"/") })
+		}) {
+			continue
+		}
+		fix := "give the rules for it `paths` in [overrides]"
+		if len(req.Apps) == 0 {
+			fix = fmt.Sprintf("set `otp_app = %q` if that is the app's code", m.Other)
+		}
+		fmt.Fprintf(stderr, "fetch-rules: warning: %s has no folder %s but %s, so the rules for the app's own code load for no file: %s in %s\n", m.Lib, m.Want, m.Other, fix, projconfig.Name)
+	}
+}
+
 // projectFilesTimeout bounds each git call of warnDeadGlobs.
 const projectFilesTimeout = 10 * time.Second
 
-// warnDeadGlobs tells on stderr the globs written in the config ([code], [overrides] paths) that
+// warnDeadGlobs tells on stderr the globs written in the config ([code], [overrides]) that
 // match no file of the project, tracked or new and not ignored. Such a rule loads never, and the
 // config looks right. Outside Git, or on any git failure, it says nothing.
 func warnDeadGlobs(ctx context.Context, root string, cfg *projconfig.Config, stderr io.Writer) {
@@ -64,7 +88,10 @@ func warnDeadGlobs(ctx context.Context, root string, cfg *projconfig.Config, std
 		}
 	}
 	for _, name := range cfg.OverrideNames {
-		for _, g := range cfg.Overrides[name].Paths {
+		for _, g := range slices.Concat(cfg.Overrides[name].Paths, cfg.Overrides[name].AddPaths) {
+			if g == projconfig.ObanWorkers {
+				continue // told where it is expanded
+			}
 			entries = append(entries, entry{fmt.Sprintf("[overrides.%q]", name), g})
 		}
 	}

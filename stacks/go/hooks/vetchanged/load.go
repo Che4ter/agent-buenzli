@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
@@ -60,7 +60,7 @@ var importCycle = regexp.MustCompile(`(?ms)^package (\S+).*^\s+imports (\S+?)(?:
 // any. Only a load message without a header goes by its file.
 func stoppedByAnother(output, mod, dir, importPath string) bool {
 	if m := folderOfError.FindStringSubmatch(output); m != nil {
-		return gonotice.Resolve(m[1]) != gonotice.Resolve(dir)
+		return fileio.Real(m[1]) != fileio.Real(dir)
 	}
 	if m := importCycle.FindStringSubmatch(output); m != nil {
 		return m[1] != m[2]

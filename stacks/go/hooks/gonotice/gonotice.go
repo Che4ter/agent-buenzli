@@ -234,19 +234,10 @@ func ModulePath(modRoot string) string {
 	return ""
 }
 
-// Resolve is root with symbolic links resolved, or root as given when that fails, so the hooks
-// name one module the same way however each reached its path.
-func Resolve(root string) string {
-	if r, err := filepath.EvalSymlinks(root); err == nil {
-		return r
-	}
-	return root
-}
-
 // Key is the reported-set key of the notice of cause for the module at root (an absolute path,
-// resolved through Resolve): line 0 and the cause as message, so no finding of a hook shares it.
+// resolved through fileio.Real): line 0 and the cause as message, so no finding of a hook shares it.
 func Key(root string, cause Cause) reported.Key {
-	return reported.Key{File: Resolve(root), Message: string(cause)}
+	return reported.Key{File: fileio.Real(root), Message: string(cause)}
 }
 
 // dependencyText is the line of a module at the place where whose dependencies cannot be loaded.

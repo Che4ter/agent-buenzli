@@ -181,7 +181,7 @@
               "elixir.package"
             ],
             "message": "This project has no buenzli.toml, so no modules are chosen for its generated rules.",
-            "fix": "Run {buenzli} fetch-rules --init --root {root}. It writes every rule file with the app's name in the globs; pick the opt-in modules with the adopt skill (agent-buenzli:adopt), step 4.",
+            "fix": "Run {buenzli} fetch-rules --init --root {root}. Every rule file arrives by itself; pick the opt-in modules with the adopt skill (agent-buenzli:adopt), step 4.",
             "options": {}
           },
           {

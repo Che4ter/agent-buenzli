@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
@@ -49,19 +50,19 @@ func metadataJSON(t *testing.T, root string, folders ...string) []byte {
 
 // metadataStub answers `cargo metadata` by the folder it runs in and records the folders.
 type metadataStub struct {
-	answers map[string]cargoproj.Output
+	answers map[string]toolrun.Output
 	err     error
 	calls   []string
 }
 
-func (s *metadataStub) run(_ context.Context, c cargoproj.Call) (cargoproj.Output, error) {
+func (s *metadataStub) run(_ context.Context, c toolrun.Call) (toolrun.Output, error) {
 	s.calls = append(s.calls, c.Dir)
 	if s.err != nil {
-		return cargoproj.Output{Code: -1}, s.err
+		return toolrun.Output{Code: -1}, s.err
 	}
 	out, ok := s.answers[c.Dir]
 	if !ok {
-		return cargoproj.Output{Code: 101, Stderr: []byte("error: no answer\n")}, nil
+		return toolrun.Output{Code: 101, Stderr: []byte("error: no answer\n")}, nil
 	}
 	return out, nil
 }
@@ -102,9 +103,9 @@ func TestUnits(t *testing.T) {
 	a2 := write(t, top, "a/src/two.rs", "")
 	b := write(t, top, "b/src/lib.rs", "")
 	nested := write(t, top, "nested/src/lib.rs", "")
-	root := cargoproj.Output{Stdout: metadataJSON(t, top, "a", "b")}
+	root := toolrun.Output{Stdout: metadataJSON(t, top, "a", "b")}
 	stub := func() *metadataStub {
-		return &metadataStub{answers: map[string]cargoproj.Output{
+		return &metadataStub{answers: map[string]toolrun.Output{
 			filepath.Join(top, "a"):      root,
 			filepath.Join(top, "b"):      root,
 			filepath.Join(top, "nested"): {Stdout: metadataJSON(t, filepath.Join(top, "nested"), ".")},
@@ -133,7 +134,7 @@ func TestUnits(t *testing.T) {
 	t.Run("metadata fails", func(t *testing.T) {
 		s := stub()
 		delete(s.answers, filepath.Join(top, "a"))
-		s.answers[filepath.Join(top, "a")] = cargoproj.Output{Code: 101, Stderr: []byte("error: it failed\n")}
+		s.answers[filepath.Join(top, "a")] = toolrun.Output{Code: 101, Stderr: []byte("error: it failed\n")}
 		misses := check(t, s, []string{a1, a2, nested}, []string{"nested: id-nested | nested/src/lib.rs"}, 2)
 		if len(misses) != 1 {
 			t.Fatalf("misses = %v, want one for the package", misses)
@@ -151,7 +152,7 @@ func TestUnits(t *testing.T) {
 		bad := t.TempDir()
 		write(t, bad, "Cargo.toml", "[package\n")
 		f := write(t, bad, "src/lib.rs", "")
-		s := &metadataStub{answers: map[string]cargoproj.Output{bad: {Code: 101, Stderr: []byte("error: failed to parse manifest\n")}}}
+		s := &metadataStub{answers: map[string]toolrun.Output{bad: {Code: 101, Stderr: []byte("error: failed to parse manifest\n")}}}
 		_, misses, _ := units(t.Context(), s.run, bad, []string{f})
 		if len(misses) != 1 || misses[0].manifest != filepath.Join(bad, "Cargo.toml") {
 			t.Errorf("misses = %v, want the package", misses)
@@ -173,7 +174,7 @@ func TestUnits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := stub()
-			s.answers[filepath.Join(top, "a")] = cargoproj.Output{Stdout: answer}
+			s.answers[filepath.Join(top, "a")] = toolrun.Output{Stdout: answer}
 			misses := check(t, s, []string{a1}, nil, 1)
 			if len(misses) != 1 || misses[0].err == nil {
 				t.Errorf("misses = %v, want one with an error", misses)
@@ -194,9 +195,9 @@ func TestUnits(t *testing.T) {
 	t.Run("step cap at the second workspace", func(t *testing.T) {
 		s := stub()
 		calls := 0
-		run := func(ctx context.Context, c cargoproj.Call) (cargoproj.Output, error) {
+		run := func(ctx context.Context, c toolrun.Call) (toolrun.Output, error) {
 			if calls++; calls == 2 {
-				return cargoproj.Output{Code: -1}, context.DeadlineExceeded
+				return toolrun.Output{Code: -1}, context.DeadlineExceeded
 			}
 			return s.run(ctx, c)
 		}

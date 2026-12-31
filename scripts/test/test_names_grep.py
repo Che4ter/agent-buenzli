@@ -88,3 +88,21 @@ def test_no_stickler_paths():
     # the artwork is `buenzli-*` in `docs/assets/buenzli/`; the tagline and the README sentence keep the word
     # scripts/denylist-scan keeps the old paths allowed: public history holds them (the rc.8 export)
     assert grep("-IE", _S + "-|assets/" + _S, [":(exclude)scripts/denylist-scan"]) == ""
+
+
+# The old form of an Elixir project's buenzli.toml, a list of all rule files (ADR 0015): only the package
+# that converts it knows it, with the tests that need such a file.
+OLD_LIST = r"elixir\." + r"files\b"
+LIST_EXCLUDES = [
+    ":(exclude)core/go/elixirlist",
+    ":(exclude,glob)core/go/**/*_test.go",
+    ":(exclude,glob)core/go/fetchrules/testdata/**",
+    ":(exclude,glob)stacks/elixir/hooks/**/*_test.go",
+    ":(exclude,glob)stacks/elixir/checks/test/**",
+    ":(exclude)stacks/elixir/test/refresh_test.sh",
+    ":(exclude,glob)docs/decisions/**",
+]
+
+
+def test_only_the_conversion_knows_the_old_list():
+    assert not grep("-P", OLD_LIST, LIST_EXCLUDES)

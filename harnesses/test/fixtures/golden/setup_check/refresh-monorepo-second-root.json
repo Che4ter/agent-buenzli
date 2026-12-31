@@ -33,6 +33,20 @@
     },
     {
       "git": [
+        "add",
+        "-A"
+      ]
+    },
+    {
+      "git": [
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "pin"
+      ]
+    },
+    {
+      "git": [
         "commit",
         "--allow-empty",
         "-qm",

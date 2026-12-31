@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
@@ -69,6 +71,24 @@ func Tracked(ctx context.Context, top, spec string) ([]string, error) {
 		names[i] = filepath.Join(top, filepath.FromSlash(rel))
 	}
 	return names, err
+}
+
+// TrackedNamed is the files called name that Git tracks in the worktree top and the working tree has,
+// as absolute paths in Git's order; one below a folder called as one of without is left out.
+func TrackedNamed(ctx context.Context, top, name string, without ...string) ([]string, error) {
+	names, err := gitNames(ctx, top, "ls-files", "-z", "--cached", "--", "*"+name)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, rel := range names {
+		dir, base := path.Split(rel)
+		left := slices.ContainsFunc(strings.Split(dir, "/"), func(d string) bool { return slices.Contains(without, d) })
+		if file := filepath.Join(top, filepath.FromSlash(rel)); base == name && !left && !Gone(file) {
+			files = append(files, file)
+		}
+	}
+	return files, nil
 }
 
 // Gone reports whether nothing is at path, not even a link.

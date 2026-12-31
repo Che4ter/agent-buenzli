@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -66,12 +65,12 @@ func TestExcludesEndsAtLimit(t *testing.T) {
 }
 
 // TestExcludesDoesNotWaitForALeftChild: a go that exits and leaves a child holding its stdout is
-// waited for no longer than the wait delay of gotool.
+// waited for no longer than the pipe wait of toolrun, and its answer counts.
 func TestExcludesDoesNotWaitForALeftChild(t *testing.T) {
 	dir := fakeGo(t, startChild+"echo off\n")
 	got, err := excludes(t.Context(), dir, goEnv(), 20*time.Second)
-	if got || !errors.Is(err, exec.ErrWaitDelay) {
-		t.Errorf("excludes(go that leaves a child) = %v, %v, want false, exec.ErrWaitDelay", got, err)
+	if got || err != nil {
+		t.Errorf("excludes(go that leaves a child) = %v, %v, want false, nil", got, err)
 	}
 	_ = syscall.Kill(childPID(t, dir), syscall.SIGKILL) // clean up; it may have ended with the run
 }

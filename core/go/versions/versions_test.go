@@ -43,8 +43,8 @@ func TestParse(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	cases := map[string]Verdict{
-		"0.12.9": ProjectOlder, "0.13.0": InRange, "0.14.0-rc.1": InRange, "0.14.9": InRange,
-		"0.15.0": ProjectNewer, "1.0.0": ProjectNewer,
+		"0.13.9": ProjectOlder, "0.14.0": InRange, "0.15.0-rc.1": InRange, "0.15.9": InRange,
+		"0.16.0": ProjectNewer, "1.0.0": ProjectNewer,
 	}
 	for in, want := range cases {
 		t.Run(in, func(t *testing.T) {
@@ -156,7 +156,7 @@ func TestAtLeastMinor(t *testing.T) {
 		pin  string
 		want bool
 	}{
-		{"v0.9.0", true}, {"0.9.0", true}, {"v0.9.0-rc.1", true}, {"v0.9.3", true}, {"v0.10.0", true},
+		{"v0.9.0", true}, {"0.9.0", true}, {"v0.9.0-rc.1", true}, {"v0.9.3", true}, {"v0.11.0", true},
 		{"v1.0.0", true}, {"v0.7.9", false}, {"v0.0.0-dev", false}, {"", false}, {"main", false},
 		{"0123456789abcdef0123456789abcdef01234567", false},
 	}
@@ -168,8 +168,8 @@ func TestAtLeastMinor(t *testing.T) {
 		})
 	}
 	t.Run("a lower major", func(t *testing.T) {
-		if AtLeastMinor("0.10.0", 1, 0) {
-			t.Error(`AtLeastMinor("0.10.0", 1, 0) = true, want false`)
+		if AtLeastMinor("0.11.0", 1, 0) {
+			t.Error(`AtLeastMinor("0.11.0", 1, 0) = true, want false`)
 		}
 	})
 }

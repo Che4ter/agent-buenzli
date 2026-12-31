@@ -13,7 +13,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/instlog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/pathrules"
-	"github.com/Che4ter/agent-buenzli/core/go/refresh"
 	"github.com/Che4ter/agent-buenzli/core/go/sessionreset"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
@@ -22,7 +21,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/credochanged"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/flowreminder"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrefresh"
-	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/setupcheck"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/specresolve"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/golayout"
@@ -53,7 +51,7 @@ func main() {
 
 // wire plugs the binary together, before the first command runs. Core imports no stack, so every
 // stack package reaches core through the Wiring built here: every handler dispatch.json may name,
-// the stack detectors, the stacks' setup detectors, pinned-version reader, pin mover, init part, umbrella
+// the stack detectors, the stacks' setup detectors, pinner, init part, umbrella
 // reader and spec resolver. The goldentest build adds the golden cases' test.* handlers and
 // detectors and a shorter setup deadline (main_goldentest.go); the release build adds nothing
 // (main_release.go).
@@ -82,22 +80,17 @@ func wire() cli.Wiring {
 		},
 		// Setup detectors of the stacks' items (the core items' detectors are built into package setup).
 		SetupDetectors: setupDetectors(setupcheck.Detectors(), golayout.Detectors(), staticcheckcommit.Detectors(), lintsetup.Detectors()),
-		PinnedVersions: map[string]func(root string) (string, error){"elixir": setupcheck.PinnedVersion},
-		PinRefreshes:   map[string]func(context.Context, setup.Probe, string) (setup.Refresh, bool){"elixir": setupcheck.PinRefresh},
-		Movers:         map[string]refresh.Mover{"elixir": mixrefresh.Mover{}},
-		Inits:          map[string]fetchrules.InitFunc{"elixir": setupcheck.InitPart, "go": golayout.InitPart, "rust": lintsetup.Init},
-		// fetch-rules' umbrella warning reads mix.exs through the Elixir stack's one reader.
-		UmbrellaReader: mixscan.UmbrellaFile,
+		Pinners:        map[string]cli.Pinner{"elixir": mixrefresh.Mover{}},
+		// The first release tag whose tree has stacks/<stack>/rules.
+		Since: map[string]string{"android": "0.5.0", "elixir": "0.5.0", "go": "0.5.0", "rust": "0.8.0"},
+		Inits: map[string]fetchrules.InitFunc{"elixir": setupcheck.InitPart, "go": golayout.InitPart, "rust": lintsetup.Init},
 		// a stack's resolver with its stack's detector name (pinned to stacks/elixir/stack.toml by a
 		// test); `buenzli spec-check` (no dispatch.json at hand) builds its stack definitions from these
 		Resolvers: []speccheck.StackResolver{{Stack: "elixir", Detect: specresolve.Detector, Resolver: specresolve.New()}},
 	}
 	wireTestHooks(&w)
 	// The two handlers built from tables take them after the goldentest additions.
-	o := setupOptions()
-	o.Detectors, o.PinnedVersions, o.PinRefreshes = w.SetupDetectors, w.PinnedVersions, w.PinRefreshes
-	o.RefreshRefusal = refresh.Options{Movers: w.Movers}.Refusal
-	w.Handlers["core.setup_check"] = setup.Handler(o)
+	w.Handlers["core.setup_check"] = setup.Handler(w.SetupOptions(setupOptions()))
 	w.Handlers["core.spec_phase"] = speccheck.NewHandler(w.StackDetectors, w.Resolvers)
 	return w
 }

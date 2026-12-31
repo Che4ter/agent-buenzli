@@ -7,8 +7,8 @@ defmodule Buenzli.BinaryTest do
 
   alias Buenzli.Binary
   alias Buenzli.Binary.Platform
+  alias Buenzli.Deps
   alias Buenzli.ReleaseServer
-  alias Buenzli.RulesSync.Sources
 
   @moduletag :tmp_dir
 
@@ -453,16 +453,16 @@ defmodule Buenzli.BinaryTest do
       end
     end
 
-    test "lock_git_url reads a lock line with tag and depth" do
+    test "git_url reads a lock line with tag and depth" do
       lock =
         ~s(%{\n  "buenzli_elixir": {:git, "https://github.com/acme/playbook.git", "abc123", [sparse: "stacks/elixir/checks", tag: "v0.5.0", depth: 1]},\n  "other": {:git, "https://example.com/o.git", "def", []},\n}\n)
 
-      assert Sources.lock_git_url(lock, "buenzli_elixir") ==
+      assert Deps.git_url(lock, "buenzli_elixir") ==
                "https://github.com/acme/playbook.git"
 
-      assert Sources.lock_git_url(lock, "other") == "https://example.com/o.git"
-      assert Sources.lock_git_url(lock, "missing") == nil
-      assert Sources.lock_git_url("", "buenzli_elixir") == nil
+      assert Deps.git_url(lock, "other") == "https://example.com/o.git"
+      assert Deps.git_url(lock, "missing") == nil
+      assert Deps.git_url("", "buenzli_elixir") == nil
     end
   end
 
@@ -665,11 +665,11 @@ defmodule Buenzli.BinaryTest do
       assert capture_io(:stderr, fn -> Binary.warn_unpinned(dir, "9.9.9") end) == line
     end
 
-    test "lock_tag reads the tag option only", %{tmp_dir: dir} do
+    test "tag reads the tag option only", %{tmp_dir: dir} do
       lock_with(dir, ~s(sparse: "t", tag: "v1.0.0", depth: 1))
       lock = File.read!(Path.join(dir, "mix.lock"))
-      assert Sources.lock_tag(lock, "buenzli_elixir") == "v1.0.0"
-      assert Sources.lock_tag(lock, "missing") == nil
+      assert Deps.tag(lock, "buenzli_elixir") == "v1.0.0"
+      assert Deps.tag(lock, "missing") == nil
     end
   end
 
