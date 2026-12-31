@@ -447,15 +447,15 @@ func TestHandleBudget(t *testing.T) {
 	bin(t, map[string]string{"staticcheck": "exec sleep 20\n"})
 	logs := logLines(t)
 	root := commitRepo(t)
-	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": 300})}
+	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": 2000})} // Git lists the files first
 	start := time.Now()
 	d, err := Handler()(t.Context(), preShell(root, "git commit -m x"), env)
 	want := "Not checked by staticcheck (time): ."
 	if err != nil || len(d.Context) != 1 || d.Context[0] != want {
 		t.Errorf("Handle(slow staticcheck) = %q, %v, want %q", d.Context, err, want)
 	}
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("Handle(slow staticcheck) took %v, want it stopped near the 300 ms budget", took)
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("Handle(slow staticcheck) took %v, want it stopped near the budget of 2 s", took)
 	}
 	if !hasRecord(logs(), map[string]any{"outcome": "timeout", "packages": float64(1)}) {
 		t.Errorf("log %v, want a timeout record", logs())

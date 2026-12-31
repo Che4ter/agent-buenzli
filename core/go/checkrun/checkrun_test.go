@@ -264,7 +264,7 @@ func TestCommitLookupFails(t *testing.T) {
 	write(t, filepath.Dir(broken), map[string]string{"broken": "no file"})
 	fakeGit(t, `case " $* " in *" -U0 "*a.x*) exec sleep 60;; esac`)
 	c := lint(eachBad)
-	c.lookup = 300 * time.Millisecond
+	c.lookup = 2 * time.Second // for the calls that answer, also on a slow machine
 	if got, want := commit(t, c, event(root, "git commit"), model.HookEnv{}), header+"\n- b.x:1: bad\n- c.x:1: bad\nNot checked by lint (time): a.x"; got != want {
 		t.Errorf("Commit(slow lookup) = %q, want %q", got, want)
 	}

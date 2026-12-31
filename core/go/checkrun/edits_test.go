@@ -339,7 +339,8 @@ func TestEditsOutOfTime(t *testing.T) {
 		out.Late = u.Files[1:]
 		return out
 	})
-	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": json.Number("300")})}
+	// Git needs some of the budget before the tool starts, on a slow Windows machine over 300 ms.
+	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": json.Number("2000")})}
 	wantDecision(t, "short", edit(t, c, edited(root, "p/a.x", "p/b.x"), env), context1(header, "- p/a.x:1: bad", "Not checked by lint (time): p/b.x"))
 	if diff := cmp.Diff([]string{"p/c.x"}, queued(t, root, queue)); diff != "" {
 		t.Errorf("queue (-want +got):\n%s", diff)

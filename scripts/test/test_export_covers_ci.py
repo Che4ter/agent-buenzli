@@ -2,6 +2,7 @@
 
 The exported ci.yml and scripts/check run in the public copy; a script they name
 that the allow-list leaves out breaks the public gate (the install-ps1 test did).
+So does a file that such a script reads: every tracked file is exported or private on purpose.
 """
 
 import fnmatch
@@ -22,6 +23,17 @@ pytestmark = pytest.mark.skipif(
 # path -> reason. Keep empty unless the public copy really skips them.
 PRIVATE_OK = {
     "scripts/export-public-tests": "maintainers' gate suite on the staged export; needs the private lists",
+}
+
+# Tracked files outside the private folder that the export leaves out on purpose: glob -> reason. A new file that is in neither list fails.
+PRIVATE_FILES = {
+    "export/*": "the private lists and the log of the export",
+    ".claude/rules/*": "generated for this checkout",
+    "buenzli.toml": "the pin of this checkout",
+    ".lint-files-exclude": "names private folders",
+    "MOVED.md": "private history",
+    "stacks/*/MOVED.md": "private history",
+    "scripts/export-public-tests": "maintainers' gate suite on the staged export",
 }
 
 # a repo-relative path a step runs or names, under any top folder of the repo: with or without an extension
@@ -66,8 +78,15 @@ def test_ci_and_check_paths_are_exported():
     assert not missing, f"named by ci.yml or scripts/check, not in the export allow-list: {missing}"
 
 
+def test_every_file_is_exported_or_private_on_purpose():
+    chosen = selected()
+    left_out = [f for f in _TRACKED if f and f not in chosen and f.split("/")[0] != "evidence"]
+    unknown = [f for f in left_out if not any(fnmatch.fnmatchcase(f, glob) for glob in PRIVATE_FILES)]
+    assert not unknown, f"neither in export/allow-list.txt nor in PRIVATE_FILES: {unknown}"
+
+
 def test_private_list_entries_have_reasons():
-    for path, reason in PRIVATE_OK.items():
+    for path, reason in (PRIVATE_OK | PRIVATE_FILES).items():
         assert reason.strip(), path
 
 

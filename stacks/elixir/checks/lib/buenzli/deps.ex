@@ -20,7 +20,8 @@ defmodule Buenzli.Deps do
     Map.new(Mix.Project.deps_paths(), fn {name, path} -> {Atom.to_string(name), path} end)
   rescue
     # rescue-ok: boundary: deps_paths/0 raises when the project's deps cannot be loaded; no deps then means the defaults
-    _ -> %{}
+    _ ->
+      %{}
   end
 
   @doc false
