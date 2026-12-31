@@ -67,7 +67,7 @@
           "contains": [
             "rust: present (Cargo.toml at @PROJECT@;",
             "fmt_changed",
-            "file: src/lib.rs\n",
+            "file: src/lib.rs, 1 changed line: ",
             "edition: 2024",
             "would run: rustfmt --check --color never --edition 2024",
             "(not run by explain)",

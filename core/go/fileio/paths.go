@@ -20,6 +20,10 @@ func IsDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
+// IsRooted reports whether p is a rooted path as on POSIX; a drive path is rooted too, so that a
+// refusal of such a path holds on Windows.
+func IsRooted(p string) bool { return strings.HasPrefix(p, "/") || filepath.IsAbs(p) }
+
 // Within reports whether p lies inside root, lexically: both are cleaned first, and p is inside root
 // when it equals root or lies below it. On Windows the whole path compares case-insensitively (NTFS) and "/" and
 // "\" are alike (Claude Code hands the project dir with "/" and a payload with "\"). The fold is
@@ -117,4 +121,18 @@ func Lenient(path string) string {
 
 func splitPath(p string) []string {
 	return strings.Split(p, string(filepath.Separator))
+}
+
+// Real is path with its symbolic links resolved, to compare what two sources (git, a tool) call a
+// file. One that does not exist is resolved as far as its folders do. Unlike Lenient it gives a short
+// Windows name its long form, and leaves a relative path relative.
+func Real(path string) string {
+	path = filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	if dir := filepath.Dir(path); dir != path {
+		return filepath.Join(Real(dir), filepath.Base(path))
+	}
+	return path
 }

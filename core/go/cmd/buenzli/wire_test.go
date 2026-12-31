@@ -1,15 +1,15 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
-	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 	"github.com/Che4ter/agent-buenzli/core/go/stacks"
@@ -94,18 +94,31 @@ func TestWireCoversDispatchNames(t *testing.T) {
 	}
 }
 
-// TestRustHandlersComeFromTheirPackages: each Rust call reaches the package of its own name. All
-// handlers have one type, so a swap compiles and every name stays wired.
-func TestRustHandlersComeFromTheirPackages(t *testing.T) {
+// TestChecksAreWired: a call of the shared check run reaches its own check, told by the name in the log
+// of a commit outside any repository or of an edit outside the project. All handlers have one type, so
+// a swap compiles.
+func TestChecksAreWired(t *testing.T) {
 	w := wire()
-	for call, pkg := range map[string]string{"rust.fmt_changed": "/fmtchanged.", "rust.clippy_commit": "/clippycommit.", "rust.deny_commit": "/denycommit."} {
+	for call, tc := range map[string]struct{ variable, file string }{ // file: of an edit, "" = a commit
+		"go.staticcheck_commit": {variable: "BUENZLI_GO_LOG"},
+		"rust.clippy_commit":    {variable: "BUENZLI_RUST_LOG"},
+		"rust.deny_commit":      {variable: "BUENZLI_RUST_LOG"},
+		"rust.fmt_changed":      {"BUENZLI_RUST_LOG", "a.rs"},
+		"go.vet_changed":        {"BUENZLI_GO_LOG", "a.go"},
+		"elixir.credo_changed":  {"BUENZLI_CREDO_LOG", "a.ex"},
+	} {
 		t.Run(call, func(t *testing.T) {
-			h, ok := w.Handlers[call]
-			if !ok {
-				t.Fatalf("wire(): no handler for call %q", call)
+			log, dir := filepath.Join(t.TempDir(), "log"), t.TempDir()
+			t.Setenv(tc.variable, log)
+			ev := model.Event{Kind: model.PreShell, Cwd: dir, Root: dir, Command: "git commit"}
+			if tc.file != "" {
+				ev = model.Event{Kind: model.PostEdit, Cwd: dir, Root: dir, Edits: []model.EditedFile{{Path: filepath.Join(t.TempDir(), tc.file)}}}
 			}
-			if name := runtime.FuncForPC(reflect.ValueOf(h).Pointer()).Name(); !strings.Contains(name, pkg) {
-				t.Errorf("wire().Handlers[%q] = %s, want a function of %s", call, name, pkg)
+			if d, err := w.Handlers[call](t.Context(), ev, model.HookEnv{}); err != nil || len(d.Context) != 0 {
+				t.Fatalf("handler = %+v, %v, want nothing", d, err)
+			}
+			if got, err := os.ReadFile(log); err != nil || !strings.Contains(string(got), `"`+call+`"`) {
+				t.Errorf("log = %s, %v, want a line of %s", got, err, call)
 			}
 		})
 	}

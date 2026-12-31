@@ -56,7 +56,7 @@
         "exit": 0,
         "context": {
           "event": "PostToolUse",
-          "equals": "Go checks on the lines you changed:\na.go is not gofmt-formatted; run gofmt -w a.go"
+          "equals": "gofmt and go vet on the Go lines you changed (format those lines; gofmt -w formats the whole file):\n- a.go: line 10 is not formatted as gofmt formats it"
         },
         "log": [
           {

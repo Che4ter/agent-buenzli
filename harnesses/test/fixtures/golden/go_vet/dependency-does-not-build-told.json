@@ -60,7 +60,7 @@
         "exit": 0,
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (a package it imports does not build): a"
+          "equals": "Not checked by go vet (a package it imports does not build): a"
         },
         "project_unchanged": true
       }

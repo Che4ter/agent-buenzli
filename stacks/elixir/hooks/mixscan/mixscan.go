@@ -37,6 +37,9 @@ const Dependency = "buenzli_elixir"
 // dependencyRe is the start of a {:buenzli_elixir, ...} tuple; the atom ends there.
 var dependencyRe = regexp.MustCompile(`\{` + PySpace + `*:` + Dependency + `([^A-Za-z0-9_?!]|$)`)
 
+// credoRe is the start of a {:credo, ...} tuple.
+var credoRe = regexp.MustCompile(`\{` + PySpace + `*:credo([^A-Za-z0-9_?!]|$)`)
+
 // Line is one line of a mix.exs: Raw as written (without its line end), Code the same line with
 // every comment, string, charlist, sigil and heredoc span blanked to spaces (same byte length), so
 // a keyword is found only where Elixir would read it as code.
@@ -95,6 +98,9 @@ func Dependencies(code string) []int {
 	}
 	return at
 }
+
+// HasCredo reports a {:credo, ...} tuple in code, a text of Join.
+func HasCredo(code string) bool { return credoRe.MatchString(code) }
 
 // AppsDir is the first AppsPath of lines, "" when there is none.
 func AppsDir(lines []Line) string {

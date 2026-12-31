@@ -1,32 +1,24 @@
-// Package gonotice words the notices the Go hooks give for what they did not check, each told
-// once per agent of a session per module and cause (Key), or per folder or file where the cause is
-// its own. One kind of cause is a Go tool run
-// that checked nothing because the module's dependencies cannot be loaded, which it also
-// recognises (ClassifyIn). The other leaves single folders unchecked: output over the cap, a run
-// out of time or failed, a missing go or toolchain, a package that does not load, a folder whose
-// Go files build constraints all exclude, a staticcheck.conf that cannot be read, a list of changed
-// files or a module lock or queue that cannot be used (Unchecked). A git that cannot compare a file
-// with HEAD leaves that file unchecked. These are per hook, so that one
-// hook's notice does not silence the other's.
+// Package gonotice words what the Go hooks tell about what they did not check: each cause once per
+// agent of a session and module, or per folder or file where the cause is its own (Gaps).
 //
-// The Go hooks run their tools with GOPROXY=off and never download, so after a change to the
-// dependencies (a git pull, a new import) go vet and staticcheck fail to load the packages.
-// Unlike code that does not compile yet, the agent cannot see this from its edits; the hooks
-// tell it once per agent of a session per module and cause, under the shared key Key, so
-// vet_changed and staticcheck_commit tell it once between them.
+// One kind of cause is a run that checked nothing because the module's dependencies cannot be loaded,
+// which ClassifyIn recognises. The Go hooks run their tools with GOPROXY=off and never download, so
+// after a change to the dependencies (a git pull, a new import) go vet and staticcheck fail to load
+// the packages. Unlike code that does not compile yet, the agent cannot see this from its edits; both
+// hooks tell it under one key, so it is told once between them.
+//
+// The other kind leaves single folders or files unchecked. These causes are per hook, so that one
+// hook's notice does not silence the other's.
 package gonotice
 
 import (
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
-	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 )
 
 // Cause is why something of a module was not checked. It is the message of Key, and for the
@@ -45,22 +37,19 @@ const (
 	NotProvided Cause = "package_not_provided"
 )
 
-// The causes that leave package folders unchecked, one per hook and reason.
+// The causes that leave package folders or files unchecked, one per hook and reason.
 const (
-	VetOverCap      Cause = "vet_over_cap"
-	VetTimeout      Cause = "vet_timeout"
-	VetNoGo         Cause = "vet_no_go"
-	VetNoToolchain  Cause = "vet_no_toolchain"
-	VetFailed       Cause = "vet_failed"
-	VetLockUnusable Cause = "vet_lock_unusable"
-	VetQueueFailed  Cause = "vet_queue_failed"
-	VetGitFailed    Cause = "vet_git_failed" // names files
+	VetOverCap     Cause = "vet_over_cap"
+	VetNoGo        Cause = "vet_no_go"
+	VetNoToolchain Cause = "vet_no_toolchain"
+	VetFailed      Cause = "vet_failed"
 	// VetDependency is a package that go vet did not reach since one that it imports does not
 	// build.
-	VetDependency Cause = "vet_dependency"
-	// VetAnalyzerFailed names the folder with the analyzers (AddPart).
+	VetDependency     Cause = "vet_dependency"
 	VetAnalyzerFailed Cause = "vet_analyzer_failed"
-	VetNoGofmt        Cause = "vet_no_gofmt" // names files
+	GofmtMissing      Cause = "gofmt_missing"
+	GofmtFailed       Cause = "gofmt_failed"
+	GofmtUnreadable   Cause = "gofmt_unreadable"
 	// VetExcludedFile and StaticcheckExcludedFile are a changed file that the build on this host
 	// leaves out (gotool.LeftOut), in a folder that may hold others.
 	VetExcludedFile         Cause = "vet_excluded_file"
@@ -74,9 +63,6 @@ const (
 	// StaticcheckNoPackageMaybe is a run in which perhaps no package loaded: not
 	// StaticcheckNoPackage, so that it does not silence that later.
 	StaticcheckNoPackageMaybe Cause = "staticcheck_no_package_maybe"
-	StaticcheckListTimeout    Cause = "staticcheck_list_timeout"
-	StaticcheckListFailed     Cause = "staticcheck_list_failed"
-	StaticcheckGitFailed      Cause = "staticcheck_git_failed" // names files
 	// StaticcheckPartial, StaticcheckExcluded and StaticcheckMaybe are what a partial run leaves
 	// unchecked: they do not say that no package is known to be loaded, so they have keys of their
 	// own.
@@ -89,43 +75,35 @@ const (
 	StaticcheckConfigMaybe Cause = "staticcheck_config_maybe"
 )
 
-// why is the reason of a cause that leaves folders unchecked, "" for a dependency cause.
+// why is the reason of a cause that leaves folders or files unchecked, "" for a dependency cause.
 func (c Cause) why() string {
 	switch c {
 	case VetOverCap, StaticcheckOverCap:
 		return "output over the cap"
-	case VetTimeout, StaticcheckListTimeout:
-		return "time"
 	case VetNoGo, StaticcheckNoGo:
 		return "no go binary"
 	case VetNoToolchain, StaticcheckNoToolchain:
 		return "toolchain not available"
 	case StaticcheckTooOld:
-		return "staticcheck is built with an older Go"
+		return "it is built with an older Go"
 	case VetFailed:
-		return "go vet failed"
+		return "the go command failed"
 	case VetDependency:
 		return "a package it imports does not build"
 	case VetAnalyzerFailed:
-		return "an analyzer of go vet failed"
-	case VetNoGofmt:
-		return "formatting: no gofmt in this Go's GOROOT/bin, install it there"
-	case VetExcludedFile:
-		return "go vet: not in this host's build"
-	case StaticcheckExcludedFile:
+		return "an analyzer failed"
+	case GofmtMissing:
+		return "not in this Go's GOROOT/bin, install it there"
+	case GofmtUnreadable:
+		return "the file cannot be read or is too large"
+	case VetExcludedFile, StaticcheckExcludedFile:
 		return "not in this host's build"
-	case VetLockUnusable:
-		return "lock unusable"
-	case VetQueueFailed:
-		return "queue not writable"
-	case StaticcheckFailed:
-		return "staticcheck failed"
+	case GofmtFailed, StaticcheckFailed:
+		return "it failed"
 	case StaticcheckNoPackage:
 		return "a package does not load"
 	case StaticcheckNoPackageMaybe:
 		return "perhaps not loaded: a package does not load"
-	case VetGitFailed, StaticcheckListFailed, StaticcheckGitFailed:
-		return "git failed"
 	case StaticcheckPartial:
 		return "does not load, nor do packages that import it"
 	case StaticcheckExcluded:
@@ -141,11 +119,11 @@ func (c Cause) why() string {
 }
 
 // ofPlace reports whether c is something of the named folder or file itself, so that a notice for one
-// says nothing about the next. Any other cause (no go, a git that fails, a run out of time) is one of
-// the module and the machine.
+// says nothing about the next. Any other cause (no go, a failed tool) is one of the module and the
+// machine.
 func (c Cause) ofPlace() bool {
 	switch c {
-	case VetDependency, VetAnalyzerFailed, VetExcludedFile, StaticcheckExcludedFile,
+	case VetDependency, VetAnalyzerFailed, GofmtUnreadable, VetExcludedFile, StaticcheckExcludedFile,
 		StaticcheckNoPackage, StaticcheckPartial, StaticcheckExcluded:
 		return true
 	}
@@ -271,27 +249,8 @@ func Key(root string, cause Cause) reported.Key {
 	return reported.Key{File: Resolve(root), Message: string(cause)}
 }
 
-// IsNotice reports whether k is a notice key made by Key.
-func IsNotice(k reported.Key) bool {
-	c := Cause(k.Message)
-	switch c {
-	case CacheMissing, SumMissing, NotProvided:
-		return k.Line == 0
-	}
-	return k.Line == 0 && c.why() != ""
-}
-
-// Text is the one-line message of cause. A dependency cause names the module at rel, the module
-// root relative to the project root ("." for the project root itself); the other causes name
-// the package folders of this run instead.
-func Text(rel string, cause Cause, folders []string) string {
-	if why := cause.why(); why != "" {
-		return notchecked.Line(why, folders...)
-	}
-	where := "the module at " + rel
-	if rel == "." || rel == "" {
-		where = "the module at the project root"
-	}
+// dependencyText is the line of a module at the place where whose dependencies cannot be loaded.
+func dependencyText(where string, cause Cause) string {
 	var why string
 	switch cause {
 	case CacheMissing:
@@ -301,81 +260,23 @@ func Text(rel string, cause Cause, folders []string) string {
 	case NotProvided:
 		why = "an imported package is in no required module or is not vendored. Run go get <its import path> there if go.mod does not require it (or fix a wrong import path), and go mod vendor where the module has a vendor folder"
 	}
-	return fmt.Sprintf("Go checks skipped in %s: %s, then the checks resume.", where, why)
+	return fmt.Sprintf("Go checks skipped in the module at %s: %s, then the checks resume.", where, why)
 }
 
-// Unchecked collects the package folders, or files, one run left unchecked, per module and cause. The zero
-// value is empty.
-type Unchecked struct {
-	keys    []reported.Key
-	folders map[reported.Key][]place
-	lines   map[reported.Key]reported.Key // the module and cause of each key, whose notices share a line
-}
-
-// place is a folder or file, and the part of its check that is missing ("" for all of it).
-type place struct{ path, part string }
-
-// Add records the folders, or files (absolute paths), of the module at root as unchecked for cause.
-func (u *Unchecked) Add(root string, cause Cause, folders ...string) {
-	for _, d := range folders {
-		u.AddPart(root, cause, d, "")
+// Gaps is the folders or files at paths, of the module at root, as not checked for cause by a check
+// run: one gap for each, or one for the module when its dependencies cannot be loaded. The hook that
+// asks tells it once per Key, or per folder or file where the cause is its own.
+func Gaps(job checkrun.Job, root string, cause Cause, paths ...string) []checkrun.Gap {
+	if cause.why() == "" {
+		return []checkrun.Gap{{Key: Key(root, cause), Text: dependencyText(job.Where(root), cause)}}
 	}
-}
-
-// AddPart is Add for one folder of which only part was not checked; the notice says so behind the
-// folder.
-func (u *Unchecked) AddPart(root string, cause Cause, folder, part string) {
-	line, p := Key(root, cause), place{folder, part}
-	k := line
-	if cause.ofPlace() {
-		k = Key(folder, cause)
-	}
-	if slices.Contains(u.folders[k], p) {
-		return
-	}
-	if u.folders == nil {
-		u.folders, u.lines = map[reported.Key][]place{}, map[reported.Key]reported.Key{}
-	}
-	if len(u.folders[k]) == 0 {
-		u.keys = append(u.keys, k)
-		u.lines[k] = line
-	}
-	u.folders[k] = append(u.folders[k], p)
-}
-
-// Keys are the notice keys of what was added, in the order first added: one per module and cause, or
-// one per folder or file where the cause is its own.
-func (u *Unchecked) Keys() []reported.Key { return u.keys }
-
-// Append adds to text the notices of keys that still fit into the room env leaves, a line for each
-// module and cause, the folders relative to cwd. A notice whose folders do not all fit names those that do and
-// counts the rest. It returns the text and the keys added.
-func (u *Unchecked) Append(env model.HookEnv, text, cwd string, keys []reported.Key) (string, []reported.Key) {
-	var lines, added []reported.Key
-	of := map[reported.Key][]reported.Key{}
-	for _, k := range keys {
-		line := u.lines[k]
-		if len(of[line]) == 0 {
-			lines = append(lines, line)
+	out := make([]checkrun.Gap, len(paths))
+	for i, path := range paths {
+		key := Key(root, cause)
+		if cause.ofPlace() {
+			key = Key(path, cause)
 		}
-		of[line] = append(of[line], k)
+		out[i] = checkrun.Gap{Key: key, Head: job.NotChecked(cause.why()), Text: job.Name(path)}
 	}
-	for _, line := range lines {
-		var rel []string
-		for _, k := range of[line] {
-			for _, p := range u.folders[k] {
-				name := gotool.RelTo(cwd, p.path)
-				if p.part != "" {
-					name += " (" + p.part + ")"
-				}
-				rel = append(rel, name)
-			}
-		}
-		next, ok := notchecked.Append(env, text, Cause(line.Message).why(), rel)
-		if !ok {
-			continue
-		}
-		text, added = next, append(added, of[line]...)
-	}
-	return text, added
+	return out
 }

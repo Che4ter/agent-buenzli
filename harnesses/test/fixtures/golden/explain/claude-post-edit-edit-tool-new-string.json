@@ -35,7 +35,7 @@
           ],
           "contains": [
             "file: lib/demo_app/a.ex",
-            "changed lines:"
+            "file: lib/demo_app/a.ex, "
           ],
           "not_contains": []
         },

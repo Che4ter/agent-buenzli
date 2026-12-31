@@ -21,7 +21,6 @@ events = ["session_start", "subagent_start"]
 sources = ["startup", "clear", "compact"]
 timeout = 10
 context_limit = 16000
-status = "Loading the bundled Elixir rule digest"
 options = { file = "elixir-digest.md", marker = "mix.exs" }
 
 [[hooks]]
@@ -31,7 +30,6 @@ events = ["post_edit", "post_shell"]
 shell = true
 suffixes = [".ex", ".exs", ".heex"]
 timeout = 90
-status = "Checking edited Elixir lines"
 
 # Advisory only: two or more LiveView modules changed in the branch and no spec. The handler filters
 # the .ex files itself (suffixes filter only the shell entries, not post_edit).
@@ -41,7 +39,6 @@ call = "elixir.flow_reminder"
 events = ["post_edit"]
 timeout = 10
 context_limit = 4000
-status = "Checking for a flow spec"
 
 # The Elixir setup items (nothing for the user to set up by hand): the checks of 0.4.0's setup hook, one item each.
 # Project items at the Mix root (the detector elixir.mix_root); every one reports "not missing" in a

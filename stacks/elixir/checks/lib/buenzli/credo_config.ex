@@ -17,7 +17,10 @@ defmodule Buenzli.CredoConfig do
   baseline from applying.
   """
 
-  @doc "The `checks.extra` list of the first config in `path`."
+  @doc """
+  The checks of the first config in `path` with their params: its `checks: %{extra: [...]}`, or
+  the whole list where `checks:` is one. A check that is switched off (`{Check, false}`) is left out.
+  """
   @spec checks(Path.t()) :: [{module(), keyword()}]
   def checks(path \\ "config/.credo.exs") do
     path
@@ -25,7 +28,16 @@ defmodule Buenzli.CredoConfig do
     |> elem(0)
     |> Map.fetch!(:configs)
     |> hd()
-    |> get_in([:checks, :extra])
+    |> Map.get(:checks, [])
+    |> case do
+      %{} = groups -> Map.get(groups, :extra, [])
+      checks -> checks
+    end
+    |> Enum.flat_map(fn
+      {_check, false} -> []
+      {check, params} -> [{check, params}]
+      {check} -> [{check, []}]
+    end)
   end
 
   @doc "True when `path` is in a check's `files:` scope (prefixes and regexes)."

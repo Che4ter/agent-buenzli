@@ -250,7 +250,14 @@ unsafe_categories = [
   %{
     name: "cmd",
     id: "UNSAFE-09",
-    calls: ["System.cmd", "System.shell", "MuonTrap.cmd", "Port.open", ":os.cmd", ":erlang.open_port"]
+    calls: [
+      "System.cmd",
+      "System.shell",
+      "MuonTrap.cmd",
+      "Port.open",
+      ":os.cmd",
+      ":erlang.open_port"
+    ]
   },
   %{
     name: "regex",

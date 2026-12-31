@@ -370,12 +370,16 @@ func TestChangedLinesUsesNewTextsThenHead(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": numbered(5)})
 	path := filepath.Join(root, "lib/a.ex")
 	write(t, path, strings.Replace(numbered(5), "line 4", "new 4", 1))
-	got, all, err := ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"new 4"}}, 5*time.Second)
+	got, all, err := new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"new 4"}}, 5*time.Second)
 	wantLines(t, got, all, err, set(4))
-	got, all, err = ChangedLines(context.Background(), root, model.EditedFile{Path: path, ByDiff: true}, 5*time.Second)
+	got, all, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: path, ByDiff: true}, 5*time.Second)
 	wantLines(t, got, all, err, set(4))
-	got, all, err = ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"gone"}}, 5*time.Second)
-	wantAll(t, got, all, err)
+	got, all, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"gone"}}, 5*time.Second)
+	wantLines(t, got, all, err, set(4)) // reformatted after the edit
+	got, all, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"line 3\nnew 4\nline 5"}}, 5*time.Second)
+	wantLines(t, got, all, err, set(4)) // the edit repeats the lines around it
+	got, all, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"line"}}, 5*time.Second)
+	wantLines(t, got, all, err, set()) // it stands elsewhere, where nothing changed
 }
 
 func TestChangedLinesTranslatesNewlines(t *testing.T) {
@@ -383,13 +387,13 @@ func TestChangedLinesTranslatesNewlines(t *testing.T) {
 	root := repo(t, nil)
 	path := filepath.Join(root, "crlf.ex")
 	write(t, path, "a\r\nb\rc\nd\n")
-	got, all, err := ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"c\nd"}}, 5*time.Second)
+	got, all, err := new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: path, NewTexts: []string{"c\nd"}}, 5*time.Second)
 	wantLines(t, got, all, err, set(3, 4))
 }
 
 func TestChangedLinesUnreadableFileRaisesLookupError(t *testing.T) {
 	root := repo(t, nil)
-	_, _, err := ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "missing.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	_, _, err := new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "missing.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	var lookup *LookupError
 	if !errors.As(err, &lookup) || lookup.Detail != "FileNotFoundError" {
 		t.Errorf("missing file: %v", err)
@@ -397,17 +401,17 @@ func TestChangedLinesUnreadableFileRaisesLookupError(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "dir.ex"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "dir.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	_, _, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "dir.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	if !errors.As(err, &lookup) || lookup.Detail != "IsADirectoryError" {
 		t.Errorf("a folder: %v", err)
 	}
 	write(t, filepath.Join(root, "big.ex"), strings.Repeat("x", MaxTextBytes+1))
-	_, _, err = ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "big.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	_, _, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "big.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	if !errors.As(err, &lookup) || lookup.Detail != "FileTooLarge" {
 		t.Errorf("a file over the cap: %v", err)
 	}
 	write(t, filepath.Join(root, "bad.ex"), "\xff\xfe\n")
-	_, _, err = ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "bad.ex"), NewTexts: []string{"x"}}, 5*time.Second)
+	_, _, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "bad.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	if !errors.As(err, &lookup) || lookup.Detail != "UnicodeDecodeError" {
 		t.Errorf("non-UTF-8 file: %v", err)
 	}
@@ -428,7 +432,7 @@ func TestLookupErrorKinds(t *testing.T) {
 		"missing.ex": errkind.NotFound, "dir.ex": errkind.NotRegular, "big.ex": errkind.TooLarge, "bad.ex": errkind.Decode,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, name), NewTexts: []string{"x"}}, 5*time.Second)
+			_, _, err := new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, name), NewTexts: []string{"x"}}, 5*time.Second)
 			if got := errkind.Of(err); got != want {
 				t.Errorf("%s: %s, want %s", name, got, want)
 			}
@@ -517,7 +521,7 @@ func TestAnEditedPathBelowAFileIsOSError(t *testing.T) {
 	root := repo(t, nil)
 	write(t, filepath.Join(root, "f.ex"), "x\n")
 	path := filepath.Join(root, "f.ex", "x.ex")
-	_, _, err := ChangedLines(t.Context(), root, model.EditedFile{Path: path, NewTexts: []string{"x"}}, 5*time.Second)
+	_, _, err := new(Lookup).ChangedLines(t.Context(), root, model.EditedFile{Path: path, NewTexts: []string{"x"}}, 5*time.Second)
 	var lookup *LookupError
 	if !errors.As(err, &lookup) || lookup.Detail != "OSError" || errkind.Of(err) != errkind.IO {
 		t.Errorf("ChangedLines(%q) = %v (kind %q), want LookupError OSError of kind io", path, err, errkind.Of(err))

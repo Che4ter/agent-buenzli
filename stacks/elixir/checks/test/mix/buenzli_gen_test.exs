@@ -78,6 +78,36 @@ defmodule Mix.Tasks.Buenzli.GenTest do
     refute source =~ "Logger"
   end
 
+  test "buenzli.gen.live_list prints the shared helper, and it passes the checks", %{dir: dir} do
+    LiveList.run(~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --path #{dir}))
+    assert_received {:mix_shell, :info, ["\nThe catch-all" <> _ = text]}
+    [_, helper] = String.split(text, "with --helper:\n")
+    File.write!(Path.join(dir, "lib/helper.ex"), Code.format_string!(helper))
+
+    assert_clean(dir, 3)
+    assert helper =~ "defmodule MyApp.Messages do"
+    assert helper =~ "def ignore(message, socket)"
+  end
+
+  # Credo's own checks that a new project runs too (its default config); a finding in generated
+  # code would be in no baseline.
+  test "the output passes Credo's own checks, whatever the names sort like", %{dir: dir} do
+    for {app, n} <- Enum.with_index(["Acme", "Zoo"]), root = Path.join(dir, "#{n}") do
+      LiveList.run(~w(#{app}Web.NoteLive.Index #{app}.Notes notes --edit /notes --path #{root}))
+      Form.run(~w(#{app}Web.NoteLive.Edit #{app}.Notes note --path #{root}))
+      ContextWrite.run(~w(#{app}.Notes.Archive archive_note --path #{root}))
+      LocalTime.run(~w(#{app}.LocalTime --path #{root}))
+    end
+
+    {%{configs: [config]}, _} = Code.eval_file("deps/credo/.credo.exs")
+    checks = for {check, params} <- config.checks.enabled, is_list(params), do: {check, params}
+    assert length(checks) > 50
+
+    for file <- Path.wildcard(Path.join(dir, "**/*.{ex,exs}")), {check, params} <- checks do
+      file |> File.read!() |> to_source_file(file) |> run_check(check, params) |> refute_issues()
+    end
+  end
+
   test "buenzli.gen.live_list --helper names the shared helper", %{dir: dir} do
     LiveList.run(
       ~w(MyAppWeb.NoteLive.Index MyApp.Notes notes --path #{dir} --helper MyApp.Strays.drop)
@@ -730,7 +760,7 @@ defmodule Mix.Tasks.Buenzli.GenTest do
       assert all =~ "use Acme.DataCase"
       assert all =~ "use AcmeWeb, :live_view"
       assert all =~ "use AcmeWeb.ConnCase"
-      assert all =~ "alias AcmeWeb.LiveAssert"
+      assert all =~ "alias Buenzli.LiveAssert"
       assert all =~ "do: Acme.Messages.ignore(message, socket)"
     end
   end

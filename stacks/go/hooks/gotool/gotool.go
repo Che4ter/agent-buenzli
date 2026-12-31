@@ -2,6 +2,7 @@
 package gotool
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,15 +27,19 @@ const leftOutCap = 1 << 20
 // ErrToolchain is the go command refusing for want of the module's toolchain.
 var ErrToolchain = errors.New("the module's Go toolchain is not available")
 
-// Env is the process environment with GOPROXY=off and GOTOOLCHAIN=local, so that a tool downloads
-// nothing.
-func Env() []string { return append(os.Environ(), "GOPROXY=off", "GOTOOLCHAIN=local") }
+// Env is the process environment with GOPROXY=off, so that a tool downloads nothing, no Go toolchain
+// either: the go command takes the one a module asks for from PATH or the module cache and refuses
+// when it is in neither (https://go.dev/doc/toolchain). The user's GOTOOLCHAIN stays, so the hooks run
+// the Go that the project's own commands run.
+func Env() []string { return append(os.Environ(), "GOPROXY=off") }
 
 // A Child is one run of a tool.
 type Child struct {
 	Dir  string
 	Env  []string // the whole environment; PWD becomes Dir (not for an empty Dir, not on Windows)
 	Argv []string // the program and its arguments; not empty
+	// Stdin is what the child reads; nil = nothing.
+	Stdin []byte
 	// OutputCap bounds what is kept of stdout and of stderr each (unit: bytes).
 	OutputCap int
 }
@@ -44,7 +49,7 @@ type Output struct {
 	Stdout, Stderr string
 	// Cut reports that one of the streams went over the cap.
 	Cut bool
-	// Toolchain wraps ErrToolchain and names the first line of stderr when the go command refused
+	// Toolchain wraps ErrToolchain and names the line of stderr with which the go command refused
 	// for want of the module's toolchain, else it is nil.
 	Toolchain error
 }
@@ -57,12 +62,19 @@ func Run(ctx context.Context, c Child) (Output, error) {
 	cmd.Dir, cmd.Env = c.Dir, childenv.WithPWD(c.Env, c.Dir)
 	out, errOut := capbuf.New(c.OutputCap), capbuf.New(c.OutputCap)
 	cmd.Stdout, cmd.Stderr = out, errOut
+	if c.Stdin != nil {
+		cmd.Stdin = bytes.NewReader(c.Stdin)
+	}
 	cmd.WaitDelay = waitDelay
 	err := proctree.Run(ctx, cmd, proctree.Group)
 	res := Output{Stdout: out.String(), Stderr: errOut.String(), Cut: out.Cut() || errOut.Cut()}
-	// e.g. "go.mod requires go >= 1.99 (running go 1.27; GOTOOLCHAIN=local)"
-	if strings.Contains(res.Stderr, "requires go >=") || strings.Contains(res.Stderr, "toolchain not available") {
-		res.Toolchain = fmt.Errorf("%w: %s", ErrToolchain, FirstLine(res.Stderr))
+	for line := range strings.Lines(res.Stderr) {
+		// "go.mod requires go >= 1.99 (running go 1.27; GOTOOLCHAIN=local)", or after a line "downloading"
+		// "download go1.99 for linux/amd64: toolchain not available"
+		if strings.Contains(line, "requires go >=") || strings.Contains(line, "toolchain not available") {
+			res.Toolchain = fmt.Errorf("%w: %s", ErrToolchain, FirstLine(line))
+			break
+		}
 	}
 	return res, err
 }

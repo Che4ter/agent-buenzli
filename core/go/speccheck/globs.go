@@ -2,11 +2,13 @@ package speccheck
 
 import (
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/globs"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
 
 // Globs are the path globs of the spec phase: which files are specs, which are plans, and which
@@ -25,14 +27,14 @@ func DefaultGlobs() Globs {
 	}
 }
 
-// LoadGlobs reads the [spec] table of <root>/buenzli.toml through fetchrules.LoadSpec (the one
+// LoadGlobs reads the [spec] table of <root>/buenzli.toml through projconfig.LoadSpec (the one
 // validator; no rule config is needed, and a refusal that concerns the rule files does not reach
 // it). An absent file or table gives the defaults; an invalid [spec] or an unparsable file is an
 // error (the CLI exits 2, the hook logs a skip).
 func LoadGlobs(root string) (Globs, error) {
-	st, err := fetchrules.LoadSpec(root)
-	if fetchrules.IsReadFailure(err) { // a folder, a read failure, a text that is not UTF-8
-		return DefaultGlobs(), errkind.New(errkind.Of(err), fmt.Sprintf("%s: cannot be read (%s)", fetchrules.ConfigName, errkind.Of(err)))
+	st, err := projconfig.LoadSpec(root)
+	if projconfig.IsReadFailure(err) { // a folder, a read failure, a text that is not UTF-8
+		return DefaultGlobs(), errkind.New(errkind.Of(err), fmt.Sprintf("%s: cannot be read (%s)", projconfig.Name, errkind.Of(err)))
 	}
 	if err != nil {
 		return DefaultGlobs(), err
@@ -40,9 +42,9 @@ func LoadGlobs(root string) (Globs, error) {
 	return GlobsOf(st), nil
 }
 
-// GlobsOf is the globs of a validated [spec] table (fetchrules.ParsedConfig.Spec): each key that is
+// GlobsOf is the globs of a validated [spec] table (projconfig.Parsed.Spec): each key that is
 // set replaces its default; a nil table gives the defaults.
-func GlobsOf(st *fetchrules.SpecTable) Globs {
+func GlobsOf(st *projconfig.SpecTable) Globs {
 	g := DefaultGlobs()
 	if st == nil {
 		return g
@@ -60,6 +62,17 @@ func GlobsOf(st *fetchrules.SpecTable) Globs {
 	return g
 }
 
+// spec reports whether a spec glob that matched rel means it: the README of a specs folder is about
+// the specs, and is one only for a glob that names it.
+func spec(glob, rel string) bool {
+	return !strings.EqualFold(path.Base(rel), "README.md") || strings.EqualFold(path.Base(glob), "README.md")
+}
+
+// specGlobs are the spec globs that may name rel (see spec).
+func (g Globs) specGlobs(rel string) []string {
+	return slices.DeleteFunc(slices.Clone(g.Specs), func(glob string) bool { return !spec(glob, rel) })
+}
+
 // matchAny reports whether rel matches one of the globs.
 func (g Globs) matchAny(list []string, rel string) bool {
 	for _, glob := range list {
@@ -70,8 +83,8 @@ func (g Globs) matchAny(list []string, rel string) bool {
 	return false
 }
 
-// IsSpec says whether rel is a spec by the globs.
-func (g Globs) IsSpec(rel string) bool { return g.matchAny(g.Specs, rel) }
+// IsSpec says whether rel is a spec by the globs; the README of a specs folder is none.
+func (g Globs) IsSpec(rel string) bool { return g.matchAny(g.specGlobs(rel), rel) }
 
 // IsPlan says whether rel is a plan by the globs.
 func (g Globs) IsPlan(rel string) bool { return g.matchAny(g.Plans, rel) }
@@ -91,7 +104,9 @@ func (g Globs) matchAt(list []string, p, rootPrefix string) bool {
 }
 
 // IsSpecAt is IsSpec for a path relative to the Git toplevel (see matchAt).
-func (g Globs) IsSpecAt(p, rootPrefix string) bool { return g.matchAt(g.Specs, p, rootPrefix) }
+func (g Globs) IsSpecAt(p, rootPrefix string) bool {
+	return g.matchAt(g.specGlobs(p), p, rootPrefix)
+}
 
 // IsPlanAt is IsPlan for a path relative to the Git toplevel (see matchAt).
 func (g Globs) IsPlanAt(p, rootPrefix string) bool { return g.matchAt(g.Plans, p, rootPrefix) }

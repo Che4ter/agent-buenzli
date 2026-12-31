@@ -63,7 +63,8 @@
           "contains": [
             "deny_commit",
             "file: deny.toml, differs from HEAD\n",
-            "workspace: @PROJECT@, rules: deny.toml\n",
+            "workspace: @PROJECT@\n",
+            "rules: deny.toml\n",
             "would run: cargo deny --offline --locked --format json check bans licenses sources",
             "would send: nothing"
           ]

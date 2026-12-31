@@ -15,43 +15,35 @@
 // targets, output that could not be read, ...) is told once per agent of a session, under the keys
 // that rust.fmt_changed uses too. Running out of the budget (option budget_ms, default 30000) is
 // told at every commit for the changed packages and once for those that use them, with the command
-// that builds what is missing: cargo keeps what it built, so the next commit goes on from there.
+// that builds what is missing: cargo keeps what it built, so the next commit goes on from there. The
+// flow around the tool is that of checkrun.
 //
 // Env: BUENZLI_RUST_LOG (append the outcome, workspace, timing and counts of each run as JSON
 // lines).
 package clippycommit
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"math"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/changes"
-	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/gitcmd"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
-	"github.com/Che4ter/agent-buenzli/core/go/reported"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
 const (
 	// defaultBudget is the deadline of one hook run (option budget_ms; unit: milliseconds).
 	defaultBudget = 30_000
-	// lookupCap caps the changed-lines lookup of one file (unit: time.Duration).
-	lookupCap = 5 * time.Second
 	// hookName is the hook field of its log lines.
 	hookName = "rust.clippy_commit"
 	// outputUnread is the reason for a package of a run whose output was not read whole.
@@ -67,219 +59,120 @@ const (
 	usersLate     cargoproj.Reason = "users_time"
 )
 
-// hook is the seams of one run. The zero hook is the binary's.
-type hook struct {
-	cargoproj.Seams
-}
-
 // Handler is the hook: on a pre_shell event whose command runs `git commit`, Clippy's findings on
 // the changed Rust lines and what was not checked, as advisory context.
-func Handler() model.Handler { return hook{}.handle }
+func Handler() model.Handler { return check(cargoproj.Seams{}).Commit() }
 
-// changedFile is a file of the commit and its changed lines.
-type changedFile struct {
-	path  string
-	lines cargoproj.Lines
+// check is Clippy on the workspaces of a commit, with the seams of its runs.
+func check(seams cargoproj.Seams) checkrun.Check {
+	return checkrun.Check{
+		Hook:        hookName,
+		LogVariable: cargoproj.LogVariable,
+		Language:    "Rust",
+		Kind:        "Rust file",
+		Tool:        "cargo clippy",
+		Header:      "cargo clippy on the Rust lines this commit changes:",
+		Place:       "workspace",
+		Files:       []string{cargoproj.RustFiles},
+		Budget:      defaultBudget,
+		Group:       checkrun.PerFile(workspaceOf),
+		Run: func(ctx context.Context, job checkrun.Job, units []checkrun.Unit) []checkrun.Outcome {
+			return (&run{Seams: seams, job: job, changed: map[string]bool{}}).units(ctx, units)
+		},
+		Plan:  plan,
+		Clock: seams.Clock,
+	}
 }
 
-// run is the state of one hook run: what it found and what it did not check.
+// workspaceOf is the folder of the workspace of the Rust file, as the manifests up to top tell it,
+// or why the file is not checked.
+func workspaceOf(top, file string) (root, skip string) {
+	switch {
+	case cargoproj.InBuildFolder(file, top):
+		return "", "build folder"
+	case cargoproj.Vendored(file, top):
+		return "", "vendored"
+	}
+	manifest := packageManifest(filepath.Dir(file), top)
+	if manifest == "" {
+		return "", "no_package"
+	}
+	return cargoproj.WorkspaceRoot(manifest, top), ""
+}
+
+// plan is what the run would do with u.
+func plan(context.Context, checkrun.Unit) (steps []string, skip string) {
+	return []string{
+		"the workspace is the one the manifests tell; the hook asks cargo metadata, not run by explain",
+		"would run: cargo " + strings.Join(args(nil), " ") + ", with -p for each package of the files and --lib when one has a library (not run by explain)",
+		"would then run, in the time left: the same with --workspace for -p, when other packages use one of these whose library may have changed, or a compile error stopped one of these alone (not run by explain)",
+	}, ""
+}
+
+// run is the state of one hook run.
 type run struct {
-	hook
-	ev      model.Event
-	env     model.HookEnv
-	base    string // what a message names folders from
-	changed map[string]changedFile
-	lookup  changes.Lookup
-
-	units    []unit
-	findings []item
-	skipped  []item                      // nothing of a workspace or package was checked: whole lines
-	packages map[cargoproj.Reason][]item // the packages of the lines in packageLines
-	late     []lateLine
-	vendored int // changed files of crates that cargo vendor copied
+	cargoproj.Seams
+	job     checkrun.Job
+	changed map[string]bool // the real paths of the commit's files
 }
 
-// item is a piece of the message that is told once.
-type item struct {
-	key  reported.Key
-	text string
-}
-
-func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
-	if ev.Kind != model.PreShell {
-		return model.Decision{}, nil
-	}
-	dirs := gitcmd.CommitDirs(ev.Command, ev.Cwd)
-	budget := time.Duration(max(1, env.Options.Int("budget_ms", defaultBudget))) * time.Millisecond
-	if env.Explain.Enabled() {
-		explainRun(ctx, env, ev, dirs, budget)
-		return model.Decision{}, nil
-	}
-	if len(dirs) == 0 {
-		return model.Decision{}, nil
-	}
-	r := h.examine(ctx, ev, env, dirs, budget)
-	return r.decision(ctx, env), nil // the budget does not end the record of what was told
-}
-
-// examine checks the commits of ev in the folders dirs within the budget.
-func (h hook) examine(ctx context.Context, ev model.Event, env model.HookEnv, dirs []string, budget time.Duration) *run {
-	ctx, cancel := context.WithDeadline(ctx, h.Now().Add(budget))
-	defer cancel()
-	r := &run{hook: h, ev: ev, env: env, base: cmp.Or(ev.Root, ev.Cwd), changed: map[string]changedFile{}, packages: map[cargoproj.Reason][]item{}}
-	var tops []string // several commits in one worktree are one check
-	for _, dir := range dirs {
-		if top := r.lookUp(ctx, dir, tops); top != "" {
-			tops = append(tops, top)
+// units checks the units of a commit.
+func (r *run) units(ctx context.Context, of []checkrun.Unit) []checkrun.Outcome {
+	out := make([]checkrun.Outcome, len(of))
+	var found []unit
+	slow := false // cargo metadata ran out of time once: it is not asked again
+	for i, u := range of {
+		for _, f := range u.Files {
+			r.changed[fileio.Real(f)] = true
 		}
-	}
-	if r.vendored > 0 {
-		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "skipped", "reason": "vendored", "files": r.vendored})
+		var workspaces []unit
+		var misses []miss
+		late := u.Files
+		if !slow {
+			workspaces, misses, late = units(ctx, r.Runner(), u.Top, u.Files)
+			slow = len(late) > 0
+		}
+		for _, w := range workspaces {
+			w.out = &out[i]
+			found = append(found, w)
+		}
+		if len(late) > 0 {
+			r.job.Log(ctx, map[string]any{"outcome": "timeout", "step": "metadata", "files": len(late)})
+			out[i].Gaps = r.job.Late(r.job.Files(len(late), u.Root))
+		}
+		for _, m := range misses {
+			reason, detail := cargoproj.Failure(m.out, m.err, m.root, m.manifest)
+			r.skip(ctx, &out[i], m.root, reason, detail)
+		}
 	}
 	// The changed packages of every workspace come before the packages that use them.
-	alone := make([]answer, len(r.units))
-	for i, u := range r.units {
+	alone := make([]answer, len(found))
+	for i, u := range found {
 		alone[i] = r.clippy(ctx, u, args(u.pkgs))
 	}
-	for i, u := range r.units {
+	for i, u := range found {
 		r.tell(ctx, u, alone[i], r.withWorkspace(ctx, u, alone[i]))
 	}
-	return r
+	for i := range out {
+		r.sorted(out[i].Gaps)
+	}
+	return out
 }
-
-// lookUp finds the changed files, lines and packages of the worktree of dir, unless it is one of
-// done, and returns its root ("" without one).
-func (r *run) lookUp(ctx context.Context, dir string, done []string) (top string) {
-	top, files, err := cargoproj.ChangedFiles(ctx, dir)
-	files, off := r.env.SwitchedOn(files, top)
-	switch {
-	case err != nil && r.env.OffIn(dir, top):
-		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "skipped", "reason": "switched off"})
-		return top
-	case err != nil && ctx.Err() != nil:
-		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "timeout", "step": "changed files"})
-		r.late = append(r.late, lateLine{short: lateList(r.where(cmp.Or(top, dir)))})
-		return top
-	case err != nil:
-		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "error", "step": "changed files", "detail": err.Error(), "error": string(errkind.Of(err))})
-		r.gitFailed(cmp.Or(top, dir), "the changed Rust files in "+r.where(cmp.Or(top, dir))+".")
-		return top
-	case top == "":
-		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "skipped", "reason": "not in a Git worktree"})
-		return ""
-	case slices.Contains(done, top):
-		return ""
-	case len(off) > 0:
-		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "skipped", "reason": "switched off", "files": len(off)})
-	case len(files) == 0:
-		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "skipped", "reason": "no changed Rust files"})
-	}
-	if len(files) == 0 {
-		return top
-	}
-	all := len(files)
-	files = slices.DeleteFunc(files, func(f string) bool { return cargoproj.Vendored(f, top) })
-	r.vendored += all - len(files)
-	files, unread := r.lookUpLines(ctx, top, files)
-	found, misses, unknown := units(ctx, r.Runner(), top, files)
-	if len(unknown) > 0 {
-		cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "timeout", "step": "metadata", "files": len(unknown)})
-	}
-	if n := unread + len(unknown); n > 0 {
-		r.late = append(r.late, lateLine{short: lateFiles(n, r.where(top))})
-	}
-	for _, m := range misses {
-		reason, detail := cargoproj.Failure(m.out, m.err, m.root, m.manifest)
-		r.skip(ctx, m.root, reason, detail)
-	}
-	r.units = append(r.units, found...)
-	return top
-}
-
-// lookUpLines looks up the changed lines of the files and returns those that could be read. One that
-// is gone or only lost lines has none, but what used them may no longer compile. When a
-// lookup runs out of time the files from it on are not looked at: unread is their number.
-func (r *run) lookUpLines(ctx context.Context, top string, files []string) (kept []string, unread int) {
-	var failed []string
-	defer func() {
-		if len(failed) > 0 {
-			r.gitFailed(top, r.fileList(failed))
-		}
-	}()
-	for i, file := range files {
-		if isLink(file) {
-			// What git compares of it is the name it links to; the lines are those of that file.
-			cargoproj.LogEvent(ctx, hookName, map[string]any{"file": file, "outcome": "skipped", "reason": "symbolic link"})
-			continue
-		}
-		if cargoproj.Gone(file) {
-			r.changed[realPath(file)] = changedFile{path: file}
-			kept = append(kept, file)
-			continue
-		}
-		timeout := lookupCap
-		if dl, has := ctx.Deadline(); has {
-			timeout = max(0, min(timeout, dl.Sub(r.Now())))
-		}
-		set, all, err := r.lookup.LinesSinceHead(ctx, top, file, timeout)
-		switch {
-		case errors.Is(err, changes.ErrTimeout):
-			cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "timeout", "step": "changed lines", "files": len(files) - i})
-			return kept, len(files) - i
-		case err != nil:
-			cargoproj.LogEvent(ctx, hookName, map[string]any{"file": file, "outcome": "error", "step": "changed lines", "error": string(errkind.Of(err))})
-			failed = append(failed, file)
-			continue
-		}
-		r.changed[realPath(file)] = changedFile{path: file, lines: cargoproj.Lines{Set: set, All: all}}
-		kept = append(kept, file)
-	}
-	return kept, 0
-}
-
-// gitFailed notes that what, files of the worktree top, was not checked because git failed.
-func (r *run) gitFailed(top, what string) {
-	r.skipped = append(r.skipped, item{key: cargoproj.NoticeKey(top, cargoproj.GitFailed, hookName), text: notchecked.Line("git failed", what)})
-}
-
-// realPath is path with its symbolic links resolved, to compare what git and cargo call a file: a
-// member of a workspace may be a link to its folder, and a module a link to its file.
-func realPath(path string) string {
-	path = filepath.Clean(path)
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved
-	}
-	if dir := filepath.Dir(path); dir != path {
-		return filepath.Join(realPath(dir), filepath.Base(path)) // the file is gone
-	}
-	return path
-}
-
-// isLink reports whether the file itself is a symbolic link.
-func isLink(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&fs.ModeSymlink != 0
-}
-
-func (r *run) where(root string) string { return cargoproj.Where(r.base, root) }
 
 // skip notes that nothing in the workspace folder root, or of a package in it, was checked.
-func (r *run) skip(ctx context.Context, root string, reason cargoproj.Reason, detail string) {
-	r.skipped = r.note(ctx, r.skipped, root, reason, detail, cargoproj.Notice(r.where(root), reason, detail))
+func (r *run) skip(ctx context.Context, out *checkrun.Outcome, root string, reason cargoproj.Reason, detail string) {
+	r.note(ctx, out, root, reason, detail, "", cargoproj.Notice(r.job.Where(root), reason, detail))
 }
 
 // leave notes that the package p of the workspace u, or a part of it, was not checked.
 func (r *run) leave(ctx context.Context, u unit, p cargoproj.Package, reason cargoproj.Reason, more string) {
-	text := cargoproj.OneLine(p.Name, maxName)
-	if more != "" {
-		text += " (" + more + ")"
-	}
-	r.packages[reason] = r.note(ctx, r.packages[reason], u.meta.Root, reason, p.Name, text)
+	r.note(ctx, u.out, u.meta.Root, reason, p.Name, r.head(reason), named(p, more))
 }
 
-func (r *run) note(ctx context.Context, to []item, root string, reason cargoproj.Reason, detail, text string) []item {
-	cargoproj.LogEvent(ctx, hookName, map[string]any{"workspace": root, "outcome": "not_checked", "reason": string(reason), "detail": detail})
-	return append(to, item{key: cargoproj.NoticeKey(root, reason, detail), text: text})
+// note adds the gap of reason in the workspace folder root.
+func (r *run) note(ctx context.Context, out *checkrun.Outcome, root string, reason cargoproj.Reason, detail, head, text string) {
+	r.job.Log(ctx, map[string]any{"workspace": root, "outcome": "not_checked", "reason": string(reason), "detail": detail})
+	out.Gaps = append(out.Gaps, checkrun.Gap{Key: cargoproj.NoticeKey(root, reason, detail), Head: head, Text: text})
 }
 
 // lockWait is what cargo prints when another cargo holds a lock.
@@ -324,12 +217,12 @@ func (r *run) clippy(ctx context.Context, u unit, args []string) answer {
 // on the feature it lacks.
 func (r *run) tell(ctx context.Context, u unit, alone, both answer) {
 	if alone.outcome == "" {
-		cargoproj.LogEvent(ctx, hookName, map[string]any{"workspace": u.meta.Root, "outcome": "timeout", "step": "not started", "packages": len(u.pkgs)})
-		r.late = append(r.late, r.latePackages(u, u.pkgs, u.pkgs, false))
+		r.job.Log(ctx, map[string]any{"workspace": u.meta.Root, "outcome": "timeout", "step": "not started", "packages": len(u.pkgs)})
+		u.out.Gaps = append(u.out.Gaps, r.latePackages(u, u.pkgs, u.pkgs, false))
 		return
 	}
 	if !both.res.finished {
-		r.keep(u, both.res.findings)
+		u.out.Findings = append(u.out.Findings, u.findings(both.res)...)
 		r.judge(ctx, u, u.pkgs, alone)
 		if alone.res.finished {
 			r.checkTargets(ctx, u, alone)
@@ -355,7 +248,7 @@ func (r *run) tell(ctx context.Context, u unit, alone, both answer) {
 // judge notes the findings of a on changed lines and which of pkgs, packages of u, it did not check.
 func (r *run) judge(ctx context.Context, u unit, pkgs []cargoproj.Package, a answer) {
 	out, res, outcome, broken, stopped := a.out, a.res, a.outcome, a.broken, a.stopped
-	issues, dropped := r.keep(u, res.findings)
+	u.out.Findings = append(u.out.Findings, u.findings(res)...)
 	if len(pkgs) == 0 {
 		return
 	}
@@ -371,7 +264,7 @@ func (r *run) judge(ctx context.Context, u unit, pkgs []cargoproj.Package, a ans
 		missing, crashed := r.unbuilt(p, res, stopped)
 		switch {
 		case isBroken && isConfig(f):
-			r.skip(ctx, u.meta.Root, cargoproj.Unknown, configError(u, f))
+			r.skip(ctx, u.out, u.meta.Root, cargoproj.Unknown, configError(u, f))
 		case isBroken:
 			r.leave(ctx, u, p, cargoproj.DoesNotCompile, r.compileError(u, f))
 		case outcome == "failed":
@@ -394,43 +287,32 @@ func (r *run) judge(ctx context.Context, u unit, pkgs []cargoproj.Package, a ans
 	}
 	if unexplained {
 		reason, detail := cargoproj.Failure(out, a.err, u.meta.Root, u.pkgs[0].Manifest)
-		r.skip(ctx, u.meta.Root, reason, detail)
+		r.skip(ctx, u.out, u.meta.Root, reason, detail)
 	}
 	if len(late) > 0 {
-		r.late = append(r.late, r.latePackages(u, late, buildable, lockWait.Match(out.Stderr)))
+		u.out.Gaps = append(u.out.Gaps, r.latePackages(u, late, buildable, lockWait.Match(out.Stderr)))
 	}
 	if outcome == "checked" && checked == 0 {
 		outcome = "failed"
 	}
-	cargoproj.LogEvent(ctx, hookName, map[string]any{"workspace": u.meta.Root, "outcome": outcome, "packages": len(pkgs), "checked": checked, "code": out.Code,
-		"seconds": a.seconds, "issues": issues, "dropped": dropped, "late": len(late)})
+	u.out.Checked = u.out.Checked || checked > 0
+	if u.out.Log != nil { // of another run on the unit
+		r.job.Log(ctx, u.out.Log)
+	}
+	u.out.Log = map[string]any{"workspace": u.meta.Root, "outcome": outcome, "packages": len(pkgs), "checked": checked, "code": out.Code,
+		"seconds": a.seconds, "late": len(late)}
 }
 
-// keep adds the findings with a place that touches a changed line, told at the first such place,
-// and returns how many those are and how many not.
-func (r *run) keep(u unit, found []finding) (kept, dropped int) {
-	paths := map[string]string{} // the real path, by the name cargo gives the file
-	for _, f := range found {
-		told := false
+// findings is the lints of res with their places as absolute paths.
+func (u unit) findings(res result) []checkrun.Finding {
+	out := make([]checkrun.Finding, len(res.findings))
+	for i, f := range res.findings {
+		out[i].Message = f.Lint + ": " + f.Text
 		for _, at := range f.Places {
-			path, ok := paths[at.File]
-			if !ok {
-				path = realPath(u.path(at.File))
-				paths[at.File] = path
-			}
-			file, ok := r.changed[path]
-			if told = ok && file.lines.Touches(at.First, at.Last); told {
-				r.findings = append(r.findings, r.findingItem(file.path, at.First, f))
-				break
-			}
-		}
-		if told {
-			kept++
-		} else {
-			dropped++
+			out[i].Places = append(out[i].Places, checkrun.Place{File: u.path(at.File), First: at.First, Last: at.Last})
 		}
 	}
-	return kept, dropped
+	return out
 }
 
 // path is the path of a file as cargo names it: relative to the workspace folder, or as it is.
@@ -482,7 +364,7 @@ func brokenPackages(u unit, res result, stderr string) map[string]finding {
 			if own != "" {
 				text += ": " + own
 			}
-			broken[p.ID] = finding{Text: cargoproj.OneLine(text, maxText)}
+			broken[p.ID] = finding{Text: notchecked.OneLine(text, maxText)}
 		}
 	}
 	return broken
@@ -567,8 +449,7 @@ func (r *run) unbuilt(p cargoproj.Package, res result, stopped map[string]bool) 
 
 // isChanged reports whether the file is one of the commit's, with changed lines.
 func (r *run) isChanged(file string) bool {
-	_, ok := r.changed[realPath(file)]
-	return ok
+	return r.changed[fileio.Real(file)]
 }
 
 // checkTargets notes the changed files of u that no build of the finished runs read, as far as
@@ -581,7 +462,7 @@ func (r *run) checkTargets(ctx context.Context, u unit, runs ...answer) {
 	for _, p := range u.pkgs {
 		for _, t := range p.Targets {
 			plain, test := builds(p.Name, t)
-			file := realPath(t.SrcPath)
+			file := fileio.Real(t.SrcPath)
 			built := slices.ContainsFunc(runs, func(a answer) bool {
 				_, plainStopped := a.stopped[plain]
 				_, testStopped := a.stopped[test]
@@ -600,26 +481,26 @@ func (r *run) checkTargets(ctx context.Context, u unit, runs ...answer) {
 	}
 	named := map[string]bool{}
 	for _, a := range runs {
-		maps.Copy(named, u.named(a.res))
+		maps.Copy(named, u.pointedAt(a.res))
 	}
 	for _, path := range u.files {
-		file := realPath(path)
+		file := fileio.Real(path)
 		if named[file] {
 			continue
 		}
 		if leftOut[file] {
 			name := cargoproj.RelativeTo(u.meta.Root, path)
-			r.packages[targetNotBuilt] = r.note(ctx, r.packages[targetNotBuilt], u.meta.Root, targetNotBuilt, name, r.fileName(path))
+			r.note(ctx, u.out, u.meta.Root, targetNotBuilt, name, r.head(targetNotBuilt), r.job.Name(path))
 			continue
 		}
 		if !slices.ContainsFunc(folders, func(dir string) bool { return fileio.Within(dir, file) }) {
-			cargoproj.LogEvent(ctx, hookName, map[string]any{"file": path, "outcome": "not_checked", "reason": string(targetNotBuilt), "detail": "below no target that was built"})
+			r.job.Log(ctx, map[string]any{"file": path, "outcome": "not_checked", "reason": string(targetNotBuilt), "detail": "below no target that was built"})
 		}
 	}
 }
 
-// named is the real paths of the files that a message of res points into: cargo read them.
-func (u unit) named(res result) map[string]bool {
+// pointedAt is the real paths of the files that a message of res points into: cargo read them.
+func (u unit) pointedAt(res result) map[string]bool {
 	files := map[string]bool{} // as cargo names them
 	for _, f := range slices.AppendSeq(slices.Clone(res.findings), maps.Values(res.broken)) {
 		for _, at := range f.Places {
@@ -628,7 +509,7 @@ func (u unit) named(res result) map[string]bool {
 	}
 	out := map[string]bool{}
 	for file := range files {
-		out[realPath(u.path(file))] = true
+		out[fileio.Real(u.path(file))] = true
 	}
 	return out
 }

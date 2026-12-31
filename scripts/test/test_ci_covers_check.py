@@ -17,6 +17,7 @@ IN_CI = {
     "elixir: credo": "mix credo --strict",
     "plugin: credo_changed fixture": "bash ../test/hooks/credo_changed_test.sh",
     "plugin: refresh end to end": "bash ../test/refresh_test.sh",
+    "elixir: fresh project": "bash ../test/fresh_app_test.sh",
     "plugin: build-local and launcher": "bash scripts/test/build-local-test.sh",
     "plugin: skill names": "bash stacks/elixir/test/skills/skill_names_test.sh",
     "scripts: build and verify binaries": "bash scripts/test/build-binaries-test.sh",

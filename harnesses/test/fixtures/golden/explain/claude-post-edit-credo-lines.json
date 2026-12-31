@@ -37,8 +37,8 @@
             "tool_input.file_path: @PROJECT@/lib/demo_app/a.ex",
             "credo_changed (elixir.credo_changed, stack elixir)",
             "file: lib/demo_app/a.ex",
-            "mix root: @PROJECT@",
-            "changed lines: 3 (of the diff against HEAD)",
+            "Mix project: @PROJECT@",
+            "file: lib/demo_app/a.ex, 1 changed line: 3",
             "would run: mix credo --strict --format json --mute-exit-status lib/demo_app/a.ex",
             "not run by explain"
           ],

@@ -34,7 +34,7 @@
         "exit": 0,
         "stdout_text": {
           "contains": [
-            "mix root: @PROJECT@",
+            "Mix project: @PROJECT@",
             "would run: @BIN@/mise exec -- mix credo --strict --format json --mute-exit-status lib/demo_app/a.ex (runner mise; not run by explain)"
           ],
           "not_contains": [

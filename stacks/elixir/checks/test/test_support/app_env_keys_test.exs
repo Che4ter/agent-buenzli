@@ -68,7 +68,7 @@ defmodule Buenzli.AppEnvKeysTest do
 
       refute Ratchets.options()[:root] == dir
       refute Ratchets.options()[:ratchet_file] == "custom/ratchets.exs"
-      assert Ratchets.ratchet_file() == "./test/quality/ratchets.exs"
+      assert Ratchets.ratchet_file() == "./config/buenzli_ratchets.exs"
     end
   end
 

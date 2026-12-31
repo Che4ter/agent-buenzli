@@ -13,7 +13,7 @@
 # a good edit exits 0 silently; a non-Elixir file and a broken payload exit 0; the same bad and
 # good file named by an apply_patch payload exit 2 with the check on stderr and 0 silently; a file
 # Credo could not parse, or not in time, and a project without fetched dependencies, are told as
-# "Not checked"; a template is checked.
+# "Not checked"; a file outside the config's `included` is silent; a template is checked.
 # Needs elixir/mix and python3; the first run fetches Credo from Hex.
 # BUENZLI_CREDO_TEST_KEEP=1 keeps the temp project and prints its path.
 set -u
@@ -136,7 +136,7 @@ CREDO
 }
 unread() { # unread <case> <reason>
   out=$(edit_json "$target" "$(sed -n 2p "$target")" | hook 2>&1); code=$?
-  if [ "$code" != 0 ] || ! echo "$out" | grep -qF "Not checked ($2): lib/hook_fixture.ex"; then
+  if [ "$code" != 0 ] || ! echo "$out" | grep -qF "Not checked by Credo ($2): lib/hook_fixture.ex"; then
     echo "FAIL $1: exit $code: $out"; fail=1
   fi
 }
@@ -150,6 +150,18 @@ print("end")' > "$target"
   credo_config 60000 "$check"
   unread "unparsable file (config: NoSystemClock$check)" "it does not parse"
 done
+
+# A file outside the config's `included` is none that `mix credo` reads: its issue is not told. This
+# pins the answer of `credo info` that the hook reads (report.go, parseFiles) against the locked Credo.
+credo_config 60000 ''
+cp "$fixtures/good.ex.fixture" "$target"
+mkdir -p "$proj/priv/repo"
+cp "$fixtures/bad.ex.fixture" "$proj/priv/repo/seeds.exs"
+out=$(edit_json "$proj/priv/repo/seeds.exs" "$(sed -n 3p "$fixtures/bad.ex.fixture")" | hook 2>&1); code=$?
+[ "$code" = 0 ] && [ -z "$out" ] || { echo "FAIL file outside included: exit $code: $out"; fail=1; }
+sed -i.bak 's|"lib/"|"lib/", "priv/repo/"|' "$proj/.credo.exs"
+out=$(edit_json "$proj/priv/repo/seeds.exs" "$(sed -n 3p "$fixtures/bad.ex.fixture")" | hook 2>&1); code=$?
+if [ "$code" != 2 ] || ! echo "$out" | grep -q NoSystemClock; then echo "FAIL the same file, included: exit $code: $out"; fail=1; fi
 
 # A template: Credo itself warns that it cannot parse it, the package's check reads it. A hit on the
 # edited line is told, an edit without one is silent (no "Not checked").
@@ -169,5 +181,5 @@ out=$(edit_json "$template" '<i>y</i>' | hook 2>&1); code=$?
 rm -rf "$proj/deps"
 unread "no fetched dependencies" "dependencies missing, run mix deps.get"
 
-[ "$fail" = 0 ] && echo "credo_changed hook (bin/buenzli hook claude post_edit and hook codex post_edit): 13 cases passed"
+[ "$fail" = 0 ] && echo "credo_changed hook (bin/buenzli hook claude post_edit and hook codex post_edit): 15 cases passed"
 exit "$fail"

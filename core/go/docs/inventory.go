@@ -317,7 +317,7 @@ var madrName4 = regexp.MustCompile(`^\d{4}-`)
 // linkTargets are the relative link targets of a Markdown file, resolved against its folder.
 func linkTargets(rel string, data []byte) map[string]bool {
 	out := map[string]bool{}
-	for _, l := range mdscan.Links(string(data)) {
+	for _, l := range mdscan.Links(mdscan.DropComments(string(data))) {
 		if t, ok := resolveLink(rel, l.Target); ok {
 			out[t] = true
 		}
@@ -325,10 +325,14 @@ func linkTargets(rel string, data []byte) map[string]bool {
 	return out
 }
 
-// resolveLink is the path a link of the file rel points at; ok is false for a URL, an absolute
-// path and a link to an anchor of rel itself.
+// linkScheme is the scheme of a link that names no file: https:, mailto:, tel:.
+var linkScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+
+// resolveLink is the path a link of the file rel points at, without its query (`a.md?plain=1`); ok
+// is false for a URL, an absolute path and a link to an anchor of rel itself.
 func resolveLink(rel, target string) (string, bool) {
-	if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "/") {
+	target, _, _ = strings.Cut(target, "?")
+	if target == "" || linkScheme.MatchString(target) || strings.HasPrefix(target, "/") {
 		return "", false
 	}
 	return path.Clean(path.Join(path.Dir(rel), target)), true

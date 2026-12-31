@@ -359,4 +359,20 @@ defmodule Buenzli.Credo.SizeGuardTest do
     assert trigger.("alias MyAppWeb, as: Web\n  use Web, :html") == "module"
     assert trigger.("use __MODULE__.Base, :html") == "file"
   end
+
+  @tag :tmp_dir
+  test "an entry whose file is gone is reported once a run", %{tmp_dir: dir} do
+    kept = Path.join(dir, "kept.ex")
+    File.write!(kept, "defmodule Kept do\nend\n")
+
+    files =
+      for name <- ["A", "B"],
+          do: to_source_file("defmodule #{name} do\nend\n", "lib/my_app/#{name}.ex")
+
+    allowlist = [{"lib/my_app/gone.ex", :module, "large"}, {kept, :module, "not in this run"}]
+
+    assert [issue] = run_check(files, SizeGuard, placeholders: :allow, allowlist: allowlist)
+    assert issue.message =~ "lib/my_app/gone.ex"
+    assert issue.message =~ "remove the entry"
+  end
 end

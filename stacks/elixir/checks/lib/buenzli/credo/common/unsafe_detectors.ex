@@ -372,7 +372,7 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
     seed =
       clause
       |> data_args()
-      |> pattern_vars()
+      |> Calls.pattern_vars()
       |> MapSet.new()
 
     bindings = bindings(clause.body)
@@ -383,7 +383,7 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
     next =
       Enum.reduce(bindings, tainted, fn {lhs, rhs}, acc ->
         if tainted?(rhs, {acc, aliases}),
-          do: MapSet.union(acc, MapSet.new(pattern_vars(lhs))),
+          do: MapSet.union(acc, MapSet.new(Calls.pattern_vars(lhs))),
           else: acc
       end)
 
@@ -404,24 +404,6 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
       Macro.prewalk(body, [], fn
         {op, _, [lhs, rhs]} = node, acc when op in [:=, :<-] -> {node, [{lhs, rhs} | acc]}
         node, acc -> {node, acc}
-      end)
-
-    acc
-  end
-
-  defp pattern_vars(pattern) do
-    {_ast, acc} =
-      Macro.prewalk(pattern, [], fn
-        {:^, _, _}, acc ->
-          {:pinned, acc}
-
-        {name, _, ctx} = node, acc when is_atom(name) and is_atom(ctx) ->
-          if String.starts_with?(Atom.to_string(name), "_"),
-            do: {node, acc},
-            else: {node, [name | acc]}
-
-        node, acc ->
-          {node, acc}
       end)
 
     acc
@@ -549,7 +531,7 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
         {name, rhss} <-
           clause.body |> simple_bindings() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
         Enum.all?(rhss, &fixed_url?/1),
-        name not in pattern_vars(clause.args),
+        name not in Calls.pattern_vars(clause.args),
         name not in other_pattern_vars(clause.body),
         do: {from, to, name}
   end
@@ -575,10 +557,10 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
           {node, acc}
 
         {op, _, [lhs, _rhs]} = node, acc when op in [:=, :<-] ->
-          {node, pattern_vars(lhs) ++ acc}
+          {node, Calls.pattern_vars(lhs) ++ acc}
 
         {:->, _, [lhs, _rhs]} = node, acc ->
-          {node, pattern_vars(lhs) ++ acc}
+          {node, Calls.pattern_vars(lhs) ++ acc}
 
         node, acc ->
           {node, acc}

@@ -30,7 +30,7 @@ for f in "$here"/../../skills/*/SKILL.md "$codex"/package/agent-buenzli/skills/*
   bad=$(grep -oE '\b[A-Z][A-Za-z0-9]*(\.[A-Z][A-Za-z0-9]*)+' "$f" | sort -u |
     grep -vE '^(MyApp|MyAppWeb|Buenzli|Phoenix|Ecto|Exception|Process|Repo|Task|GenServer|Logger)(\.|$)')
   [ -z "$bad" ] || { echo "FAIL $f: module names outside the allow-list: $bad"; fail=1; }
-  bad=$(grep -oE 'mix [a-z_.]+' "$f" | sort -u | grep -vE '^mix (buenzli\.[a-z_.]+|credo|compile|test|deps\.get)$')
+  bad=$(grep -oE 'mix [a-z_.]+' "$f" | sort -u | grep -vE '^mix (buenzli\.[a-z_.]+|credo|compile|format|test|deps\.get)$')
   [ -z "$bad" ] || { echo "FAIL $f: mix tasks outside buenzli.*: $bad"; fail=1; }
   bad=$(grep -oE '\b[a-z_]+\.gen\.[a-z_]+' "$f" | sort -u | grep -v '^buenzli\.')
   [ -z "$bad" ] || { echo "FAIL $f: generator tasks outside buenzli.*: $bad"; fail=1; }

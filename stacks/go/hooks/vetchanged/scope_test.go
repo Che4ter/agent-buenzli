@@ -34,30 +34,18 @@ func needGo(t *testing.T) {
 	t.Setenv("GOWORK", "off")
 }
 
-// TestSkipReasonsAreLogged: a file the hook leaves alone has a log line with the reason, a file that
-// is no Go file none.
+// TestSkipReasonsAreLogged: files that the hook leaves alone have a log line with the reason.
 func TestSkipReasonsAreLogged(t *testing.T) {
 	logs := logLines(t)
-	root := write(t, map[string]string{"loose.go": "package l\n", "x.txt": "x", "m/go.mod": "module example.com/m\n", "m/vendor/v/v.go": "package v\n"})
-	outside := write(t, map[string]string{"o.go": "package o\n"})
+	root := write(t, map[string]string{"loose.go": "package l\n", "m/go.mod": "module example.com/m\n", "m/vendor/v/v.go": "package v\n"})
 	ev := model.Event{Kind: model.PostEdit, Root: root, Cwd: root}
-	want := map[string]reason{
-		filepath.Join(root, "loose.go"):                 reasonNoModule,
-		filepath.Join(root, "gone.go"):                  reasonMissing,
-		filepath.Join(root, "m", "vendor", "v", "v.go"): reasonVendored,
-		filepath.Join(outside, "o.go"):                  reasonOutside,
+	for _, f := range []string{"loose.go", "m/vendor/v/v.go"} {
+		ev.Edits = append(ev.Edits, model.EditedFile{Path: filepath.Join(root, filepath.FromSlash(f)), ByDiff: true})
 	}
-	for p := range want {
-		ev.Edits = append(ev.Edits, model.EditedFile{Path: p, ByDiff: true})
-	}
-	ev.Edits = append(ev.Edits, model.EditedFile{Path: filepath.Join(root, "x.txt"), ByDiff: true})
 	wantContext(t, mustHandle(t, hook{tools: stubTools{}}, ev, model.HookEnv{DataDir: t.TempDir()}))
 	recs := logs()
-	if len(recs) != len(want) {
-		t.Errorf("log = %v, want %d lines", recs, len(want))
-	}
-	for p, why := range want {
-		if rec := map[string]any{"file": p, "outcome": "skipped", "reason": string(why)}; !hasRecord(recs, rec) {
+	for _, why := range []string{"no go.mod above it", string(reasonVendored)} {
+		if rec := map[string]any{"outcome": "skipped", "reason": why, "files": 1.0}; !hasRecord(recs, rec) {
 			t.Errorf("log = %v, want a record %v", recs, rec)
 		}
 	}
@@ -94,8 +82,8 @@ func TestModuleInAFolderCalledVendor(t *testing.T) {
 	root := write(t, map[string]string{"services/vendor/go.mod": "module example.com/v\n", "services/vendor/store/s.go": "package store\n",
 		"services/vendor/vendor/x/x.go": "package x\n", "testdata/vendor/go.mod": "module example.com/t\n", "testdata/vendor/t.go": "package t\n"})
 	for file, want := range map[string]reason{"services/vendor/store/s.go": "", "services/vendor/vendor/x/x.go": reasonVendored, "testdata/vendor/t.go": reasonVendored} {
-		if _, got := classify(root, filepath.Join(root, filepath.FromSlash(file))); got != want {
-			t.Errorf("classify(%s) = %q, want %q", file, got, want)
+		if _, got := moduleOf(root, filepath.Join(root, filepath.FromSlash(file))); got != string(want) {
+			t.Errorf("moduleOf(%s) = %q, want %q", file, got, want)
 		}
 	}
 }
@@ -144,7 +132,7 @@ func TestQueueOfAModuleInTheHomeFolder(t *testing.T) {
 		return nil
 	}
 	mustHandle(t, hook{tools: stubTools{vetOut: "{}", calls: &calls, onVet: again}}, ev, model.HookEnv{DataDir: data})
-	if want := []string{"goroot", "gofmt a.go", "gofmt b.go", "vet example.com/m", "gofmt b.go", "vet example.com/m"}; !slices.Equal(calls, want) {
+	if want := []string{"goroot", "gofmt a.go", "gofmt b.go", "vet example.com/m", "goroot", "gofmt b.go", "vet example.com/m"}; !slices.Equal(calls, want) {
 		t.Errorf("calls = %v, want %v", calls, want)
 	}
 }
@@ -154,9 +142,9 @@ func TestQueueOfAModuleInTheHomeFolder(t *testing.T) {
 func TestFailedVetBesideFindingsIsTold(t *testing.T) {
 	const crash = "# example.com/m_test\n# [example.com/m_test]\nfatal error: runtime: out of memory\n"
 	root := module(t, map[string]string{"a.go": "package m\n"})
-	toldOnce(t, hook{tools: stubTools{vetOut: vetJSON("a.go:6:14"), vetStderr: crash, vetCode: 1}}, root, "a.go", t.TempDir(), "Not checked (go vet failed): .")
+	toldOnce(t, hook{tools: stubTools{vetOut: vetJSON("a.go:6:14"), vetStderr: crash, vetCode: 1}}, root, "a.go", t.TempDir(), "Not checked by go vet (the go command failed): .")
 	// older toolchains print the findings on stderr
-	toldOnce(t, hook{tools: stubTools{vetStderr: vetJSON("a.go:6:14") + "\n" + crash, vetCode: 1}}, root, "a.go", t.TempDir(), "Not checked (go vet failed): .")
+	toldOnce(t, hook{tools: stubTools{vetStderr: vetJSON("a.go:6:14") + "\n" + crash, vetCode: 1}}, root, "a.go", t.TempDir(), "Not checked by go vet (the go command failed): .")
 }
 
 // TestOwnLoadErrorBelowAFolderWithIn: the folder of a load message is all that follows the message,

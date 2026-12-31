@@ -40,7 +40,7 @@
         "exit": 2,
         "stderr": {
           "contains": [
-            "Credo (blocking checks) on the lines you just changed; fix before continuing:\nlib/demo_app/a.ex:2: [NoSystemClock] clock"
+            "Credo (blocking checks) on the lines you just changed; fix before continuing:\n- backend/lib/demo_app/a.ex:2: clock (NoSystemClock)"
           ]
         }
       }

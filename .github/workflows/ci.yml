@@ -77,6 +77,9 @@ jobs:
       - name: buenzli refresh end to end (temp playbook and Mix projects, fetches Credo from Hex)
         if: ${{ !cancelled() }}
         run: bash ../test/refresh_test.sh
+      - name: The documented way in a new Phoenix app and a new umbrella (fetches phx_new and its packages from Hex)
+        if: ${{ !cancelled() }}
+        run: bash ../test/fresh_app_test.sh
 
   elixir-next:
     # allowed to fail: shows the new narrowing warnings of 1.21 early (C-8)

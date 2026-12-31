@@ -13,10 +13,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
 
@@ -85,6 +87,26 @@ type probe struct {
 	// readDir reads the next n entries of an open folder; nil = (*os.File).ReadDir (a test sees the
 	// chunk sizes through it).
 	readDir func(f *os.File, n int) ([]fs.DirEntry, error)
+	// ignored are the paths below docs/ Git ignores (a folder ends in "/"), as `ls-files` names them.
+	ignored map[string]bool
+}
+
+// ignoredTimeout bounds the one Git call of a scan.
+const ignoredTimeout = 5 * time.Second
+
+// ignoredDocs are the paths below docs/ that Git ignores: a node_modules folder there is not the
+// project's text, and CI does not have it. Without Git, or when it fails, none.
+func ignoredDocs(ctx context.Context, root string) map[string]bool {
+	args := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "docs"}
+	out, _, code, err := gitrun.Run(ctx, root, args, ignoredTimeout, true)
+	if err != nil || code != 0 {
+		return nil
+	}
+	ignored := map[string]bool{}
+	for _, rel := range strings.Split(string(out), "\x00") {
+		ignored[rel] = true
+	}
+	return ignored
 }
 
 // specView is what buenzli.toml's [spec] table says about the docs: the spec and plan globs (the
@@ -118,7 +140,7 @@ func (v specView) kind(rel string) string {
 // the defaults (no buenzli.toml: the defaults, no error).
 func readSpecView(root string) (specView, error) {
 	def := specView{globs: speccheck.DefaultGlobs()}
-	pc, err := fetchrules.ReadConfig(root)
+	pc, err := projconfig.Read(root)
 	if err != nil {
 		return def, err
 	}
@@ -212,7 +234,7 @@ func (p *probe) readDirChunk(f *os.File, n int) ([]fs.DirEntry, error) {
 	return f.ReadDir(n)
 }
 
-// listDocs walks docs/ without following a symlink. It keeps at most maxFiles Markdown files, the
+// listDocs walks docs/ without following a symlink or reading what Git ignores. It keeps at most maxFiles Markdown files, the
 // files of a decision folder (decisionDirs) first and then the first in path order, whatever order
 // the folders are read in, and counts the rest in overflow. Other files are never read: it keeps
 // at most maxFiles of them (the first in path order) for the inventory's not-touched list and
@@ -231,6 +253,7 @@ func (p *probe) listDocs(ctx context.Context) error {
 	if !info.IsDir() {
 		return nil
 	}
+	p.ignored = ignoredDocs(ctx, p.root)
 	from := len(p.skipped)
 	l := &listing{}
 	err = p.walkDocs(ctx, docs, l)
@@ -261,6 +284,7 @@ func (p *probe) walkDocs(ctx context.Context, dir string, l *listing) error {
 			full := filepath.Join(dir, d.Name())
 			rel := p.rel(full)
 			switch {
+			case p.ignored[rel] || p.ignored[rel+"/"]:
 			case d.Type()&fs.ModeSymlink != 0:
 				p.skipped = append(p.skipped, rel+": "+symlinkReason(p.root, full))
 			case d.IsDir():

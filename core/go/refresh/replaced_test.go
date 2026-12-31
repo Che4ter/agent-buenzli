@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
 )
 
@@ -72,7 +73,7 @@ func TestOwnRules(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.config != "" {
-				put(fetchrules.ConfigName, tt.config)
+				put(projconfig.Name, tt.config)
 			}
 			got, err := ownRules(root)
 			if diff := cmp.Diff(tt.want, got); err != nil || diff != "" {
@@ -83,7 +84,7 @@ func TestOwnRules(t *testing.T) {
 	if got, err := ownRules(t.TempDir()); err != nil || got != nil {
 		t.Errorf("ownRules of an empty folder = %v, %v, want none", got, err)
 	}
-	put(fetchrules.ConfigName, "stacks = 1\n")
+	put(projconfig.Name, "stacks = 1\n")
 	if _, err := ownRules(root); err == nil {
 		t.Error("ownRules with a config that is refused: no error")
 	}
@@ -128,7 +129,7 @@ func TestReportNamesOwnRulesThatReplace(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(p.root, rulesFolder, "own.md"), "# Own\n\n- **OWN-01** a *(replaces KT-01, KT-04)*\n- **OWN-02** b *(replaces KT-02)*\n"+
 		"- **OWN-03** c *(replaces KT-03)*\n- **OWN-04** d *(replaces KT-99)*\n")
-	p.commit(t, fetchrules.ConfigName, ".claude")
+	p.commit(t, projconfig.Name, ".claude")
 	code, stdout, stderr := command(t, p.options(), "--root", p.root)
 	want := `
 Rules:

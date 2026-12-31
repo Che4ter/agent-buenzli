@@ -71,7 +71,7 @@
         "exit": 0,
         "context": {
           "event": "PostToolUse",
-          "equals": "rustfmt on the Rust lines this change touches:\n- src/lib.rs: line 6 is not formatted as rustfmt formats it\nFormat those lines (cargo fmt formats the whole package)."
+          "equals": "rustfmt on the Rust lines this change touches (format those lines; cargo fmt formats the whole package):\n- src/lib.rs: line 6 is not formatted as rustfmt formats it"
         },
         "log": [
           {

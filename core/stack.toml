@@ -20,7 +20,6 @@ events = ["session_start"]
 harnesses = ["codex"]
 sources = ["startup", "clear", "compact"]
 timeout = 10
-status = "Loading the project rule digest"
 context_limit = 16000
 
 # The setup check (nothing for the user to set up by hand): lists what is missing, each item with its fix and decline
@@ -41,7 +40,6 @@ name = "digest"
 call = "core.digest"
 events = ["subagent_start"]
 timeout = 10
-status = "Loading the project rule digest"
 context_limit = 16000
 
 # Claude Code loads path-scoped rules itself.
@@ -51,7 +49,6 @@ call = "core.path_rules"
 events = ["post_edit"]
 harnesses = ["codex"]
 timeout = 10
-status = "Loading the rules for the patched files"
 context_limit = 8000
 options = { budget_chars = 24000 }
 
@@ -62,7 +59,6 @@ name = "spec_phase"
 call = "core.spec_phase"
 events = ["post_edit"]
 timeout = 10
-status = "Checking the edited spec or plan"
 context_limit = 8000
 options = { file = "core-spec.md" }
 

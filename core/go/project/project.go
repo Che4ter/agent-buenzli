@@ -161,36 +161,76 @@ func RepositoryAbove(dir string) string {
 const maxGitFile = 64 << 10
 
 // LinkedWorktree reports whether top, the root of a Git worktree, is a linked one (`git worktree
-// add`): its `.git` is a file that names a folder holding a `commondir` file
-// (gitrepository-layout(5); Git 2.98.0, read 2026-12-25). The main worktree, a submodule and a
-// worktree with a separate Git folder are not linked. It reads files only and starts no Git.
+// add`). The main worktree, a submodule and a worktree with a separate Git folder are not linked. It
+// reads files only and starts no Git.
 func LinkedWorktree(top string) (bool, error) {
+	common, err := commonDir(top)
+	return common != "", err
+}
+
+// commonDir is the Git folder that top, the root of a linked worktree, shares with its repository, ""
+// when top is no linked worktree: the `.git` of a linked one is a file that names a folder with a
+// `commondir` file (gitrepository-layout(5); Git 2.98.0, read 2026-12-25).
+func commonDir(top string) (string, error) {
 	path := filepath.Join(top, ".git")
 	info, err := os.Stat(path)
 	if fileio.IsNotExist(err, path) {
-		return false, nil
+		return "", nil
 	}
 	if err != nil || info.IsDir() {
-		return false, err
+		return "", err
 	}
 	data, err := fileio.Read(path, maxGitFile)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	dir, found := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), "gitdir: ")
 	if !found {
-		return false, fmt.Errorf("%s names no gitdir", path)
+		return "", fmt.Errorf("%s names no gitdir", path)
 	}
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(top, dir)
 	}
-	common := filepath.Join(dir, "commondir")
-	if _, err := os.Stat(common); fileio.IsNotExist(err, common) {
-		return false, nil
-	} else if err != nil {
-		return false, err
+	file := filepath.Join(dir, "commondir")
+	data, err = fileio.Read(file, maxGitFile)
+	if fileio.IsNotExist(err, file) {
+		return "", nil
 	}
-	return true, nil
+	if err != nil {
+		return "", err
+	}
+	common := strings.TrimRight(string(data), "\r\n")
+	if common == "" {
+		return "", fmt.Errorf("%s is empty", file)
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	return filepath.Clean(common), nil
+}
+
+// InMainWorktree is dir, an absolute path, as the main worktree of its repository has it: below a
+// linked worktree the same folder of the main one, which need not exist there, else dir itself. Of a
+// repository without a main worktree (a bare one) it is a path below the Git folder, the same for all
+// its worktrees. It reads files only and starts no Git.
+func InMainWorktree(dir string) string {
+	dir = filepath.Clean(dir)
+	for top := dir; ; top = filepath.Dir(top) {
+		if _, err := os.Lstat(filepath.Join(top, ".git")); err != nil {
+			if filepath.Dir(top) == top {
+				return dir
+			}
+			continue
+		}
+		common, err := commonDir(top)
+		if err != nil || common == "" {
+			return dir
+		}
+		if filepath.Base(common) == ".git" {
+			common = filepath.Dir(common)
+		}
+		return filepath.Join(common, dir[len(top):]) // top is the start of dir: both are clean
+	}
 }
 
 // cliRootTimeout bounds the root lookup of the read-only commands (`buenzli docs`, `buenzli

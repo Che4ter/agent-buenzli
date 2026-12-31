@@ -143,13 +143,3 @@ func TestParseVetBadJSON(t *testing.T) {
 		t.Errorf("parseVet(text, exit 0): err = nil, want a decode error")
 	}
 }
-
-func TestFilterCumulative(t *testing.T) {
-	fs := []finding{{file: "/m/a.go", line: 3, message: "x"}, {file: "/m/a.go", line: 9, message: "y"}, {file: "/m/b.go", line: 1, message: "z"}}
-	changed := map[string]lineSet{"/m/a.go": {lines: map[int]bool{9: true}}, "/m/b.go": {all: true}}
-	got := onChangedLines(fs, func(file string) lineSet { return changed[file] })
-	want := []finding{{file: "/m/a.go", line: 9, message: "y"}, {file: "/m/b.go", line: 1, message: "z"}}
-	if diff := cmp.Diff(want, got, cmp.AllowUnexported(finding{})); diff != "" {
-		t.Errorf("onChangedLines (-want +got):\n%s", diff)
-	}
-}

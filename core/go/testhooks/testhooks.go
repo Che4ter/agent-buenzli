@@ -147,7 +147,7 @@ func lines(ctx context.Context, ev model.Event, _ model.HookEnv) (model.Decision
 	}
 	var found []string
 	for _, edit := range ev.Edits {
-		set, all, err := changes.ChangedLines(ctx, ev.Root, edit, linesTimeout)
+		set, all, err := new(changes.Lookup).ChangedLines(ctx, ev.Root, edit, linesTimeout)
 		if err != nil {
 			return model.Decision{}, err
 		}
@@ -242,6 +242,8 @@ func text(_ context.Context, _ model.Event, env model.HookEnv) (model.Decision, 
 // SetupDetectors returns the setup detectors of the golden cases (the goldentest build of main
 // registers them): test.missing (missing; options.root sets Result.Root, options.v the var "v"),
 // test.present (not missing), test.error (fails) and test.slow (blocks past any deadline).
+// test.a, test.b and test.opt are test.missing under the ids of the cases' items, since `buenzli setup
+// decline` takes only an id that a detector is called like.
 func SetupDetectors() map[string]setup.Detector {
 	vars := func(p setup.Probe) map[string]string {
 		if v, ok := p.Options.StringOK("v"); ok {
@@ -252,10 +254,11 @@ func SetupDetectors() map[string]setup.Detector {
 	root := func(p setup.Probe) string {
 		return p.Options.String("root", "")
 	}
+	missing := func(_ context.Context, p setup.Probe) (setup.Result, error) {
+		return setup.Result{Missing: true, Root: root(p), Vars: vars(p)}, nil
+	}
 	return map[string]setup.Detector{
-		"test.missing": func(_ context.Context, p setup.Probe) (setup.Result, error) {
-			return setup.Result{Missing: true, Root: root(p), Vars: vars(p)}, nil
-		},
+		"test.missing": missing, "test.a": missing, "test.b": missing, "test.opt": missing,
 		"test.present": func(_ context.Context, p setup.Probe) (setup.Result, error) {
 			return setup.Result{Root: root(p), Vars: vars(p)}, nil
 		},

@@ -112,7 +112,17 @@ defmodule Buenzli.Credo.EditedRowOnlyInSocketTest do
     for save <- [
           ~S'def handle_event("save", %{"note_id" => id, "note" => p}, socket), do: Notes.update_note(find(socket.assigns.editing, id), p)',
           ~S'def handle_event("save", %{"note" => p}, socket), do: save(socket, p)
-             defp save(socket, p), do: if(same?(socket, p["id"]), do: Notes.update_note(socket.assigns.editing, p))'
+             defp save(socket, p), do: if(same?(socket, p["id"]), do: Notes.update_note(socket.assigns.editing, p))',
+          # a hidden field `row`, compared with the open row before the write
+          ~S'def handle_event("save", %{"note" => p}, socket) do
+               case form_row(socket, p) do
+                 :open -> save(socket, p)
+                 :other -> {:noreply, not_open(socket)}
+               end
+             end
+             defp form_row(socket, p), do: Shared.form_row(socket.assigns.editing_id, p["row"])
+             defp save(socket, p), do: Notes.update_note(socket.assigns.editing, p)',
+          ~S'def handle_event("save", %{"note_row" => row, "note" => p}, socket), do: Notes.update_note(find(socket.assigns.editing, row), p)'
         ] do
       assert triggers(save) == [], save
     end

@@ -70,7 +70,9 @@ var (
 	defModule  = regexp.MustCompile(`^\s*(?:defmodule|defprotocol)\s+(?:__MODULE__\.)?([A-Z][A-Za-z0-9_.]*)\s+do\b`)
 	defModule1 = regexp.MustCompile(`^\s*(?:defmodule|defprotocol)\s+(?:__MODULE__\.)?([A-Z][A-Za-z0-9_.]*)\s*,\s*do:`)
 	defFun     = regexp.MustCompile(`^\s*(def|defp|defdelegate|defmacro|defmacrop|defguard|defguardp)\s+([a-z_][A-Za-z0-9_]*[?!]?)(.*)$`)
-	useLine    = regexp.MustCompile(`^\s*use[\s(]\s*(?:[A-Z:]|__MODULE__)`)
+	// a behaviour's function: `@callback fetch(id :: term) :: ...`, `@callback name :: ...`
+	callback = regexp.MustCompile(`^\s*@(?:macro)?callback\s*\(?\s*([a-z_][A-Za-z0-9_]*[?!]?)\s*(\(.*|::.*)$`)
+	useLine  = regexp.MustCompile(`^\s*use[\s(]\s*(?:[A-Z:]|__MODULE__)`)
 	// quoteBlock opens a `quote do` block: the code in it belongs to the module that expands it
 	quoteBlock = regexp.MustCompile(`\bquote(?:\(.*\)|\s+[a-z_]+:.*)?\s+do$`)
 	// quoteHead starts a `quote` whose `do` may come on a later line
@@ -388,7 +390,7 @@ func parseLine(ix *index, lines []string, i int, line string, stack *[]frame, qu
 		return
 	}
 	quoted.read(trimmed, indent)
-	if !strings.Contains(line, "def") && !strings.Contains(line, "use") {
+	if !strings.Contains(line, "def") && !strings.Contains(line, "use") && !strings.Contains(line, "callback") {
 		return
 	}
 	pop := func() {
@@ -479,6 +481,14 @@ func parseMember(mod *module, lines []string, i int, text string) {
 		mod.uses = true
 		return
 	}
+	if m := callback.FindStringSubmatch(text); m != nil {
+		lo, hi := 0, 0
+		if m[2][0] == '(' {
+			lo, hi, _ = headArities(lines, i, m[2])
+		}
+		mod.addPublic(m[1], lo, hi)
+		return
+	}
 	m := defFun.FindStringSubmatch(text)
 	if m == nil {
 		return
@@ -489,12 +499,17 @@ func parseMember(mod *module, lines []string, i int, text string) {
 	case m[1] == "defp" || m[1] == "defmacrop" || m[1] == "defguardp":
 		mod.private[m[2]] = true
 	default:
-		if mod.public[m[2]] == nil {
-			mod.public[m[2]] = map[int]bool{}
-		}
-		for a := lo; a <= hi; a++ {
-			mod.public[m[2]][a] = true
-		}
+		mod.addPublic(m[2], lo, hi)
+	}
+}
+
+// addPublic adds the public function name with the arities lo to hi.
+func (mod *module) addPublic(name string, lo, hi int) {
+	if mod.public[name] == nil {
+		mod.public[name] = map[int]bool{}
+	}
+	for a := lo; a <= hi; a++ {
+		mod.public[name][a] = true
 	}
 }
 

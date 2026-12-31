@@ -1,7 +1,7 @@
 defmodule Buenzli.Ratchets do
   @moduledoc """
   Source counts that may only fall (a drift guard across changes). The committed
-  numbers live in a ratchet file (default `test/quality/ratchets.exs`); a project test
+  numbers live in a ratchet file (default `config/buenzli_ratchets.exs`); a project test
   calls `check/1` and fails when a count rises (new debt) and when it falls (lower the
   file: `mix buenzli.ratchets --write`). A count rises only through the flag
   (`--write --allow-rise`, or `allow_rise: true` of `write/1`), for a new or changed check,
@@ -54,7 +54,8 @@ defmodule Buenzli.Ratchets do
       (the web counts are then 0)
     * `:lib` - the lib directory, default `"lib"`
     * `:blank_to_nil_home` - default `"lib/my_app/ecto_helpers.ex"`
-    * `:ratchet_file` - default `"test/quality/ratchets.exs"`
+    * `:ratchet_file` - default `"config/buenzli_ratchets.exs"`, or
+      `"test/quality/ratchets.exs"` where that file exists (the default before 0.14.0)
     * `:unique_keys` - field names, besides `:id`, that are unique on their own (a primary
       key of another name, a field with a unique index), default `[]`
     * `:pagination_calls` - function names that page a query, default `[:paginate]`
@@ -102,13 +103,24 @@ defmodule Buenzli.Ratchets do
       web: "lib/#{app}_web",
       lib: "lib",
       blank_to_nil_home: "lib/#{app}/ecto_helpers.ex",
-      ratchet_file: "test/quality/ratchets.exs",
       unique_keys: [],
       pagination_calls: [:paginate]
     ]
     |> Keyword.merge(Application.get_env(:buenzli_elixir, :ratchets, []))
     |> Keyword.merge(opts)
+    |> then(&Keyword.put_new_lazy(&1, :ratchet_file, fn -> default_file(&1[:root]) end))
   end
+
+  # The default before 0.14.0. A new project does not get it: Mix (Elixir 1.19) warns about a file
+  # below `test/` that is no test, which fails `mix test --warnings-as-errors`.
+  @old_file "test/quality/ratchets.exs"
+
+  defp default_file(root),
+    do:
+      if(File.exists?(Path.join(root, @old_file)),
+        do: @old_file,
+        else: "config/buenzli_ratchets.exs"
+      )
 
   defp app_name(opts) do
     cond do

@@ -56,7 +56,7 @@
         "exit": 0,
         "context": {
           "event": "PostToolUse",
-          "equals": "Go checks on the lines you changed:\na.go:8: fmt.Printf format %d has arg name of wrong type string"
+          "equals": "gofmt and go vet on the Go lines you changed (format those lines; gofmt -w formats the whole file):\n- a.go:8: fmt.Printf format %d has arg name of wrong type string (printf)"
         },
         "log": [
           {

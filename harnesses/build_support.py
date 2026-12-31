@@ -79,7 +79,6 @@ events = ["post_edit", "post_shell"]
 shell = true
 suffixes = [".dm"]
 timeout = 90
-status = "Linting"
 context_limit = 4000
 """
 

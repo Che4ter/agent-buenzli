@@ -43,15 +43,14 @@
         },
         "log": [
           {
-            "file": "lib/demo_app/a.ex",
-            "outcome": "error",
-            "error": "ChangeLookupError",
-            "detail": "git timed out"
+            "file": "@PROJECT@/lib/demo_app/a.ex",
+            "outcome": "timeout",
+            "step": "changed lines"
           }
         ],
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (change lookup failed): lib/demo_app/a.ex"
+          "equals": "Not checked by Credo (time): lib/demo_app/a.ex"
         }
       }
     }

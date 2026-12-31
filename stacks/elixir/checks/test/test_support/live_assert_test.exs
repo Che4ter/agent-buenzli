@@ -49,4 +49,34 @@ defmodule Buenzli.LiveAssertTest do
     assert source =~ "[:phoenix, :live_view, :render]"
     assert source =~ "%{socket: socket, force?: force?, changed?: changed?}"
   end
+
+  test "the stream operations of a component that its parent draws are captured" do
+    stream = %LiveStream{name: :rows, inserts: [:a], deletes: [], reset?: true}
+    socket = %{assigns: %{__changed__: %{title: true}, streams: %{rows: stream}}}
+    view = start_supervised!({Agent, fn -> :ok end})
+
+    # the metadata of `Phoenix.LiveView.Diff.render_pending_components/6`, and of
+    # `update_component/3`, whose render event follows
+    draw = fn metadata ->
+      Agent.get(view, fn _ ->
+        :telemetry.execute([:phoenix, :live_component, :update, :stop], %{duration: 1}, metadata)
+      end)
+    end
+
+    renders = LiveAssert.capture_renders(view, fn -> draw.(%{sockets: [socket, socket]}) end)
+    assert LiveAssert.stream_ops(renders) == %{rows: %{inserts: 2, deletes: 0, reset?: true}}
+    assert LiveAssert.changed_keys(renders) == []
+
+    assert LiveAssert.capture_renders(view, fn -> draw.(%{component: Row}) end) == []
+  end
+
+  test "LiveView still names the updated components in the stop event" do
+    source =
+      File.read!(
+        Path.join(Mix.Project.deps_paths()[:phoenix_live_view], "lib/phoenix_live_view/diff.ex")
+      )
+
+    assert source =~ "[:phoenix, :live_component, :update]"
+    assert source =~ "Map.put(telemetry_metadata, :sockets, sockets)"
+  end
 end

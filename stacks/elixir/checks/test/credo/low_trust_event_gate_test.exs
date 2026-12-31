@@ -81,4 +81,73 @@ defmodule Buenzli.Credo.LowTrustEventGateTest do
     |> check()
     |> assert_issue(fn issue -> assert issue.line_no == 6 end)
   end
+
+  defp mount(body, helpers \\ "") do
+    check("""
+    defmodule SampleAuth do
+      import Phoenix.LiveView
+
+      def on_mount(:guest, p, s, socket) do
+        #{body}
+      end
+
+      #{helpers}
+    end
+    """)
+  end
+
+  @attach "attach_hook(socket, :g, :handle_event, &gate/3)"
+
+  for {name, body} <- [
+        {"a return with options", "{:cont, socket, layout: {MyAppWeb.Layouts, :guest}}"},
+        {"an attach in one branch of an if before the return",
+         "socket = if s[:x], do: #{@attach}, else: socket\n{:cont, socket}"},
+        {"an attach in an if without else before the return",
+         "if s[:x], do: #{@attach}\n{:cont, socket}"},
+        {"an attach in one clause of a case before the return",
+         "socket =\ncase s do\n%{x: 1} -> #{@attach}\n_ -> assign(socket, :invalid, true)\nend\n{:cont, socket}"},
+        {"an attach in one branch inside the returned tuple",
+         "{:cont, if(s[:x], do: #{@attach}, else: socket)}"},
+        {"an attach on a connected socket and another condition",
+         "socket = if connected?(socket) and s[:x], do: #{@attach}, else: socket\n{:cont, socket}"},
+        {"an attach on a socket that is not connected",
+         "socket = if connected?(socket), do: socket, else: #{@attach}\n{:cont, socket}"},
+        {"an attach for another event",
+         "{:cont, attach_hook(socket, :g, :handle_params, &gate/3)}"}
+      ] do
+    test "flags #{name}" do
+      unquote(body) |> mount() |> assert_issue()
+    end
+  end
+
+  test "flags a helper that attaches in one clause only" do
+    "{:cont, gated(socket, s)}"
+    |> mount("""
+    defp gated(socket, nil), do: socket
+    defp gated(socket, _s), do: #{@attach}
+    """)
+    |> assert_issue()
+  end
+
+  for {name, body} <- [
+        {"a return with options behind the hook",
+         "socket = #{@attach}\n{:cont, socket, layout: {MyAppWeb.Layouts, :guest}}"},
+        {"an attach in both branches",
+         "socket = if s[:x], do: #{@attach}, else: #{@attach}\n{:cont, socket}"},
+        {"an attach through then",
+         "{:cont, socket |> assign(:x, 1) |> then(&attach_hook(&1, :g, :handle_event, fn _, _, s -> {:cont, s} end))}"},
+        {"a hook whose own function continues",
+         "{:cont, attach_hook(socket, :g, :handle_event, fn _, _, s -> {:cont, s} end)}"},
+        {"a cont inside reduce_while behind the hook",
+         "socket = #{@attach}\nEnum.reduce_while(s, 0, fn _, n -> {:cont, n} end)\n{:cont, socket}"},
+        {"an attach on a connected socket only",
+         "socket = if connected?(socket), do: #{@attach}, else: assign(socket, :x, 1)\n{:cont, socket}"},
+        {"an attach on a connected socket only, by the module's name",
+         "if Phoenix.LiveView.connected?(socket), do: {:cont, #{@attach}}, else: {:cont, socket}"},
+        {"a halt with options", "{:halt, redirect(socket, to: \"/\")}"}
+      ] do
+    test "accepts #{name}" do
+      unquote(body) |> mount() |> refute_issues()
+    end
+  end
 end

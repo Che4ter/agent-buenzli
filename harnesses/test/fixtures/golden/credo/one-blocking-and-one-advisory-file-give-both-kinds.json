@@ -43,8 +43,8 @@
         "exit": 2,
         "stderr": {
           "contains": [
-            "a.ex:2: [NoSystemClock] clock",
-            "b.ex:1: [Other] style"
+            "a.ex:2: clock (NoSystemClock)",
+            "b.ex:1: style (Other)"
           ]
         }
       }

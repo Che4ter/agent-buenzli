@@ -33,7 +33,8 @@
       },
       "codex": {
         "event": "SessionStart",
-        "matcher": null
+        "matcher": null,
+        "status": "agent-buenzli: Loading the project rules"
       }
     },
     "subagent_start": {
@@ -43,7 +44,8 @@
       },
       "codex": {
         "event": "SubagentStart",
-        "matcher": null
+        "matcher": null,
+        "status": "agent-buenzli: Loading the project rules"
       }
     },
     "instructions_loaded": {
@@ -59,7 +61,8 @@
       },
       "codex": {
         "event": "PreToolUse",
-        "matcher": "^(Bash|exec_command)$"
+        "matcher": "^(Bash|exec_command)$",
+        "status": "agent-buenzli: Checking the command"
       }
     },
     "post_edit": {
@@ -69,7 +72,8 @@
       },
       "codex": {
         "event": "PostToolUse",
-        "matcher": "^apply_patch$"
+        "matcher": "^apply_patch$",
+        "status": "agent-buenzli: Checking the edited files"
       }
     },
     "post_shell": {
@@ -79,7 +83,8 @@
       },
       "codex": {
         "event": "PostToolUse",
-        "matcher": "^(Bash|exec_command)$"
+        "matcher": "^(Bash|exec_command)$",
+        "status": "agent-buenzli: Checking the changed files"
       }
     }
   }

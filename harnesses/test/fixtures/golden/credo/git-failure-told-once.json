@@ -40,15 +40,15 @@
         },
         "log": [
           {
-            "file": "lib/demo_app/a.ex",
+            "file": "@PROJECT@/lib/demo_app/a.ex",
             "outcome": "error",
-            "error": "ChangeLookupError",
+            "step": "changed lines",
             "detail": "git failed"
           }
         ],
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (git failed): lib/demo_app/a.ex"
+          "equals": "Not checked by Credo (git failed): lib/demo_app/a.ex"
         }
       }
     },
@@ -63,9 +63,9 @@
         },
         "log": [
           {
-            "file": "lib/demo_app/a.ex",
+            "file": "@PROJECT@/lib/demo_app/a.ex",
             "outcome": "error",
-            "error": "ChangeLookupError",
+            "step": "changed lines",
             "detail": "git failed"
           }
         ]

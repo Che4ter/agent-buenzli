@@ -162,11 +162,6 @@ defmodule GenAppWeb do
   end
 end
 
-defmodule GenAppWeb.LiveAssert do
-  defdelegate capture_renders(view, fun), to: Buenzli.LiveAssert
-  defdelegate stream_ops(renders), to: Buenzli.LiveAssert
-end
-
 # `register: false`: the generated test modules are compiled, never run by this suite.
 defmodule GenApp.DataCase do
   defmacro __using__(opts) do

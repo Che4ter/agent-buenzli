@@ -630,4 +630,12 @@ defmodule Mix.Tasks.Buenzli.CredoBaselineTaskTest do
       refute File.exists?(Path.join(dir, @baseline))
     end
   end
+
+  test "a mistyped flag is a usage error with exit 2" do
+    for args <- [["--wriet"], ["--write", "--alow-rise"], ["--write=maybe"]] do
+      error = assert_raise Mix.Error, fn -> CredoBaseline.run(args) end
+      assert error.mix == 2
+      assert error.message =~ "usage: mix buenzli."
+    end
+  end
 end

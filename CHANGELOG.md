@@ -4,6 +4,74 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release says 
 and lists its changes in one subsection per area (core, elixir, android, go, rust, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.14.0 (2026-12-31)
+
+### Upgrading from 0.13.0
+
+- **Elixir, NoSystemClock** reports `DateTime.now` and five more clock reads. A project that sets its own `calls:` list adds them itself.
+- **Elixir, LowTrustEventGate and HelperWriteRecheck** can report places they passed before. Look at each one: it is a path on which a guest or a revoked helper acts without the re-check.
+
+- **Credo hook:** its messages and log lines have the form of the other hooks (below). Only a script that reads `BUENZLI_CREDO_LOG` needs a change: `hook` is `elixir.credo_changed` instead of `buenzli_hooks`, and the `error` texts of a failed run are a `reason`.
+- **Codex:** a rule file under `.claude/rules/` without `paths:` now reaches the agent, with the first patch of a session. Look through such files: they take room.
+
+### core
+
+- Supported range: 0.13 to 0.14 (package pins and generated-header version 1); outside it the setup check names the fix.
+- **Codex gets rule files without `paths:`.** Claude Code loads such a file in every session; for Codex it was dropped without a word, also one generated with `paths = []`. It now goes out with the first patch, inside the same budget. The digests stay with the session start.
+- **`docs/specs/README.md` is no spec.** It got SPEC-01 on an edit, stopped the commit in `spec-check --staged`, and made the setup check offer the spec format. A `[spec]` glob that names a README still means it.
+- **The spec gate is found with husky 9.** The setup check looked at the generated `.husky/_/pre-commit` instead of the project's `.husky/pre-commit`, missed a gate there and offered to write into the generated file.
+- **`buenzli docs check`** takes `mailto:` and `tel:` links for what they are, drops the query of a link (`a.md?plain=1`), reads no link in an HTML comment, and does not read what Git ignores below `docs/` (a `node_modules` there made it red on the machine and green in CI).
+- **Commit hooks on Windows follow `cd /c/...` and `git -C /c/...`** of Git Bash. The folder was not recognised, so nothing was checked and nothing said so. (Tested as a function, not yet on a Windows machine.)
+- **Messages:** `fetch-rules --check` names `buenzli fetch-rules` instead of a script that is gone; an interrupted `fetch-rules` says so instead of "timed out after 10m0s"; `setup decline` refuses an item that does not exist; `rules compare --root` refuses a folder that does not exist instead of reporting "no hand-copied rule files".
+- **A no to a setup item holds for the whole repository.** It was kept for the folder it was given in, so every new worktree asked again. A no that is already recorded counts for the repository too, as long as its worktree exists.
+- **Codex shows a neutral line while the hooks run.** It said "Checking edited Elixir lines" for every patch in every project. `status` is no key of `[[hooks]]` any more; the text stands per event in `harnesses/hook-events.json`.
+
+- **One check run for the hooks** (`core/go/checkrun/`, [ADR 0013](docs/decisions/0013-one-check-run-for-the-hooks.md)): the flow around a tool, from the changed lines to the message, stands once in the core. All six hooks that run a tool (Credo, gofmt and go vet, staticcheck, Clippy, cargo-deny, rustfmt) run on it, and their own copies of the flow are gone. Their messages change a little: a finding stands on a line with `- ` in front, and what was not checked names the tool (`Not checked by staticcheck (time): .`). A unit for which a check gives no answer is told as not checked.
+
+- **The messages of the check hooks write a path with `/` on Windows too;** it was `\`.
+- **"The lines you changed" are the ones that differ from `HEAD`.** After an edit, every place where its new text stands counted as changed, also the old lines that Claude repeats around an edit, and the same text elsewhere in the file. If the file was reformatted after the edit, every line of it counted.
+
+### go
+
+- **The gofmt finding names the changed lines** (`a.go: line 7 is not formatted as gofmt formats it`). It said "run gofmt -w a.go" for a whole file, also when the edit had touched one formatted line of an old file that never was. The lines right beside a changed one count too, since a longer field in an aligned struct makes its neighbours the unformatted ones.
+- **A checkout with `\r\n` is not unformatted for that.** Every changed file on such a Windows checkout was reported. A file that is committed with `\r\n` is not reported for it either, though `gofmt -l` lists it.
+- **The vet hook tells more of what it left out:** a file it cannot read, a `gofmt` that fails, and files it had no time for before its first check, which it only put into the queue. Its lines now name the part that did not check (`Not checked by go vet (…)`), and a finding of `go vet` names its analyzer.
+- **A package that `go vet` does not finish in time no longer slows every later edit.** Its file went back into the queue at each run and took the whole time of the next one, without a word. After a run that had at least half the time for it, it is told as not checked and leaves the queue.
+- **A module whose Go is newer than the one on `PATH` is checked** when the go command has that toolchain already. The hooks set `GOTOOLCHAIN=local` and said "toolchain not available" although `go vet` by hand ran. They still download nothing (`GOPROXY=off`), and a `GOTOOLCHAIN` you set yourself counts.
+- **A commit that only deletes a file of a package gets staticcheck too.** The package was left out, though the rest of it may no longer compile.
+- **The setup check leaves out a module that is deleted but not committed yet.**
+
+### rust
+
+- **The rustfmt hook tells a file that it cannot read** instead of saying nothing.
+- **The Clippy hook names the folder of a workspace that ran out of time,** and tells it apart from a folder outside Git.
+- **`fetch-rules --init --stack rust` names all six modules;** `desktop` and `gui-iced` were missing.
+
+### elixir
+
+- **LowTrustEventGate and HelperWriteRecheck read path by path.** Both took a call that occurs anywhere for a call on every path. LowTrustEventGate passed an `on_mount` that attaches its hook in one branch only, and `{:cont, socket, opts}`; HelperWriteRecheck passed a re-check in another branch or after the write. Now the call counts only where every branch that leads to the return or the write has made it (`Common.Paths`: branches, `with`, `cond`, `try`, local functions clause by clause, functions given to a call). A hook attached only `if connected?(socket)` is fine, because the first render gets no event. Baseline effect: new findings are possible; on one project that uses both checks there is none.
+
+- **`Buenzli.QueryBudget.count/3` counts the preloads that Ecto runs in tasks.** With two or more preloads outside a transaction it counted none of them, so a test that a handler does not read the database passed although it did. A budget above 0 can rise to the true number. Tasks that the code starts itself stay out, as before.
+
+- **Fewer false reports of hard checks.** ForWithoutKey finds the `:key` of a tag with a `>` in a string (`class="[&>svg]:size-4"`). ControllerParamGuards asks for no guard where the pattern fixes the type (`%Plug.Upload{} = file`, `"abc-" <> rest`, a binary pattern, `[_ | _] = ids`) and reads the route segments of every module in a file, not only of a single one.
+- **ForbiddenCall reads the argument that is piped in** for `first_arg_var` and `skip_key_prefix`: `assigns |> Map.put(...)` is reported like `Map.put(assigns, ...)`, `"$key" |> Process.get()` is exempt like `Process.get("$key")`.
+- **NoSystemClock knows more reads of the wall clock:** `DateTime.now/1`, `DateTime.now!/1`, `:os.timestamp`, `:erlang.timestamp`, `:erlang.universaltime`, `:erlang.localtime`. Baseline effect: new findings where these are used (12 in 1191 files of a public application, one in the tests of a private one).
+- **EditedRowOnlyInSocket knows a hidden field called `row`** (`params["row"]`, `"note_row"`). A form that names its row that way was reported although it is safe. A baseline that recorded such sites goes down.
+- **CatchAllRescue sees `rescue e in _ ->`.**
+- **SizeGuard reports an allowlist entry whose file is gone,** as its text always said; once per run.
+- **`Buenzli.CredoConfig.checks/1`** leaves out a check that is switched off (`{Check, false}`), which stopped the reference-module test, and reads a config whose `checks:` is a list.
+- **`Buenzli.LiveAssert.capture_renders/2` sees the streams of a LiveComponent that its parent draws.** A reset in such a component was missed, so `stream_ops(renders) == %{}` passed wrongly.
+- **The Credo hook runs on the shared check run.** An issue reads `lib/a.ex:2: <message> (NoSystemClock)`, with the path as seen from the working folder (`backend/lib/a.ex` in a monorepo; the folder was missing), and what was not checked names Credo (`Not checked by Credo (time): lib/a.ex`). What ran out of time is told at every edit, not once per session. Missing dependencies are found out once per call instead of once per file, and the queued files wait for them. A message lists at most 12 issues, no longer 12 per file, and names the files of the others.
+- **The Credo hook checks a project that lies below a folder named `deps`, `node_modules` or `priv/static`,** and a module folder such as `lib/shop/deps/`. It said nothing about them. Only such a folder of a Mix project inside the project root counts as generated.
+- **The Credo hook tells no issue in a file that the project's own run does not read.** A file named on the command line bypasses `included`, so an edit of `config/runtime.exs` or `priv/repo/seeds.exs` could be stopped for something `mix credo` never reports. To have such a file checked, add it to `included`.
+- **A report the Credo hook cannot read, or a `BUENZLI_CREDO_BUDGET` that is no number, is told.** Both ended the hook with a line in the log only.
+- **The Credo hook works in an umbrella that is set up as the adopt skill says.** It ran Credo in the app of the edited file, which has no Credo there, and said "Not checked", or nothing at all where the app lists `:credo` itself. It now runs in the umbrella root when that lists `:buenzli_elixir` and the app does not.
+- **Generated code passes the gate of a new project.** `gen.live_list` wrote a test that calls `<Web>.LiveAssert`, a module no project has; it is `Buenzli.LiveAssert`. The aliases stand in Credo's order, `gen.context_write` names no struct in its `@spec`, and `gen.live_list` prints the shared `handle_info` helper its view calls.
+- **The ratchet file of a new project is `config/buenzli_ratchets.exs`.** Below `test/` Elixir 1.19 and newer warn about it, which fails `mix test --warnings-as-errors`. A project that has `test/quality/ratchets.exs` keeps it.
+- **The documented steps run as written:** `mix format` after the names in `config/.credo.exs` are replaced, and the reference-module test starts Credo. A new suite, `stacks/elixir/test/fresh_app_test.sh`, walks all of it in a new Phoenix app and a new umbrella.
+- **A spec may name a behaviour's `@callback`;** SPEC-02 called it missing.
+- **A mistyped flag of `mix buenzli.credo_baseline` and `mix buenzli.ratchets` exits 2** with the usage, as documented; it was 1.
+
 ## v0.13.0 (2026-12-30)
 
 ### Upgrading from 0.12.0

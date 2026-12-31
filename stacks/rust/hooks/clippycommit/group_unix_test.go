@@ -42,8 +42,8 @@ func TestCommitBudgetEndsChildren(t *testing.T) {
 		defer cancel()
 		child <- waitForPID(marker)
 	}()
-	got := handleEvent(ctx, t, hook{}, commit(root, "git commit"), model.HookEnv{})
-	want(t, "commit", got, "Not checked (time): app in the project root."+afterTime+"cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples"+continues)
+	got := handleEvent(ctx, t, check(cargoproj.Seams{}), commit(root, "git commit"), model.HookEnv{})
+	want(t, "commit", got, "Not checked by cargo clippy (time): app in the project root."+afterTime+"cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples"+continues)
 	pid := <-child
 	if pid == 0 {
 		t.Fatal("the stub of cargo never ran")

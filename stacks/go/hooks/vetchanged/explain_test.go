@@ -23,8 +23,8 @@ func TestExplainRunsNoToolAndWritesNothing(t *testing.T) {
 		t.Errorf("explain handle = %q, %v, calls %v; want an empty decision and no tool run", d.Context, err, calls)
 	}
 	text := rep.String()
-	for _, want := range []string{"skipped, generated code", "module: " + root, "changed lines: whole file", "would run: gofmt -l a.go", "would run: go vet on the package in .",
-		"workspace: not probed by explain", "module cache: not probed by explain", "logs the cause (modules_missing", "not checked: with no go binary", "a lock or queue that cannot be used", "go list or go env that fails for another reason"} {
+	for _, want := range []string{"skipped, generated code", "module: " + root, "a.go, every line", "would run: gofmt -d on a.go", "would run: go vet on the package in .",
+		"workspace: not probed by explain", "module cache: not probed by explain"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("explain report lacks %q:\n%s", want, text)
 		}
@@ -44,7 +44,9 @@ func TestExplainFailedGit(t *testing.T) {
 	if _, err := (hook{tools: stubTools{}}).handle(t.Context(), edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir(), Explain: rep}); err != nil {
 		t.Fatal(err)
 	}
-	if want := "decision: not checked, and told as `git failed` (git failed: fatal: "; !strings.Contains(rep.String(), want) {
-		t.Errorf("explain report lacks %q:\n%s", want, rep)
+	for _, want := range []string{"its changed lines cannot be read (git failed: fatal: ", "decision: start no tool, report the files whose changed lines cannot be read as not checked"} {
+		if !strings.Contains(rep.String(), want) {
+			t.Errorf("explain report lacks %q:\n%s", want, rep)
+		}
 	}
 }

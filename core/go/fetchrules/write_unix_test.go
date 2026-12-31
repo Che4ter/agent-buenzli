@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
 
 func TestWriteFileModeFollowsTheUmask(t *testing.T) {
@@ -29,11 +31,11 @@ func TestWriteFileModeFollowsTheUmask(t *testing.T) {
 // TestConfigFIFOIsRefused: a FIFO named buenzli.toml is refused, never a blocking read.
 func TestConfigFIFOIsRefused(t *testing.T) {
 	root := t.TempDir()
-	if err := syscall.Mkfifo(filepath.Join(root, ConfigName), 0o644); err != nil {
+	if err := syscall.Mkfifo(filepath.Join(root, projconfig.Name), 0o644); err != nil {
 		t.Skipf("mkfifo: %v", err)
 	}
 	done := make(chan error, 1)
-	go func() { _, err := Load(root); done <- err }()
+	go func() { _, err := projconfig.Load(root); done <- err }()
 	select {
 	case err := <-done:
 		if err == nil || err.Error() != "buenzli.toml is not a regular file" {

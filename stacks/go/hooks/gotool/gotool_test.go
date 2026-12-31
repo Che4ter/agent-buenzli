@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -48,6 +49,38 @@ func TestRun(t *testing.T) {
 					tc.script, res, code, tc.wantOut, tc.wantCut, tc.wantToolchain, tc.wantExit)
 			}
 		})
+	}
+}
+
+// TestEnvToolchain: a module that asks for a newer Go gets one that is installed, here on PATH, and is
+// refused without a download when none is.
+func TestEnvToolchain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the toolchain is a POSIX shell script")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go on PATH")
+	}
+	mod, bin := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module m\n\ngo 1.999.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOTOOLCHAIN", "auto")
+	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	list := func() Output {
+		// The error is the exit code; the cases look at what was printed.
+		res, _ := Run(t.Context(), Child{Dir: mod, Env: Env(), Argv: []string{"go", "list"}, OutputCap: 1 << 10})
+		return res
+	}
+	if res := list(); !errors.Is(res.Toolchain, ErrToolchain) || !strings.Contains(res.Toolchain.Error(), "go1.999.1") {
+		t.Errorf("Run(go list, not installed).Toolchain = %v, want ErrToolchain with the version; stderr %q", res.Toolchain, res.Stderr)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "go1.999.1"), []byte("#!/bin/sh\necho newer \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if res := list(); res.Stdout != "newer list\n" || res.Toolchain != nil {
+		t.Errorf("Run(go list, installed) = %+v, want the newer Go", res)
 	}
 }
 

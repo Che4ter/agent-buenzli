@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
@@ -91,9 +92,9 @@ func (r *run) tellUsers(ctx context.Context, u unit, from, users []cargoproj.Pac
 		if late {
 			reason = usersLate
 		}
-		r.skipped = r.note(ctx, r.skipped, u.meta.Root, reason, strings.Join(names(from), ", "), r.usersLine(u.meta, names(open), late))
+		r.note(ctx, u.out, u.meta.Root, reason, strings.Join(names(from), ", "), "", r.usersLine(u.meta, names(open), late))
 	}
-	cargoproj.LogEvent(ctx, hookName, map[string]any{"workspace": u.meta.Root, "step": "workspace", "outcome": cmp.Or(a.outcome, "timeout"), "users": len(users),
+	r.job.Log(ctx, map[string]any{"workspace": u.meta.Root, "step": "workspace", "outcome": cmp.Or(a.outcome, "timeout"), "users": len(users),
 		"broken": len(broken), "not_built": len(open), "code": a.out.Code, "seconds": a.seconds})
 }
 
@@ -101,7 +102,7 @@ func (r *run) tellUsers(ctx context.Context, u unit, from, users []cargoproj.Pac
 func names(pkgs []cargoproj.Package) []string {
 	out := make([]string, len(pkgs))
 	for i, p := range pkgs {
-		out[i] = cargoproj.OneLine(p.Name, maxName)
+		out[i] = notchecked.OneLine(p.Name, maxName)
 	}
 	return out
 }
@@ -109,8 +110,7 @@ func names(pkgs []cargoproj.Package) []string {
 // breaksTogether notes the compile error f of p in a build of the whole workspace of u. The key
 // holds the error, since a later commit may break the same package in another way.
 func (r *run) breaksTogether(ctx context.Context, u unit, p cargoproj.Package, f finding) {
-	text := cargoproj.OneLine(p.Name, maxName) + " (" + r.compileError(u, f) + ")"
-	r.packages[brokenTogether] = r.note(ctx, r.packages[brokenTogether], u.meta.Root, brokenTogether, p.Name+": "+f.Text, text)
+	r.note(ctx, u.out, u.meta.Root, brokenTogether, p.Name+": "+f.Text, r.head(brokenTogether), named(p, r.compileError(u, f)))
 }
 
 // usersOf is the packages of m that use one of from, directly or through others, in the order of m.
@@ -149,10 +149,10 @@ func ofLibrary(m cargoproj.Metadata, p cargoproj.Package, file string) bool {
 	if !p.HasLib() || !owns(m, p, file) {
 		return false
 	}
-	file = realPath(file)
+	file = fileio.Real(file)
 	library, innermost := true, -1
 	for _, t := range p.Targets {
-		root := realPath(t.SrcPath)
+		root := fileio.Real(t.SrcPath)
 		dir := filepath.Dir(root)
 		own := !slices.ContainsFunc(t.Kinds, func(k string) bool { return k == "bin" || k == "example" || k == "test" || k == "bench" })
 		if root == file {
@@ -169,10 +169,10 @@ func ofLibrary(m cargoproj.Metadata, p cargoproj.Package, file string) bool {
 
 // owns reports whether p is the innermost package of m that holds the file.
 func owns(m cargoproj.Metadata, p cargoproj.Package, file string) bool {
-	file = realPath(file)
-	dir := realPath(filepath.Dir(p.Manifest))
+	file = fileio.Real(file)
+	dir := fileio.Real(filepath.Dir(p.Manifest))
 	return fileio.Within(dir, file) && !slices.ContainsFunc(m.Packages, func(q cargoproj.Package) bool {
-		inner := realPath(filepath.Dir(q.Manifest))
+		inner := fileio.Real(filepath.Dir(q.Manifest))
 		return len(inner) > len(dir) && fileio.Within(inner, file)
 	})
 }

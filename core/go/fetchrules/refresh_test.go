@@ -4,55 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
-)
 
-// TestRefreshTable: [refresh] is validated by Load like the other tables and read alone by
-// RefreshAuto.
-func TestRefreshTable(t *testing.T) {
-	cases := []struct {
-		name, text string
-		auto       bool
-		refusal    string
-	}{
-		{name: "absent", text: ""},
-		{name: "empty table", text: "[refresh]\n"},
-		{name: "true", text: "[refresh]\nauto = true\n", auto: true},
-		{name: "false", text: "[refresh]\nauto = false\n"},
-		{name: "a string", text: "[refresh]\nauto = \"true\"\n", refusal: "buenzli.toml: [refresh]: auto must be true or false"},
-		{name: "unknown key", text: "[refresh]\nauto = true\nx = 1\n", refusal: "buenzli.toml: [refresh]: unknown key(s) 'x'; allowed: auto"},
-		{name: "not a table", text: "refresh = true\n", refusal: "buenzli.toml: `refresh` must be the [refresh] table"},
-		{name: "unknown top key", text: "zz = 1\n[refresh]\nauto = true\n", refusal: "buenzli.toml: unknown key(s) 'zz'"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			// a top-level key must stand before the first table
-			text := "repo = \"r\"\nref = \"v1\"\nstacks = []\n" + c.text
-			pc, err := ParseConfig([]byte(text), "buenzli.toml")
-			if err != nil {
-				t.Fatal(err)
-			}
-			auto, autoErr := pc.RefreshAuto()
-			_, loadErr := pc.Validate()
-			for fn, got := range map[string]error{"RefreshAuto": autoErr, "Validate": loadErr} {
-				if c.refusal == "" && got != nil {
-					t.Errorf("%s(%q) error = %v, want nil", fn, c.text, got)
-				}
-				if c.refusal != "" && (got == nil || !strings.HasPrefix(got.Error(), c.refusal)) {
-					t.Errorf("%s(%q) error = %v, want %q", fn, c.text, got, c.refusal)
-				}
-			}
-			if auto != c.auto {
-				t.Errorf("RefreshAuto(%q) = %v, want %v", c.text, auto, c.auto)
-			}
-		})
-	}
-	t.Run("no file", func(t *testing.T) {
-		var pc *ParsedConfig
-		if auto, err := pc.RefreshAuto(); auto || err != nil {
-			t.Errorf("nil.RefreshAuto() = %v, %v; want false, nil", auto, err)
-		}
-	})
-}
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
+)
 
 // TestInitWritesRefreshOnlyFromV080: an older binary refuses the unknown table, so --init names
 // it only when the version the project pins reads it.
@@ -99,7 +53,7 @@ func TestInitWritesRefreshOnlyFromV080(t *testing.T) {
 // TestInitRefreshCommentTurnsAutoOn: the commented lines, uncommented, are accepted.
 func TestInitRefreshCommentTurnsAutoOn(t *testing.T) {
 	text := "repo = \"r\"\nref = \"v1\"\nstacks = []\n" + strings.ReplaceAll(initRefreshComment, "\n# ", "\n")
-	pc, err := ParseConfig([]byte(text), "buenzli.toml")
+	pc, err := projconfig.Parse([]byte(text))
 	if err != nil {
 		t.Fatal(err)
 	}

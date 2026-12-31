@@ -48,7 +48,8 @@ func prefixed(p string, list []string) []string {
 	return out
 }
 
-// ModuleRoots are the folders of the go.mod files Git tracks below top (the Git root), sorted,
+// ModuleRoots are the folders of the go.mod files Git tracks below top (the Git root) and the working
+// tree has, sorted,
 // at most maxModuleRoots: `git ls-files -- '*go.mod' ':!:**/testdata/**' ':!:vendor/**'`, bounded
 // by moduleRootsTimeout. A folder below a testdata or vendor folder is never a module root. A git
 // failure, the timeout and a cancelled ctx are errors.
@@ -70,7 +71,11 @@ func ModuleRoots(ctx context.Context, top string) ([]string, error) {
 		if slices.ContainsFunc(strings.Split(dir, "/"), func(s string) bool { return s == "testdata" || s == "vendor" }) {
 			continue
 		}
-		roots = append(roots, filepath.Join(top, filepath.FromSlash(dir)))
+		root := filepath.Join(top, filepath.FromSlash(dir))
+		if _, err := os.Lstat(filepath.Join(root, "go.mod")); errors.Is(err, fs.ErrNotExist) {
+			continue // deleted, not committed yet
+		}
+		roots = append(roots, root)
 		if len(roots) == maxModuleRoots {
 			break
 		}

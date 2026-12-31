@@ -229,7 +229,7 @@ func TestInitPartCarriesThePin(t *testing.T) {
 		pin        string
 		note       string
 	}{
-		{name: "tag", lock: lockWithTag("v0.12.0"), pin: "v0.12.0"},
+		{name: "tag", lock: lockWithTag("v0.13.0"), pin: "v0.13.0"},
 		{name: "no lock"},
 		{name: "lock too big", lock: strings.Repeat("x", 1<<20+1), note: "elixir: cannot read the pinned version ("},
 	}

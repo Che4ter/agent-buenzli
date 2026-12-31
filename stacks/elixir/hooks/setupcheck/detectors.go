@@ -6,12 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
-	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
@@ -89,7 +89,7 @@ func detectConfig(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	if root == "" {
 		return setup.Result{}, err
 	}
-	cfg := filepath.Join(root, "buenzli.toml")
+	cfg := filepath.Join(root, projconfig.Name)
 	if _, err := os.Stat(cfg); fileio.IsNotExist(err, cfg) {
 		return setup.Result{Missing: true, Root: root}, nil
 	} else if err != nil {
@@ -109,15 +109,6 @@ func detectRules(ctx context.Context, p setup.Probe) (setup.Result, error) {
 	return setup.Result{Missing: missing, Root: root}, nil
 }
 
-// reviewConfig is the part of buenzli.toml detectReviewFile reads.
-type reviewConfig struct {
-	Elixir struct {
-		Files []struct {
-			Name string `toml:"name"`
-		} `toml:"files"`
-	} `toml:"elixir"`
-}
-
 // reviewFileMajor and reviewFileMinor name the first :buenzli_elixir minor whose checkout holds
 // stacks/elixir/rules/review.md.
 const reviewFileMajor, reviewFileMinor = 0, 7
@@ -132,25 +123,12 @@ func detectReviewFile(ctx context.Context, p setup.Probe) (setup.Result, error) 
 	if root == "" {
 		return setup.Result{}, err
 	}
-	cfg := filepath.Join(root, "buenzli.toml")
-	data, err := mixscan.ReadCapped(cfg)
-	if fileio.IsNotExist(err, cfg) {
-		return setup.Result{Root: root}, nil
-	}
+	cfg, err := projconfig.Read(root)
 	if err != nil {
 		return setup.Result{}, err
 	}
-	var c reviewConfig
-	if _, err := tomlfile.Decode(string(data), &c); err != nil {
-		return setup.Result{}, fmt.Errorf("read buenzli.toml: %w", err)
-	}
-	if len(c.Elixir.Files) == 0 {
+	if files := cfg.Written().ElixirFiles; len(files) == 0 || slices.Contains(files, "review.md") {
 		return setup.Result{Root: root}, nil
-	}
-	for _, f := range c.Elixir.Files {
-		if f.Name == "review.md" {
-			return setup.Result{Root: root}, nil
-		}
 	}
 	pin, err := PinnedVersion(root)
 	if err != nil || pin == "" {
@@ -339,7 +317,7 @@ func detectRulesRefresh(ctx context.Context, p setup.Probe) (setup.Result, error
 // is left to the core items.
 func olderFix(ctx context.Context, p setup.Probe, root string, pin pinned) string {
 	const steps = " the tag with the adopt skill, step 1, then run mix deps.get and mix buenzli.rules_sync."
-	cfg, err := fetchrules.Load(root)
+	cfg, err := projconfig.Load(root)
 	if err != nil || cfg.Ref == "" {
 		return "Bump" + steps
 	}

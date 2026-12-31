@@ -27,10 +27,6 @@ const (
 	reasonVendored     reason = "under testdata or vendor"
 	reasonGenerated    reason = "generated code"
 	reasonBuildIgnored reason = "not in this host's build"
-	reasonUnreadable   reason = "unreadable"
-	reasonOutside      reason = "outside the project root"
-	reasonMissing      reason = "the file does not exist"
-	reasonNoModule     reason = "no go.mod above it"
 )
 
 // headBytes bounds the read of a file's header (unit: bytes): the generated-code comment comes
@@ -52,7 +48,7 @@ func skipReason(top, mod, path string) reason {
 	}
 	head, err := fileio.Head(path, headBytes)
 	if err != nil {
-		return reasonUnreadable
+		return "" // told where it is read as a whole
 	}
 	f, err := parser.ParseFile(token.NewFileSet(), path, head, parser.PackageClauseOnly|parser.ParseComments)
 	if err == nil && ast.IsGenerated(f) {
@@ -61,14 +57,12 @@ func skipReason(top, mod, path string) reason {
 	return ""
 }
 
-// finding is one gofmt or vet finding: file (as vet printed it, later the absolute path), line
-// (0 for "not gofmt-formatted": the whole file) and message.
+// finding is one finding of go vet.
 type finding struct {
-	file    string
+	file    string // as go vet printed it
 	line    int
 	message string
-	check   string // the analyzer of go vet that found it, "" for another finding
-	dir     string // the package folder that go vet was asked about, "" for a finding of gofmt
+	check   string // the analyzer that found it
 }
 
 // vetRun is one run of `go vet -json`: its stdout, its stderr and its exit code.
@@ -162,23 +156,4 @@ func parseVet(r vetRun) (findings []finding, failed map[string]string, notCompil
 		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.line, b.line), cmp.Compare(a.message, b.message))
 	})
 	return findings, failed, false, nil
-}
-
-// lineSet is the changed lines of one file: all = every line (an untracked file, no HEAD commit).
-type lineSet struct {
-	lines map[int]bool
-	all   bool
-	late  bool // the lookup ran out of time
-	git   bool // git failed
-}
-
-// empty reports whether nothing of the file changed.
-func (s lineSet) empty() bool { return !s.all && len(s.lines) == 0 }
-
-func (s lineSet) has(line int) bool { return s.all || (line == 0 && len(s.lines) > 0) || s.lines[line] }
-
-// onChangedLines is the findings on changed lines (a whole-file finding, line 0, on a file with any
-// changed line), in their order; changed gives the lines of a file.
-func onChangedLines(fs []finding, changed func(file string) lineSet) []finding {
-	return slices.DeleteFunc(slices.Clone(fs), func(f finding) bool { return !changed(f.file).has(f.line) })
 }

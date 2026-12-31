@@ -65,7 +65,7 @@
           {
             "hook": "rust.fmt_changed",
             "outcome": "skipped",
-            "reason": "build_folder"
+            "reason": "build folder"
           }
         ]
       }

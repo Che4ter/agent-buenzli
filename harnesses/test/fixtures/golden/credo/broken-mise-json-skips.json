@@ -50,7 +50,7 @@
         ],
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (mise cannot resolve mix): lib/demo_app/a.ex"
+          "equals": "Not checked by Credo (mise cannot resolve mix): lib/demo_app/a.ex"
         }
       }
     }

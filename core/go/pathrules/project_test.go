@@ -173,27 +173,45 @@ func TestPathsWithoutAUsableValueIsSkippedAndLogged(t *testing.T) {
 	}
 }
 
-func TestFilesWithoutPathsAreNotCandidatesAndNotLogged(t *testing.T) {
+// TestFilesWithoutPathsHoldForEveryEdit: Claude Code loads such a file in every session, and nothing
+// else would tell a Codex session about it.
+func TestFilesWithoutPathsHoldForEveryEdit(t *testing.T) {
 	root, logPath := newProject(t, map[string]any{}, map[string]string{
-		"plain.md":   "no frontmatter\n",
-		"other.md":   own("description: x", "BODY"),
-		"null.md":    own("paths:", "BODY"),
-		"empty.md":   own("paths: []", "BODY"),
-		"notes.txt":  own("paths: lib/**", "BODY"),
-		"tilde.md":   own("paths: ~", "BODY"),
-		"nullkw.md":  own("paths: null", "BODY"),
-		"spaced.md":  own("paths:   ", "BODY"),
-		"comment.md": own("paths: # none", "BODY"),
-		"break.md":   "---\n" + strings.Repeat("a thematic break, then text\n", 3000),
-		"cut.md":     cutAtTheHead("---\n"),
-		// a paths: line past the head is not seen: no globs, as for a file without one
-		"late.md": "---\n" + strings.Repeat("description: x\n", 5000) + "paths: lib/**\n---\nBODY\n",
+		"plain.md":     "no frontmatter\n",
+		"other.md":     own("description: x", "BODY"),
+		"null.md":      own("paths:", "BODY"),
+		"empty.md":     own("paths: []", "BODY"),
+		"notes.txt":    own("paths: lib/**", "BODY"),
+		"tilde.md":     own("paths: ~", "BODY"),
+		"nullkw.md":    own("paths: null", "BODY"),
+		"spaced.md":    own("paths:   ", "BODY"),
+		"comment.md":   own("paths: # none", "BODY"),
+		"generated.md": "<!-- GENERATED v1 by x; y\n-->\nBODY\n", // `[overrides]` with paths = []
+		"digest.md":    "sent at the session start\n",
+		"go-digest.md": "<!-- GENERATED v1 by x; y\n-->\nsent at the session start\n",
 	})
-	if got := Matched(context.Background(), root, []string{"lib/a.ex"}); len(got) != 0 {
-		t.Errorf("matched %v", got)
+	want := []string{"comment.md", "empty.md", "generated.md", "null.md", "nullkw.md", "other.md", "plain.md", "spaced.md", "tilde.md"}
+	if diff := cmp.Diff(want, Matched(t.Context(), root, []string{".github/x.yml"})); diff != "" {
+		t.Errorf("Matched mismatch (-want +got):\n%s", diff)
 	}
 	if skipped := skippedProjectRules(t, logPath); len(skipped) != 0 {
 		t.Errorf("logged %v", skipped)
+	}
+}
+
+// TestFrontmatterPastTheHeadIsSkipped: what is not read may scope the file.
+func TestFrontmatterPastTheHeadIsSkipped(t *testing.T) {
+	root, logPath := newProject(t, map[string]any{}, map[string]string{
+		"break.md": "---\n" + strings.Repeat("a thematic break, then text\n", 3000),
+		"cut.md":   cutAtTheHead("---\n"),
+		"late.md":  "---\n" + strings.Repeat("description: x\n", 5000) + "paths: lib/**\n---\nBODY\n",
+	})
+	if got := Matched(t.Context(), root, []string{"lib/a.ex"}); len(got) != 0 {
+		t.Errorf("Matched = %q, want none", got)
+	}
+	const reason = "frontmatter over 64 KiB"
+	if diff := cmp.Diff(map[string]string{"break.md": reason, "cut.md": reason, "late.md": reason}, skippedProjectRules(t, logPath)); diff != "" {
+		t.Errorf("logged mismatch (-want +got):\n%s", diff)
 	}
 }
 

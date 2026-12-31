@@ -560,16 +560,15 @@ defmodule Buenzli.Credo.ControllerParamGuardsTest do
   end
 
   @tag :tmp_dir
-  test "a file whose root is no single module has no route exemption", %{tmp_dir: dir} do
+  test "a module inside an `if` has no route exemption", %{tmp_dir: dir} do
     router = Path.join(dir, "router.ex")
     File.write!(router, ~s|get "/x/:id", MyAppWeb.PairController, :show\n|)
 
     """
-    defmodule MyAppWeb.PairController do
-      def show(conn, %{"id" => id}), do: go(conn, id)
-    end
-
-    defmodule MyAppWeb.OtherPairController do
+    if Code.ensure_loaded?(Gone) do
+      defmodule MyAppWeb.PairController do
+        def show(conn, %{"id" => id}), do: go(conn, id)
+      end
     end
     """
     |> to_source_file()
@@ -609,5 +608,57 @@ defmodule Buenzli.Credo.ControllerParamGuardsTest do
       assert notice.message =~ what
       assert length(issues) == 3
     end
+  end
+
+  for pattern <- [
+        ~S|%{"file" => %Plug.Upload{} = f}|,
+        ~S|%{"file" => %Plug.Upload{filename: f}}|,
+        ~S|%{"code" => "abc-" <> f}|,
+        ~S|%{"code" => <<_::binary-size(3), f::binary>>}|,
+        ~S/%{"ids" => [_ | _] = f}/,
+        ~S|%{"code" => "x" = f}|
+      ] do
+    test "a value whose type the pattern fixes needs no guard: #{pattern}" do
+      "defmodule SampleController do\n  def create(conn, #{unquote(pattern)}), do: {conn, f}\nend\n"
+      |> check()
+      |> refute_issues()
+    end
+  end
+
+  test "what lies inside a list or a map still needs one" do
+    for pattern <- [~S|%{"ids" => [f]}|, ~S|%{"a" => %{"b" => f} = _a}|, ~S|%{"a" => f = _g}|] do
+      "defmodule SampleController do\n  def create(conn, #{pattern}), do: {conn, f}\nend\n"
+      |> check()
+      |> assert_issue()
+    end
+  end
+
+  @tag :tmp_dir
+  test "each module of a file has its own routes", %{tmp_dir: dir} do
+    router = Path.join(dir, "router.ex")
+
+    File.write!(
+      router,
+      ~s|get "/a/:id", AController, :show\nget "/b/:slug", BController, :show\n|
+    )
+
+    module = fn name, key ->
+      "defmodule #{name}Controller do\n  def show(conn, %{\"#{key}\" => v}), do: {conn, v}\nend\n"
+    end
+
+    issues = fn code ->
+      code |> to_source_file() |> run_check(ControllerParamGuards, router: router)
+    end
+
+    assert issues.(module.("A", "id") <> module.("B", "slug")) == []
+
+    assert issues.(
+             module.("Helper", "x")
+             |> String.replace("show(conn", "h(c")
+             |> Kernel.<>(module.("A", "id"))
+           )
+           |> length() == 1
+
+    assert [_, _] = issues.(module.("A", "slug") <> module.("B", "id"))
   end
 end

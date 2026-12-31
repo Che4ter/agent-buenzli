@@ -23,9 +23,9 @@ func TestFmtExplain(t *testing.T) {
 		t.Errorf("explain handle = %q, calls %v; want an empty decision and no process", got, f.names())
 	}
 	text := rep.String()
-	for _, want := range []string{"budget: 10s", "file: src/a.rs", "edition: 2021", "changed lines: 3",
-		"would run: rustfmt --check --color never --edition 2021 --config print_misformatted_file_names=false, in ", "skipped, build_folder", "file: b/src/b.rs",
-		"edition: inherited from the workspace", "cargo metadata", "once per session"} {
+	for _, want := range []string{"budget: 10s", "file: src/a.rs", "edition: 2021", "file: src/a.rs, 1 changed line",
+		"would run: rustfmt --check --color never --edition 2021 --config print_misformatted_file_names=false, in ", "skipped, build folder", "file: b/src/b.rs",
+		"edition: inherited from the workspace", "cargo metadata", "each once per agent of a session"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("explain report lacks %q:\n%s", want, text)
 		}

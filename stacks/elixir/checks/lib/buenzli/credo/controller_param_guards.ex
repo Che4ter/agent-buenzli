@@ -26,8 +26,8 @@ defmodule Buenzli.Credo.ControllerParamGuards do
       route inside a macro or inside the block of an unknown call, a scope alias that is no
       literal module), it counts for every controller of that last name. A router file that
       cannot be read or parsed exempts nothing and is reported once per run.
-      A variable bound to a whole sub-map by a map pattern (`%{"join" => %{...} = p}`)
-      is a map by the match and needs no guard.
+      A variable whose type the pattern fixes needs no guard: `%{"join" => %{...} = p}` is a map,
+      `%{"file" => %Plug.Upload{} = f}` a struct, `"abc-" <> rest` a string.
       """,
       params: [router: "The router source file whose path segments are exempt (nil: none)."]
     ]
@@ -66,10 +66,11 @@ defmodule Buenzli.Credo.ControllerParamGuards do
     ast = Credo.SourceFile.ast(source_file)
     router = Params.get(params, :router, __MODULE__)
     routes = routes(router)
-    path_params = path_params(routes, controller_name(ast))
 
     issues =
-      for {{name, 2}, clauses} <- Calls.functions(ast),
+      for module <- top_modules(ast),
+          path_params = path_params(routes, controller_name(module)),
+          {{name, 2}, clauses} <- Calls.functions(module),
           Enum.all?(clauses, &(&1.kind == :def)),
           clause <- clauses,
           segments = Map.get(path_params, name, []),
@@ -127,7 +128,7 @@ defmodule Buenzli.Credo.ControllerParamGuards do
           vars =
             for {key, value} <- pairs,
                 is_binary(key),
-                var <- Calls.pattern_vars(value) -- map_bound(value),
+                var <- open_vars(value),
                 do: {key, var}
 
           {node, vars ++ acc}
@@ -139,10 +140,28 @@ defmodule Buenzli.Credo.ControllerParamGuards do
     Enum.uniq(acc)
   end
 
-  # `%{...} = var` (or `var = %{...}`): the variable is a map by the match.
-  defp map_bound({:=, _, [{:%{}, _, _}, {name, _, ctx}]}) when is_atom(ctx), do: [name]
-  defp map_bound({:=, _, [{name, _, ctx}, {:%{}, _, _}]}) when is_atom(ctx), do: [name]
-  defp map_bound(_), do: []
+  # The variables of a value pattern that can hold any type: not `var = <pattern>` (the other side
+  # fixes it), not what a binary or a struct pattern binds, not the tail of a list. A string-keyed
+  # map in it is a node of its own (`string_key_vars/1`).
+  defp open_vars({:=, _, [left, right]}) do
+    case {variable?(left), variable?(right)} do
+      {true, false} -> open_vars(right)
+      {false, true} -> open_vars(left)
+      _ -> open_vars(left) ++ open_vars(right)
+    end
+  end
+
+  defp open_vars(list) when is_list(list), do: Enum.flat_map(list, &open_vars/1)
+  defp open_vars({:|, _, [head, _tail]}), do: open_vars(head)
+  defp open_vars(value), do: if(variable?(value), do: Calls.pattern_vars(value), else: [])
+
+  defp variable?({name, _, ctx}), do: is_atom(name) and is_atom(ctx)
+  defp variable?(_), do: false
+
+  # A file with several modules: each has its own routes.
+  defp top_modules({:__block__, _, statements}), do: Enum.flat_map(statements, &top_modules/1)
+  # Any other root (a module inside an `if`) has no route exemption.
+  defp top_modules(root), do: [root]
 
   defp controller_name(ast) do
     case ast do

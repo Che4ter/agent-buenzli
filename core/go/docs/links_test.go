@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/templates"
+	"github.com/google/go-cmp/cmp"
 )
 
 const currentDoc = "> **Status (2026-03-01):** current — written for the test.\n\n# A document\n"
@@ -64,7 +65,11 @@ func TestResolveLink(t *testing.T) {
 	for target, want := range map[string]string{
 		"":                      "",
 		"https://example.org/a": "",
+		"mailto:someone":        "",
+		"tel:117":               "",
+		"?tab=readme":           "",
 		"/abs.md":               "",
+		"a.md?plain=1":          "docs/a.md",
 		"a.md":                  "docs/a.md",
 		"../README.md":          "README.md",
 	} {
@@ -115,5 +120,14 @@ func TestSkeletonFromTemplatesIsClean(t *testing.T) {
 		if rel != "docs/README.md" && !listed[rel] {
 			t.Errorf("docs-README.md does not list %s", rel)
 		}
+	}
+}
+
+// TestLinksOutsideComments: what stands in an HTML comment is no link, and the line numbers stay.
+func TestLinksOutsideComments(t *testing.T) {
+	const text = "a <!-- [x](gone.md)\n[y](gone.md) --> [b](b.md)\n\n<!-- [z](gone.md) -->\n[c](c.md)\n"
+	_, got := linkLines("docs/README.md", []byte(text))
+	if diff := cmp.Diff(map[string]int{"docs/b.md": 2, "docs/c.md": 5}, got); diff != "" {
+		t.Errorf("linkLines(%q) (-want +got):\n%s", text, diff)
 	}
 }

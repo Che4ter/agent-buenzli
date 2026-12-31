@@ -59,6 +59,7 @@ SUITES=(
   "elixir: credo|cd stacks/elixir/checks && mix credo --strict"
   "plugin: credo_changed fixture|bash stacks/elixir/test/hooks/credo_changed_test.sh"
   "plugin: refresh end to end|sh stacks/elixir/test/refresh_test.sh"
+  "elixir: fresh project|sh stacks/elixir/test/fresh_app_test.sh"
   "plugin: build-local and launcher|bash scripts/test/build-local-test.sh"
   "plugin: skill names|bash stacks/elixir/test/skills/skill_names_test.sh"
   "scripts: fetch-rules|bash scripts/test/fetch-rules-test.sh"
@@ -160,7 +161,8 @@ SUITE_GROUPS=(
   "go: vet other targets|elixir"
   "go: staticcheck|elixir"
   "go: govulncheck|elixir"
-  # writes only its own temp folder; its Mix compiles beside the other groups
+  # each writes only its own temp folder; its Mix compiles beside the other groups
+  "elixir: fresh project|fresh-project"
   "plugin: refresh end to end|refresh"
   # the container storage of podman
   "shell: shellcheck|podman"

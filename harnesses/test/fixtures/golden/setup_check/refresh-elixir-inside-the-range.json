@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/mix.exs",
-      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.12.0\"}]\nend\n"
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.13.0\"}]\nend\n"
     },
     {
       "write": "@PROJECT@/buenzli.toml",
@@ -25,7 +25,7 @@
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.12.0\", depth: 1]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.13.0\", depth: 1]},\n}\n"
     }
   ],
   "calls": [
@@ -43,7 +43,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "- buenzli_elixir is pinned to v0.12.0; this plugin is v@VERSION@. Fix: Ask the user one question: move the rules to v@VERSION@? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.13. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made. Decline: @LAUNCHER_Q@ setup decline elixir.rules_refresh --root @PROJECT_Q@ --for v0.13 --data-dir @DATA_Q@"
+            "- buenzli_elixir is pinned to v0.13.0; this plugin is v@VERSION@. Fix: Ask the user one question: move the rules to v@VERSION@? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.14. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made. Decline: @LAUNCHER_Q@ setup decline elixir.rules_refresh --root @PROJECT_Q@ --for v0.14 --data-dir @DATA_Q@"
           ],
           "not_contains": [
             "elixir.version",
@@ -93,7 +93,7 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.exs",
-          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.12.0\"}]\nend\n"
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.13.0\"}]\nend\n"
         },
         {
           "git": [
@@ -130,7 +130,7 @@
         "--root",
         "@PROJECT@",
         "--for",
-        "v0.13",
+        "v0.14",
         "--data-dir",
         "@DATA@"
       ],
@@ -138,7 +138,7 @@
         "exit": 0,
         "stdout_text": {
           "contains": [
-            "declined elixir.rules_refresh for @PROJECT@, while the plugin is v0.13\n"
+            "declined elixir.rules_refresh for @PROJECT@, while the plugin is v0.14\n"
           ]
         }
       }
@@ -185,11 +185,11 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.exs",
-          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.11.0\"}]\nend\n"
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.12.0\"}]\nend\n"
         },
         {
           "write": "@PROJECT@/mix.lock",
-          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.11.0\", depth: 1]},\n}\n"
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.12.0\", depth: 1]},\n}\n"
         }
       ],
       "expect": {
@@ -197,7 +197,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.11.0; this plugin supports 0.12 to 0.13. Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves",
+            "buenzli_elixir is pinned to v0.12.0; this plugin supports 0.13 to 0.14. Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves",
             "setup decline elixir.version"
           ],
           "not_contains": [
@@ -277,7 +277,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "- buenzli_elixir is pinned to v0.12.0; this plugin is v@VERSION@. Fix: Ask the user one question: move the rules to v@VERSION@? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.13. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made. Decline: @LAUNCHER_Q@ setup decline elixir.rules_refresh --root @PROJECT_Q@ --for v0.13 --data-dir @DATA_Q@"
+            "- buenzli_elixir is pinned to v0.13.0; this plugin is v@VERSION@. Fix: Ask the user one question: move the rules to v@VERSION@? On a yes run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. On a no run this item's decline command: a no holds for v0.14. The refresh can take up to 20 minutes: run it in the background; a `Branch:` line means the branch is made. Decline: @LAUNCHER_Q@ setup decline elixir.rules_refresh --root @PROJECT_Q@ --for v0.14 --data-dir @DATA_Q@"
           ],
           "not_contains": [
             "elixir.version",
@@ -288,11 +288,11 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.exs",
-          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.12.0\"}]\nend\n"
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.13.0\"}]\nend\n"
         },
         {
           "write": "@PROJECT@/mix.lock",
-          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.12.0\", depth: 1]},\n}\n"
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.13.0\", depth: 1]},\n}\n"
         }
       ]
     },
@@ -330,11 +330,11 @@
         },
         {
           "write": "@PROJECT@/mix.exs",
-          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.12.0\"}]\nend\n"
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.13.0\"}]\nend\n"
         },
         {
           "write": "@PROJECT@/mix.lock",
-          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.12.0\", depth: 1]},\n}\n"
+          "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.13.0\", depth: 1]},\n}\n"
         }
       ],
       "expect": {
@@ -342,7 +342,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.12.0; this plugin is v@VERSION@. Fix: Tell the user: \"the pin v0.12.0 is an uncommitted change of mix.lock, HEAD holds v@VERSION@\". Do not run the refresh before they commit or undo that change: it starts from HEAD. Decline: "
+            "buenzli_elixir is pinned to v0.13.0; this plugin is v@VERSION@. Fix: Tell the user: \"the pin v0.13.0 is an uncommitted change of mix.lock, HEAD holds v@VERSION@\". Do not run the refresh before they commit or undo that change: it starts from HEAD. Decline: "
           ],
           "not_contains": [
             " refresh --root",

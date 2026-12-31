@@ -6,9 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
-	"github.com/Che4ter/agent-buenzli/core/go/project"
+	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
 )
 
@@ -56,25 +55,6 @@ var (
 	threadNumber = regexp.MustCompile(`(thread '[^']*') \([0-9]+\)`)
 )
 
-// OneLine is s, which may come from a repository or a tool, as part of a message: one line of at
-// most limit characters, a cut one ending in "…". Every character that does not print, line breaks
-// and terminal escapes among them, becomes a space, and the ends are trimmed.
-func OneLine(s string, limit int) string {
-	s = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
-		}
-		return ' '
-	}, strings.ToValidUTF8(s, "\ufffd")))
-	if runes := []rune(s); len(runes) > limit {
-		if limit <= 0 {
-			return ""
-		}
-		return string(runes[:limit-1]) + "…"
-	}
-	return s
-}
-
 // Classify is why cargo (or rustup before it) failed, read from its stderr, and the line that says
 // so, through OneLine, at most 200 characters. The line is an error with where it is: the " --> "
 // line directly below it, else the last "Caused by:" under it. Of several errors it is one that
@@ -119,7 +99,7 @@ func Classify(stderr string) (Reason, string) {
 		}
 		previous = line
 	}
-	return reasonOf(own.String()), OneLine(cmp.Or(errorText(errs), first), maxText)
+	return reasonOf(own.String()), notchecked.OneLine(cmp.Or(errorText(errs), first), maxText)
 }
 
 // cargoError is one error of cargo's stderr and what says where it is.
@@ -140,12 +120,12 @@ func errorText(errs []cargoError) string {
 	e := slices.MinFunc(errs, func(a, b cargoError) int {
 		return cmp.Or(cmp.Compare(a.line, b.line), cmp.Compare(a.context(), b.context()))
 	})
-	where := OneLine(e.context(), max(minContext, maxText-1-len([]rune(e.line))))
+	where := notchecked.OneLine(e.context(), max(minContext, maxText-1-len([]rune(e.line))))
 	if where == "" {
 		return e.line
 	}
 	// The error line is cut first, so that where it is stays.
-	return OneLine(e.line, maxText-1-len([]rune(where))) + " " + where
+	return notchecked.OneLine(e.line, maxText-1-len([]rune(where))) + " " + where
 }
 
 func (e cargoError) context() string { return cmp.Or(e.arrow, e.cause) }
@@ -206,7 +186,7 @@ func NoticeKey(root string, r Reason, detail string) reported.Key {
 		resolved = filepath.Clean(root)
 	}
 	message := "not checked: " + string(r)
-	if detail = OneLine(threadNumber.ReplaceAllString(detail, "$1"), maxText); detail != "" {
+	if detail = notchecked.OneLine(threadNumber.ReplaceAllString(detail, "$1"), maxText); detail != "" {
 		message += ": " + detail
 	}
 	return reported.Key{File: resolved, Message: message}
@@ -216,7 +196,7 @@ func NoticeKey(root string, r Reason, detail string) reported.Key {
 // the fix. detail is as for NoticeKey. It is "" for SyntaxError (see SyntaxNotice) and for
 // DoesNotCompile, DeniedLint, DependencyNotBuilt and GitFailed, which are not told in this form.
 func Notice(where string, r Reason, detail string) string {
-	why, fix := explanation(r, OneLine(detail, maxText))
+	why, fix := explanation(r, notchecked.OneLine(detail, maxText))
 	if why == "" {
 		return ""
 	}
@@ -226,12 +206,12 @@ func Notice(where string, r Reason, detail string) string {
 // SyntaxNotice is the Notice of SyntaxError: rustfmt cannot parse file in the edition it was given.
 // The key of it has the file alone as its detail.
 func SyntaxNotice(where, file, edition string) string {
-	return skipped(where, "rustfmt cannot parse "+OneLine(file, maxText)+" as edition "+OneLine(edition, maxEdition),
+	return skipped(where, "rustfmt cannot parse "+notchecked.OneLine(file, maxText)+" as edition "+notchecked.OneLine(edition, maxEdition),
 		"Fix the syntax error, or edition in Cargo.toml")
 }
 
 func skipped(where, why, fix string) string {
-	return "Rust check skipped in " + OneLine(where, maxText) + ": " + why + ". " + fix + ", then the checks resume."
+	return "Rust check skipped in " + notchecked.OneLine(where, maxText) + ": " + why + ". " + fix + ", then the checks resume."
 }
 
 // customToolchain ends the fix of a missing component: rustup adds none to a custom toolchain.
@@ -267,16 +247,4 @@ func explanation(r Reason, detail string) (why, fix string) {
 	case SyntaxError, DoesNotCompile, DeniedLint, DependencyNotBuilt, GitFailed:
 	}
 	return "", ""
-}
-
-// Where names the folder root in a message, seen from base, the project root or else the working
-// folder: "the project root", a path below it with "/", else root itself; through OneLine.
-func Where(base, root string) string {
-	if rel, ok := project.Rel(base, root); ok {
-		if rel == "." {
-			return "the project root"
-		}
-		root = rel
-	}
-	return OneLine(root, maxText)
 }

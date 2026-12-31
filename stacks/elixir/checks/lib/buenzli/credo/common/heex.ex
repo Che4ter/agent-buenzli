@@ -106,33 +106,43 @@ defmodule Buenzli.Credo.Common.Heex do
   newlines kept), so a scan for an attribute name does not match inside a value.
   """
   @spec heex_masked_attrs(String.t(), non_neg_integer()) :: String.t()
-  def heex_masked_attrs(text, from) do
-    rest = binary_part(text, from, byte_size(text) - from)
-    mask_attrs(rest, nil, 0, [])
+  def heex_masked_attrs(text, from),
+    do: text |> mask_attrs(from, byte_size(text), []) |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp mask_attrs(_text, pos, stop, acc) when pos >= stop, do: acc
+
+  defp mask_attrs(text, pos, stop, acc) do
+    case :binary.at(text, pos) do
+      ?> ->
+        acc
+
+      q when q in [?", ?'] ->
+        close = find(text, <<q>>, pos + 1, stop)
+
+        mask_attrs(text, close + 1, stop, [
+          slice(text, close, close + 1),
+          blanks(text, pos + 1, close),
+          <<q>> | acc
+        ])
+
+      ?{ ->
+        {_code_end, next} = code_end(text, pos + 1, :brace, stop)
+        mask_attrs(text, next, stop, [blanks(text, pos, next) | acc])
+
+      c ->
+        mask_attrs(text, pos + 1, stop, [<<c>> | acc])
+    end
   end
 
-  defp mask_attrs(<<>>, _quote, _depth, acc), do: join_masked(acc)
-  defp mask_attrs(<<?>, _::binary>>, nil, 0, acc), do: join_masked(acc)
+  defp blanks(text, from, to),
+    do: for(<<byte <- slice(text, from, to)>>, into: "", do: blank(byte))
 
-  defp mask_attrs(<<c, rest::binary>>, nil, 0, acc) when c in [?", ?'],
-    do: mask_attrs(rest, c, 0, [<<c>> | acc])
-
-  defp mask_attrs(<<c, rest::binary>>, q, depth, acc) when is_integer(q) and c == q,
-    do: mask_attrs(rest, nil, depth, [<<c>> | acc])
-
-  defp mask_attrs(<<?{, rest::binary>>, nil, depth, acc),
-    do: mask_attrs(rest, nil, depth + 1, [" " | acc])
-
-  defp mask_attrs(<<?}, rest::binary>>, nil, depth, acc) when depth > 0,
-    do: mask_attrs(rest, nil, depth - 1, [" " | acc])
-
-  defp mask_attrs(<<c, rest::binary>>, q, depth, acc) when q != nil or depth > 0,
-    do: mask_attrs(rest, q, depth, [blank(c) | acc])
-
-  defp mask_attrs(<<c, rest::binary>>, q, depth, acc),
-    do: mask_attrs(rest, q, depth, [<<c>> | acc])
-
-  defp join_masked(acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+  @doc """
+  Byte offset of the `>` that closes the opening tag at offset `at` (its `<`) of `text`, the size
+  of `text` for an unclosed tag. A `>` in a quoted value or in an expression closes nothing.
+  """
+  @spec tag_end(String.t(), non_neg_integer()) :: non_neg_integer()
+  def tag_end(text, at), do: at + byte_size(heex_masked_attrs(text, at))
 
   @doc """
   `{start, stop}`, the byte offsets of the body of the `name` element whose name ends at
@@ -333,7 +343,7 @@ defmodule Buenzli.Credo.Common.Heex do
         attrs(text, next, stop, [{value, :attr, slice(text, value + 1, code_end)} | acc], flags)
 
       q when q in [?", ?'] ->
-        attrs(text, closing(text, value + 1, q, stop), stop, acc, flags)
+        attrs(text, after_match(text, <<q>>, value + 1, stop), stop, acc, flags)
 
       _ ->
         [word] = Regex.run(~r/\A[^\s>]*/, slice(text, value, stop))

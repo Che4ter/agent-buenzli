@@ -13,10 +13,19 @@ defmodule Ecto.Adapter do
   end
 end
 
+# As `maybe_pmap/2` of Ecto 3.15.0: each preloader in a task, the caller waits.
+defmodule Ecto.Repo.Preloader do
+  def run(preloaders) do
+    results = preloaders |> Task.async_stream(& &1.()) |> Enum.map(fn {:ok, result} -> result end)
+    {:ok, results}
+  end
+end
+
 defmodule Buenzli.QueryBudgetTest do
   use ExUnit.Case, async: true
 
   alias Buenzli.QueryBudget
+  alias Ecto.Repo.Preloader
 
   @event [:sample_app, :repo, :query]
 
@@ -53,6 +62,28 @@ defmodule Buenzli.QueryBudgetTest do
 
     assert QueryBudget.count(agent, query, event: event, expect_none: true) == 0
     assert QueryBudget.count(agent, in_agent, event: event, sources: true) == {1, ["notes"]}
+  end
+
+  test "counts the preloads that Ecto runs in tasks, also those in a preload", %{agent: agent} do
+    query = fn -> query(@event) end
+    nested = fn -> Preloader.run([query, query]) end
+
+    assert QueryBudget.count(
+             agent,
+             in_agent(agent, fn -> Preloader.run([query, nested]) end),
+             event: @event
+           ) == 3
+  end
+
+  test "leaves out a task that the process starts itself", %{agent: agent} do
+    own = in_agent(agent, fn -> Task.await(Task.async(fn -> query(@event) end)) end)
+
+    assert QueryBudget.count(agent, own, event: @event, expect_none: true) == 0
+
+    assert QueryBudget.count(agent, fn -> Preloader.run([own]) end,
+             event: @event,
+             expect_none: true
+           ) == 0
   end
 
   test "without an event it counts the queries of every running repo", %{agent: agent} do

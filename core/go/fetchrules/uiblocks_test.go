@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -66,9 +67,9 @@ var realPlaybook = filepath.Join("..", "..", "..")
 func specText(t *testing.T, stacks []string, ui *bool) (string, []string) {
 	t.Helper()
 	app := "demo"
-	cfg := &Config{Core: true, Stacks: stacks, OTPApp: &app}
+	cfg := &projconfig.Config{Core: true, Stacks: stacks, OTPApp: &app}
 	if ui != nil {
-		cfg.Spec = &SpecTable{UI: ui}
+		cfg.Spec = &projconfig.SpecTable{UI: ui}
 	}
 	files, _, notes, err := build(t.TempDir(), cfg, realPlaybook, strings.Repeat("a", 40))
 	if err != nil {

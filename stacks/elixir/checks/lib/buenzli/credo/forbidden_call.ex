@@ -33,7 +33,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
         * `marker` (`"repo-transaction-ok"` or nil): `# <marker>: <reason>` on the line or in
           the comment block directly above exempts; an empty reason does not
         * `locals` (names of imported, unqualified calls), `first_arg_var` (only calls whose
-          first argument is that variable)
+          first argument is that variable, also when it is piped in)
         * `arity` (an integer; absent: every arity): only a call with that many arguments is a
           hit, the piped argument of a pipeline step counted (`job |> Worker.perform()` is
           `perform/1`), a capture by its written arity (`&Worker.perform/1`); TEST-13's row
@@ -172,6 +172,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
       aliases: aliases,
       piped: piped_steps(ast, {aliases, taken}, rules),
       arity_nodes: arity_nodes(ast, rules),
+      piped_in: piped_in(ast),
       taken: taken
     }
 
@@ -309,7 +310,7 @@ defmodule Buenzli.Credo.ForbiddenCall do
       node
       |> Calls.readings(ctx.aliases)
       |> Enum.filter(&arity_ok?(&1, node, rule, ctx.arity_nodes))
-      |> Enum.flat_map(&call_hit(&1, node, Map.get(rule, :calls, []), rule, {stack, ctx.taken}))
+      |> Enum.flat_map(&call_hit(&1, node, Map.get(rule, :calls, []), rule, {stack, ctx}))
       |> Enum.take(1)
     end
   end
@@ -352,21 +353,42 @@ defmodule Buenzli.Credo.ForbiddenCall do
     end
   end
 
-  defp call_hit({:remote, mod, fun, _arity, line}, node, calls, rule, {stack, taken})
+  # `node` with the left side of its pipe as first argument.
+  defp unpiped({form, meta, args} = node, piped_in) when is_list(args) do
+    case piped_in do
+      %{^node => lhs} -> {form, meta, [lhs | args]}
+      _ -> node
+    end
+  end
+
+  defp unpiped(node, _piped_in), do: node
+
+  # Every right-hand step of a `|>` and what is piped into it.
+  defp piped_in(ast) do
+    {_ast, acc} =
+      Macro.prewalk(ast, %{}, fn
+        {:|>, _, [lhs, step]} = node, acc -> {node, Map.put(acc, step, lhs)}
+        node, acc -> {node, acc}
+      end)
+
+    acc
+  end
+
+  defp call_hit({:remote, mod, fun, _arity, line}, node, calls, rule, {stack, ctx})
        when is_binary(mod) do
-    case matched_module(mod, fun, calls, node, taken) do
+    case matched_module(mod, fun, calls, node, ctx.taken) do
       nil ->
         []
 
       full ->
-        if arg_ok?(node, rule) and not skip_in?(rule, full, fun, stack),
+        if arg_ok?(unpiped(node, ctx.piped_in), rule) and not skip_in?(rule, full, fun, stack),
           do: [{line, "#{full}.#{fun}"}],
           else: []
     end
   end
 
-  defp call_hit({:local, name, _arity, line}, node, _calls, rule, _ctx) do
-    if name in Map.get(rule, :locals, []) and arg_ok?(node, rule),
+  defp call_hit({:local, name, _arity, line}, node, _calls, rule, {_stack, ctx}) do
+    if name in Map.get(rule, :locals, []) and arg_ok?(unpiped(node, ctx.piped_in), rule),
       do: [{line, "#{name}"}],
       else: []
   end

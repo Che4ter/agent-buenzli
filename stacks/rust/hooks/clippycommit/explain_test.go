@@ -14,7 +14,7 @@ func TestCommitExplain(t *testing.T) {
 	logs := logLines(t)
 	report := func(ev model.Event) string {
 		rep := explain.New()
-		if got := handleEvent(t.Context(), t, hook{Seams: cargoproj.Seams{Run: s.run}}, ev, model.HookEnv{Explain: rep, DataDir: t.TempDir()}); len(got) != 0 {
+		if got := handleEvent(t.Context(), t, check(cargoproj.Seams{Run: s.run}), ev, model.HookEnv{Explain: rep, DataDir: t.TempDir()}); len(got) != 0 {
 			t.Errorf("explain decided %q", got)
 		}
 		return rep.String()

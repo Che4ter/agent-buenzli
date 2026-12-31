@@ -20,6 +20,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
+	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
@@ -174,7 +175,7 @@ func table(m map[string]any, key string) map[string]any {
 // pathVar is a path as a var of an item: one line of printable characters, its braces doubled so
 // that the setup check shows them.
 func pathVar(s string) string {
-	return strings.NewReplacer("{", "{{", "}", "}}").Replace(cargoproj.OneLine(s, 4096))
+	return strings.NewReplacer("{", "{{", "}", "}}").Replace(notchecked.OneLine(s, 4096))
 }
 
 func logSkip(ctx context.Context, item, workspace, reason string) {

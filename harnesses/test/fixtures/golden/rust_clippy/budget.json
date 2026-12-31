@@ -65,7 +65,7 @@
         "elapsed_max_ms": 15000,
         "context": {
           "event": "PreToolUse",
-          "equals": "Not checked (time): app in the project root. The first build in a new worktree is slower than this hook's budget; run once there: cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples. The next commit continues from what is built."
+          "equals": "Not checked by cargo clippy (time): app in the project root. The first build in a new worktree is slower than this hook's budget; run once there: cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples. The next commit continues from what is built."
         },
         "log": [
           {

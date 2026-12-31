@@ -7,7 +7,7 @@
   "steps": [
     {
       "write": ".claude/rules/a.md",
-      "text": "A"
+      "text": "---\npaths:\n  - \"lib/**\"\n---\n<!-- GENERATED v1 by core/scripts/fetch-rules; do not edit. -->\nA"
     }
   ],
   "calls": [

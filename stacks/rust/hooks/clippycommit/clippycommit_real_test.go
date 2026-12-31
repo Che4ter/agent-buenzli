@@ -97,14 +97,14 @@ func (p *project) reset(t *testing.T) {
 func (p *project) hook(t *testing.T, data string, budget time.Duration) []string {
 	t.Helper()
 	p.calls = nil
-	h := hook{Seams: cargoproj.Seams{Run: func(ctx context.Context, c cargoproj.Call) (cargoproj.Output, error) {
+	h := check(cargoproj.Seams{Run: func(ctx context.Context, c cargoproj.Call) (cargoproj.Output, error) {
 		p.calls = append(p.calls, c)
 		return cargoproj.Run(ctx, c)
-	}}}
+	}})
 	env := model.HookEnv{DataDir: data, Options: model.NewOptions(map[string]any{"budget_ms": json.Number(strconv.FormatInt(budget.Milliseconds(), 10))})}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	d, err := h.handle(ctx, commit(p.root, "git commit -m x"), env)
+	d, err := h.Commit()(ctx, commit(p.root, "git commit -m x"), env)
 	if err != nil || len(d.Block) != 0 {
 		t.Fatalf("handle = %+v, %v; want no error and no block", d, err)
 	}
@@ -223,8 +223,8 @@ func TestRealCommit(t *testing.T) {
 			"tool/src/main.rs": toolNew,
 		})
 		p.expect(t, p.run(t), joined(header, inTool,
-			"Not checked (does not compile): base (base/src/lib.rs:5: mismatched types)",
-			"Not checked (a crate it depends on was not built): app"))
+			"Not checked by cargo clippy (does not compile): base (base/src/lib.rs:5: mismatched types)",
+			"Not checked by cargo clippy (a crate it depends on was not built): app"))
 	})
 	t.Run("a build script that fails", func(t *testing.T) {
 		change(t, map[string]string{
@@ -234,8 +234,8 @@ func TestRealCommit(t *testing.T) {
 			"tool/src/main.rs": toolNew,
 		})
 		p.expect(t, p.run(t), joined(header, inTool,
-			"Not checked (does not compile): base (failed to run custom build command: no such library)",
-			"Not checked (a crate it depends on was not built): app"))
+			"Not checked by cargo clippy (does not compile): base (failed to run custom build command: no such library)",
+			"Not checked by cargo clippy (a crate it depends on was not built): app"))
 	})
 	t.Run("a library whose users no longer compile", func(t *testing.T) {
 		change(t, map[string]string{"base/src/lib.rs": function("renamed")})
@@ -270,7 +270,7 @@ func TestRealCommit(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := p.run(t)
-		if len(got) != 1 || !strings.HasPrefix(got[0], "Not checked (does not compile): base (base/src/lib.rs:") {
+		if len(got) != 1 || !strings.HasPrefix(got[0], "Not checked by cargo clippy (does not compile): base (base/src/lib.rs:") {
 			t.Errorf("got %q, want that base does not compile", got)
 		}
 	})
@@ -301,8 +301,8 @@ func TestRealCommit(t *testing.T) {
 			"tool/src/main.rs": toolNew,
 		})
 		p.expect(t, p.run(t), joined(header, inTool,
-			"Not checked (does not compile): base (failed to run custom build command: no such library)",
-			"Not checked (a crate it depends on was not built): app"))
+			"Not checked by cargo clippy (does not compile): base (failed to run custom build command: no such library)",
+			"Not checked by cargo clippy (a crate it depends on was not built): app"))
 	})
 	t.Run("a denied lint in a library beside a binary", func(t *testing.T) {
 		// The second binary needs a feature that is on by default through another: cargo builds it,
@@ -314,7 +314,7 @@ func TestRealCommit(t *testing.T) {
 			"app/src/lib.rs":     "#![deny(clippy::needless_return)]\n" + realFiles["app/src/lib.rs"] + function("new"),
 		})
 		p.expect(t, p.run(t), joined(header, "- app/src/lib.rs:6: "+returns,
-			"Not checked (a denied lint stopped the build): app (app/src/main.rs, app/src/bin/cli.rs)"))
+			"Not checked by cargo clippy (a denied lint stopped the build): app (app/src/main.rs, app/src/bin/cli.rs)"))
 	})
 	// A limit: cargo takes an alias of the project's configuration before Clippy.
 	t.Run("an alias in place of Clippy", func(t *testing.T) {
@@ -346,7 +346,7 @@ func TestRealTargets(t *testing.T) {
 		write(t, p.root, name, content)
 	}
 	p.expect(t, p.run(t), joined(header, "- tool/src/bin/cli.rs:4: "+returns,
-		"Not checked (a target that this check does not build): tool/benches/b.rs, tool/src/bin/gui.rs"))
+		"Not checked by cargo clippy (a target that this check does not build): tool/benches/b.rs, tool/src/bin/gui.rs"))
 }
 
 // Which of the required features cargo has on without a flag: after a denied lint the message
@@ -380,8 +380,8 @@ func TestRealFeatures(t *testing.T) {
 		t.Fatalf("cargo generate-lockfile: %v: %s", err, out.Stderr)
 	}
 	p.expect(t, p.run(t), joined(header, "- tool/src/lib.rs:3: "+returns,
-		"Not checked (a denied lint stopped the build): tool (tool/src/lib.rs, tool/src/bin/dev.rs, tool/src/bin/own.rs, tool/src/main.rs)",
-		"Not checked (a target that this check does not build): tool/src/bin/declared.rs, tool/src/bin/switched.rs"))
+		"Not checked by cargo clippy (a denied lint stopped the build): tool (tool/src/lib.rs, tool/src/bin/dev.rs, tool/src/bin/own.rs, tool/src/main.rs)",
+		"Not checked by cargo clippy (a target that this check does not build): tool/src/bin/declared.rs, tool/src/bin/switched.rs"))
 }
 
 // The command that the message names when the budget ends is one that cargo takes.
@@ -399,7 +399,7 @@ func TestRealBudget(t *testing.T) {
 		t.Errorf("hook took %v with a budget of 4 s and a build of 60 s", took)
 	}
 	const command = "cargo clippy --locked -p base@0.1.0 -p tool@0.1.0 --lib --bins --tests --examples"
-	p.expect(t, got, joined("Not checked (time): base, tool in the project root."+afterTime+command+continues))
+	p.expect(t, got, joined("Not checked by cargo clippy (time): base, tool in the project root."+afterTime+command+continues))
 	if err := os.Unsetenv("BUILD_SLOWLY"); err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestRealBudget(t *testing.T) {
 	if err != nil || out.Code != 0 {
 		t.Errorf("%s: %v, exit %d: %s", command, err, out.Code, out.Stderr)
 	}
-	p.expect(t, p.run(t), joined("Not checked (a target that this check does not build): tool/src/bin/gui.rs"))
+	p.expect(t, p.run(t), joined("Not checked by cargo clippy (a target that this check does not build): tool/src/bin/gui.rs"))
 }
 
 func TestRealNoClippy(t *testing.T) {

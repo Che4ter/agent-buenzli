@@ -621,3 +621,16 @@ end
 		})
 	}
 }
+
+func TestElixirResolverCallback(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "lib/lending_desk/scanner.ex", "defmodule LendingDesk.Scanner do\n  @callback scan(code :: String.t(), keyword()) ::\n              {:ok, term()} | :error\n"+
+		"  @callback name :: String.t()\n  @callback ready?() :: boolean()\n  @callback long(\n              a :: term(),\n              b :: term(),\n              c :: term()\n            ) :: :ok\nend\n")
+	names := "`LendingDesk.Scanner.scan/2`, `LendingDesk.Scanner.name/0`, `LendingDesk.Scanner.ready?/0`, `LendingDesk.Scanner.long/3`"
+	if fs, ns := check(t, root, specWith([4]string{"-", names, "-", "-"})); len(fs) != 0 || len(ns) != 0 {
+		t.Errorf("callbacks: %s %v, want nothing", texts(fs), ns)
+	}
+	if fs, _ := check(t, root, specWith([4]string{"-", "`LendingDesk.Scanner.scan/3`", "-", "-"})); len(fs) != 1 {
+		t.Errorf("a callback with another arity: %s, want one finding", texts(fs))
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/digest"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
@@ -149,7 +150,19 @@ func scanProject(ctx context.Context, root string, keys map[string]bool, relpath
 	return scan
 }
 
-// add reads one candidate file and records it when it is project-owned.
+// readableHeader reports whether the generated text has the header version this binary reads
+// (core/process/rule-delivery.md section 5: an unknown one is refused).
+func readableHeader(text string) bool {
+	_, version := mdscan.GeneratedHeader(text)
+	return strings.TrimLeft(version, "0") == "1"
+}
+
+// everyPath are the globs of a rule file that neither its `paths:` nor the glob table scopes: it holds
+// for every file.
+var everyPath = []any{"**"}
+
+// add reads one candidate file and records it when it is project-owned, or when it is a generated
+// file without `paths:` (the glob table does not list those).
 func (scan *projectScan) add(ctx context.Context, root, folder, name string, keys map[string]bool, relpaths []string) {
 	matchedKey, isKey := keys[name]
 	rule, err := readInside(folder, filepath.Join(rulesDir(root), filepath.FromSlash(name)))
@@ -159,7 +172,8 @@ func (scan *projectScan) add(ctx context.Context, root, folder, name string, key
 		}
 		return
 	}
-	if generated(rule.text) {
+	isGenerated := generated(rule.text)
+	if isGenerated && (isKey || !readableHeader(rule.text)) {
 		return
 	}
 	text := ""
@@ -174,7 +188,15 @@ func (scan *projectScan) add(ctx context.Context, root, folder, name string, key
 	}
 	patterns, reason := frontmatterPaths(rule)
 	if reason != "" {
-		skipProjectRule(ctx, root, name, reason)
+		if !isGenerated {
+			skipProjectRule(ctx, root, name, reason)
+		}
+		return
+	}
+	switch {
+	case len(patterns) == 0 && !isKey && !digest.IsName(name): // the table scopes a file it lists
+		patterns = everyPath
+	case isGenerated: // scoped, and the table does not list it: a file its generator no longer writes
 		return
 	}
 	if _, _, ok := firstMatch(patterns, relpaths); ok {
@@ -228,7 +250,7 @@ func readInside(folder, path string) (ruleText, error) {
 // without a closer before a `paths:` line) is a reason to skip the file, never its content. Only
 // the head is read: when it is not the whole file its last line is dropped (it may be cut, and a
 // cut "----" would read as the closer), and a frontmatter that does not end in it is skipped
-// when a `paths:` line is in it.
+// too: the rest may scope the file.
 func frontmatterPaths(rule ruleText) ([]any, string) {
 	text := rule.text
 	if !rule.whole {
@@ -238,7 +260,7 @@ func frontmatterPaths(rule ruleText) ([]any, string) {
 	if !ok {
 		all := strings.Split(text, "\n")
 		switch {
-		case !mdscan.IsDelimiter(all[0]) || !hasPathsLine(all[1:]):
+		case !mdscan.IsDelimiter(all[0]) || rule.whole && !hasPathsLine(all[1:]):
 			return nil, ""
 		case !rule.whole:
 			return nil, "frontmatter over 64 KiB"

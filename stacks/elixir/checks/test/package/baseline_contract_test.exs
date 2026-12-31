@@ -473,8 +473,8 @@ defmodule Buenzli.Package.BaselineContractTest do
      ~S'''
      defmodule Sample.Live do
        def handle_event("edit", %{"id" => id}, socket), do: {:noreply, assign(socket, row: get(id))}
-       def handle_event("a", %{"row" => p}, socket), do: Rows.update_row(socket.assigns.row, p)
-       def handle_event("b", %{"row" => p}, socket), do: Rows.rename_row(socket.assigns.row, p)
+       def handle_event("a", %{"note" => p}, socket), do: Rows.update_row(socket.assigns.row, p)
+       def handle_event("b", %{"note" => p}, socket), do: Rows.rename_row(socket.assigns.row, p)
      end
      ''', []},
     {Buenzli.Credo.HashedDomId, "lib/my_app_web/thing.html.heex",

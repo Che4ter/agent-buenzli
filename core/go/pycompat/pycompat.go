@@ -9,6 +9,9 @@
 //   - UniversalNewlines is Python's text-mode newline translation, SplitLines str.splitlines and
 //     SplitLinesBytes bytes.splitlines: where 0.4.0 split a file into lines, the line numbers and
 //     the written bytes follow these rules, not strings.Split.
+//   - Repr and ReprString are repr of a decoded TOML value and of a string, OSError and DecodeError
+//     the text of a failed operating-system call and of bytes that are not UTF-8: the messages of
+//     fetch-rules, which consumers' scripts pin.
 //   - IsPySpace is str.isspace: the white space fetch-rules strips and the buenzli.toml checks
 //     refuse.
 //

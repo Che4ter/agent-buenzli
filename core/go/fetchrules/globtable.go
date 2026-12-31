@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
 // jsonObject is a decoded JSON object that keeps its key order.
@@ -95,7 +96,7 @@ func numberText(n json.Number) string {
 	case math.IsInf(f, -1):
 		return "-Infinity"
 	}
-	return pyFloat(f)
+	return pycompat.ReprFloat(f)
 }
 
 // dumps is json.dumps(v, indent=2, ensure_ascii=False) of a decoded value.

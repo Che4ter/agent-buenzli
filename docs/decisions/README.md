@@ -1,4 +1,4 @@
-> **Status (2026-12-25):** current — the decision log index (MADR, https://adr.github.io/madr/).
+> **Status (2026-12-30):** current — the decision log index (MADR, https://adr.github.io/madr/).
 
 # Decisions
 
@@ -18,5 +18,6 @@ One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.m
 | ADR-0010 | [Structure rules at code time; review-time rules leave the edit load only on evidence](0010-structure-at-code-time.md) | architecture | accepted | 2026-12-17 |
 | ADR-0011 | [A rule refresh goes on a branch of its own that the project merges](0011-rule-refresh-on-a-branch.md) | architecture | accepted | 2026-12-25 |
 | ADR-0012 | [Rust: a strict lint profile, rustfmt after an edit and Clippy before a commit](0012-rust-lints-and-hooks.md) | architecture | accepted | 2026-12-25 |
+| ADR-0013 | [The core runs every check hook; a stack brings only its tool](0013-one-check-run-for-the-hooks.md) | architecture | accepted | 2026-12-30 |
 
 **Category legend** (every category a record uses is listed here; extend as needed): `architecture`, `process`.

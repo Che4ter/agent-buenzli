@@ -396,3 +396,76 @@ func TestDeclineForAMinor(t *testing.T) {
 		})
 	}
 }
+
+// linked makes a repository with a linked worktree, as `git worktree add` leaves them.
+func linked(t *testing.T) (main, worktree string) {
+	t.Helper()
+	main, worktree = t.TempDir(), t.TempDir()
+	admin := filepath.Join(main, ".git", "worktrees", "w")
+	if err := os.MkdirAll(admin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		filepath.Join(admin, "commondir"): "../..\n",
+		filepath.Join(worktree, ".git"):   "gitdir: " + admin + "\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return main, worktree
+}
+
+// TestStoreDeclineHoldsForTheRepository: a no in one worktree counts in all of them, for the same
+// folder, and is one record; a record that names the worktree, of an earlier version, too.
+func TestStoreDeclineHoldsForTheRepository(t *testing.T) {
+	main, worktree := linked(t)
+	for _, tc := range []struct{ name, in, asked string }{
+		{"no in the worktree", worktree, main},
+		{"no in the main one", main, worktree},
+		{"a folder below", filepath.Join(worktree, "backend"), filepath.Join(main, "backend")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := t.TempDir()
+			if added, err := Decline(data, "core.a", tc.in, ""); !added || err != nil {
+				t.Fatalf("Decline(%s) = %v, %v", tc.in, added, err)
+			}
+			d := loadDeclines(hooklog.Logger{}, data)
+			if !d.Has("core.a", tc.asked) || !d.Has("core.a", tc.in) || d.Has("core.a", t.TempDir()) {
+				t.Errorf("a no in %s: %+v, want it to hold in %s and in no other repository", tc.in, d, tc.asked)
+			}
+			if added, err := Decline(data, "core.a", tc.asked, ""); added || err != nil {
+				t.Errorf("the same no in %s = %v, %v, want no second record", tc.asked, added, err)
+			}
+			if n, err := ResetItem(data, "core.a", tc.asked); n != 1 || err != nil {
+				t.Errorf("ResetItem(%s) = %d, %v, want 1", tc.asked, n, err)
+			}
+		})
+	}
+	t.Run("a record of the worktree's path", func(t *testing.T) {
+		data := t.TempDir()
+		if err := write(data, document{Version: storeVersion, Declined: []record{{Item: "core.a", Root: worktree}}}); err != nil {
+			t.Fatal(err)
+		}
+		if d := loadDeclines(hooklog.Logger{}, data); !d.Has("core.a", main) {
+			t.Errorf("declines = %+v, want core.a declined in %s", d, main)
+		}
+	})
+}
+
+// TestFallbackOfTheMainWorktreeCounts: the project file of the main worktree is read in a linked one.
+func TestFallbackOfTheMainWorktreeCounts(t *testing.T) {
+	main, worktree := linked(t)
+	if _, err := DeclineFallback(main, "core.a", main, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DeclineFallback(worktree, "core.b", worktree, ""); err != nil {
+		t.Fatal(err)
+	}
+	if d := loadAllDeclines(hooklog.Logger{}, "", worktree); d.Len() != 2 || !d.Has("core.a", worktree) || !d.Has("core.b", worktree) {
+		t.Errorf("in the linked worktree: %+v, want core.a and core.b", d)
+	}
+	if d := loadAllDeclines(hooklog.Logger{}, "", main); d.Len() != 1 || !d.Has("core.a", main) {
+		t.Errorf("in the main worktree: %+v, want its own core.a", d)
+	}
+}

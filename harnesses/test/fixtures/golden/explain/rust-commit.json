@@ -68,8 +68,8 @@
             "rust: present (Cargo.toml at @PROJECT@;",
             "clippy_commit",
             "git commit in: @PROJECT@\n",
-            "file: src/lib.rs, 1 changed line\n",
-            "workspace: @PROJECT@ ",
+            "file: src/lib.rs, 1 changed line: ",
+            "workspace: @PROJECT@\n",
             "would run: cargo clippy",
             "shell snapshot: explain takes none",
             "would send: nothing"

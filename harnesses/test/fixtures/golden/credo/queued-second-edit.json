@@ -43,13 +43,13 @@
         "context": {
           "event": "PostToolUse",
           "contains": [
-            "lib/demo_app/a.ex:2: [Other] in a",
-            "lib/demo_app/b.ex:1: [Other] in b"
+            "lib/demo_app/a.ex:2: in a (Other)",
+            "lib/demo_app/b.ex:1: in b (Other)"
           ]
         },
         "log": [
           {
-            "file": "lib/demo_app/b.ex",
+            "unit": "@PROJECT@",
             "outcome": "queued",
             "reason": "lock busy"
           },

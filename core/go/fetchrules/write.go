@@ -20,6 +20,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
@@ -73,7 +74,7 @@ func parseHeader(text string) (gen string, ok bool, err error) {
 
 func header(sha, rel string) string {
 	return fmt.Sprintf("<!-- GENERATED v%d by %s; do not edit. Edit the playbook, or override paths in %s. Sources, in order:\n  %s %s %s\n-->",
-		headerVersion, generator, ConfigName, repoName, sha, rel)
+		headerVersion, generator, projconfig.Name, repoName, sha, rel)
 }
 
 // frontmatter is the output frontmatter: only `paths:`, each a JSON string.
@@ -142,7 +143,7 @@ func readText(path string) (string, error) {
 		return "", osCallFailed(path, "", err)
 	}
 	if !utf8.Valid(data) {
-		return "", &uncaughtError{Name: "UnicodeDecodeError", Text: "'utf-8' codec can't decode " + (&notUTF8Error{data: data}).detail()}
+		return "", &pycompat.DecodeError{Data: data}
 	}
 	return pycompat.UniversalNewlines(string(data)), nil
 }
@@ -188,14 +189,14 @@ func lossyHeaderOf(path string) (string, error) {
 
 // pyJoin joins base and rel: an absolute rel replaces base.
 func pyJoin(base, rel string) string {
-	if isAbs(rel) {
+	if fileio.IsRooted(rel) {
 		return rel
 	}
 	return filepath.Join(base, rel)
 }
 
 // plan is every file the run writes: the rule files and glob-table.json last.
-func plan(ctx context.Context, r WriteRequest, cfg *Config, mode *[2]string, stderr io.Writer) ([]outFile, error) {
+func plan(ctx context.Context, r WriteRequest, cfg *projconfig.Config, mode *[2]string, stderr io.Writer) ([]outFile, error) {
 	root := r.Root
 	playbook, sha, err := locate(ctx, r.RepoBase, cfg, mode, stderr)
 	if err != nil {
@@ -357,7 +358,7 @@ type UmbrellaReader func(mixExs string) (bool, error)
 // file needs `paths` (a core file whose globs name no app, such as the spec rules on docs/, does not).
 // umbrellaReader is Options.UmbrellaReader: nil, a run that needs it is an internal error, never a
 // silent skip.
-func warnUmbrella(umbrellaReader UmbrellaReader, root string, cfg *Config, files []outFile, stderr io.Writer) error {
+func warnUmbrella(umbrellaReader UmbrellaReader, root string, cfg *projconfig.Config, files []outFile, stderr io.Writer) error {
 	if cfg.Elixir == nil || !cfg.Core {
 		return nil
 	}
@@ -385,14 +386,14 @@ func warnUmbrella(umbrellaReader UmbrellaReader, root string, cfg *Config, files
 	slices.Sort(missing)
 	if len(missing) > 0 {
 		fmt.Fprintf(stderr, "fetch-rules: warning: mix.exs has apps_path (an umbrella) and %s sets no [overrides.\"<file>\"] paths for %s; their globs name lib/ and test/ of one app (https://github.com/Che4ter/agent-buenzli/blob/main/core/rules/README.md#elixir-umbrellas)\n",
-			ConfigName, strings.Join(missing, ", "))
+			projconfig.Name, strings.Join(missing, ", "))
 	}
 	return nil
 }
 
 // prepare plans the files and the stale ones, and refuses, before the first write, everything that
 // must not be written or compared.
-func (o Options) prepare(ctx context.Context, r WriteRequest, cfg *Config, mode *[2]string, stderr io.Writer) ([]outFile, []string, error) {
+func (o Options) prepare(ctx context.Context, r WriteRequest, cfg *projconfig.Config, mode *[2]string, stderr io.Writer) ([]outFile, []string, error) {
 	root := r.Root
 	files, err := plan(ctx, r, cfg, mode, stderr)
 	if err != nil {
@@ -480,7 +481,7 @@ func relsOf(files []outFile) []string {
 
 // generate is the rest of a plain or Elixir-mode run after the option checks: prepare, then
 // compare (--check) or write and prune. Returns the exit code.
-func (o Options) generate(ctx context.Context, root string, cfg *Config, opts options, stdout, stderr io.Writer) (int, error) {
+func (o Options) generate(ctx context.Context, root string, cfg *projconfig.Config, opts options, stdout, stderr io.Writer) (int, error) {
 	var mode *[2]string
 	if opts.checkout != "" {
 		mode = &[2]string{opts.checkout, strings.ToLower(opts.sha)}
@@ -490,7 +491,7 @@ func (o Options) generate(ctx context.Context, root string, cfg *Config, opts op
 		return 0, err
 	}
 	if opts.check {
-		regenerate := generator
+		regenerate := "buenzli fetch-rules"
 		if mode != nil {
 			regenerate = "mix buenzli.rules_sync"
 		}

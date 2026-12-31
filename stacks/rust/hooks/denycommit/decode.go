@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
+	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 )
 
 const (
@@ -158,7 +158,7 @@ func errorOf(m message) denyError {
 	if d := details(m); len(d) > 0 {
 		text += " (" + strings.Join(d, "; ") + ")"
 	}
-	return denyError{text: cargoproj.OneLine(text, maxText), through: cargoproj.OneLine(through, maxText), id: strings.Join(id, "\n")}
+	return denyError{text: notchecked.OneLine(text, maxText), through: notchecked.OneLine(through, maxText), id: strings.Join(id, "\n")}
 }
 
 // details is what the labels and the graphs add to the message of an error: the versions of a

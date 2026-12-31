@@ -6,7 +6,8 @@
 // bytewise by name: first the project's own rule files (every regular `*.md` file under
 // `<root>/.claude/rules/`, subfolders included, named by its "/"-separated path there, without a
 // generated header at byte 0 or after its frontmatter), matched by their `paths:` frontmatter as
-// Claude Code reads it (project.go); then the keys of `<root>/.claude/rules/glob-table.json`
+// Claude Code reads it (project.go), a file without them by every edit (Claude Code loads it at the
+// start of the session; the digests, which the session start sends, are left out); then the keys of `<root>/.claude/rules/glob-table.json`
 // (core/process/rule-delivery.md section 5), the generated files: key order in the table is not
 // part of the contract (OQ 37). A table key that is a project file is listed once, as a project
 // file. The walk lists at most MaxProjectEntries folder entries and looks at most at
@@ -16,7 +17,7 @@
 // three times that once decoded, as an invalid byte becomes U+FFFD: 48 MiB);
 // a longer one is read again when it is sent. A file it cannot use (a dot or backslash name, a
 // symlink out of the folder, a link that is not walked, not regular, too large, an unusable
-// `paths:` value, a frontmatter with a `paths:` line that does not end in the head) is skipped and
+// `paths:` value, a frontmatter that does not end in the head) is skipped and
 // logged by name; a cancelled context ends the walk. The globs of one rule share one
 // brace-expansion budget (globs.CompileRule).
 // The table is project data: a key that is not a plain `*.md` file name (no "/", "\", "..",

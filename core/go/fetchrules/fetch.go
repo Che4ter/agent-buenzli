@@ -22,6 +22,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 )
@@ -49,10 +50,30 @@ func (fe fetcher) renameDir(src, dst string) error {
 	return rename(src, dst)
 }
 
+// Error is a fetch or usage error, or a playbook that does not fit the config (exit 2); the refusal
+// of the config itself is a *projconfig.Error.
+type Error struct{ msg string }
+
+func (e *Error) Error() string { return e.msg }
+
+// Kind is errkind.Refused: the message says what was refused.
+func (e *Error) Kind() errkind.Kind { return errkind.Refused }
+
+func errf(format string, a ...any) *Error { return &Error{fmt.Sprintf(format, a...)} }
+
+// MaxReadBytes caps the read of a rule source, a written rule file, the glob table and a cache stamp
+// (rule INPUT-03). A FIFO or a device is never opened for a blocking read (core/go/fileio).
+const MaxReadBytes = 1024 * 1024
+
+// The failures that are not refusals: an operating-system call on a path that failed
+// (pycompat.OSError), bytes that are not UTF-8 (pycompat.DecodeError) and any other step that failed
+// (uncaughtError). fetch-rules prints each as "unexpected <Name>: <text>". Compatibility contract:
+// <Name> is a Python exception name (IsADirectoryError, UnicodeDecodeError, FileNotFoundError, ...)
+// and <text> is its message; kept byte-identical with 0.4.0 output, tests and consumers' scripts pin
+// these bytes, so they never take Go names.
+
 // uncaughtError is a step that failed without a refusal of its own (a malformed archive, a git
-// answer that does not parse, an operating-system call): Main prints it as
-// "unexpected <Name>: <Text>", Name being the exception name of the compatibility contract above
-// osCallError. kind is the kind of the cause when one is known (osCallFailed), else empty.
+// answer that does not parse, an operating-system call). kind is the kind of the cause when one is known (osCallFailed), else empty.
 type uncaughtError struct {
 	Name, Text string
 	kind       errkind.Kind
@@ -68,12 +89,21 @@ func (e *uncaughtError) Kind() errkind.Kind {
 	return e.kind
 }
 
+// unexpectedText is "unexpected <Name>: <text>" for a failure that is not a refusal.
+func unexpectedText(err error) (string, bool) {
+	var step *uncaughtError
+	if errors.As(err, &step) || projconfig.IsReadFailure(err) {
+		return "unexpected " + err.Error(), true
+	}
+	return "", false
+}
+
 // osCallFailed is the uncaughtError of an operating-system call on path that failed with err (path2
 // is the second path of a rename); its text is fixed when the call fails, and it keeps the kind of
 // err.
 func osCallFailed(path, path2 string, err error) error {
-	call := &osCallError{path: path, path2: path2, err: err}
-	name, text, _ := pyExceptionText(call)
+	call := &pycompat.OSError{Path: path, Path2: path2, Err: err}
+	name, text := call.Exception()
 	return &uncaughtError{Name: name, Text: text, kind: call.Kind()}
 }
 
@@ -101,7 +131,9 @@ func runGitWithin(ctx context.Context, timeout time.Duration, dir string, env []
 // gitDidNotRun is the error of the git call args that did not run to its end.
 func gitDidNotRun(err error, timeout time.Duration, args []string) error {
 	switch {
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	case errors.Is(err, context.Canceled):
+		return errf("git %s was interrupted", gitrun.Subcommand(args))
+	case errors.Is(err, context.DeadlineExceeded):
 		return errf("git %s timed out after %s", gitrun.Subcommand(args), timeout)
 	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, syscall.ENOENT):
 		return osCallFailed("git", "", syscall.ENOENT)
@@ -154,7 +186,7 @@ func ResolveRepo(base, repo string) string { return resolveRepo(base, repo) }
 // resolveRepo returns repo with a relative local path taken relative to root; URLs and scp-style
 // names stay.
 func resolveRepo(root, repo string) string {
-	if strings.Contains(repo, "://") || isAbs(repo) || schemeLikeRe.MatchString(repo) {
+	if strings.Contains(repo, "://") || fileio.IsRooted(repo) || schemeLikeRe.MatchString(repo) {
 		return repo
 	}
 	return filepath.Join(root, repo)
@@ -181,15 +213,15 @@ func resolveRef(ctx context.Context, repo, ref string, stderr io.Writer) (string
 	for _, name := range names {
 		if sha, ok := byRef[name]; ok {
 			if strings.HasPrefix(name, "refs/heads/") {
-				fmt.Fprintf(stderr, "fetch-rules: warning: ref %s is a branch; the result moves with it. Pin a full sha or a tag so --check is reproducible.\n", pyReprStr(ref))
+				fmt.Fprintf(stderr, "fetch-rules: warning: ref %s is a branch; the result moves with it. Pin a full sha or a tag so --check is reproducible.\n", pycompat.ReprString(ref))
 			}
 			return strings.ToLower(sha), nil
 		}
 	}
 	if abbrevRe.MatchString(ref) {
-		return "", errf("ref %s is an abbreviated sha: use the full 40-character sha or a tag", pyReprStr(ref))
+		return "", errf("ref %s is an abbreviated sha: use the full 40-character sha or a tag", pycompat.ReprString(ref))
 	}
-	return "", errf("ref %s not found in %s", pyReprStr(ref), repo)
+	return "", errf("ref %s not found in %s", pycompat.ReprString(ref), repo)
 }
 
 // neededPaths are the playbook folders to read; stacks/elixir never (its files are the mix task's).
@@ -269,7 +301,7 @@ func cacheOK(ctx context.Context, dest, p string) (bool, error) {
 		return false, nil
 	}
 	if !utf8.Valid(data) {
-		return false, &uncaughtError{Name: "UnicodeDecodeError", Text: "'utf-8' codec can't decode " + (&notUTF8Error{data: data}).detail()}
+		return false, &pycompat.DecodeError{Data: data}
 	}
 	stamped := pyStrip(string(data))
 	if fi, err := os.Stat(filepath.Join(dest, p)); err != nil || !fi.IsDir() || !hex40.MatchString(stamped) {
@@ -429,7 +461,7 @@ func presentFolders(ctx context.Context, bare, repo, sha string, missing []strin
 			}
 			cause := ""
 			if strings.HasPrefix(p, "stacks/") {
-				cause = ": " + noSuchStack + "; raise `ref` in " + ConfigName + " to a release that has it"
+				cause = ": " + noSuchStack + "; raise `ref` in " + projconfig.Name + " to a release that has it"
 			}
 			return nil, errf("%s/ does not exist at %s of %s%s", p, sha, repo, cause)
 		}
@@ -500,11 +532,11 @@ func (fe fetcher) placeFolder(ctx context.Context, dest, out, p, sha, want strin
 func inside(base, rel string) error {
 	base = fileio.Lenient(base)
 	p := rel
-	if !isAbs(rel) {
+	if !fileio.IsRooted(rel) {
 		p = filepath.Join(base, rel)
 	}
 	if !fileio.Within(base, fileio.Lenient(p)) {
-		return errf("path %s resolves outside %s", pyReprStr(rel), base)
+		return errf("path %s resolves outside %s", pycompat.ReprString(rel), base)
 	}
 	return nil
 }
@@ -546,33 +578,33 @@ func extractTar(r io.Reader, dest string) error {
 		}
 		orig := strings.TrimRight(hdr.Name, "/")
 		name := strings.TrimLeft(orig, "/")
-		if isAbs(name) {
-			return filterError("AbsolutePathError", fmt.Sprintf("member %s has an absolute path", pyReprStr(orig)))
+		if fileio.IsRooted(name) {
+			return filterError("AbsolutePathError", fmt.Sprintf("member %s has an absolute path", pycompat.ReprString(orig)))
 		}
 		target := fileio.Lenient(filepath.Join(destReal, filepath.FromSlash(name)))
 		if !fileio.Within(destReal, target) {
-			return filterError("OutsideDestinationError", fmt.Sprintf("%s would be extracted to %s, which is outside the destination", pyReprStr(orig), pyReprStr(target)))
+			return filterError("OutsideDestinationError", fmt.Sprintf("%s would be extracted to %s, which is outside the destination", pycompat.ReprString(orig), pycompat.ReprString(target)))
 		}
 		switch hdr.Typeflag {
 		case tar.TypeSymlink:
-			if isAbs(hdr.Linkname) {
-				return filterError("AbsoluteLinkError", fmt.Sprintf("%s is a link to an absolute path", pyReprStr(orig)))
+			if fileio.IsRooted(hdr.Linkname) {
+				return filterError("AbsoluteLinkError", fmt.Sprintf("%s is a link to an absolute path", pycompat.ReprString(orig)))
 			}
 			linkTarget := fileio.Lenient(filepath.Join(destReal, filepath.FromSlash(path.Dir(name)), filepath.FromSlash(hdr.Linkname)))
 			if !fileio.Within(destReal, linkTarget) {
-				return filterError("LinkOutsideDestinationError", fmt.Sprintf("%s would link to %s, which is outside the destination", pyReprStr(orig), pyReprStr(linkTarget)))
+				return filterError("LinkOutsideDestinationError", fmt.Sprintf("%s would link to %s, which is outside the destination", pycompat.ReprString(orig), pycompat.ReprString(linkTarget)))
 			}
 		case tar.TypeLink:
-			if isAbs(hdr.Linkname) {
-				return filterError("AbsoluteLinkError", fmt.Sprintf("%s is a link to an absolute path", pyReprStr(orig)))
+			if fileio.IsRooted(hdr.Linkname) {
+				return filterError("AbsoluteLinkError", fmt.Sprintf("%s is a link to an absolute path", pycompat.ReprString(orig)))
 			}
 			linkTarget := fileio.Lenient(filepath.Join(destReal, filepath.FromSlash(hdr.Linkname)))
 			if !fileio.Within(destReal, linkTarget) {
-				return filterError("LinkOutsideDestinationError", fmt.Sprintf("%s would link to %s, which is outside the destination", pyReprStr(orig), pyReprStr(linkTarget)))
+				return filterError("LinkOutsideDestinationError", fmt.Sprintf("%s would link to %s, which is outside the destination", pycompat.ReprString(orig), pycompat.ReprString(linkTarget)))
 			}
 		case tar.TypeReg, tar.TypeDir:
 		default:
-			return filterError("SpecialFileError", fmt.Sprintf("%s is a special file", pyReprStr(orig)))
+			return filterError("SpecialFileError", fmt.Sprintf("%s is a special file", pycompat.ReprString(orig)))
 		}
 		if err := extractMember(tr, hdr, root, filepath.Clean(filepath.FromSlash(name)), destReal); err != nil {
 			return err
@@ -668,7 +700,7 @@ func localCheckout(ctx context.Context, checkout, ref string, paths []string, la
 		return "", err
 	}
 	if code != 0 || pyStrip(wantOut) != head {
-		return "", errf("ref %s does not match HEAD (%s) of %s: check out the configured ref there", pyReprStr(ref), head[:min(12, len(head))], named)
+		return "", errf("ref %s does not match HEAD (%s) of %s: check out the configured ref there", pycompat.ReprString(ref), head[:min(12, len(head))], named)
 	}
 	// Only the folders the build reads count; a bytecode cache inside one cannot change the
 	// output either. A read folder that was deleted shows as ` D` lines, so every read path goes to
@@ -704,7 +736,7 @@ func localCheckout(ctx context.Context, checkout, ref string, paths []string, la
 
 // locate returns the playbook dir and sha. mode is {checkout, sha} in Elixir mode, which ignores
 // BUENZLI_CHECKOUT and the cache: the dependency checkout is the only source.
-func locate(ctx context.Context, root string, cfg *Config, mode *[2]string, stderr io.Writer) (string, string, error) {
+func locate(ctx context.Context, root string, cfg *projconfig.Config, mode *[2]string, stderr io.Writer) (string, string, error) {
 	paths := neededPaths(cfg.Stacks, cfg.Core)
 	if mode != nil {
 		sha, err := localCheckout(ctx, mode[0], mode[1], paths, "the dependency checkout", ": run `mix deps.get` (mix.lock pins the playbook there)")

@@ -10,7 +10,6 @@ import (
 )
 
 func TestOutputOverTheCapIsNotRead(t *testing.T) {
-	logs := logLines(t)
 	bin := t.TempDir()
 	// a go that prints more than outputCap of go vet -json output
 	script := "#!/bin/sh\n/usr/bin/env head -c 2000000 /dev/zero >&2\n"
@@ -22,11 +21,6 @@ func TestOutputOverTheCapIsNotRead(t *testing.T) {
 	run, err := goTools{}.vet(t.Context(), dir, "example.com/m")
 	if !errors.Is(err, errCut) {
 		t.Fatalf("vet = %d bytes of stderr, %v, want %v", len(run.stderr), err, errCut)
-	}
-	toolSkip(t.Context(), dir, "vet", ".", err)
-	recs := logs()
-	if len(recs) != 1 || recs[0]["outcome"] != "skipped" || recs[0]["reason"] != "output over the cap" {
-		t.Errorf("log = %v, want one skipped line with reason %q", recs, "output over the cap")
 	}
 }
 

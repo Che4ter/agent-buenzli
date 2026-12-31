@@ -90,7 +90,7 @@ func (w Wiring) Main(ctx context.Context, args []string, stdin io.Reader, stdout
 	case "explain":
 		return w.explainCmd(ctx, exeHooksDir, args[1:], stdin, stdout, stderr)
 	case "setup":
-		return setupCmd(ctx, args[1:], stdout, stderr)
+		return setupCmd(ctx, args[1:], w.SetupDetectors, stdout, stderr)
 	case "fetch-rules":
 		return fetchrules.Options{Inits: w.Inits, UmbrellaReader: w.UmbrellaReader}.Main(ctx, args[1:], stdout, stderr)
 	case "spec-check":

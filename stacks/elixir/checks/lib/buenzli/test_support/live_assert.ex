@@ -7,11 +7,15 @@ if Code.ensure_loaded?(Phoenix.LiveView.LiveStream) do
     `capture_renders/2` attaches to `[:phoenix, :live_view, :render, :start]` (emitted
     in the LiveView process with `%{socket: socket, force?: _, changed?: _}`,
     `deps/phoenix_live_view/lib/phoenix_live_view/channel.ex`) and records, per render
-    of the given LiveView, the changed assign keys and the pending stream operations:
+    of the given LiveView or of a LiveComponent in it, the changed assign keys and the pending
+    stream operations:
 
         renders = LiveAssert.capture_renders(view, fn -> send(view.pid, {:clock_tick, clock}) end)
         assert LiveAssert.stream_ops(renders) == %{}          # a tick inserts no rows
         assert LiveAssert.changed_keys(renders) -- [:now] == []
+
+    A LiveComponent that its parent draws has no render event. Its stream operations are read
+    from `[:phoenix, :live_component, :update, :stop]`, as an entry without changed keys.
 
     It reads `Phoenix.LiveView.LiveStream`'s `inserts`, `deletes` and `reset?` fields,
     which are private (`@moduledoc false`); this package's own test
@@ -28,7 +32,10 @@ if Code.ensure_loaded?(Phoenix.LiveView.LiveStream) do
     # `:telemetry` is an optional dependency of the package (LiveView brings it).
     @compile {:no_warn_undefined, :telemetry}
 
-    @event [:phoenix, :live_view, :render, :start]
+    @events [
+      [:phoenix, :live_view, :render, :start],
+      [:phoenix, :live_component, :update, :stop]
+    ]
 
     @type render :: %{
             changed: [atom()],
@@ -50,7 +57,7 @@ if Code.ensure_loaded?(Phoenix.LiveView.LiveStream) do
       id = {__MODULE__, ref}
 
       :ok =
-        :telemetry.attach(id, @event, &__MODULE__.handle_render/4, %{
+        :telemetry.attach_many(id, @events, &__MODULE__.handle_render/4, %{
           pid: pid,
           test: self(),
           ref: ref
@@ -67,7 +74,16 @@ if Code.ensure_loaded?(Phoenix.LiveView.LiveStream) do
       collect(ref, [])
     end
 
+    # `sockets` are the components as `update/2` left them (`Phoenix.LiveView.Diff`, 1.2.18). Only
+    # an update by the parent names them; any other one is followed by a render event of its own.
     @doc false
+    def handle_render([_, :live_component | _], _measurements, metadata, config) do
+      if self() == config.pid do
+        for socket <- Map.get(metadata, :sockets, []),
+            do: send(config.test, {config.ref, %{summarize(socket) | changed: []}})
+      end
+    end
+
     def handle_render(_event, _measurements, %{socket: socket}, %{pid: pid, test: test, ref: ref}) do
       if self() == pid, do: send(test, {ref, summarize(socket)})
     end

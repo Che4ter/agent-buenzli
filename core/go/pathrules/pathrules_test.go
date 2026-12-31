@@ -128,7 +128,7 @@ func TestMatchedSkippedKeysAreLoggedInTableOrder(t *testing.T) {
 func TestMalformedTableIsNoMatchLoggedOncePerCall(t *testing.T) {
 	for _, table := range []string{"{not json", `["a.md"]`, `"x"`, "null", `{"a.md": ["**"]} trailing`, `{"a.md": ["**"]`, "\xff"} {
 		t.Run(fmt.Sprintf("%q", table), func(t *testing.T) {
-			root, logPath := newProject(t, table, map[string]string{"a.md": "A"})
+			root, logPath := newProject(t, table, map[string]string{"a.md": generatedRule("lib/**", "A")})
 			if got := Matched(context.Background(), root, []string{"lib/a.ex"}); len(got) != 0 {
 				t.Errorf("%q: matched %v", table, got)
 			}
@@ -146,7 +146,7 @@ func TestMalformedTableIsNoMatchLoggedOncePerCall(t *testing.T) {
 			}
 		})
 	}
-	root, _ := newProject(t, nil, map[string]string{"a.md": "A"}) // no table at all
+	root, _ := newProject(t, nil, map[string]string{"a.md": generatedRule("lib/**", "A")}) // no table at all
 	if got := Matched(context.Background(), root, []string{"lib/a.ex"}); len(got) != 0 {
 		t.Errorf("no table: %v", got)
 	}

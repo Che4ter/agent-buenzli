@@ -42,7 +42,7 @@ func TestFifoRuleSkipped(t *testing.T) {
 }
 
 func TestFifoGlobTableIsNoMatch(t *testing.T) {
-	root, logPath := newProject(t, nil, map[string]string{"a.md": "A"})
+	root, logPath := newProject(t, nil, map[string]string{"a.md": generatedRule("lib/**", "A")})
 	if err := syscall.Mkfifo(filepath.Join(root, ".claude", "rules", Table), 0o644); err != nil {
 		t.Skip("no fifo:", err)
 	}

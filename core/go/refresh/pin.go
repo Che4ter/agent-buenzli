@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 )
 
@@ -17,9 +17,9 @@ const maxRefLines = 8
 // refSteps is the move of a `ref` to the release tag to, by hand.
 func refSteps(to string) []string {
 	return []string{
-		fmt.Sprintf("set ref = %q in %s", to, fetchrules.ConfigName),
+		fmt.Sprintf("set ref = %q in %s", to, projconfig.Name),
 		"run `buenzli fetch-rules --root .`",
-		"commit " + fetchrules.ConfigName + " and .claude/rules/",
+		"commit " + projconfig.Name + " and .claude/rules/",
 	}
 }
 
@@ -29,10 +29,10 @@ func refSteps(to string) []string {
 func replaceRef(data []byte, to string) ([]byte, error) {
 	var before map[string]any
 	if _, err := tomlfile.Decode(string(data), &before); err != nil {
-		return nil, fmt.Errorf("read %s: %w", fetchrules.ConfigName, err)
+		return nil, fmt.Errorf("read %s: %w", projconfig.Name, err)
 	}
 	refused := func(reason string) error {
-		return &Refused{Reason: fetchrules.ConfigName + reason, Steps: refSteps(to)}
+		return &Refused{Reason: projconfig.Name + reason, Steps: refSteps(to)}
 	}
 	old, ok := before["ref"].(string)
 	if !ok {

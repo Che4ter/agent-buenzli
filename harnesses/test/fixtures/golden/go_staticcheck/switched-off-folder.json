@@ -71,7 +71,7 @@
         "exit": 0,
         "context": {
           "event": "PreToolUse",
-          "equals": "staticcheck on the Go lines this commit changes:\na.go:3: value never used (SA4006)"
+          "equals": "staticcheck on the Go lines this commit changes:\n- a.go:3: value never used (SA4006)"
         },
         "log": [
           {

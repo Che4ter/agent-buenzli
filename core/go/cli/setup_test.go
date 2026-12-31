@@ -236,6 +236,43 @@ func TestCLIResetInPluginSessionClearsTheProjectFallback(t *testing.T) {
 	}
 }
 
+// TestCLIResetInALinkedWorktree: the project file of the main worktree counts there, so a reset clears
+// it too, and names the folder of a file it cannot read.
+func TestCLIResetInALinkedWorktree(t *testing.T) {
+	main, worktree := t.TempDir(), t.TempDir()
+	admin := filepath.Join(main, ".git", "worktrees", "w")
+	if err := os.MkdirAll(admin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		filepath.Join(admin, "commondir"): "../..\n",
+		filepath.Join(worktree, ".git"):   "gitdir: " + admin + "\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(worktree)
+	t.Setenv("BUENZLI_PROJECT_ROOT", worktree)
+	t.Setenv("CLAUDE_PLUGIN_DATA", "")
+	t.Setenv("PLUGIN_DATA", "")
+	for _, dir := range []string{main, worktree} {
+		if code, _, errb := runSetup(t, "decline", "core.a", "--project-dir", dir); code != 0 {
+			t.Fatalf("decline in %s: %d %q", dir, code, errb)
+		}
+	}
+	if code, out, errb := runSetup(t, "reset"); code != 0 || !strings.HasPrefix(out, "forgot 2 declined items\n") {
+		t.Errorf("reset: %d %q %q, want both forgotten", code, out, errb)
+	}
+	damaged := filepath.Join(main, ".claude", "buenzli-setup-declines")
+	if err := os.WriteFile(damaged, []byte(strings.Repeat("x", setup.MaxStoreBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errb := runSetup(t, "reset", "core.a"); code != 2 || !strings.Contains(errb, filepath.Base(main)) {
+		t.Errorf("reset core.a: %d %q, want 2 and the command for %s", code, errb, main)
+	}
+}
+
 func TestResetWithoutDataDirSaysSo(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data")
 	t.Chdir(t.TempDir()) // outside any Git worktree, where BUENZLI_PROJECT_ROOT applies
@@ -405,6 +442,19 @@ func TestDeclineFor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if code, _, errOut := runSetup(t, append(args, "--data-dir", data)...); code != 2 || !strings.Contains(errOut, "--for") {
 				t.Errorf("setup %q = %d, %q, want 2 and a line on --for", args, code, errOut)
+			}
+		})
+	}
+}
+
+func TestDeclineRefusesAnUnknownItem(t *testing.T) {
+	w := Wiring{SetupDetectors: map[string]setup.Detector{"go.code_globs": nil}}
+	for item, want := range map[string]int{"core.docs": 0, "core.stacks_off": 0, "go.code_globs": 0, "core.dosc": 2, "go.docs": 2} {
+		t.Run(item, func(t *testing.T) {
+			var out, errb bytes.Buffer
+			args := []string{"setup", "decline", item, "--data-dir", t.TempDir()}
+			if code := w.Main(t.Context(), args, strings.NewReader(""), &out, &errb); code != want {
+				t.Errorf("Main(%q) = %d, stderr %q; want %d", args, code, errb.String(), want)
 			}
 		})
 	}

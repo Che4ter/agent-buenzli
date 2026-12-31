@@ -16,6 +16,9 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
+// stacksOff is the id a no to a stack that buenzli.toml leaves out is kept under.
+const stacksOff = "core.stacks_off"
+
 // detectStacks: a stack detected at the Git root (the same folder) whose name `stacks` of that
 // root's buenzli.toml does not list, so fetch-rules delivers none of its rules. The Elixir stack
 // is left to its own items, as in detectConfig, except in a file with `stacks = []`, which switches
@@ -39,30 +42,30 @@ func detectStacks(ctx context.Context, p Probe) (Result, error) {
 	if !cfg.exists {
 		return res, nil
 	}
-	if cfg.stacksErr != nil {
-		return Result{}, cfg.stacksErr
+	if cfg.StacksRefused {
+		return Result{}, errStacksNotStrings
 	}
 	var missing []string
 	for _, name := range stacksAt(p, root) {
-		if !slices.Contains(cfg.stacks, name) {
+		if !cfg.Lists(name) {
 			missing = append(missing, name)
 		}
 	}
-	needsElixir := len(missing) > 0 || cfg.hasRepo || cfg.hasRef
-	if elixirAt(p, root) && (cfg.stacksSet && len(cfg.stacks) == 0 || !cfg.stacksSet && needsElixir) {
+	needsElixir := len(missing) > 0 || cfg.HasRepo || cfg.HasRef
+	if elixirAt(p, root) && (cfg.NoStacks() || !cfg.HasStacks && needsElixir) {
 		missing = append([]string{"elixir"}, missing...)
 	}
 	switch {
 	case len(missing) > 0:
 		res.Missing = true
 		res.Vars = missingStacks(cfg, missing)
-		if cfg.stacksSet && len(cfg.stacks) == 0 {
+		if cfg.NoStacks() {
 			// More than the rules is missing then, so a no to the rules alone does not cover it.
 			res.Vars["problem"] += " The empty list also switches off any hooks of that stack."
-			res.DeclineAs = "core.stacks_off"
+			res.DeclineAs = stacksOff
 		}
 		res.Vars["fix"] = olderPinFix(ctx, p, root, cfg, missing, res.Vars["fix"])
-	case !cfg.stacksSet && cfg.hasRepo && cfg.hasRef:
+	case !cfg.HasStacks && cfg.HasRepo && cfg.HasRef:
 		res.Missing = true
 		res.Vars = map[string]string{
 			"problem": "The buenzli.toml at {root} has `repo` and `ref` but no `stacks`, so fetch-rules refuses it and no rules are delivered.",
@@ -92,7 +95,7 @@ func elixirAt(p Probe, root string) bool {
 const exampleConfig = "https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/buenzli.toml.example"
 
 // missingStacks is the text for the stacks to add. What else the edit needs depends on whether the
-// resulting list holds elixir (fetchrules' config check: then `otp_app` with the core rules, no
+// resulting list holds elixir (the check of projconfig: then `otp_app` with the core rules, no
 // `repo` or `ref`, and the Mix task writes every stack's rules) or not (`repo` and `ref`).
 func missingStacks(cfg configState, missing []string) map[string]string {
 	names := quotedList(missing)
@@ -105,7 +108,7 @@ func missingStacks(cfg configState, missing []string) map[string]string {
 
 // listsElixir reports whether `stacks` holds elixir once missing is added.
 func listsElixir(cfg configState, missing []string) bool {
-	return slices.Contains(missing, "elixir") || slices.Contains(cfg.stacks, "elixir")
+	return slices.Contains(missing, "elixir") || cfg.Lists("elixir")
 }
 
 // stackEdits are the edits of the buenzli.toml that add the missing stacks, and the run that then
@@ -113,27 +116,27 @@ func listsElixir(cfg configState, missing []string) bool {
 func stackEdits(cfg configState, missing []string) ([]string, string) {
 	names := quotedList(missing)
 	edits := []string{"add " + names + " to `stacks`"}
-	if !cfg.stacksSet {
+	if !cfg.HasStacks {
 		edits = []string{"add `stacks = [" + names + "]`"}
 	}
 	command := "{buenzli} fetch-rules --root {root}"
 	if listsElixir(cfg, missing) {
 		command = "mix buenzli.rules_sync in {root}"
-		if !cfg.coreOff && !cfg.hasOTPApp {
+		if !cfg.CoreOff && !cfg.HasOTPApp {
 			edits = append(edits, "add `otp_app = \"<app>\"` (the `app:` of mix.exs)")
 		}
-		if cfg.hasRepo || cfg.hasRef {
+		if cfg.HasRepo || cfg.HasRef {
 			edits = append(edits, "remove "+repoAndRef(cfg))
 		}
-		if !cfg.hasElixirFiles {
+		if len(cfg.ElixirFiles) == 0 {
 			edits = append(edits, "add the [[elixir.files]] rule entries of "+exampleConfig+" (not its modules), with the app's name for demo_app")
 		}
 	} else {
 		edits = append(edits, elixirOnly(cfg)...)
-		if !cfg.hasRepo {
+		if !cfg.HasRepo {
 			edits = append(edits, "add `repo = \""+fetchrules.DefaultRepo+"\"`")
 		}
-		if !cfg.hasRef {
+		if !cfg.HasRef {
 			edits = append(edits, "add `ref = \"<tag>\"` (<tag>: the newest release tag, not a -rc one)")
 		}
 	}
@@ -147,7 +150,7 @@ func stackEdits(cfg configState, missing []string) ([]string, string) {
 func olderPinFix(ctx context.Context, p Probe, root string, cfg configState, missing []string, today string) string {
 	// The pin that holds after the edits: a list with elixir loses `ref`, and mix.lock pins.
 	elixir := listsElixir(cfg, missing)
-	pin, ref, kept := cfg.ref, cfg.ref, "`ref`"
+	pin, ref, kept := cfg.Ref, cfg.Ref, "`ref`"
 	if elixir {
 		pin, ref, kept = "", "", "the tag of `buenzli_elixir` in mix.exs"
 		if read, ok := p.pinned["elixir"]; ok {
@@ -259,10 +262,10 @@ func quotedList(names []string) string {
 // elixir.
 func elixirOnly(cfg configState) []string {
 	var edits []string
-	if cfg.hasOTPApp {
+	if cfg.HasOTPApp {
 		edits = append(edits, "remove `otp_app`")
 	}
-	if cfg.hasElixirTable {
+	if cfg.HasElixir {
 		edits = append(edits, "remove the [elixir] tables")
 	}
 	return edits

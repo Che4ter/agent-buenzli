@@ -9,10 +9,10 @@ import "github.com/Che4ter/agent-buenzli/core/go/versions"
 // pinnedVersion is the version the config at root pins: its `ref`, else the first non-empty answer
 // of a reader (readers, by stack) of a listed stack. "" when none is known.
 func pinnedVersion(readers map[string]func(root string) (string, error), root string, cfg configState) (string, error) {
-	if cfg.ref != "" {
-		return cfg.ref, nil
+	if cfg.Ref != "" {
+		return cfg.Ref, nil
 	}
-	for _, stack := range cfg.stacks {
+	for _, stack := range cfg.Stacks {
 		f, ok := readers[stack]
 		if !ok {
 			continue

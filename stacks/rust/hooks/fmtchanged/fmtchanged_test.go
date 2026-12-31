@@ -16,7 +16,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/Che4ter/agent-buenzli/core/go/changes"
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
@@ -39,6 +38,9 @@ const (
 	noCheckOnStdin = "The `--check` option is not supported with standard input.\n"
 	notAMember     = "error: current package believes it's in a workspace when it's not:\ncurrent:   /w/ws/stray/Cargo.toml\nworkspace: /w/ws/Cargo.toml\n"
 )
+
+// header starts the list of findings.
+const header = "rustfmt on the Rust lines this change touches (format those lines; cargo fmt formats the whole package):"
 
 const manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
 
@@ -108,7 +110,7 @@ func answering(code int, stdout, stderr string) *fake {
 
 func handle(t *testing.T, f *fake, ev model.Event, env model.HookEnv) []string {
 	t.Helper()
-	d, err := hook{Seams: cargoproj.Seams{Run: f.run}}.handle(t.Context(), ev, env)
+	d, err := check(cargoproj.Seams{Run: f.run}).Edits()(t.Context(), ev, env)
 	if err != nil || len(d.Block) != 0 {
 		t.Fatalf("handle = %+v, %v; want no error and no block", d, err)
 	}
@@ -220,7 +222,7 @@ func TestFmtOldHunkSilent(t *testing.T) {
 		t.Errorf("handle = %q, want silence for a hunk on an unchanged line", got)
 	}
 	if recs := logs(); !hasRecord(recs, "outcome", "checked") {
-		t.Errorf("log = %v, want a checked record", recs)
+		t.Errorf("log = %v, want the run", recs)
 	}
 }
 
@@ -231,7 +233,7 @@ func TestFmtHunkOnChangedLine(t *testing.T) {
 	out := "Diff in <stdin>:1:\n fn a() {\n-    let b = 1;\n-    let c=2;\n+x\n     let d = 3;\nDiff in <stdin>:8:\n-    let h=7;\n+y\n"
 	f := answering(0, out, "")
 	ev := edit(root, "let c=2;", "src/lib.rs")
-	want := []string{header + "\n- src/lib.rs: lines 2-3 are not formatted as rustfmt formats them" + footer}
+	want := []string{header + "\n- src/lib.rs: lines 2-3 are not formatted as rustfmt formats them"}
 	if diff := cmp.Diff(want, handle(t, f, ev, env)); diff != "" {
 		t.Errorf("first run (-want +got):\n%s", diff)
 	}
@@ -264,7 +266,7 @@ func TestFmtLinesText(t *testing.T) {
 			}
 			root := tree(t, map[string]string{"Cargo.toml": manifest, "src/lib.rs": text})
 			got := handle(t, answering(0, tc.out, ""), edit(root, tc.changed, "src/lib.rs"), model.HookEnv{})
-			if diff := cmp.Diff([]string{header + "\n- src/lib.rs: " + tc.want + footer}, got); diff != "" {
+			if diff := cmp.Diff([]string{header + "\n- src/lib.rs: " + tc.want}, got); diff != "" {
 				t.Errorf("context (-want +got):\n%s", diff)
 			}
 		})
@@ -282,7 +284,7 @@ func TestFmtPostShell(t *testing.T) {
 	}
 	ev := model.Event{Kind: model.PostShell, Cwd: root, Root: root, Edits: []model.EditedFile{{Path: filepath.Join(root, "src", "lib.rs"), ByDiff: true}}}
 	got := handle(t, answering(0, hunkAt(3)+hunkAt(8), ""), ev, model.HookEnv{})
-	if diff := cmp.Diff([]string{header + "\n- src/lib.rs: line 8 is not formatted as rustfmt formats it" + footer}, got); diff != "" {
+	if diff := cmp.Diff([]string{header + "\n- src/lib.rs: line 8 is not formatted as rustfmt formats it"}, got); diff != "" {
 		t.Errorf("context (-want +got):\n%s", diff)
 	}
 }
@@ -448,12 +450,11 @@ func TestFmtNotAProjectFile(t *testing.T) {
 	tests := []struct {
 		name, root, file, reason string
 	}{
-		{"no package", root, "plain/a.rs", "no_package"},
-		{"build folder", root, "app/target/debug/x.rs", "build_folder"},
-		{"virtual manifest", root, "ws/a.rs", "no_package"},
-		{"outside the project root", app, "elsewhere/src/a.rs", "outside"},
-		{"outside the working folder", "", "elsewhere/src/a.rs", "outside"},
-		{"not there", root, "app/src/gone.rs", "missing"},
+		{"no package", root, "plain/a.rs", "no package"},
+		{"build folder", root, "app/target/debug/x.rs", "build folder"},
+		{"virtual manifest", root, "ws/a.rs", "no package"},
+		{"outside the project root", app, "elsewhere/src/a.rs", "outside the project root"},
+		{"not there", root, "app/src/gone.rs", "not there"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -499,20 +500,10 @@ func TestFmtVendored(t *testing.T) {
 	})
 	logs := logLines(t)
 	f := &fake{}
-	var lookups []string
-	h := hook{
-		Seams: cargoproj.Seams{Run: f.run},
-		changed: func(_ context.Context, _ string, e model.EditedFile, _ time.Duration) (map[int]bool, bool, error) {
-			lookups = append(lookups, e.Path)
-			return map[int]bool{3: true}, false, nil
-		},
-	}
 	ev := edit(root, "let c=2;", "third_party/a/src/lib.rs", "src/lib.rs", "third_party/b/src/lib.rs")
-	if _, err := h.handle(t.Context(), ev, model.HookEnv{DataDir: t.TempDir()}); err != nil {
-		t.Fatalf("handle = %v", err)
-	}
-	if diff := cmp.Diff([]string{filepath.Join(root, "src", "lib.rs")}, lookups); diff != "" || len(f.calls) != 1 {
-		t.Errorf("calls = %v, looked up (-want +got):\n%s", f.names(), diff)
+	handle(t, f, ev, model.HookEnv{DataDir: t.TempDir()})
+	if len(f.calls) != 1 || f.calls[0].Dir != filepath.Join(root, "src") {
+		t.Errorf("calls = %+v, want one in src", f.calls)
 	}
 	var counted []any
 	for _, r := range logs() {
@@ -525,7 +516,7 @@ func TestFmtVendored(t *testing.T) {
 	}
 	rep := explain.New()
 	handle(t, f, ev, model.HookEnv{DataDir: t.TempDir(), Explain: rep})
-	if got := rep.String(); !strings.Contains(got, filepath.Join("third_party", "a", "src", "lib.rs")+": skipped, vendored") {
+	if got := rep.String(); !strings.Contains(got, "third_party/a/src/lib.rs: skipped, vendored") {
 		t.Errorf("explain = %s\nwant the vendored file skipped", got)
 	}
 }
@@ -549,8 +540,8 @@ func TestFmtFailsOpen(t *testing.T) {
 	logs := logLines(t)
 	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": "// \xff\n"})
 	f := &fake{}
-	if got := handle(t, f, edit(root, "x", "src/a.rs"), model.HookEnv{DataDir: t.TempDir()}); len(got) != 0 || len(f.calls) != 0 {
-		t.Errorf("handle = %q, calls %v; want nothing", got, f.names())
+	if got := handle(t, f, edit(root, "x", "src/a.rs"), model.HookEnv{DataDir: t.TempDir()}); !slices.Equal(got, []string{"Not checked by rustfmt (the file cannot be read): src/a.rs"}) || len(f.calls) != 0 {
+		t.Errorf("handle = %q, calls %v; want the file told as not checked", got, f.names())
 	}
 	if recs := logs(); !hasRecord(recs, "step", "changed lines") {
 		t.Errorf("log = %v, want the failed lookup", recs)
@@ -582,24 +573,21 @@ func TestFmtBudget(t *testing.T) {
 	logs := logLines(t)
 	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source, "src/b.rs": source, "src/c.rs": source})
 	calls := 0
-	h := hook{
-		Seams: cargoproj.Seams{Run: func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
-			calls++
-			if calls == 1 {
-				return cargoproj.Output{Stdout: []byte(hunkAt(3))}, nil
-			}
-			<-ctx.Done()
-			return cargoproj.Output{Code: -1}, ctx.Err()
-		},
-			// the run started all but 200 ms of its 10 s ago
-			Clock: func() time.Time { return time.Now().Add(-10*time.Second + 200*time.Millisecond) },
-		},
-	}
+	h := check(cargoproj.Seams{Run: func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
+		calls++
+		if calls == 1 {
+			return cargoproj.Output{Stdout: []byte(hunkAt(3))}, nil
+		}
+		<-ctx.Done()
+		return cargoproj.Output{Code: -1}, ctx.Err()
+	},
+		// the run started all but 2 s of its 10 s ago; Git looks up the changed lines in them first
+		Clock: func() time.Time { return time.Now().Add(-10*time.Second + 2*time.Second) },
+	})
 	env := model.HookEnv{DataDir: t.TempDir()}
 	ev := edit(root, "let c=2;", "src/a.rs", "src/b.rs", "src/c.rs")
-	d, err := h.handle(t.Context(), ev, env)
-	want := []string{"Not checked (time): 2 changed Rust files in the project root.\n" +
-		header + "\n- src/a.rs: line 3 is not formatted as rustfmt formats it" + footer}
+	d, err := h.Edits()(t.Context(), ev, env)
+	want := []string{header + "\n- src/a.rs: line 3 is not formatted as rustfmt formats it\nNot checked by rustfmt (time): src/b.rs, src/c.rs"}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,15 +604,15 @@ func TestFmtBudget(t *testing.T) {
 
 func TestFmtBudgetOption(t *testing.T) {
 	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source})
-	h := hook{Seams: cargoproj.Seams{Run: func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
+	h := check(cargoproj.Seams{Run: func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
 		<-ctx.Done()
 		return cargoproj.Output{Code: -1}, ctx.Err()
-	}}}
+	}})
 	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": json.Number("50")})}
 	for range 2 { // told at every run
 		start := time.Now()
-		d, err := h.handle(t.Context(), edit(root, "let c=2;", "src/a.rs"), env)
-		if want := []string{"Not checked (time): 1 changed Rust file in the project root."}; err != nil || !cmp.Equal(d.Context, want) {
+		d, err := h.Edits()(t.Context(), edit(root, "let c=2;", "src/a.rs"), env)
+		if want := []string{"Not checked by rustfmt (time): src/a.rs"}; err != nil || !cmp.Equal(d.Context, want) {
 			t.Errorf("handle = %q, %v, want %q", d.Context, err, want)
 		}
 		if took := time.Since(start); took > 5*time.Second {
@@ -641,7 +629,7 @@ func TestFmtMetadataTimeout(t *testing.T) {
 		return cargoproj.Output{Code: -1}, context.DeadlineExceeded
 	}}
 	got := handle(t, f, edit(root, "let c=2;", "src/a.rs", "src/b.rs"), model.HookEnv{DataDir: t.TempDir()})
-	want := []string{"Not checked (time): 2 changed Rust files in the project root."}
+	want := []string{"Not checked by rustfmt (time): src/a.rs, src/b.rs"}
 	if diff := cmp.Diff(want, got); diff != "" || len(f.calls) != 1 {
 		t.Errorf("calls %v; context (-want +got):\n%s", f.names(), diff)
 	}
@@ -665,7 +653,7 @@ func TestFmtWhereAndPaths(t *testing.T) {
 func TestFmtCutFindingsComeLater(t *testing.T) {
 	files := map[string]string{"Cargo.toml": manifest}
 	var names []string
-	for i := range maxFiles + 2 {
+	for i := range 14 {
 		name := fmt.Sprintf("src/f%02d.rs", i)
 		files[name] = source
 		names = append(names, name)
@@ -675,8 +663,8 @@ func TestFmtCutFindingsComeLater(t *testing.T) {
 	ev := edit(root, "let c=2;", names...)
 	f := answering(0, hunkAt(3), "")
 	first := handle(t, f, ev, env)
-	if len(first) != 1 || strings.Count(first[0], "\n- ") != maxFiles || !strings.Contains(first[0], "\n… and 2 more\n") {
-		t.Fatalf("first run = %q, want %d files and 2 more", first, maxFiles)
+	if len(first) != 1 || strings.Count(first[0], "\n- ") != 12 || !strings.Contains(first[0], "\n… and 2 more") {
+		t.Fatalf("first run = %q, want 12 files and 2 more", first)
 	}
 	second := handle(t, f, ev, env)
 	if len(second) != 1 || strings.Count(second[0], "\n- ") != 2 || !strings.Contains(second[0], "f12.rs") || !strings.Contains(second[0], "f13.rs") {
@@ -690,21 +678,26 @@ func TestFmtBudgetOfTheHarness(t *testing.T) {
 	ev := edit(root, "let c=2;", "src/a.rs", "src/b.rs", "src/c.rs")
 	b := model.Budget{Unit: model.Bytes, Max: 10000}
 	line := "\n- src/a.rs: line 3 is not formatted as rustfmt formats it"
-	one := b.Len(header) + b.Len(line) + b.Len("\n… and NN more") + b.Len(footer)
+	one := b.Len(header) + b.Len(line) + b.Len("\n… and 2 more")
 	for _, tc := range []struct {
 		name  string
 		room  int
 		shown int
-	}{{"one line and the count", one, 1}, {"two lines without the count", one + b.Len(line) - b.Len("\n… and NN more"), 1}, {"no line", b.Len(header), 0}} {
+		also  string
+	}{
+		{"one line and the count", one, 1, ""},
+		{"two lines without the count", one + b.Len(line) - b.Len("\n… and 2 more"), 1, ", also in src/b.rs, src/c.rs"},
+		{"no line", b.Len(header), 0, ""},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: tc.room}
 			f := answering(0, hunkAt(3), "")
 			got := handle(t, f, ev, env)
 			if tc.shown == 0 {
-				if len(got) != 0 {
-					t.Errorf("handle = %q, want nothing", got)
+				if want := "rustfmt: 3 findings have no room in this message."; len(got) != 1 || got[0] != want {
+					t.Errorf("handle = %q, want %q", got, want)
 				}
-			} else if want := header + line + "\n… and 2 more" + footer; len(got) != 1 || got[0] != want || b.Len(got[0]) > tc.room {
+			} else if want := header + line + "\n… and 2 more" + tc.also; len(got) != 1 || got[0] != want || b.Len(got[0]) > tc.room {
 				t.Errorf("handle = %q, want %q", got, want)
 			}
 			env.Room = 10000
@@ -745,7 +738,7 @@ func TestFmtOutput(t *testing.T) {
 		want              []string
 	}{
 		{"line named with words", "fn main() {\n    let a=1;\n    let b = 2;\n    let c=3;\n}\n", atLine, false,
-			[]string{header + "\n- src/a.rs: lines 2, 4 are not formatted as rustfmt formats them" + footer}},
+			[]string{header + "\n- src/a.rs: lines 2, 4 are not formatted as rustfmt formats them"}},
 		{"the file printed back", skipped, skipped, false, nil},
 		// rustfmt prints a file back without its byte order mark and with one kind of line end.
 		{"printed back with other line ends", "\ufeff#![rustfmt::skip]\nfn main(){ }\r\nDiff in <stdin>:1:\r\n-a\n",
@@ -770,80 +763,6 @@ func TestFmtOutput(t *testing.T) {
 				t.Errorf("context (-want +got):\n%s", diff)
 			}
 		})
-	}
-}
-
-// lookupAnswering is a hook whose changed-lines lookup answers err, and notes what it was asked.
-func lookupAnswering(err error, f *fake, asked *model.EditedFile, timeout *time.Duration) hook {
-	return hook{
-		Seams: cargoproj.Seams{Run: f.run},
-		changed: func(_ context.Context, _ string, e model.EditedFile, d time.Duration) (map[int]bool, bool, error) {
-			if asked != nil {
-				*asked, *timeout = e, d
-			}
-			return nil, err == nil, err
-		},
-	}
-}
-
-func TestFmtLookup(t *testing.T) {
-	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source})
-	tests := []struct {
-		name string
-		err  error
-		want []string
-	}{
-		{"git ran out of time", changes.ErrTimeout, []string{"Not checked (time): 1 changed Rust file in the project root."}},
-		{"git failed", changes.ErrGit, []string{"Not checked (git failed): src/a.rs"}},
-		{"another error is only logged", errors.New("boom"), nil},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			logs := logLines(t)
-			f := &fake{}
-			d, err := lookupAnswering(tc.err, f, nil, nil).handle(t.Context(), edit(root, "x", "src/a.rs"), model.HookEnv{DataDir: t.TempDir()})
-			if err != nil || len(f.calls) != 0 {
-				t.Fatalf("handle: %v, calls %v", err, f.names())
-			}
-			if diff := cmp.Diff(tc.want, d.Context); diff != "" {
-				t.Errorf("context (-want +got):\n%s", diff)
-			}
-			if recs := logs(); !hasRecord(recs, "step", "changed lines") {
-				t.Errorf("log = %v, want the lookup", recs)
-			}
-		})
-	}
-}
-
-// TestFmtGitFailureToldOnce: the files that git cannot compare with HEAD are one line, once per agent.
-func TestFmtGitFailureToldOnce(t *testing.T) {
-	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source, "src/b.rs": source})
-	ev := edit(root, "x", "src/a.rs")
-	ev.Edits = append(ev.Edits, edit(root, "x", "src/b.rs").Edits...)
-	env := model.HookEnv{DataDir: t.TempDir()}
-	for _, want := range [][]string{{"Not checked (git failed): src/a.rs, src/b.rs"}, nil} {
-		d, err := lookupAnswering(changes.ErrGit, &fake{}, nil, nil).handle(t.Context(), ev, env)
-		if diff := cmp.Diff(want, d.Context); err != nil || diff != "" {
-			t.Errorf("handle error %v, context (-want +got):\n%s", err, diff)
-		}
-	}
-}
-
-// TestFmtLookupArguments: two edits of a file are one lookup, by diff when one of them needs it,
-// within what is left of the budget.
-func TestFmtLookupArguments(t *testing.T) {
-	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source})
-	ev := edit(root, "let c=2;", "src/a.rs")
-	ev.Edits = append(ev.Edits, model.EditedFile{Path: ev.Edits[0].Path, ByDiff: true})
-	var asked model.EditedFile
-	var timeout time.Duration
-	h := lookupAnswering(nil, &fake{}, &asked, &timeout)
-	env := model.HookEnv{Options: model.NewOptions(map[string]any{"budget_ms": json.Number("2000")})}
-	if _, err := h.handle(t.Context(), ev, env); err != nil {
-		t.Fatal(err)
-	}
-	if !asked.ByDiff || timeout <= 0 || timeout > 2*time.Second {
-		t.Errorf("lookup: by diff %t, timeout %v; want by diff within 2s", asked.ByDiff, timeout)
 	}
 }
 
@@ -942,7 +861,7 @@ func TestFmtFileNameInTheMessage(t *testing.T) {
 // TestFmtRustfmtTimeout: each of the two signs of a timeout is enough.
 func TestFmtRustfmtTimeout(t *testing.T) {
 	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source})
-	want := []string{"Not checked (time): 1 changed Rust file in the project root."}
+	want := []string{"Not checked by rustfmt (time): src/a.rs"}
 	tests := []struct {
 		name string
 		run  cargoproj.RunFunc
@@ -958,7 +877,7 @@ func TestFmtRustfmtTimeout(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": json.Number("1000")})}
-			d, err := hook{Seams: cargoproj.Seams{Run: tc.run}}.handle(t.Context(), edit(root, "let c=2;", "src/a.rs"), env)
+			d, err := check(cargoproj.Seams{Run: tc.run}).Edits()(t.Context(), edit(root, "let c=2;", "src/a.rs"), env)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -974,7 +893,7 @@ func TestFmtLeftInSeveralWorkspaces(t *testing.T) {
 	root := tree(t, map[string]string{"x/Cargo.toml": manifest, "x/a.rs": source, "y/Cargo.toml": manifest, "y/b.rs": source})
 	f := &fake{answer: func(cargoproj.Call) (cargoproj.Output, error) { return cargoproj.Output{}, context.DeadlineExceeded }}
 	got := handle(t, f, edit(root, "let c=2;", "x/a.rs", "y/b.rs"), model.HookEnv{})
-	if diff := cmp.Diff([]string{"Not checked (time): 2 changed Rust files in the project root."}, got); diff != "" {
+	if diff := cmp.Diff([]string{"Not checked by rustfmt (time): x/a.rs, y/b.rs"}, got); diff != "" {
 		t.Errorf("context (-want +got):\n%s", diff)
 	}
 }
@@ -1000,7 +919,7 @@ func TestFmtRoomForEveryPart(t *testing.T) {
 		}}
 	}
 	whole := handle(t, parts(), ev, model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: 10000})
-	if len(whole) != 1 || !strings.Contains(whole[0], "\nNot checked (time)") || !strings.Contains(whole[0], "\n- src/b.rs") {
+	if len(whole) != 1 || !strings.Contains(whole[0], "\nNot checked by rustfmt (time)") || !strings.Contains(whole[0], "\n- src/b.rs") {
 		t.Fatalf("with room = %q, want all three parts", whole)
 	}
 	for room := range b.Len(whole[0]) + 1 {
@@ -1029,7 +948,7 @@ func TestFmtRecordedAfterTheBudget(t *testing.T) {
 	var released atomic.Bool
 	done := make(chan struct{})
 	calls := 0
-	h := hook{Seams: cargoproj.Seams{Run: func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
+	h := check(cargoproj.Seams{Run: func(ctx context.Context, _ cargoproj.Call) (cargoproj.Output, error) {
 		calls++
 		if calls == 1 {
 			return cargoproj.Output{Stdout: []byte(hunkAt(3))}, nil
@@ -1042,8 +961,8 @@ func TestFmtRecordedAfterTheBudget(t *testing.T) {
 			release()
 		}()
 		return cargoproj.Output{Code: -1}, ctx.Err()
-	}}}
-	d, err := h.handle(t.Context(), edit(root, "let c=2;", "src/b.rs", "src/c.rs"), env)
+	}})
+	d, err := h.Edits()(t.Context(), edit(root, "let c=2;", "src/b.rs", "src/c.rs"), env)
 	after := released.Load()
 	<-done
 	if err != nil || len(d.Context) != 1 {
@@ -1112,18 +1031,13 @@ func TestFmtProduct(t *testing.T) {
 			logs := logLines(t)
 			root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": tc.content})
 			f := &fake{}
-			h := lookupAnswering(nil, f, nil, nil)
 			env := model.HookEnv{DataDir: t.TempDir()}
 			var want []string
 			calls := 1
 			if tc.over {
 				want, calls = []string{"Rust check skipped in the project root: src/a.rs" + tooLargeFor}, 0
 			}
-			d, err := h.handle(t.Context(), edit(root, "x", "src/a.rs"), env)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if diff := cmp.Diff(want, d.Context); diff != "" {
+			if diff := cmp.Diff(want, handle(t, f, edit(root, "not in the file", "src/a.rs"), env)); diff != "" {
 				t.Errorf("context (-want +got):\n%s", diff)
 			}
 			if len(f.calls) != calls {
@@ -1132,8 +1046,8 @@ func TestFmtProduct(t *testing.T) {
 			if !tc.over {
 				return
 			}
-			if d, err := h.handle(t.Context(), edit(root, "x", "src/a.rs"), env); err != nil || len(d.Context) != 0 {
-				t.Errorf("second run = %q, %v, want silence", d.Context, err)
+			if got := handle(t, f, edit(root, "not in the file", "src/a.rs"), env); len(got) != 0 {
+				t.Errorf("second run = %q, want silence", got)
 			}
 			if recs := logs(); !hasRecord(recs, "reason", "too_large") {
 				t.Errorf("log = %v, want too_large", recs)

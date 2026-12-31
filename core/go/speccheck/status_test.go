@@ -3,7 +3,7 @@ package speccheck
 import (
 	"testing"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
 
 func TestSpecStatus(t *testing.T) {
@@ -63,7 +63,7 @@ func TestGlobsOfUI(t *testing.T) {
 		want bool
 	}{{"absent", nil, false}, {"false", &no, true}, {"true", &yes, false}} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := GlobsOf(&fetchrules.SpecTable{UI: c.ui}).NoUI; got != c.want {
+			if got := GlobsOf(&projconfig.SpecTable{UI: c.ui}).NoUI; got != c.want {
 				t.Errorf("GlobsOf(ui %v).NoUI = %v, want %v", c.ui, got, c.want)
 			}
 		})

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
@@ -22,7 +23,7 @@ type rulesMover struct {
 // Pin implements Mover. A project whose config has no `ref` is one whose stack pins the playbook
 // elsewhere.
 func (r rulesMover) Pin(root, to string) (string, bool, error) {
-	path := filepath.Join(root, fetchrules.ConfigName)
+	path := filepath.Join(root, projconfig.Name)
 	info, err := os.Lstat(path)
 	if fileio.IsNotExist(err, path) {
 		return "", false, nil
@@ -31,9 +32,9 @@ func (r rulesMover) Pin(root, to string) (string, bool, error) {
 		return "", false, fmt.Errorf("read the pin: %w", err)
 	}
 	if !info.Mode().IsRegular() { // a link could lead to the user's working tree
-		return "", false, &Refused{Reason: fetchrules.ConfigName + " is not a regular file in HEAD", Steps: refSteps(to)}
+		return "", false, &Refused{Reason: projconfig.Name + " is not a regular file in HEAD", Steps: refSteps(to)}
 	}
-	cfg, err := fetchrules.Load(root)
+	cfg, err := projconfig.Load(root)
 	if err != nil {
 		return "", false, fmt.Errorf("read the pin: %w", err)
 	}
@@ -42,7 +43,7 @@ func (r rulesMover) Pin(root, to string) (string, bool, error) {
 	}
 	if _, err := versions.Parse(cfg.Ref); err != nil {
 		return "", false, &Refused{
-			Reason: fmt.Sprintf("%s pins the commit or branch %q, not a release", fetchrules.ConfigName, cfg.Ref),
+			Reason: fmt.Sprintf("%s pins the commit or branch %q, not a release", projconfig.Name, cfg.Ref),
 			Steps:  refSteps(to),
 		}
 	}
@@ -68,7 +69,7 @@ func (r rulesMover) Move(ctx context.Context, m Move, stderr io.Writer) (Moved, 
 	case len(changed) > 0:
 		out.Notes = append(out.Notes, Note{Text: "Changed by hand, now rewritten (read them in the diff): " + strings.Join(changed, ", ")})
 	}
-	config := filepath.Join(m.Root, fetchrules.ConfigName)
+	config := filepath.Join(m.Root, projconfig.Name)
 	data, err := fileio.Read(config, fetchrules.MaxReadBytes)
 	if err != nil {
 		return Moved{}, fmt.Errorf("move the pin: %w", err)
@@ -86,11 +87,11 @@ func (r rulesMover) Move(ctx context.Context, m Move, stderr io.Writer) (Moved, 
 	if link := linkedFolder(m.Root, written); link != "" {
 		return Moved{}, &Refused{
 			Reason: link + " is a link in HEAD, and Git commits no file through a link",
-			Steps:  append(refSteps(m.New)[:2], fmt.Sprintf("commit %s and the folder that %s links to", fetchrules.ConfigName, link)),
+			Steps:  append(refSteps(m.New)[:2], fmt.Sprintf("commit %s and the folder that %s links to", projconfig.Name, link)),
 		}
 	}
-	out.Paths = append(written, fetchrules.ConfigName)
-	cfg, err := fetchrules.Load(m.Root)
+	out.Paths = append(written, projconfig.Name)
+	cfg, err := projconfig.Load(m.Root)
 	if err != nil {
 		return Moved{}, fmt.Errorf("read the moved pin: %w", err)
 	}

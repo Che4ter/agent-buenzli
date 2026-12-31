@@ -15,6 +15,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/refreshbranch"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
@@ -362,7 +363,7 @@ func (o Options) commit(ctx context.Context, at place, to goal, branch string, s
 	}
 	// A pin outside buenzli.toml leaves that file out of the commit, and it still says which rules
 	// are written.
-	if config := path.Join(at.rel, fetchrules.ConfigName); !slices.Contains(res.Files, config) {
+	if config := path.Join(at.rel, projconfig.Name); !slices.Contains(res.Files, config) {
 		dirty, err := uncommitted(ctx, at.top, []string{config})
 		if err != nil {
 			return Result{}, "", err
@@ -380,7 +381,7 @@ func (o Options) commit(ctx context.Context, at place, to goal, branch string, s
 // autoSet reports whether the buenzli.toml at root sets [refresh] auto; no file or a file that
 // cannot be read sets nothing.
 func autoSet(root string) bool {
-	cfg, err := fetchrules.ReadConfig(root)
+	cfg, err := projconfig.Read(root)
 	if err != nil {
 		return false
 	}

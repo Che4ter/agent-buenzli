@@ -2,7 +2,6 @@ package vetchanged
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,10 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/projlock"
-	"github.com/Che4ter/agent-buenzli/core/go/reported"
-	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gonotice"
 )
 
 // The tests of this file are about what comes late, in another order or from a second agent, and
@@ -30,11 +28,11 @@ type stepTools struct {
 
 func (s stepTools) forModule(context.Context, string) (tools, error) { return s, nil }
 
-func (s stepTools) gofmt(ctx context.Context, goroot, file string) (bool, error) {
+func (s stepTools) gofmt(ctx context.Context, goroot, file string, source []byte) ([]checkrun.Hunk, error) {
 	if s.onGofmt != nil {
-		return s.onGofmt(file), nil
+		return firstLine(s.onGofmt(file)), nil
 	}
-	return s.stubTools.gofmt(ctx, goroot, file)
+	return s.stubTools.gofmt(ctx, goroot, file, source)
 }
 
 func (s stepTools) vet(_ context.Context, mod, ip string) (vetRun, error) {
@@ -108,31 +106,10 @@ func TestUncomparableFileWithAFindingIsTold(t *testing.T) {
 				ev.Edits = append(ev.Edits, edit(root, f).Edits...)
 			}
 			d := mustHandle(t, hook{tools: stubTools{vetOut: vetJSON("b.go:1:1")}}, ev, model.HookEnv{DataDir: t.TempDir()})
-			if want := []string{"Not checked (git failed): b.go"}; !slices.Equal(d.Context, want) {
+			if want := []string{"Not checked by gofmt and go vet (git failed): b.go"}; !slices.Equal(d.Context, want) {
 				t.Errorf("handle = %q, want %q", d.Context, want)
 			}
 		})
-	}
-}
-
-// TestDeadlineAfterVetIsTold: go vet answers just before the deadline, with a finding in a file whose
-// changed lines there is no time left to look up. The finding is lost, so the folder is named.
-func TestDeadlineAfterVetIsTold(t *testing.T) {
-	root := module(t, map[string]string{"a.go": "package m\n", "b.go": "package m\n"})
-	t0 := time.Now()
-	late := false
-	h := hook{
-		tools: stubTools{vetOut: vetJSON("b.go:1:1"), onVet: func(context.Context, string) error { late = true; return nil }},
-		clock: func() time.Time {
-			if late {
-				return t0.Add(time.Hour)
-			}
-			return t0
-		},
-	}
-	d := mustHandle(t, h, edit(root, "a.go"), model.HookEnv{DataDir: t.TempDir()})
-	if want := []string{"Not checked (time): ."}; !slices.Equal(d.Context, want) {
-		t.Errorf("handle = %q, want %q", d.Context, want)
 	}
 }
 
@@ -146,7 +123,7 @@ func TestFileCutOffIsCheckedByTheNextRun(t *testing.T) {
 	env := model.HookEnv{DataDir: data}
 	mustHandle(t, hook{tools: stubTools{vetBlocks: true}, total: 300 * time.Millisecond}, edit(root, "a.go"), env)
 	d := mustHandle(t, hook{tools: stubTools{vetOut: vetJSON("b/b.go:1:1")}}, edit(root, "a.go"), env)
-	if len(d.Context) != 1 || !strings.Contains(d.Context[0], "\n"+filepath.Join("b", "b.go")+":1: ") {
+	if len(d.Context) != 1 || !strings.Contains(d.Context[0], "\n- b/b.go:1: ") {
 		t.Errorf("handle(next run) = %q, want the finding in b.go", d.Context)
 	}
 	if left := queued(t, queue); len(left) != 0 {
@@ -259,7 +236,7 @@ func TestFileMovedWhileAnotherModuleIsChecked(t *testing.T) {
 // TestFindingNobodyRepairedStays: a second agent queues another file of the package during the check. The
 // second round cannot say whether the finding of the first one is still there, so it is told.
 func TestFindingNobodyRepairedStays(t *testing.T) {
-	const found = "\na.go:1: fmt.Printf format %d has arg \"x\" of wrong type string"
+	const found = "\n- a.go:1: fmt.Printf format %d has arg \"x\" of wrong type string"
 	for _, tc := range []struct {
 		name    string
 		second  vetRun
@@ -374,76 +351,5 @@ func TestFileQueuedThroughASymlinkIsChecked(t *testing.T) {
 				t.Errorf("calls = %v, want the queued b.go checked", calls)
 			}
 		})
-	}
-}
-
-// TestNoticeCutBeforeAFindingIsToldLater: the room holds the finding but not the notice before it.
-func TestNoticeCutBeforeAFindingIsToldLater(t *testing.T) {
-	root := module(t, map[string]string{"a.go": "package m\n"})
-	ev := edit(root, "a.go")
-	ev.Root = root
-	h := hook{tools: stubTools{unformatted: true, vetStderr: modLookupStderr, vetCode: 1}}
-	env := model.HookEnv{DataDir: t.TempDir(), Budget: model.Budget{Unit: model.Bytes, Max: 10000}, Room: len(noticeOf) - 1}
-	const finding = header + "\na.go is not gofmt-formatted; run gofmt -w a.go"
-	if d := mustHandle(t, h, ev, env); !slices.Equal(d.Context, []string{finding}) {
-		t.Errorf("handle(room for the finding) = %q, want %q", d.Context, finding)
-	}
-	env.Room = 10000
-	if d := mustHandle(t, h, ev, env); !slices.Equal(d.Context, []string{noticeOf}) {
-		t.Errorf("handle(ample room) = %q, want the notice", d.Context)
-	}
-}
-
-// TestDependencyNoticeKeepsToTheRoom: the message never takes more than its room, which the harness
-// cuts, and a notice that does not fit is not recorded as told.
-func TestDependencyNoticeKeepsToTheRoom(t *testing.T) {
-	b := model.Budget{Unit: model.Bytes, Max: 10000}
-	for _, tc := range []struct {
-		name        string
-		unformatted bool
-		room        int
-	}{
-		{"no room for the notice", false, 20},
-		{"room for the notice but not for the header of the findings", true, len(noticeOf) + 5},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := module(t, map[string]string{"a.go": "package m\n"})
-			ev := edit(root, "a.go")
-			ev.Root = root
-			h := hook{tools: stubTools{unformatted: tc.unformatted, vetStderr: modLookupStderr, vetCode: 1}}
-			data := t.TempDir()
-			d := mustHandle(t, h, ev, model.HookEnv{DataDir: data, Budget: b, Room: tc.room})
-			got := strings.Join(d.Context, "\n\n")
-			if n := b.Len(got); n > tc.room {
-				t.Errorf("handle(room %d) = %d bytes: %q", tc.room, n, got)
-			}
-			if tc.room < len(noticeOf) {
-				key := []reported.Key{gonotice.Key(root, gonotice.CacheMissing)}
-				if left := reported.Open(data, "s1", "").Unseen(t.Context(), key); len(left) != 1 {
-					t.Error("the notice that did not fit is recorded as told, want it left for a later run")
-				}
-			}
-		})
-	}
-}
-
-// TestCountOfAHundredKeepsToTheRoom: the closing count has three digits when a hundred findings are
-// left out; the message still keeps to its room.
-func TestCountOfAHundredKeepsToTheRoom(t *testing.T) {
-	root := module(t, map[string]string{"a.go": "package m\n"})
-	var posns []string
-	for i := range 150 {
-		posns = append(posns, fmt.Sprintf("a.go:%d:1", 100+i))
-	}
-	b := model.Budget{Unit: model.Bytes, Max: 10000}
-	line := "\na.go:100: fmt.Printf format %d has arg \"x\" of wrong type string"
-	room := len(header) + 2*len(line) + len("\n(NN more not shown)")
-	d := mustHandle(t, hook{tools: stubTools{vetOut: vetJSON(posns...)}}, edit(root, "a.go"),
-		model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: room})
-	if len(d.Context) != 1 || !strings.HasSuffix(d.Context[0], " more not shown)") {
-		t.Fatalf("handle = %q, want findings and the count of the rest", d.Context)
-	}
-	if n := b.Len(d.Context[0]); n > room {
-		t.Errorf("handle(room %d) = %d bytes: %q", room, n, d.Context[0])
 	}
 }

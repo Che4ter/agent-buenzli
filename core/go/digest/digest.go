@@ -64,7 +64,8 @@ func worktreeGuidance(harness model.Harness) string {
 		"BUENZLI_DIGEST for the session."
 }
 
-func isDigestName(name string) bool {
+// IsName reports whether a file of a rules folder is a digest by its name.
+func IsName(name string) bool {
 	return !strings.HasPrefix(name, ".") && (name == "digest.md" || strings.HasSuffix(name, "-digest.md"))
 }
 
@@ -98,7 +99,7 @@ func digestsIn(ctx context.Context, rules string) []string {
 	}
 	var names []string
 	for _, e := range entries {
-		if !isDigestName(e.Name()) {
+		if !IsName(e.Name()) {
 			continue
 		}
 		if info, ok := stat(ctx, filepath.Join(rules, e.Name())); ok && info.Mode().IsRegular() {

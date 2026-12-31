@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
-	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
 
 func fakeElixir(present bool, err error) InitFunc {
@@ -85,7 +85,7 @@ func TestInitOutputParses(t *testing.T) {
 	if want := "wrote " + filepath.Join(root, "buenzli.toml") + " (stacks: elixir)\n"; stdout != want {
 		t.Errorf("stdout %q, want %q", stdout, want)
 	}
-	cfg, err := Load(root)
+	cfg, err := projconfig.Load(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestInitCoreOnly(t *testing.T) {
 	if got := readToml(t, root); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	if _, err := Load(root); err != nil {
+	if _, err := projconfig.Load(root); err != nil {
 		t.Error(err)
 	}
 }
@@ -171,7 +171,7 @@ func TestInitStackFlagWithElixir(t *testing.T) {
 	if !strings.Contains(got, `stacks  = ["elixir", "android"]`) || strings.Contains(got, "repo") || strings.Contains(got, "ref ") {
 		t.Errorf("got %q", got)
 	}
-	if _, err := Load(root); err != nil {
+	if _, err := projconfig.Load(root); err != nil {
 		t.Error(err)
 	}
 }
@@ -253,8 +253,7 @@ func TestInitSpecCommentTurnsTheUIOff(t *testing.T) {
 	}
 }
 
-// TestDeepKeyExitsTwo: fetch-rules refuses a config with a key of 33 parts before it decodes it,
-// and the second decoding of a parsed text goes through the same limits.
+// TestDeepKeyExitsTwo: fetch-rules refuses a config with a key of 33 parts before it decodes it.
 func TestDeepKeyExitsTwo(t *testing.T) {
 	deep := strings.Repeat("a.", 32) + "a = 1\n"
 	root := t.TempDir()
@@ -262,9 +261,5 @@ func TestDeepKeyExitsTwo(t *testing.T) {
 	code, _, stderr := initMain(t, nil, "--root", root)
 	if code != 2 || !strings.Contains(stderr, "buenzli.toml: line 4: keys nested deeper than 32 levels; shorten the dotted key") {
 		t.Errorf("Main(--root) = %d, %q; want 2 and the refusal", code, stderr)
-	}
-	var got *tomlfile.DepthError
-	if _, err := (&ParsedConfig{text: deep}).decode(&configFile{}); !errors.As(err, &got) {
-		t.Errorf("decode(a key of 33 parts) = %v, want a *tomlfile.DepthError", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/globs"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
 
 // ignoreTimeout bounds the one git call of IgnoredPaths: the setup check runs it at session start.
@@ -54,7 +55,7 @@ const projectFilesTimeout = 10 * time.Second
 // warnDeadGlobs tells on stderr the globs written in the config ([code], [overrides] paths) that
 // match no file of the project, tracked or new and not ignored. Such a rule loads never, and the
 // config looks right. Outside Git, or on any git failure, it says nothing.
-func warnDeadGlobs(ctx context.Context, root string, cfg *Config, stderr io.Writer) {
+func warnDeadGlobs(ctx context.Context, root string, cfg *projconfig.Config, stderr io.Writer) {
 	type entry struct{ where, glob string }
 	var entries []entry
 	for _, stack := range cfg.CodeNames {
@@ -88,6 +89,6 @@ func warnDeadGlobs(ctx context.Context, root string, cfg *Config, stderr io.Writ
 		dead = append(dead, fmt.Sprintf("%s %q", e.where, e.glob))
 	}
 	if len(dead) > 0 {
-		fmt.Fprintf(stderr, "fetch-rules: warning: no file of the project matches these globs of %s, so they load no rule: %s\n", ConfigName, strings.Join(dead, ", "))
+		fmt.Fprintf(stderr, "fetch-rules: warning: no file of the project matches these globs of %s, so they load no rule: %s\n", projconfig.Name, strings.Join(dead, ", "))
 	}
 }

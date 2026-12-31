@@ -24,28 +24,30 @@ The oldest Cargo tried is 1.75. `rust.fmt_changed` needs the `rustfmt` of Rust 1
 
 ## What a message means
 
+The hooks run on [the shared check run](../../../core/hooks/README.md#the-shared-check-run): their `Not checked` lines name the tool (`Not checked by cargo clippy (<reason>): …`).
+
 A finding is told once per agent of a session. The main agent and each subagent have their own memory of what they were told. `rust.fmt_changed` tells a file once, whatever is unformatted in it later. A finding that did not fit in the message is told by a later run. When a commit still holds findings on changed lines that were told before, `rust.clippy_commit` only counts them; `rust.deny_commit` does the same with its errors.
 
 | Message | Meaning |
 |---|---|
-| `rustfmt on the Rust lines this change touches:` | rustfmt would change lines you changed. The message lists the files and line numbers. It names at most 12 files, and 10 line ranges per file. |
+| `rustfmt on the Rust lines this change touches (…):` | rustfmt would change lines you changed. The message lists the files and line numbers. It names at most 12 files, and 10 line ranges per file. |
 | `cargo clippy on the Rust lines this commit changes:` | Clippy findings on changed lines, at most 12 |
 | `cargo clippy: <n> findings told before are still open on the lines this commit changes.` | So many findings of earlier messages are neither fixed nor suppressed |
 | `cargo deny finds these errors in the workspace (some may be older than this commit):` | Errors of cargo-deny with their code, at most 12, and through which packages the crate comes in. cargo-deny judges the workspace, not the commit, so one can be older. Warnings are not told. |
 | `cargo deny: <n> errors told before are still open in the workspace.` | So many errors of earlier messages are still there |
-| `cargo deny: <n> errors have no room in this message.` | Other lines filled the message. Run the command it names; a later commit tells the errors. |
+| `<tool>: <n> findings have no room in this message.` | Other lines filled the message. A later commit tells them. |
 | `Rust check skipped in <folder>: <reason>. <fix>, then the checks resume.` | A file, or some or all of a workspace, was not checked for this reason. Findings can stand beside it. See the reasons below. |
 | `Does not compile with the whole workspace (…): <package> (<file>:<line>: <error>)` | The package has a compile error when the whole workspace is built. It uses a package this commit changes, or it is one and compiled alone. Most often the commit broke it; the hook cannot tell whether it compiled before. |
-| `Not checked (time), though they use a package this commit changes: <packages>` | The changed packages were checked, but the budget ran out before all packages that use them were built. The message names the command that builds them once. |
-| `Not checked (not built), though they use a package this commit changes: <packages>` | The same, for another reason: a denied lint, a build script or a missing download stopped the build. A package that uses one whose compile error is told is not named. |
-| `Not checked (does not compile): <package> (<file>:<line>: <error>)` | The package has a compile error, or its build script failed or reported an error with `cargo::error=` |
-| `Not checked (a denied lint stopped the build): <package> (<files>)` | A lint at `deny` or `forbid` stopped the build, so the targets named were not checked |
-| `Not checked (a crate it depends on was not built): <package>` | A dependency failed, so Clippy never reached the package |
-| `Not checked (part of Clippy's output could not be read): <package>` | The output was too long or had a form the hook does not know |
-| `Not checked (a target that this check does not build): <file>` | The changed file is the root of a target that the command leaves out, such as a bench. After a failed dependency this can be named for a target that another package's features would have switched on. |
-| `Not checked (git failed): <files>` | Git could not compare these files with `HEAD`, list the changed files, or name the root of the repository. Run `git diff HEAD` to see its error. Each hook tells it once per agent. |
-| `Not checked (time): …` | The budget ran out before the changed packages, or a workspace of `deny_commit`, were checked. At most five workspaces are named, the rest is counted. This is told every time it happens. |
-| `Not checked (cargo-deny's output is too long for this hook): <folder>` | More than 32 MiB; none of it is read. Run the command in the message. |
+| `Not checked by cargo clippy (time), though they use a package this commit changes: <packages>` | The changed packages were checked, but the budget ran out before all packages that use them were built. The message names the command that builds them once. |
+| `Not checked by cargo clippy (not built), though they use a package this commit changes: <packages>` | The same, for another reason: a denied lint, a build script or a missing download stopped the build. A package that uses one whose compile error is told is not named. |
+| `Not checked by cargo clippy (does not compile): <package> (<file>:<line>: <error>)` | The package has a compile error, or its build script failed or reported an error with `cargo::error=` |
+| `Not checked by cargo clippy (a denied lint stopped the build): <package> (<files>)` | A lint at `deny` or `forbid` stopped the build, so the targets named were not checked |
+| `Not checked by cargo clippy (a crate it depends on was not built): <package>` | A dependency failed, so Clippy never reached the package |
+| `Not checked by cargo clippy (part of the output could not be read): <package>` | The output was too long or had a form the hook does not know |
+| `Not checked by cargo clippy (a target that this check does not build): <file>` | The changed file is the root of a target that the command leaves out, such as a bench. After a failed dependency this can be named for a target that another package's features would have switched on. |
+| `Not checked by <tool> (git failed): <files>` | Git could not compare these files with `HEAD`, list the changed files, or name the root of the repository. Run `git diff HEAD` to see its error. Each hook tells it once per agent. |
+| `Not checked by <tool> (time): …` | The budget ran out before the changed packages, or a workspace of `deny_commit`, were checked. At most five workspaces are named, the rest is counted. This is told every time it happens. |
+| `Not checked by cargo deny (its output is too long for this hook): <folder>` | More than 32 MiB; none of it is read. Run the command in the message. |
 
 A `Rust check skipped` reason is told once per agent for each workspace, and the hooks share that memory: what `fmt_changed` told, `clippy_commit` does not repeat.
 
@@ -68,7 +70,7 @@ A `Rust check skipped` reason is told once per agent for each workspace, and the
 
 The hook gives `rustfmt` each changed file on standard input, in the file's folder. So a `rustfmt.toml` above the file applies, and modules that the file declares are not read (a missing one does not stop the check). The edition comes from the nearest `Cargo.toml` (2015 without one there). When the workspace sets it (`edition.workspace = true`), the hook asks `cargo metadata`.
 
-A change that rustfmt would make is reported when its group of lines holds a changed line, and the message then names the whole group. Lines that were unformatted before your edit stay silent.
+A change that rustfmt would make is reported when its group of lines holds a changed line, and the message then names the whole group. Changed are the lines that your edit wrote and that differ from `HEAD`; after a shell command, all that differ from `HEAD`. Lines that were unformatted before your edit stay silent.
 
 Skipped without a message: files outside the project root, files in a `target` folder beside a `Cargo.toml`, files of vendored crates (above), and files without a package above them.
 
@@ -81,7 +83,7 @@ Limits:
 
 **Which commits.** A `git commit` in the shell command, with the folder that `cd` and `git -C` name. It is read as the Go hook reads it: a commit inside `sh -c`, `$(…)` or a wrapper such as `env` is not seen, and where the folder is not known the commit is not checked. The folder may be outside the session's working folder, and in another repository; it must be in a Rust project (a `Cargo.toml` at or above it, or `rust` in the `stacks` of the `buenzli.toml` at the Git root). See [the Go hooks](../../go/hooks/README.md#staticcheck_commit).
 
-**Which files.** All `.rs` files of the Git worktree that are staged, unstaged or untracked and not ignored. This is more than the commit takes: with partial staging or `git commit <path>` you also hear about files that are not in it. With `--amend`, the lines of the commit you amend do not count as changed. A deleted file and one that only lost lines count too: they hold no finding, but what used them may no longer compile. Symbolic links, `target` folders and vendored crates are left out.
+**Which files.** All `.rs` files of the Git worktree that are staged, unstaged or untracked and not ignored. This is more than the commit takes: with partial staging or `git commit <path>` you also hear about files that are not in it. With `--amend`, the lines of the commit you amend do not count as changed. A deleted file and one that only lost lines count too: they hold no finding, but what used them may no longer compile. `target` folders and vendored crates are left out; a changed symbolic link is named as not checked, once per agent.
 
 **The command.** For each workspace, in its folder:
 

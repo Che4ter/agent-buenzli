@@ -40,13 +40,13 @@
         "log": [
           {
             "outcome": "error",
-            "error": "no credo json",
+            "reason": "it failed",
             "stderr": "** (Mix) boom\n"
           }
         ],
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (credo failed): lib/demo_app/a.ex"
+          "equals": "Not checked by Credo (it failed): lib/demo_app/a.ex"
         }
       }
     }

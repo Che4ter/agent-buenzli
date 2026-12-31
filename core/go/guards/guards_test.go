@@ -355,8 +355,8 @@ func TestCreatedFilesArePrivate(t *testing.T) {
 	// Site entries allow one call (file#function#call), so another call in these files that write
 	// private state is still checked.
 	rest, unused := outsideSites(createModeHits(t, root, goFiles(t, root, false, shipped...)), map[string]string{
-		"core/go/internal/replace/write.go#Write#os.MkdirAll(filepath.Dir(dir), parents)":                "the caller's mode for the parents of the private state folder",
-		"stacks/elixir/hooks/credochanged/queue.go#hook.lock#os.MkdirAll(filepath.Dir(lockPath), 0o777)": "the project's _build: the umask decides",
+		"core/go/internal/replace/write.go#Write#os.MkdirAll(filepath.Dir(dir), parents)":       "the caller's mode for the parents of the private state folder",
+		"stacks/elixir/hooks/credochanged/credochanged.go#statePaths#os.MkdirAll(build, 0o777)": "the project's _build: the umask decides",
 	})
 	for _, site := range unused {
 		t.Errorf("%s: allowed site %s has no call any more; drop it from the list", class, site)
@@ -894,18 +894,17 @@ func TestPathsByFolderIdentity(t *testing.T) {
 	root := repoRoot(t)
 	files := goFiles(t, root, false, shipped...)
 	only(t, "paths compared by spelling", hits(t, root, files, regexp.MustCompile(`filepath\.Rel\(`)), map[string]string{
-		"core/go/docs/scan.go":                           "paths of its own walk; the symlink reason text",
-		"core/go/refresh/collect.go":                     "a workflow file listed below the folder it is made relative to",
-		"core/go/setup/detect_rules.go":                  "a file listed below the folder it is made relative to",
-		"core/go/speccheck/cli.go":                       "the name of a spec outside the root, after project.Rel",
-		"core/go/speccheck/staged.go":                    "two slash paths of git",
-		"core/go/testhooks/testhooks.go":                 "goldentest-only log text",
-		"stacks/elixir/hooks/credochanged/explain.go":    "display",
-		"stacks/elixir/hooks/credochanged/queue.go":      "display",
-		"stacks/elixir/hooks/specresolve/specresolve.go": "paths of its own walk",
-		"stacks/go/hooks/golayout/golayout.go":           "paths of its own walk",
-		"stacks/go/hooks/gotool/gotool.go":               "display, and mapping the resolved module folder's tool paths back",
-		"stacks/go/hooks/staticcheckcommit/changed.go":   "a folder and its module root, found walking up from it",
+		"core/go/docs/scan.go":                             "paths of its own walk; the symlink reason text",
+		"core/go/refresh/collect.go":                       "a workflow file listed below the folder it is made relative to",
+		"core/go/setup/detect_rules.go":                    "a file listed below the folder it is made relative to",
+		"core/go/speccheck/cli.go":                         "the name of a spec outside the root, after project.Rel",
+		"core/go/speccheck/staged.go":                      "two slash paths of git",
+		"core/go/testhooks/testhooks.go":                   "goldentest-only log text",
+		"stacks/elixir/hooks/credochanged/credochanged.go": "display, and the argument of the Credo run in the project's root",
+		"stacks/elixir/hooks/specresolve/specresolve.go":   "paths of its own walk",
+		"stacks/go/hooks/golayout/golayout.go":             "paths of its own walk",
+		"stacks/go/hooks/gotool/gotool.go":                 "display, and mapping the resolved module folder's tool paths back",
+		"stacks/go/hooks/staticcheckcommit/module.go":      "a folder and its module root, found walking up from it",
 	})
 	only(t, "XDG variable read", hits(t, root, files, regexp.MustCompile(`Getenv\("XDG_`)), nil)
 }

@@ -5,8 +5,9 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/Che4ter/agent-buenzli/core/go/changes"
+	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
@@ -26,54 +27,43 @@ var configs = []string{configName, "." + configName, ".cargo/" + configName, ".c
 // watched is the names of the files whose change makes a check worth its time.
 var watched = []string{manifestName, lockName, configName, "." + configName, exceptionsName, "." + exceptionsName}
 
-// commit is what one Git worktree holds for the hook.
-type commit struct {
-	top     string
-	changed []string // the watched files that differ from HEAD, without vendored ones
-	off     int      // how many more, or their workspaces, lie in projects that switch the hooks off
-	roots   []string // the workspaces to check
-}
-
-// why is the reason in the log for a commit without a workspace to check.
-func (c commit) why() string {
-	switch {
-	case c.top == "":
-		return "not in a Git worktree"
-	case c.off > 0:
-		return "switched off"
-	case len(c.changed) > 0:
-		return "no cargo-deny configuration"
-	}
-	return "no changed manifest, lock file or configuration"
-}
-
-// lookUp finds what the worktree of dir changes and the workspaces to check for it.
-func lookUp(ctx context.Context, env model.HookEnv, dir string) (commit, error) {
-	top, files, err := cargoproj.ChangedNamed(ctx, dir, watched...)
-	c := commit{top: top}
-	if err != nil || top == "" {
-		return c, err
-	}
-	on, off := env.SwitchedOn(files, top)
-	c.off = len(off)
-	c.changed = slices.DeleteFunc(on, func(f string) bool { return cargoproj.Vendored(f, top) })
+// workspaces groups the changed files by the workspaces that cargo-deny would judge otherwise for them.
+func workspaces(ctx context.Context, job checkrun.Job, top string, files []string) (g checkrun.Groups) {
 	var read cargoproj.Manifests
-	for _, file := range c.changed {
+	for _, file := range files {
+		why := ""
+		switch {
+		case cargoproj.InBuildFolder(file, top):
+			why = "build folder"
+		case cargoproj.Vendored(file, top):
+			why = "vendored"
+		}
+		if why != "" {
+			g.Left = append(g.Left, checkrun.Left{File: file, Why: why})
+			continue
+		}
 		roots, err := workspacesOf(ctx, &read, file, top)
 		if err != nil {
-			return c, err
+			what := "the workspaces that " + job.Name(file) + " is for"
+			if ctx.Err() != nil {
+				g.Gaps = append(g.Gaps, job.Late(what)...)
+				return g
+			}
+			g.Gaps = append(g.Gaps, job.GitFailed(file, what))
+			continue
+		}
+		if len(roots) == 0 {
+			g.Left = append(g.Left, checkrun.Left{File: file, Why: "no cargo-deny configuration"})
 		}
 		for _, root := range roots {
-			switch {
-			case slices.Contains(c.roots, root):
-			case env.OffIn(root, top):
-				c.off++
-			default:
-				c.roots = append(c.roots, root)
+			at := slices.IndexFunc(g.Units, func(u checkrun.Unit) bool { return u.Root == root })
+			if at < 0 {
+				at, g.Units = len(g.Units), append(g.Units, checkrun.Unit{Root: root})
 			}
+			g.Units[at].Files = append(g.Units[at].Files, file)
 		}
 	}
-	return c, nil
+	return g
 }
 
 // workspacesOf is the workspaces with a configuration that the changed file matters to: for a
@@ -98,7 +88,7 @@ func workspacesOf(ctx context.Context, read *cargoproj.Manifests, file, top stri
 	manifests := []string{filepath.Join(dir, manifestName)}
 	if !fileio.IsFile(manifests[0]) { // else it applies to no other workspace, see configOf
 		var err error
-		if manifests, err = cargoproj.TrackedNamed(ctx, top, manifestName); err != nil {
+		if manifests, err = changes.Tracked(ctx, top, cargoproj.Named(manifestName)); err != nil {
 			return nil, err
 		}
 	}

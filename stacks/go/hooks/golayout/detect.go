@@ -12,8 +12,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
@@ -39,7 +39,7 @@ func ModuleRoot(ctx context.Context, start, top string) (string, error) {
 	if root != "" || top == "" || ctx.Err() != nil {
 		return root, err
 	}
-	if pc, cerr := fetchrules.ReadConfig(top); cerr == nil && pc != nil && listsGo(pc.Raw()) {
+	if pc, cerr := projconfig.Read(top); cerr == nil && pc.Written().Lists("go") {
 		return top, nil
 	}
 	return root, err
@@ -146,8 +146,8 @@ func detectCodeGlobsWithin(ctx context.Context, p setup.Probe, maxEntries int) (
 }
 
 func codeGlobs(ctx context.Context, root string, maxEntries int) (setup.Result, error) {
-	pc, err := fetchrules.ReadConfig(root)
-	if err != nil || pc == nil || !listsGo(pc.Raw()) {
+	pc, err := projconfig.Read(root)
+	if err != nil || !pc.Written().Lists("go") {
 		return setup.Result{}, nil
 	}
 	row, ok := tableRow(root)
@@ -189,12 +189,6 @@ func codeGlobs(ctx context.Context, root string, maxEntries int) (setup.Result, 
 		"folders": braces(strings.Join(names, ", ")),
 		"globs":   braces(strings.Join(quoted, ", ")),
 	}}, nil
-}
-
-// listsGo: the config's stacks list holds "go" (read leniently, as the other setup items do).
-func listsGo(raw map[string]any) bool {
-	list, _ := raw["stacks"].([]any)
-	return slices.ContainsFunc(list, func(v any) bool { s, _ := v.(string); return s == "go" })
 }
 
 // tableRow is the go-errors.md row of <root>/.claude/rules/glob-table.json; false when the table

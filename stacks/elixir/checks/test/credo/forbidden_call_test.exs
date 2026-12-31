@@ -135,6 +135,23 @@ defmodule Buenzli.Credo.ForbiddenCallTest do
              """)
   end
 
+  test "the first argument of a pipeline step is what is piped in" do
+    found = fn code, rule ->
+      "defmodule S do\n  def run(state, other), do: #{code}\nend\n"
+      |> to_source_file("lib/s.ex")
+      |> run_check(ForbiddenCall, rules: [rule], placeholders: :allow)
+      |> length()
+    end
+
+    assert found.("state |> Map.put(:a, 1)", @first_var) == 1
+    assert found.("state |> Map.put(:a, 1) |> Map.put(:b, 2)", @first_var) == 1
+    assert found.("other |> Map.put(:state, state)", @first_var) == 0
+    assert found.("other |> Map.merge(state)", @first_var) == 0
+    assert found.(~s["$key" |> Cache.get()], @dict) == 0
+    assert found.(~s["key" |> Cache.get()], @dict) == 1
+    assert found.(~s[other |> Cache.put("$key")], @dict) == 1
+  end
+
   describe "a row with `baseline: false`" do
     @owner %{
       id: "R-10",

@@ -22,7 +22,7 @@ func TestHandleKillsGrandchildrenAtTheBudget(t *testing.T) {
 	logLines(t)
 	root := commitRepo(t)
 	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": 2000})}
-	if _, err := Handle(t.Context(), preShell(root, "git commit -m x"), env); err != nil {
+	if _, err := Handler()(t.Context(), preShell(root, "git commit -m x"), env); err != nil {
 		t.Fatal(err)
 	}
 	pid := readPID(t, marker)

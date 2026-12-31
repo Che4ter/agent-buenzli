@@ -12,8 +12,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
@@ -183,10 +183,6 @@ func Vendored(path, top string) bool {
 // configListsRust reports whether the stacks list of <top>/buenzli.toml holds "rust"; a config
 // that cannot be read or parsed lists nothing.
 func configListsRust(top string) bool {
-	pc, err := fetchrules.ReadConfig(top)
-	if err != nil {
-		return false
-	}
-	list, _ := pc.Raw()["stacks"].([]any)
-	return slices.ContainsFunc(list, func(v any) bool { s, _ := v.(string); return s == "rust" })
+	pc, err := projconfig.Read(top)
+	return err == nil && pc.Written().Lists("rust")
 }

@@ -15,7 +15,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
 )
 
@@ -65,7 +65,7 @@ func TestExitCodes(t *testing.T) {
 func TestRootIsTheWorkingFolder(t *testing.T) {
 	p := newProject(t, ".")
 	p.setConfig(t, config(p.playbook, "v0.8.0"))
-	p.commit(t, fetchrules.ConfigName)
+	p.commit(t, projconfig.Name)
 	t.Chdir(p.root)
 	code, stdout, stderr := command(t, p.options())
 	if want := "Nothing to do: the pin is at v0.8.0 already.\n"; code != 0 || stdout != want || stderr != "" {
@@ -81,7 +81,7 @@ func TestRootIsTheWorkingFolder(t *testing.T) {
 func TestRefusedPrintsSteps(t *testing.T) {
 	p := newProject(t, ".")
 	p.setConfig(t, config(p.playbook, "main"))
-	p.commit(t, fetchrules.ConfigName)
+	p.commit(t, projconfig.Name)
 	code, stdout, stderr := command(t, p.options(), "--root", p.root)
 	want := "buenzli refresh: refused: buenzli.toml pins the commit or branch \"main\", not a release\n" +
 		"By hand, in " + p.root + ":\n" +
@@ -131,7 +131,7 @@ func TestGeneratorFailureNamesTheChangelog(t *testing.T) {
 		{"fetch-rules", func(t *testing.T, _ context.CancelFunc) (project, Options) {
 			p := newProject(t, ".")
 			writeFile(t, filepath.Join(p.root, rulesFolder, "android-c.md"), "mine\n")
-			p.commit(t, fetchrules.ConfigName, ".claude")
+			p.commit(t, projconfig.Name, ".claude")
 			return p, p.options()
 		}, 2, "buenzli refresh: write the rules of v0.8.0: ", true},
 		{"a stack's generator", fails(errors.New("mix failed\nat a line")), 2, "buenzli refresh: \"mix failed\\nat a line\"\n", true},
@@ -146,7 +146,7 @@ func TestGeneratorFailureNamesTheChangelog(t *testing.T) {
 		{"a failure before it", func(t *testing.T, _ context.CancelFunc) (project, Options) {
 			p := newProject(t, ".")
 			p.setConfig(t, "ref = \n")
-			p.commit(t, fetchrules.ConfigName)
+			p.commit(t, projconfig.Name)
 			return p, p.options()
 		}, 2, "buenzli refresh: read the pin: ", false},
 	} {
@@ -172,7 +172,7 @@ func TestHandChangedFilesAreNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, path, string(data)+"mine\n")
-	p.commit(t, fetchrules.ConfigName, ".claude")
+	p.commit(t, projconfig.Name, ".claude")
 	code, stdout, stderr := command(t, p.options(), "--root", p.root)
 	const note = "- Changed by hand, now rewritten (read them in the diff): .claude/rules/android-a.md\n"
 	if code != 0 || !strings.Contains(stdout, note) {
@@ -224,7 +224,7 @@ func TestReportOfARefresh(t *testing.T) {
 	p.setConfig(t, config(p.playbook, "v0.7.0")+"[refresh]\nauto = true\n")
 	workflow := filepath.Join(p.top, ".github", "workflows", "ci.yml")
 	writeFile(t, workflow, "  run: sh setup/install.sh --version 0.7.0\n")
-	p.commit(t, fetchrules.ConfigName, ".github")
+	p.commit(t, projconfig.Name, ".github")
 	writeFile(t, workflow, "  run: sh setup/install.sh --version 0.6.0\n")
 	writeFile(t, filepath.Join(p.playbook, "stacks", "android", "rules", "c.md"), "# C\n\n- **ANDSEC-01** new rule\n")
 	writeFile(t, filepath.Join(p.playbook, "CHANGELOG.md"), "## v0.8.0\n\n### Upgrading from 0.7.0\n\nUpdate.\n")
@@ -254,7 +254,7 @@ func TestUnreadWorkflowsAreANote(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, rule, string(data)+"mine\n")
-	p.commit(t, fetchrules.ConfigName, ".claude", ".github")
+	p.commit(t, projconfig.Name, ".claude", ".github")
 	code, stdout, stderr := command(t, p.options(), "--root", p.root)
 	if code != 0 || !strings.Contains(stdout, "- Not every workflow in .github/workflows could be read") {
 		t.Errorf("Main = %d, %q, %q, want the branch and the note", code, stdout, stderr)
@@ -269,7 +269,7 @@ func TestUnreadWorkflowsAreANote(t *testing.T) {
 func TestRuleIDsThatCannotBeReadAreANote(t *testing.T) {
 	p := newProject(t, ".")
 	writeFile(t, filepath.Join(p.root, rulesFolder, "own.md"), strings.Repeat("x", 1<<23))
-	p.commit(t, fetchrules.ConfigName, ".claude")
+	p.commit(t, projconfig.Name, ".claude")
 	code, stdout, stderr := command(t, p.options(), "--root", p.root)
 	if code != 0 || !strings.Contains(stdout, "- The rule ids could not be compared: ") || strings.Contains(stdout, "\nRules:\n") {
 		t.Errorf("Main = %d, %q, %q, want the branch and the note", code, stdout, stderr)

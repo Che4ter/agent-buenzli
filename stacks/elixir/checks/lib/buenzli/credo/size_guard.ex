@@ -30,7 +30,8 @@ defmodule Buenzli.Credo.SizeGuard do
       Today's outliers are listed in the allowlist file (`allowlist_file:`) as
       `{path, function_name | :module, reason}`; `{path, {:module, cap}, reason}` holds a
       module of at most `cap` lines (a ceiling that leaves room to edit it). An entry that
-      is no longer an outlier is itself an issue, so the list can only shrink.
+      is no longer an outlier, or whose file is gone, is itself an issue, so the list can only
+      shrink.
 
       How to shrink an outlier: Elixir has no function visible only inside a package, and `@doc false` /
       `@moduledoc false` hide a function or module from the docs but "do not make a function
@@ -91,13 +92,52 @@ defmodule Buenzli.Credo.SizeGuard do
         params,
         __MODULE__,
         Common.unconfigured(params, __MODULE__, [:web_path, :context_path, :web_module]),
-        &super(exec, source_files, &1)
+        &run_all(exec, source_files, &1, fn files, params -> super(exec, files, params) end)
       )
 
+  # An entry of a file that is gone meets no source file, so the first one carries its issue.
+  defp run_all(exec, source_files, params, run) do
+    gone = gone_paths(params, MapSet.new(source_files, & &1.filename))
+
+    Common.notice_once(
+      exec,
+      source_files,
+      Keyword.put(params, :gone, gone),
+      __MODULE__,
+      gone != [],
+      params,
+      run
+    )
+  end
+
+  defp gone_paths(params, analysed) do
+    for entry <- allowlist(params),
+        path = elem(entry, 0),
+        path not in analysed and not File.exists?(path),
+        uniq: true,
+        do: path
+  end
+
+  defp gone_issues(issue_meta, params) do
+    for path <- Keyword.get(params, :gone, []) do
+      Common.issue(
+        issue_meta,
+        __MODULE__,
+        "#{Params.get(params, :allowlist_file, __MODULE__)} has an entry for #{path}, " <>
+          "which no longer exists: remove the entry.",
+        1,
+        path
+      )
+    end
+  end
+
   defp configured_run(%Credo.SourceFile{} = source_file, params) do
-    if excluded?(source_file.filename, Params.get(params, :excluded, __MODULE__)),
-      do: [],
-      else: check(source_file, params)
+    issues =
+      if excluded?(source_file.filename, Params.get(params, :excluded, __MODULE__)),
+        do: [],
+        else: check(source_file, params)
+
+    issues ++ gone_issues(IssueMeta.for(source_file, params), params)
   end
 
   defp excluded?(path, excluded) do

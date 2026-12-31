@@ -104,6 +104,10 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer) (code in
 		fmt.Fprintf(stderr, "rules compare: %v\n", err)
 		return 2
 	}
+	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+		fmt.Fprintf(stderr, "rules compare: --root is not a folder: %s\n", opts.Root)
+		return 2
+	}
 	opts.Root = abs
 	if opts.Repo != "" { // a relative path in the flag is taken from the working folder
 		wd, err := os.Getwd()

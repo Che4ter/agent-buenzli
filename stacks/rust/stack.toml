@@ -16,7 +16,6 @@ events = ["post_edit", "post_shell"]
 shell = true
 suffixes = [".rs"]
 timeout = 20
-status = "Checking the format of edited Rust lines"
 
 # Advisory only: before a shell command that runs git commit, Clippy on the packages with .rs files
 # changed against HEAD, reported on the changed lines. The hook stops at its 30 s budget and names
@@ -26,7 +25,6 @@ name = "clippy_commit"
 call = "rust.clippy_commit"
 events = ["pre_shell"]
 timeout = 45
-status = "Running Clippy on the changed Rust packages"
 
 # Advisory only: before a shell command that runs git commit, cargo-deny (bans, licenses, sources; offline) on the
 # workspaces with a deny.toml whose manifests, lock file or deny.toml differ from HEAD. It stops at its 20 s budget.
@@ -35,7 +33,6 @@ name = "deny_commit"
 call = "rust.deny_commit"
 events = ["pre_shell"]
 timeout = 30
-status = "Running cargo deny on the changed Rust workspaces"
 # The workspace of the Cargo.toml the session works in (else the first of the repository's with a
 # finding): no lint table at all, or [workspace.lints] that members do not inherit.
 [[setup]]

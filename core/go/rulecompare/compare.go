@@ -5,6 +5,7 @@
 package rulecompare
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/ruleids"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
@@ -114,7 +116,7 @@ type localFile struct {
 
 // Compare builds the Report. Notes that do not stop the run (the file cap) go to stderr.
 func Compare(ctx context.Context, opts Options, stderr io.Writer) (Report, error) {
-	pc, err := fetchrules.ReadConfig(opts.Root)
+	pc, err := projconfig.Read(opts.Root)
 	if err != nil {
 		return Report{}, err
 	}
@@ -296,22 +298,9 @@ func judge(l ruleids.Line, index map[string]entry) Row {
 
 // source is the repo and ref to compare against: the options, else the root's buenzli.toml (repo,
 // ref; an Elixir-form file has neither), else fetchrules.DefaultRepo at v<the binary's version>.
-func source(opts Options, pc *fetchrules.ParsedConfig) (repo, ref string) {
-	repo, ref = opts.Repo, opts.Ref
-	raw := pc.Raw()
-	if s, ok := raw["repo"].(string); ok && repo == "" {
-		repo = s
-	}
-	if s, ok := raw["ref"].(string); ok && ref == "" {
-		ref = s
-	}
-	if repo == "" {
-		repo = fetchrules.DefaultRepo
-	}
-	if ref == "" {
-		ref = "v" + version.String()
-	}
-	return repo, ref
+func source(opts Options, pc *projconfig.Parsed) (repo, ref string) {
+	cfg := pc.Written()
+	return cmp.Or(opts.Repo, cfg.Repo, fetchrules.DefaultRepo), cmp.Or(opts.Ref, cfg.Ref, "v"+version.String())
 }
 
 // playbookIndex reads the rule lines of every rule file a generator would write from the fetched

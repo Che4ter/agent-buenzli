@@ -436,19 +436,19 @@ func TestTarFilterSubfolderLinkedOutside(t *testing.T) {
 	}{
 		{"file below the link", tar.Header{Name: "rules/x.md", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2},
 			func(o string) string {
-				return "OutsideDestinationError: 'rules/x.md' would be extracted to " + pyReprStr(filepath.Join(o, "x.md")) + ", which is outside the destination"
+				return "OutsideDestinationError: 'rules/x.md' would be extracted to " + pycompat.ReprString(filepath.Join(o, "x.md")) + ", which is outside the destination"
 			}},
 		{"folder below the link", tar.Header{Name: "rules/sub/", Typeflag: tar.TypeDir, Mode: 0o755},
 			func(o string) string {
-				return "OutsideDestinationError: 'rules/sub' would be extracted to " + pyReprStr(filepath.Join(o, "sub")) + ", which is outside the destination"
+				return "OutsideDestinationError: 'rules/sub' would be extracted to " + pycompat.ReprString(filepath.Join(o, "sub")) + ", which is outside the destination"
 			}},
 		{"symlink below the link", tar.Header{Name: "rules/l", Typeflag: tar.TypeSymlink, Linkname: "x.md"},
 			func(o string) string {
-				return "OutsideDestinationError: 'rules/l' would be extracted to " + pyReprStr(filepath.Join(o, "l")) + ", which is outside the destination"
+				return "OutsideDestinationError: 'rules/l' would be extracted to " + pycompat.ReprString(filepath.Join(o, "l")) + ", which is outside the destination"
 			}},
 		{"hardlink to a file below the link", tar.Header{Name: "h", Typeflag: tar.TypeLink, Linkname: "rules/keep.md"},
 			func(o string) string {
-				return "LinkOutsideDestinationError: 'h' would link to " + pyReprStr(filepath.Join(o, "keep.md")) + ", which is outside the destination"
+				return "LinkOutsideDestinationError: 'h' would link to " + pycompat.ReprString(filepath.Join(o, "keep.md")) + ", which is outside the destination"
 			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -531,8 +531,8 @@ func TestRootErrorNamesTheTarget(t *testing.T) {
 	if !errors.Is(got, errors.Unwrap(openErr)) {
 		t.Errorf("atTarget(%q, %v) = %v, lost the errno", target, openErr, got)
 	}
-	if !callNotDir(got) {
-		t.Errorf("callNotDir(atTarget(%q, %v)) = false, want true (a path below a file)", target, openErr)
+	if !fileio.IsNotDir(got, target) {
+		t.Errorf("fileio.IsNotDir(atTarget(%q, %v)) = false, want true (a path below a file)", target, openErr)
 	}
 	if bare := syscall.ENOENT; atTarget(target, bare) != error(bare) {
 		t.Errorf("atTarget(%q, ENOENT) changed an error without a path", target)
@@ -551,7 +551,7 @@ func TestInside(t *testing.T) {
 	for _, rel := range []string{"link/x.md", "../x", "a/../../x"} {
 		t.Run(rel, func(t *testing.T) {
 			err := inside(base, rel)
-			if err == nil || !strings.Contains(err.Error(), "resolves outside "+fileio.Lenient(base)) || !strings.HasPrefix(err.Error(), "path "+pyReprStr(rel)) {
+			if err == nil || !strings.Contains(err.Error(), "resolves outside "+fileio.Lenient(base)) || !strings.HasPrefix(err.Error(), "path "+pycompat.ReprString(rel)) {
 				t.Errorf("inside(%q): %v", rel, err)
 			}
 		})

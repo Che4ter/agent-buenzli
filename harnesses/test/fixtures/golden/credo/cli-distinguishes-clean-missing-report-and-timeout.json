@@ -65,7 +65,7 @@
           {
             "outcome": "error",
             "runner": "mise",
-            "error": "no credo json",
+            "reason": "it failed",
             "exit": 1
           }
         ],
@@ -76,7 +76,7 @@
         ],
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (credo failed): lib/demo_app/a.ex"
+          "equals": "Not checked by Credo (it failed): lib/demo_app/a.ex"
         }
       }
     },
@@ -100,7 +100,7 @@
         ],
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (time): lib/demo_app/a.ex"
+          "equals": "Not checked by Credo (time): lib/demo_app/a.ex"
         }
       }
     },
@@ -117,8 +117,8 @@
         "exit": 0,
         "log": [
           {
-            "outcome": "error",
-            "error": "FileNotFoundError"
+            "outcome": "skipped",
+            "reason": "not there"
           }
         ]
       }

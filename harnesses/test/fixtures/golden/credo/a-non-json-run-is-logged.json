@@ -36,11 +36,11 @@
         "exit": 0,
         "log": [
           {
-            "hook": "buenzli_hooks",
+            "hook": "elixir.credo_changed",
             "file": "lib/demo_app/a.ex",
             "outcome": "error",
             "runner": "mix",
-            "error": "no credo json",
+            "reason": "it failed",
             "exit": 1,
             "stderr_bytes": 14
           }
@@ -53,7 +53,7 @@
         ],
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (credo failed): lib/demo_app/a.ex"
+          "equals": "Not checked by Credo (it failed): lib/demo_app/a.ex"
         }
       }
     }

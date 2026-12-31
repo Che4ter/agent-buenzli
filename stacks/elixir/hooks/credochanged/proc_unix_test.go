@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
-
 	"github.com/Che4ter/agent-buenzli/core/go/proctree/proctreetest"
 )
 
@@ -25,7 +23,7 @@ func TestTimeoutLeavesChildInCallerGroup(t *testing.T) {
 	marker := filepath.Join(s.root, "child.pid")
 	s.mix("sleep 60 &\necho $! > '" + marker + "'\nwait")
 	t0 := time.Now()
-	_, err := runCredo(t.Context(), s.root, "lib/a.ex", time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
+	_, err := runCredo(t.Context(), s.root, "lib/a.ex", time.Second, plainMix)
 	elapsed := time.Since(t0)
 	if !errors.Is(err, errTimeout) {
 		t.Fatalf("runCredo(lib/a.ex) err = %v, want errTimeout", err)
@@ -42,7 +40,7 @@ func TestTimeoutKillsExecedWorker(t *testing.T) {
 	s := newSandbox(t)
 	marker := filepath.Join(s.root, "mix.pid")
 	s.mix("echo $$ > '" + marker + "'\nexec sleep 60") // read only after the run ended
-	_, err := runCredo(t.Context(), s.root, "lib/a.ex", time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
+	_, err := runCredo(t.Context(), s.root, "lib/a.ex", time.Second, plainMix)
 	if !errors.Is(err, errTimeout) {
 		t.Fatalf("runCredo(lib/a.ex) err = %v, want errTimeout", err)
 	}
@@ -74,7 +72,7 @@ func TestCallerCancelLeavesChildInCallerGroup(t *testing.T) {
 	defer cancel()
 	go proctreetest.CancelOnMarker(marker, cancel) // cancel once the fake mix runs, never after a fixed sleep
 	t0 := time.Now()
-	_, err := runCredo(ctx, s.root, "lib/a.ex", 30*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
+	_, err := runCredo(ctx, s.root, "lib/a.ex", 30*time.Second, plainMix)
 	if !errors.Is(err, errTimeout) {
 		t.Fatalf("runCredo(lib/a.ex) err = %v, want errTimeout", err)
 	}
@@ -90,7 +88,7 @@ func TestCredoSignalledWaitsForCancel(t *testing.T) {
 	proctreetest.SkipWhenSIGINTIgnored(t)
 	s := newSandbox(t)
 	s.mix("kill -INT $$\nexec sleep 5")
-	_, err := runCredo(proctreetest.CancelAfter(t), s.root, "lib/a.ex", 20*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
+	_, err := runCredo(proctreetest.CancelAfter(t), s.root, "lib/a.ex", 20*time.Second, plainMix)
 	if !errors.Is(err, errTimeout) {
 		t.Fatalf("runCredo(lib/a.ex) err = %v, want errTimeout", err)
 	}
@@ -103,15 +101,12 @@ func TestCredoSignalledWithoutCancelIsAFailure(t *testing.T) {
 	s := newSandbox(t)
 	s.mix("kill -INT $$")
 	t0 := time.Now()
-	_, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, mixrun.Command{Runner: "mix", Args: []string{"mix"}})
+	_, err := runCredo(t.Context(), s.root, "lib/a.ex", 20*time.Second, plainMix)
 	if elapsed := time.Since(t0); elapsed > 1500*time.Millisecond {
 		t.Errorf("runCredo(lib/a.ex) took %v, want at most 1.5 s", elapsed)
 	}
-	if !errors.Is(err, errFailed) {
-		t.Fatalf("runCredo(lib/a.ex) err = %v, want errFailed", err)
-	}
-	entries := s.logEntries(t)
-	if len(entries) != 1 || entries[0]["outcome"] != "error" || entries[0]["error"] != "no credo json" {
-		t.Fatalf("log = %v, want one error record with error \"no credo json\"", entries)
+	var failed *failedRun
+	if !errors.As(err, &failed) || failed.reason != whyFailed {
+		t.Fatalf("runCredo(lib/a.ex) err = %v, want a failed run", err)
 	}
 }

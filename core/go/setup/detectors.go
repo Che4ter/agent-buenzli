@@ -11,9 +11,9 @@ import (
 	"sync"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/plugins"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
@@ -31,7 +31,7 @@ const (
 
 const (
 	teamPluginID = "agent-buenzli@agent-buenzli"
-	configName   = "buenzli.toml"
+	configName   = projconfig.Name
 	rulesDir     = ".claude/rules"
 )
 
@@ -113,34 +113,23 @@ func detectRtk(context.Context, Probe) (Result, error) {
 // readConfigFile reads a root's buenzli.toml (capped, rule INPUT-03).
 func readConfigFile(path string) ([]byte, error) { return fileio.Read(path, MaxFileBytes) }
 
-// configState is what buenzli.toml says, read leniently (the validation is fetch-rules'): one
-// parse through fetchrules.ParseConfig, from which ref and stacks are read as they are, and the
-// [docs] and [spec] answers and the [spec] globs are validated by fetchrules (the one reader).
+// configState is the config at one root, for all detectors of a run: its values as they are written
+// (projconfig.Written; the validation is fetch-rules') and the tables whose content a detector
+// relies on, validated, each with its refusal.
 type configState struct {
+	projconfig.Written
 	exists bool
 	ok     bool // parsed
-	ref    string
-	stacks []string
-	// stacksSet is whether `stacks` is written at all: absent and empty are two different configs.
-	stacksSet bool
-	// stacksErr refuses a `stacks` that is present and not a list of strings; stacks then holds
-	// the strings there are, for the lenient readers.
-	stacksErr error
-	// hasRepo and hasRef are whether `repo` and `ref` are written at all, hasOTPApp the same for
-	// `otp_app`; coreOff is `core = false`; hasElixirTable is a written `elixir` key,
-	// hasElixirFiles a written [[elixir.files]] entry.
-	// They decide what advice makes the file valid.
-	hasRepo, hasRef, hasOTPApp, coreOff, hasElixirTable, hasElixirFiles bool
 	// choices are the [docs] and [spec] answers; choicesErr is their refusal (an invalid value,
 	// `format` without `choice`, an unknown top-level key), kept apart so the lenient readers of
 	// the other items are not affected.
-	choices    fetchrules.Choices
+	choices    projconfig.Choices
 	choicesErr error
 	// spec is the validated [spec] table (nil when absent), specErr its refusal.
-	spec    *fetchrules.SpecTable
+	spec    *projconfig.SpecTable
 	specErr error
 	// parsed is the parsed text, nil when there is none.
-	parsed *fetchrules.ParsedConfig
+	parsed *projconfig.Parsed
 }
 
 // globs are the spec globs of the config: the [spec] table over the defaults.
@@ -202,36 +191,14 @@ func loadConfig(read func(string) ([]byte, error), root string) (configState, er
 	if err != nil {
 		return configState{exists: true}, err
 	}
-	pc, err := fetchrules.ParseConfig(data, filepath.Join(root, configName))
-	if fetchrules.IsReadFailure(err) { // a text that is not UTF-8
+	pc, err := projconfig.Parse(data)
+	if projconfig.IsReadFailure(err) { // a text that is not UTF-8
 		return configState{exists: true}, errkind.New(errkind.Of(err), fmt.Sprintf("%s: cannot be read (%s)", configName, errkind.Of(err)))
 	}
 	if err != nil {
 		return configState{exists: true}, err
 	}
-	st := configState{exists: true, ok: true, parsed: pc}
-	raw := pc.Raw()
-	st.ref, _ = raw["ref"].(string)
-	_, st.hasRepo = raw["repo"]
-	_, st.hasRef = raw["ref"]
-	_, st.hasOTPApp = raw["otp_app"]
-	st.coreOff = raw["core"] == false
-	_, st.hasElixirTable = raw["elixir"]
-	elixir, _ := raw["elixir"].(map[string]any)
-	files, _ := elixir["files"].([]any)
-	st.hasElixirFiles = len(files) > 0
-	if value, has := raw["stacks"]; has {
-		st.stacksSet = true
-		list, isList := value.([]any)
-		for _, v := range list {
-			if s, isStr := v.(string); isStr {
-				st.stacks = append(st.stacks, s)
-			}
-		}
-		if !isList || len(st.stacks) != len(list) {
-			st.stacksErr = errStacksNotStrings
-		}
-	}
+	st := configState{Written: pc.Written(), exists: true, ok: true, parsed: pc}
 	st.choices, st.choicesErr = pc.Choices()
 	st.spec, st.specErr = pc.Spec()
 	return st, nil

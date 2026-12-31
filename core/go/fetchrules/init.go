@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
+	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
@@ -46,7 +48,7 @@ func readsRefresh(pin string) bool { return versions.AtLeastMinor(pin, 0, 8) }
 // runInit is `--init`: compose, validate with the config parser, create the file exclusively
 // (WRITE-01: never overwrite; a re-run reports the file and exits 2).
 func runInit(ctx context.Context, inits map[string]InitFunc, binary, root string, extra []string, stdout io.Writer, fail func(string) int) int {
-	path := filepath.Join(root, ConfigName)
+	path := filepath.Join(root, projconfig.Name)
 	if _, err := os.Lstat(path); err == nil {
 		return fail(fmt.Sprintf("%s exists; --init never overwrites it", path))
 	} else if !fileio.IsNotExist(err, path) {
@@ -75,8 +77,8 @@ func runInit(ctx context.Context, inits map[string]InitFunc, binary, root string
 		stacks = append(stacks, p.Stack)
 	}
 	for _, name := range extra {
-		if !nameRe.MatchString(name) {
-			return fail(fmt.Sprintf("--stack %s: a stack name is lowercase letters, digits, - and _", pyRepr(name)))
+		if !projconfig.ValidStack(name) {
+			return fail(fmt.Sprintf("--stack %s: a stack name is lowercase letters, digits, - and _", pycompat.Repr(name)))
 		}
 		if !slices.Contains(stacks, name) {
 			stacks = append(stacks, name)
@@ -115,7 +117,7 @@ func runInit(ctx context.Context, inits map[string]InitFunc, binary, root string
 		text.WriteString(initRefreshComment)
 	}
 	if msg := validateInit(text.String()); msg != "" {
-		return fail("the composed " + ConfigName + " is invalid, nothing written: " + msg)
+		return fail("the composed " + projconfig.Name + " is invalid, nothing written: " + msg)
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -146,10 +148,10 @@ func validateInit(text string) string {
 		return err.Error()
 	}
 	defer func() { _ = os.RemoveAll(dir) }() // best-effort removal of our own scratch folder; the result is already decided
-	if err := os.WriteFile(filepath.Join(dir, ConfigName), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, projconfig.Name), []byte(text), 0o600); err != nil {
 		return err.Error()
 	}
-	if _, err := Load(dir); err != nil {
+	if _, err := projconfig.Load(dir); err != nil {
 		return err.Error()
 	}
 	return ""

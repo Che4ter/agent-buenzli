@@ -12,6 +12,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/ruleids"
 )
 
@@ -78,7 +79,7 @@ func ownRules(root string) ([]ownRule, error) {
 // Elixir, slash-separated and relative to root; not each has to exist. Without that file, or with
 // another stack, there is none.
 func houseOverlays(root string) ([]string, error) {
-	parsed, err := fetchrules.ReadConfig(root)
+	parsed, err := projconfig.Read(root)
 	if err != nil || parsed == nil {
 		return nil, err
 	}

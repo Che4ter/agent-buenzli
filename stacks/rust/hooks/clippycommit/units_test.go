@@ -93,19 +93,6 @@ func grouped(t *testing.T, top string, us []unit) []string {
 const pkg = "[package]\nname = \"p\"\n"
 
 func TestUnits(t *testing.T) {
-	logFile := filepath.Join(t.TempDir(), "log")
-	t.Setenv(cargoproj.LogVariable, logFile)
-	logged := func(t *testing.T) string {
-		t.Helper()
-		data, err := os.ReadFile(logFile)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-		if err := os.Remove(logFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-		return string(data)
-	}
 	top := t.TempDir()
 	write(t, top, "Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\nexclude = [\"nested\"]\n")
 	write(t, top, "a/Cargo.toml", pkg)
@@ -115,7 +102,6 @@ func TestUnits(t *testing.T) {
 	a2 := write(t, top, "a/src/two.rs", "")
 	b := write(t, top, "b/src/lib.rs", "")
 	nested := write(t, top, "nested/src/lib.rs", "")
-	virtual := write(t, top, "build.rs", "")
 	root := cargoproj.Output{Stdout: metadataJSON(t, top, "a", "b")}
 	stub := func() *metadataStub {
 		return &metadataStub{answers: map[string]cargoproj.Output{
@@ -143,28 +129,6 @@ func TestUnits(t *testing.T) {
 	})
 	t.Run("excluded nested workspace", func(t *testing.T) {
 		check(t, stub(), []string{a1, nested}, []string{".: id-a | a/src/lib.rs", "nested: id-nested | nested/src/lib.rs"}, 2)
-	})
-	t.Run("virtual root file", func(t *testing.T) {
-		logged(t)
-		misses := check(t, stub(), []string{virtual, b}, []string{".: id-b | b/src/lib.rs"}, 1)
-		if len(misses) != 0 {
-			t.Errorf("misses = %v, want none", misses)
-		}
-		if got := logged(t); !strings.Contains(got, `"reason":"no_package"`) || !strings.Contains(got, `"file":`) {
-			t.Errorf("log = %q, want the file with reason no_package", got)
-		}
-	})
-	t.Run("no manifest above", func(t *testing.T) {
-		logged(t)
-		bare := t.TempDir()
-		f := write(t, bare, "x.rs", "")
-		us, misses, late := units(t.Context(), stub().run, bare, []string{f})
-		if len(us) != 0 || len(misses) != 0 || len(late) != 0 {
-			t.Errorf("units() = %v, %v, %v, want nothing", us, misses, late)
-		}
-		if got := logged(t); !strings.Contains(got, `"reason":"no_package"`) {
-			t.Errorf("log = %q, want reason no_package", got)
-		}
 	})
 	t.Run("metadata fails", func(t *testing.T) {
 		s := stub()
@@ -220,7 +184,7 @@ func TestUnits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := stub()
 			s.err = cause
-			us, misses, late := units(t.Context(), s.run, top, []string{a1, nested, virtual})
+			us, misses, late := units(t.Context(), s.run, top, []string{a1, nested})
 			if len(us) != 0 || len(misses) != 0 || !slices.Equal(late, []string{a1, nested}) || len(s.calls) != 1 {
 				t.Errorf("units() = %v, %v, %q after %d calls, want both package files late after 1", us, misses, late, len(s.calls))
 			}
@@ -249,4 +213,27 @@ func TestUnits(t *testing.T) {
 			t.Errorf("units() late = %q after %d calls, want the file after none", late, len(s.calls))
 		}
 	})
+}
+
+func TestWorkspaceOf(t *testing.T) {
+	top := t.TempDir()
+	write(t, top, "Cargo.toml", "[workspace]\nmembers = [\"a\"]\n")
+	write(t, top, "a/Cargo.toml", pkg)
+	write(t, top, "vendor/v/Cargo.toml", pkg)
+	write(t, top, "vendor/v/.cargo-checksum.json", "{}")
+	for _, tc := range []struct{ name, file, root, skip string }{
+		{"a member", "a/src/lib.rs", top, ""},
+		{"a virtual manifest has no package", "build.rs", "", "no_package"},
+		{"a build folder", "a/target/debug/x.rs", "", "build folder"},
+		{"a vendored crate", "vendor/v/src/lib.rs", "", "vendored"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if root, skip := workspaceOf(top, filepath.Join(top, filepath.FromSlash(tc.file))); root != tc.root || skip != tc.skip {
+				t.Errorf("workspaceOf(%s) = %q, %q, want %q, %q", tc.file, root, skip, tc.root, tc.skip)
+			}
+		})
+	}
+	if root, skip := workspaceOf("", filepath.Join(t.TempDir(), "x.rs")); root != "" || skip != "no_package" {
+		t.Errorf("workspaceOf(no manifest) = %q, %q, want no_package", root, skip)
+	}
 }

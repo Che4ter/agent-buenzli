@@ -102,6 +102,14 @@ var idPattern = regexp.MustCompile(`^[a-z][a-z0-9]*\.[a-z][a-z0-9_]*$`)
 // ValidID reports whether id follows the item-id grammar.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
+// KnownID reports whether id names a setup item of this version: a core item or one of the stacks'
+// detectors (an item is called like its detector), or a name a no is kept under (DeclineAs).
+func KnownID(id string, stacks map[string]Detector) bool {
+	_, core := coreDetectors[id]
+	_, stack := stacks[id]
+	return core || stack || id == stacksOff
+}
+
 // Probe is what a detector gets.
 type Probe struct {
 	Harness    model.Harness

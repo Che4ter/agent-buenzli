@@ -36,6 +36,8 @@ package gitcmd
 import (
 	"path"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -52,7 +54,7 @@ type Invocation struct {
 func CommitDirs(command, cwd string) []string {
 	var out []string
 	for _, inv := range Commits(command) {
-		dir := filepath.FromSlash(inv.Dir)
+		dir := filepath.FromSlash(driveFolder(runtime.GOOS, inv.Dir))
 		if filepath.IsAbs(dir) {
 			dir = filepath.Clean(dir)
 		} else {
@@ -63,6 +65,18 @@ func CommitDirs(command, cwd string) []string {
 		}
 	}
 	return out
+}
+
+// drivePath is the form in which the shells of Git for Windows write a drive: /c/work.
+var drivePath = regexp.MustCompile(`^/([A-Za-z])(/|$)`)
+
+// driveFolder is dir in the form Windows programs know (C:/work) when goos is windows and dir is
+// written as Git Bash writes it, else dir.
+func driveFolder(goos, dir string) string {
+	if goos != "windows" {
+		return dir
+	}
+	return drivePath.ReplaceAllString(dir, "$1:/")
 }
 
 // Commits returns the `git commit` invocations of command whose folder is known, in order. It never

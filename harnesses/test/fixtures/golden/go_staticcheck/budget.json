@@ -60,7 +60,7 @@
         "exit": 0,
         "context": {
           "event": "PreToolUse",
-          "equals": "staticcheck on the Go lines this commit changes:\nNot checked (time): ."
+          "equals": "Not checked by staticcheck (time): ."
         },
         "elapsed_max_ms": 10000,
         "log": [

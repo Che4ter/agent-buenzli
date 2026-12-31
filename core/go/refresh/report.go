@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
@@ -58,7 +58,7 @@ func writeReport(w io.Writer, r Result) {
 	writeUpgrading(w, r)
 	if !r.Auto && versions.AtLeastMinor(r.New, 0, 8) {
 		fmt.Fprintf(w, "\nWith auto = true under [refresh] in %s a later refresh needs no question first; the merge stays yours.\n"+
-			"Set it only once every place that runs `buenzli` for this project, CI included, has 0.8.0 or later.\n", fetchrules.ConfigName)
+			"Set it only once every place that runs `buenzli` for this project, CI included, has 0.8.0 or later.\n", projconfig.Name)
 	}
 	fmt.Fprintf(w, "\nNext: read the diff with `git diff HEAD...%s`, run the project's checks on that branch, then merge it.\n", r.Branch)
 }

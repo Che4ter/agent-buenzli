@@ -45,6 +45,7 @@ defmodule Buenzli.Credo.CatchAllRescue do
   defp walk(ast, issues, _issue_meta, _lines), do: {ast, issues}
 
   defp catch_all?({name, _, context}) when is_atom(name) and is_atom(context), do: true
+  defp catch_all?({:in, _, [_, {:_, _, context}]}) when is_atom(context), do: true
   defp catch_all?(_), do: false
 
   # The clause ends by re-raising the exception it bound (`reraise e, __STACKTRACE__` or
@@ -56,6 +57,7 @@ defmodule Buenzli.Credo.CatchAllRescue do
     end
   end
 
+  defp reraises?({:in, _, [bound, _]}, body), do: reraises?(bound, body)
   defp reraises?(_pattern, _body), do: false
 
   defp last_expr({:__block__, _, [_ | _] = exprs}), do: List.last(exprs)

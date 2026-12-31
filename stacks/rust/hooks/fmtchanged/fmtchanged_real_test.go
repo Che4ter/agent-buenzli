@@ -43,7 +43,7 @@ func realRun(t *testing.T, files, changed map[string]string) (root string, got [
 
 // told is the message that lists lines.
 func told(lines ...string) []string {
-	return []string{header + "\n- " + strings.Join(lines, "\n- ") + footer}
+	return []string{header + "\n- " + strings.Join(lines, "\n- ")}
 }
 
 func unformatted(path, lines string) string {

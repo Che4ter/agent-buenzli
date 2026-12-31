@@ -18,6 +18,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
 	"github.com/Che4ter/agent-buenzli/core/go/refreshbranch"
 )
@@ -96,13 +97,13 @@ func newProject(t *testing.T, rel string) project {
 	if _, err := (fetchrules.Options{}).Write(t.Context(), fetchrules.WriteRequest{Root: p.root, RepoBase: p.root}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	p.commit(t, fetchrules.ConfigName, ".claude")
+	p.commit(t, projconfig.Name, ".claude")
 	return p
 }
 
 func (p project) setConfig(t *testing.T, text string) {
 	t.Helper()
-	writeFile(t, filepath.Join(p.root, fetchrules.ConfigName), text)
+	writeFile(t, filepath.Join(p.root, projconfig.Name), text)
 }
 
 // commit commits paths of the project and nothing else.
@@ -161,8 +162,8 @@ func TestUncommittedConfigOfAnotherPin(t *testing.T) {
 	p.setConfig(t, "stacks = [\"elixir\"]\ncore = false\n# mine\n")
 	refreshtest.Git(t, p.top, "checkout", "-q", "--detach")
 	got, err := p.run(t, t.Context(), o)
-	if err != nil || got.DirtyConfig != fetchrules.ConfigName || got.BaseBranch != "" || got.ByRef {
-		t.Errorf("Run = %+v, %v, want DirtyConfig %q, no BaseBranch and not ByRef", got, err, fetchrules.ConfigName)
+	if err != nil || got.DirtyConfig != projconfig.Name || got.BaseBranch != "" || got.ByRef {
+		t.Errorf("Run = %+v, %v, want DirtyConfig %q, no BaseBranch and not ByRef", got, err, projconfig.Name)
 	}
 }
 
@@ -216,7 +217,7 @@ func TestRefusals(t *testing.T) {
 	pinned := func(ref string) func(*testing.T, *project, *Options) {
 		return func(t *testing.T, p *project, _ *Options) {
 			p.setConfig(t, config(p.playbook, ref))
-			p.commit(t, fetchrules.ConfigName)
+			p.commit(t, projconfig.Name)
 		}
 	}
 	binary := func(v string) func(*testing.T, *project, *Options) {
@@ -258,7 +259,7 @@ func TestRefusals(t *testing.T) {
 			refreshtest.Git(t, p.top, "update-ref", "refs/remotes/origin/"+branch080, "HEAD")
 		}, "branch " + branch080 + " is there already", nil},
 		{"a config that is not committed", func(t *testing.T, p *project, _ *Options) {
-			refreshtest.Git(t, p.top, "rm", "-q", "--cached", fetchrules.ConfigName)
+			refreshtest.Git(t, p.top, "rm", "-q", "--cached", projconfig.Name)
 			refreshtest.Git(t, p.top, "commit", "-q", "-m", "no config")
 		}, "HEAD holds no agent-buenzli pin", nil},
 		{"TestRootNotInHead", func(t *testing.T, p *project, _ *Options) {
@@ -273,15 +274,15 @@ func TestRefusals(t *testing.T) {
 			p.setConfig(t, config(p.playbook, "v0.7.0"))
 		}, "the folder \"committed.txt\" is not in HEAD", nil},
 		{"a config that is a link in HEAD", func(t *testing.T, p *project, _ *Options) {
-			writeFile(t, filepath.Join(p.top, "link-text"), filepath.ToSlash(filepath.Join(p.top, fetchrules.ConfigName)))
+			writeFile(t, filepath.Join(p.top, "link-text"), filepath.ToSlash(filepath.Join(p.top, projconfig.Name)))
 			blob := strings.TrimSpace(refreshtest.Git(t, p.top, "hash-object", "-w", "link-text"))
 			refreshtest.Git(t, p.top, "config", "core.symlinks", "true")
-			refreshtest.Git(t, p.top, "update-index", "--cacheinfo", "120000,"+blob+","+fetchrules.ConfigName)
+			refreshtest.Git(t, p.top, "update-index", "--cacheinfo", "120000,"+blob+","+projconfig.Name)
 			refreshtest.Git(t, p.top, "commit", "-q", "-m", "link")
 		}, "buenzli.toml is not a regular file in HEAD", refSteps("v0.8.0")},
 		{"a ref that is no line of its own", func(t *testing.T, p *project, _ *Options) {
 			p.setConfig(t, strings.Replace(config(p.playbook, "v0.7.0"), "ref =", "\"ref\" =", 1))
-			p.commit(t, fetchrules.ConfigName)
+			p.commit(t, projconfig.Name)
 		}, "is not written as one line", refSteps("v0.8.0")},
 		{"two pins", func(_ *testing.T, _ *project, o *Options) {
 			o.Movers = map[string]Mover{"other": &fakeMover{pin: "v0.7.0"}}
@@ -441,7 +442,7 @@ func TestPinIsCurrent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newProject(t, ".")
 			p.setConfig(t, config(p.playbook, tc.pin))
-			p.commit(t, fetchrules.ConfigName)
+			p.commit(t, projconfig.Name)
 			if tc.branch != "" {
 				refreshtest.Git(t, p.top, "branch", tc.branch)
 			}
@@ -463,7 +464,7 @@ func TestFailures(t *testing.T) {
 	}{
 		{"TestNoNetwork", func(t *testing.T, p *project, _ *Options) {
 			p.setConfig(t, config(filepath.Join(p.temp, "nowhere"), "v0.7.0"))
-			p.commit(t, fetchrules.ConfigName)
+			p.commit(t, projconfig.Name)
 		}, []string{"write the rules of v0.8.0: ", "ls-remote"}},
 		{"TestSigningFailure", func(t *testing.T, p *project, _ *Options) {
 			refreshtest.Git(t, p.top, "config", "commit.gpgsign", "true")
@@ -471,17 +472,17 @@ func TestFailures(t *testing.T) {
 		}, []string{"commit the new rules: git commit failed: ", "no-gpg"}},
 		{"a rule file without a header", func(t *testing.T, p *project, _ *Options) {
 			writeFile(t, filepath.Join(p.root, rulesFolder, "android-c.md"), "mine\n")
-			p.commit(t, fetchrules.ConfigName, ".claude")
+			p.commit(t, projconfig.Name, ".claude")
 		}, []string{"write the rules of v0.8.0: ", "android-c.md has no GENERATED header"}},
 		{"a config that is no TOML", func(t *testing.T, p *project, _ *Options) {
 			p.setConfig(t, "ref = \n")
-			p.commit(t, fetchrules.ConfigName)
+			p.commit(t, projconfig.Name)
 		}, []string{"read the pin: buenzli.toml: "}},
 		{"a lock on the name", func(t *testing.T, p *project, _ *Options) {
 			writeFile(t, filepath.Join(p.top, ".git", "refs", "heads", filepath.FromSlash(branch080)+".lock"), "")
 		}, []string{"make the branch " + branch080 + ": git update-ref failed: "}},
 		{"a mover that returns no version", func(t *testing.T, p *project, o *Options) {
-			refreshtest.Git(t, p.top, "rm", "-q", "--cached", fetchrules.ConfigName)
+			refreshtest.Git(t, p.top, "rm", "-q", "--cached", projconfig.Name)
 			refreshtest.Git(t, p.top, "commit", "-q", "-m", "no config")
 			o.Movers = map[string]Mover{"other": &fakeMover{pin: "main"}}
 		}, []string{"read the pin: ", "\"main\""}},
@@ -580,7 +581,7 @@ func TestDirtyRename(t *testing.T) {
 	p := newProject(t, ".")
 	refreshtest.Git(t, p.top, "mv", rulesFolder+"android-a.md", rulesFolder+"android-c.md")
 	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(filepath.Join(p.root, fetchrules.ConfigName), old, old); err != nil {
+	if err := os.Chtimes(filepath.Join(p.root, projconfig.Name), old, old); err != nil {
 		t.Fatal(err)
 	}
 	got, err := p.run(t, t.Context(), p.options())
@@ -607,7 +608,7 @@ func TestHandChangedRulesAreNoted(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, path, string(data)+"mine\n")
-	p.commit(t, fetchrules.ConfigName, ".claude")
+	p.commit(t, projconfig.Name, ".claude")
 	got, err := p.run(t, t.Context(), p.options())
 	want := []string{"Changed by hand, now rewritten (read them in the diff): .claude/rules/android-a.md"}
 	if diff := cmp.Diff(want, got.Notes); diff != "" || err != nil {
@@ -652,7 +653,7 @@ func TestSubfolderRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.setConfig(t, config(filepath.ToSlash(rel), "v0.7.0"))
-	p.commit(t, fetchrules.ConfigName)
+	p.commit(t, projconfig.Name)
 	p.setConfig(t, config(filepath.ToSlash(rel), "v0.7.0")+"# mine\n")
 	got, err := p.run(t, t.Context(), p.options())
 	if err != nil || got.Branch == branch080 || !strings.HasPrefix(got.Branch, branch080+"-apps-shop-") || got.Notes != nil {
@@ -725,7 +726,7 @@ func stackProject(t *testing.T, f *fakeMover) (project, Options) {
 	t.Helper()
 	p := newProject(t, ".")
 	p.setConfig(t, "stacks = [\"elixir\"]\ncore = false\n")
-	p.commit(t, fetchrules.ConfigName)
+	p.commit(t, projconfig.Name)
 	o := p.options()
 	o.Movers = map[string]Mover{"none": &fakeMover{}, "stack": f}
 	return p, o

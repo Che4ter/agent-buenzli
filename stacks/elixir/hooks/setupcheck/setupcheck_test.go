@@ -208,16 +208,16 @@ func TestDetectReviewFile(t *testing.T) {
 		want     bool
 		handCopy bool
 	}{
-		{name: "no config", config: nil, lock: lockWithTag("v0.11.0"), want: false},
-		{name: "0.6 entries without review.md", config: old, lock: lockWithTag("v0.11.0"), want: true},
-		{name: "0.6 entries, pin 0.12.0", config: old, lock: lockWithTag("v0.12.0"), want: true},
-		{name: "0.6 entries, pin 0.11.0-rc.1", config: old, lock: lockWithTag("v0.11.0-rc.1"), want: true},
+		{name: "no config", config: nil, lock: lockWithTag("v0.12.0"), want: false},
+		{name: "0.6 entries without review.md", config: old, lock: lockWithTag("v0.12.0"), want: true},
+		{name: "0.6 entries, pin 0.13.0", config: old, lock: lockWithTag("v0.13.0"), want: true},
+		{name: "0.6 entries, pin 0.12.0-rc.1", config: old, lock: lockWithTag("v0.12.0-rc.1"), want: true},
 		{name: "0.6 entries, pin 0.6.1", config: old, lock: lockWithTag("v0.6.1"), want: false},
 		{name: "0.6 entries, pin not a version", config: old, lock: lockWithTag("nightly"), want: false},
 		{name: "0.6 entries, no pin readable", config: old, lock: "", want: false},
-		{name: "with review.md", config: ptr("stacks = [\"elixir\"]\n\n[elixir]\n\n" + entry("digest.md") + entry("review.md")), lock: lockWithTag("v0.11.0"), want: false},
-		{name: "no entries", config: ptr("stacks = [\"elixir\"]\n"), lock: lockWithTag("v0.11.0"), want: false},
-		{name: "hand copy", config: ptr("[[elixir.files]]\nname = \"digest.md\"\n"), lock: lockWithTag("v0.11.0"), want: false, handCopy: true},
+		{name: "with review.md", config: ptr("stacks = [\"elixir\"]\n\n[elixir]\n\n" + entry("digest.md") + entry("review.md")), lock: lockWithTag("v0.12.0"), want: false},
+		{name: "no entries", config: ptr("stacks = [\"elixir\"]\n"), lock: lockWithTag("v0.12.0"), want: false},
+		{name: "hand copy", config: ptr("[[elixir.files]]\nname = \"digest.md\"\n"), lock: lockWithTag("v0.12.0"), want: false, handCopy: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -251,7 +251,7 @@ func TestReviewFileShaPinFromCheckout(t *testing.T) {
 	for _, c := range []struct {
 		version string
 		want    bool
-	}{{"0.6.1", false}, {"0.11.0", true}} {
+	}{{"0.6.1", false}, {"0.12.0", true}} {
 		write(t, checkout, "defmodule B.MixProject do\n  @version \""+c.version+"\"\nend\n")
 		if got := detect(t, detectReviewFile, probeAt(p, nil)).Missing; got != c.want {
 			t.Errorf("checkout %s: missing %v, want %v", c.version, got, c.want)
@@ -369,11 +369,11 @@ func TestVersionFromLockTag(t *testing.T) {
 		missing bool
 		contain string
 	}{
-		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.12 to 0.13"},
-		{"v0.11.0", true, "buenzli_elixir is pinned to v0.11.0; this plugin supports 0.12 to 0.13"},
-		{"v0.12.0", false, ""},
-		{"v0.13.0-rc.2", false, ""},
-		{"v0.14.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.13 to 0.14"},
+		{"v0.12.0", true, "buenzli_elixir is pinned to v0.12.0; this plugin supports 0.13 to 0.14"},
+		{"v0.13.0", false, ""},
+		{"v0.14.0-rc.2", false, ""},
+		{"v0.15.0", true, "newer than this plugin supports"},
 		{"nightly", false, ""},
 	}
 	for _, c := range cases {
@@ -393,7 +393,7 @@ func TestVersionFromLockTag(t *testing.T) {
 	if !strings.Contains(older.Vars["fix"], "adopt skill, step 1") || !strings.Contains(older.Vars["fix"], "mix deps.get") || !strings.Contains(older.Vars["fix"], "mix buenzli.rules_sync") {
 		t.Errorf("older fix: %q", older.Vars["fix"])
 	}
-	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.14.0"))
+	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.15.0"))
 	if got := detect(t, detectVersion, probeAt(p, versionOptions())).Vars["fix"]; got != "Update the plugin (claude)." {
 		t.Errorf("newer fix: %q", got)
 	}
@@ -413,9 +413,9 @@ func TestVersionShaPinFromCheckout(t *testing.T) {
 	if !res.Missing || res.Root != p || !strings.Contains(res.Vars["problem"], "0.3.2") {
 		t.Fatalf("sha pin with checkout 0.3.2: got %+v, want older", res)
 	}
-	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.12.1\"\nend\n")
+	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.13.1\"\nend\n")
 	if detect(t, detectVersion, probeAt(p, versionOptions())).Missing {
-		t.Fatal("0.12.1 is in range")
+		t.Fatal("0.13.1 is in range")
 	}
 	// MIX_DEPS_PATH moves the deps folder
 	moved := filepath.Join(p, "elsewhere")
@@ -538,7 +538,7 @@ func TestReviewFileDeepConfigIsAnError(t *testing.T) {
 	_, p := home(t)
 	write(t, filepath.Join(p, "mix.exs"), dep)
 	write(t, filepath.Join(p, "buenzli.toml"), strings.Repeat("a.", 32)+"a = 1\n")
-	const want = "read buenzli.toml: line 1: keys nested deeper than 32 levels; shorten the dotted key"
+	const want = "buenzli.toml: line 1: keys nested deeper than 32 levels; shorten the dotted key"
 	if _, err := detectReviewFile(t.Context(), probeAt(p, nil)); err == nil || err.Error() != want || errkind.Of(err) != errkind.Refused {
 		t.Errorf("detectReviewFile(a key of 33 parts) = %v, want %s", err, want)
 	}
@@ -549,14 +549,14 @@ func TestReadPin(t *testing.T) {
 	lock := func(opts string) string {
 		return "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"" + sha + "\", [" + opts + "depth: 1]},\n}\n"
 	}
-	const checkout = "defmodule Buenzli.MixProject do\n  @version \"0.11.1\"\nend\n"
+	const checkout = "defmodule Buenzli.MixProject do\n  @version \"0.12.1\"\nend\n"
 	tests := []struct {
 		name, lock, checkout string
 		want                 pinned
 	}{
-		{"a tag", lock("tag: \"v0.11.0\", "), checkout, pinned{Version: "v0.11.0", FromTag: true}},
-		{"a sha with a checkout", lock(""), checkout, pinned{Version: "0.11.1"}},
-		{"a branch with a checkout", lock("branch: \"main\", "), checkout, pinned{Version: "0.11.1"}},
+		{"a tag", lock("tag: \"v0.12.0\", "), checkout, pinned{Version: "v0.12.0", FromTag: true}},
+		{"a sha with a checkout", lock(""), checkout, pinned{Version: "0.12.1"}},
+		{"a branch with a checkout", lock("branch: \"main\", "), checkout, pinned{Version: "0.12.1"}},
 		{"neither", lock(""), "", pinned{}},
 	}
 	for _, tt := range tests {

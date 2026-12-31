@@ -59,7 +59,7 @@
         "exit": 0,
         "context": {
           "event": "PreToolUse",
-          "equals": "Not checked (does not compile): app (src/lib.rs:6: mismatched types)"
+          "equals": "Not checked by cargo clippy (does not compile): app (src/lib.rs:6: mismatched types)"
         },
         "log": [
           {

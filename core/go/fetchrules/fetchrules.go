@@ -15,6 +15,8 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/argparse"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
+	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
 const (
@@ -104,7 +106,7 @@ func usageMessage(err *argparse.Error) string {
 	case argparse.MissingValue:
 		return fmt.Sprintf("argument %s: expected one argument", err.OptionNames)
 	case argparse.ExplicitValue:
-		return fmt.Sprintf("argument %s: ignored explicit argument %s", err.OptionNames, pyReprStr(err.Value))
+		return fmt.Sprintf("argument %s: ignored explicit argument %s", err.OptionNames, pycompat.ReprString(err.Value))
 	case argparse.Unknown:
 		return "unrecognized arguments: " + strings.Join(err.Args, " ")
 	default:
@@ -155,9 +157,9 @@ func jsonList(items []string) string {
 // ElixirConfigJSON is the Elixir part of a validated config as `--elixir-config` prints it:
 // the JSON of the config with ", " and ": " separators and no ASCII escaping (kept
 // byte-identical with 0.4.0 output).
-func ElixirConfigJSON(cfg *Config) (string, error) {
+func ElixirConfigJSON(cfg *projconfig.Config) (string, error) {
 	if cfg.Elixir == nil {
-		return "", errf("%s: --elixir-config needs \"elixir\" in `stacks`", ConfigName)
+		return "", errf("%s: --elixir-config needs \"elixir\" in `stacks`", projconfig.Name)
 	}
 	otp := "null"
 	if cfg.Core && cfg.OTPApp != nil {
@@ -197,12 +199,12 @@ type Options struct {
 // Main runs one `fetch-rules` invocation under ctx with o's stack parts; args exclude the subcommand
 // name. A cancelled ctx (a signal to the binary) stops a running git as its timeout does.
 func (o Options) Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return o.mainWith(ctx, Load, args, stdout, stderr)
+	return o.mainWith(ctx, projconfig.Load, args, stdout, stderr)
 }
 
-// mainWith is Main with buenzli.toml read by load (Load in the binary; a test proves through it
+// mainWith is Main with buenzli.toml read by load (projconfig.Load in the binary; a test proves through it
 // that an unexpected failure is answered, never a crash).
-func (o Options) mainWith(ctx context.Context, load func(root string) (*Config, error), args []string, stdout, stderr io.Writer) int {
+func (o Options) mainWith(ctx context.Context, load func(root string) (*projconfig.Config, error), args []string, stdout, stderr io.Writer) int {
 	machine := false
 	for _, a := range args {
 		if a == "--elixir-config" {
@@ -234,10 +236,10 @@ func (o Options) mainWith(ctx context.Context, load func(root string) (*Config, 
 
 // errElixirConfig is the refusal of a plain run in a project that lists "elixir".
 func errElixirConfig() error {
-	return errf("%s lists \"elixir\": run `mix buenzli.rules_sync` (it writes the Elixir and the core rules from the dependency checkout); this script alone delivers the other stacks", ConfigName)
+	return errf("%s lists \"elixir\": run `mix buenzli.rules_sync` (it writes the Elixir and the core rules from the dependency checkout); this script alone delivers the other stacks", projconfig.Name)
 }
 
-func (o Options) run(ctx context.Context, load func(root string) (*Config, error), opts options, stdout, stderr io.Writer, fail func(string) int) (code int) {
+func (o Options) run(ctx context.Context, load func(root string) (*projconfig.Config, error), opts options, stdout, stderr io.Writer, fail func(string) int) (code int) {
 	defer func() { // crash guard, never a traceback: exit 2 is "could not do it", 1 is drift
 		if r := recover(); r != nil {
 			code = fail(fmt.Sprintf("unexpected %s: %v", errkind.Panic, r))
@@ -287,10 +289,10 @@ func (o Options) run(ctx context.Context, load func(root string) (*Config, error
 	elixir := cfg.Elixir != nil
 	if opts.checkout != "" {
 		if !elixir {
-			return fail(fmt.Sprintf("--checkout and --sha are Elixir mode and need \"elixir\" in `stacks` of %s", ConfigName))
+			return fail(fmt.Sprintf("--checkout and --sha are Elixir mode and need \"elixir\" in `stacks` of %s", projconfig.Name))
 		}
 		if !hex40.MatchString(opts.sha) {
-			return fail(fmt.Sprintf("--sha must be the full 40-character sha that mix.lock pins, got %s", pyReprStr(opts.sha)))
+			return fail(fmt.Sprintf("--sha must be the full 40-character sha that mix.lock pins, got %s", pycompat.ReprString(opts.sha)))
 		}
 	} else if elixir {
 		return fail(errElixirConfig().Error())

@@ -359,7 +359,7 @@ func (c *checker) statusLines() {
 // linkLines are the relative link targets of a Markdown file with the line of their first use.
 func linkLines(rel string, data []byte) (targets []string, line map[string]int) {
 	line = map[string]int{}
-	for _, l := range mdscan.Links(string(data)) {
+	for _, l := range mdscan.Links(mdscan.DropComments(string(data))) {
 		t, ok := resolveLink(rel, l.Target)
 		if _, seen := line[t]; ok && !seen {
 			line[t] = l.Line

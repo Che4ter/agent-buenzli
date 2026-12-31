@@ -16,7 +16,8 @@ defmodule Buenzli.Credo.HelperWriteRecheck do
       Access checked at mount is not enough: a revoked delegate (a helper, a support
       user acting for someone) keeps the open socket. Every `handle_event/3` of such a
       LiveView that reaches a domain write
-      must also reach the actor re-check (`authorize:`) on the same path.
+      must reach the actor re-check (`authorize:`) before it, on every path that leads to the
+      write: a re-check in another branch, or after the write, does not count.
 
       Configure the files to those LiveViews (e.g. `lib/my_app_web/live/delegate_live/`). Local functions
       are followed up to `depth:` levels. Marker: `# recheck-ok: <reason>` on the
@@ -33,6 +34,7 @@ defmodule Buenzli.Credo.HelperWriteRecheck do
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
   alias Buenzli.Credo.Common.Calls
+  alias Buenzli.Credo.Common.Paths
   alias Buenzli.Credo.Common.Writes
   alias Credo.IssueMeta
 
@@ -74,17 +76,25 @@ defmodule Buenzli.Credo.HelperWriteRecheck do
       writes: Params.get(params, :write_prefixes, __MODULE__)
     }
 
+    paths = %{
+      funs: funs,
+      aliases: aliases,
+      depth: depth,
+      required?: fn node ->
+        Enum.any?(Calls.readings(node, aliases), &authorize?(&1, authorize))
+      end,
+      wanted: fn node -> node |> Calls.readings(aliases) |> Enum.find_value(&write(&1, ctx)) end,
+      closures: true
+    }
+
     issues =
       for clause <- Map.get(funs, {:handle_event, 3}, []),
           not Common.marked?(lines, clause.line, ["recheck"]),
-          calls = Calls.reached_calls(clause.body, funs, aliases, depth),
-          write = first_write(calls, ctx),
-          write != nil,
-          not Enum.any?(calls, &authorize?(&1, authorize)) do
+          write <- clause.body |> Paths.before(paths) |> Enum.take(1) do
         Common.issue(
           issue_meta,
           __MODULE__,
-          "handle_event reaches #{write} without the actor re-check (`authorize:`): re-check on every write.",
+          "handle_event reaches #{write} without the actor re-check (`authorize:`) before it on every path: re-check on every write.",
           clause.line,
           "handle_event"
         )
@@ -93,15 +103,11 @@ defmodule Buenzli.Credo.HelperWriteRecheck do
     Common.finish(issues, __MODULE__, source_file, issue_meta)
   end
 
-  defp first_write(calls, ctx) do
-    Enum.find_value(calls, fn
-      {:remote, mod, fun, _arity, _line} ->
-        if Writes.domain_write?(mod, fun, ctx), do: "#{mod}.#{fun}"
-
-      _ ->
-        nil
-    end)
+  defp write({:remote, mod, fun, _arity, _line}, ctx) do
+    if Writes.domain_write?(mod, fun, ctx), do: "#{mod}.#{fun}"
   end
+
+  defp write(_call, _ctx), do: nil
 
   defp authorize?({:remote, mod, fun, _arity, _line}, authorize),
     do: Calls.call_matches?(mod, fun, authorize)

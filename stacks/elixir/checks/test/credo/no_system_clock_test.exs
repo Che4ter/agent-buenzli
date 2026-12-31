@@ -29,7 +29,13 @@ defmodule Buenzli.Credo.NoSystemClockTest do
         ":os.system_time",
         ":erlang.system_time",
         ":calendar.universal_time",
-        ":calendar.local_time"
+        ":calendar.local_time",
+        "DateTime.now",
+        "DateTime.now!",
+        ":os.timestamp",
+        ":erlang.timestamp",
+        ":erlang.universaltime",
+        ":erlang.localtime"
       ] do
     test "flags #{call} by default" do
       "defmodule Sample do\n  def a, do: #{unquote(call)}()\nend\n"

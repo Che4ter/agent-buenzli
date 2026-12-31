@@ -65,7 +65,7 @@ defmodule Mix.Tasks.Buenzli.CredoBaseline do
   def run(args) do
     switches = [write: :boolean, check: :boolean, gate: :boolean, allow_rise: :boolean]
 
-    with {opts, []} <- OptionParser.parse!(args, strict: switches),
+    with {opts, [], []} <- OptionParser.parse(args, strict: switches),
          true <- !opts[:allow_rise] or (!!opts[:write] and !opts[:check] and !opts[:gate]) do
       if opts[:gate], do: gate(), else: report(opts, measure())
     else

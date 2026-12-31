@@ -65,7 +65,7 @@
         ],
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (no go binary): ."
+          "equals": "Not checked by gofmt and go vet (no go binary): ."
         }
       }
     },

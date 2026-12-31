@@ -1104,6 +1104,34 @@ defmodule Buenzli.Credo.ForWithoutKeyTest do
       assert [_] = ExecutionIssues.get(exec, html)
     end
   end
+
+  describe "the end of a tag" do
+    for tag <- [
+          ~S|<li class="[&>svg]:size-4" :for={item <- @items} :key={item.id}>|,
+          ~S|<li :for={item <- @items} class="[&>svg]:size-4" :key={item.id}>|,
+          ~S|<li :for={item <- @items} title='a > b' :key={item.id}>|,
+          ~S[<li :for={item <- Enum.map(@items, fn {_, i} -> "}>" <> i end)} :key={item}>],
+          ~S|<li class={if @n < 3, do: "a"} :for={item <- @items} :key={item.id}>|
+        ] do
+      test "a `:key` is found in #{tag}" do
+        check(unquote(tag) <> "x</li>") |> refute_issues()
+      end
+    end
+
+    test "a `:key` of the next tag does not count" do
+      check(~s|<li class="[&>svg]:p-1" :for={i <- @items}><.x :key={i.id} /></li>|)
+      |> assert_issue()
+    end
+
+    test "a stream row below a container whose tag holds a `>` in a string" do
+      check("""
+      <div class="[&>li]:p-1" phx-update="stream" id="rows">
+        <li :for={{id, row} <- @rows} id={id}>{row.name}</li>
+      </div>
+      """)
+      |> refute_issues()
+    end
+  end
 end
 
 defmodule Buenzli.Credo.ForWithoutKeyProjectRootTest do

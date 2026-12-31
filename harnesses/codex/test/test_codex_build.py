@@ -122,8 +122,11 @@ def test_status_message_on_codex_handlers_only(packages, tmp_path):
     def status(event):
         return [h.get("statusMessage") for _, h in handlers(hooks_json(packages), event)]
 
-    # the status of the slowest entry on the event (the longest wait): Credo, also after apply_patch
-    assert status("PostToolUse") == ["Checking edited Elixir lines", "Checking edited Elixir lines"]
+    # it runs in every project, so it names no language
+    assert status("PostToolUse") == [
+        "agent-buenzli: Checking the edited files",
+        "agent-buenzli: Checking the changed files",
+    ]
     out = tmp_path / "claude"
     result = subprocess.run(
         [str(REPO / "harnesses/claude/build"), str(out)], capture_output=True, text=True, timeout=60

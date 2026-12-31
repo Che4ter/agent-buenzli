@@ -2,7 +2,10 @@ defmodule Buenzli.QueryBudget do
   @moduledoc """
   Counts the Ecto queries a given process (a LiveView, a server) issues while a
   function runs, from the repo's query telemetry event (`[:my_app, :repo, :query]` for
-  `MyApp.Repo`), which Ecto emits in the process that runs the query.
+  `MyApp.Repo`), which Ecto emits in the process that runs the query. Ecto loads two or more
+  preloads in tasks of its own while the process waits; these count for the process too. Queries
+  of a task that the code starts itself (`start_async`, `Task.async`) do not: count them with
+  the pid of the task.
 
       n = QueryBudget.count(view.pid, fn -> send(view.pid, {:item_changed, item}) end)
       assert n == 0, "a broadcast handler must not read the database"
@@ -110,8 +113,25 @@ defmodule Buenzli.QueryBudget do
 
   @doc false
   def handle_query(_event, _measurements, metadata, %{pid: pid, test: test, ref: ref}) do
-    if self() == pid, do: send(test, {ref, Map.get(metadata, :source)})
+    if issued_by?(self(), Process.get(:"$callers", []), pid),
+      do: send(test, {ref, Map.get(metadata, :source)})
   end
+
+  # `pid` itself, or a preload task of it: its caller is in `Ecto.Repo.Preloader` and waits there
+  # (ecto 3.15.0, `maybe_pmap/2`). A preload in a preload has such a task as its caller.
+  defp issued_by?(pid, _callers, pid), do: true
+
+  defp issued_by?(_process, [caller | _], pid) do
+    with [current_stacktrace: stack, dictionary: dictionary] <-
+           Process.info(caller, [:current_stacktrace, :dictionary]),
+         true <- Enum.any?(stack, &(elem(&1, 0) == Ecto.Repo.Preloader)) do
+      issued_by?(caller, Keyword.get(dictionary, :"$callers", []), pid)
+    else
+      _ -> false
+    end
+  end
+
+  defp issued_by?(_process, _callers, _pid), do: false
 
   defp collect(ref, acc) do
     receive do

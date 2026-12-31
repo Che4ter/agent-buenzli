@@ -14,6 +14,6 @@ func Init(_ context.Context, _ string, requested []string) (fetchrules.InitPart,
 	if !slices.Contains(requested, "rust") {
 		return fetchrules.InitPart{}, false, nil
 	}
-	note := `rust: modules are opt-in; add those that fit under [modules] in buenzli.toml: rust = ["library", "cli", "async", "http-client"]`
+	note := `rust: modules are opt-in; add those that fit under [modules] in buenzli.toml: rust = ["library", "cli", "async", "http-client", "desktop", "gui-iced"]`
 	return fetchrules.InitPart{Stack: "rust", Notes: []string{note}}, true, nil
 }

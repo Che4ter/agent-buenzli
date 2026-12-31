@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
@@ -41,14 +42,14 @@ func coreGlobsRow(playbook string, stacks []string, otpApp *string) (map[string]
 	for _, stack := range stacks {
 		row := globsRow(rows, stack)
 		if row == nil && coreOnly {
-			return nil, nil, errf("core/rules/README.md has no core-only globs row (`%s`); set `core = false` in %s or add the row to the playbook", coreNone, ConfigName)
+			return nil, nil, errf("core/rules/README.md has no core-only globs row (`%s`); set `core = false` in %s or add the row to the playbook", coreNone, projconfig.Name)
 		}
 		if row == nil {
-			way := "raise `ref` in " + ConfigName + " to a release that has it"
+			way := "raise `ref` in " + projconfig.Name + " to a release that has it"
 			if slices.Contains(stacks, "elixir") {
 				way = raiseMixTag
 			}
-			return nil, nil, errf("core/rules/README.md has no globs row for stack %s: %s; %s, set `core = false` in %s or add the row to the playbook", pyReprStr(stack), noSuchStack, way, ConfigName)
+			return nil, nil, errf("core/rules/README.md has no globs row for stack %s: %s; %s, set `core = false` in %s or add the row to the playbook", pycompat.ReprString(stack), noSuchStack, way, projconfig.Name)
 		}
 		for i, name := range files {
 			if i+1 >= len(row) {
@@ -187,7 +188,7 @@ func OutputName(rel string) (name string, ok bool) {
 
 // build returns the generated files and the glob-table rows in write order, and the notes for
 // stderr.
-func build(root string, cfg *Config, playbook, sha string) ([]outFile, []tableEntry, []string, error) {
+func build(root string, cfg *projconfig.Config, playbook, sha string) ([]outFile, []tableEntry, []string, error) {
 	var outputs []output
 	var appScoped map[string]bool
 	if cfg.Core {
@@ -209,7 +210,7 @@ func build(root string, cfg *Config, playbook, sha string) ([]outFile, []tableEn
 
 // coreOutputs is the core rule files to write, with their globs, and the set of those whose raw
 // globs name the placeholder app (my_app).
-func coreOutputs(cfg *Config, playbook string) ([]output, map[string]bool, error) {
+func coreOutputs(cfg *projconfig.Config, playbook string) ([]output, map[string]bool, error) {
 	globs, skipped, err := coreGlobsRow(playbook, cfg.Stacks, cfg.OTPApp)
 	if err != nil {
 		return nil, nil, err
@@ -235,7 +236,7 @@ func coreOutputs(cfg *Config, playbook string) ([]output, map[string]bool, error
 		if !strings.HasPrefix(fname, "core-") || !strings.HasSuffix(fname, ".md") || skipped[fname] {
 			continue
 		}
-		if hasSpace(fname) {
+		if strings.ContainsFunc(fname, pycompat.IsPySpace) {
 			return nil, nil, errf("core/rules/%s: whitespace in a file name cannot go in the generated header", fname)
 		}
 		name, _ := OutputName("core/rules/" + fname)
@@ -246,7 +247,7 @@ func coreOutputs(cfg *Config, playbook string) ([]output, map[string]bool, error
 
 // stackOutputs is the rule and module files of the listed stacks (not elixir: its files are
 // [[elixir.files]], written by the mix task), in stack order, rules before modules.
-func stackOutputs(cfg *Config, playbook, sha string) ([]output, error) {
+func stackOutputs(cfg *projconfig.Config, playbook, sha string) ([]output, error) {
 	var outputs []output
 	for _, stack := range cfg.Stacks {
 		if stack == "elixir" {
@@ -261,7 +262,7 @@ func stackOutputs(cfg *Config, playbook, sha string) ([]output, error) {
 				if name == "README" {
 					continue
 				}
-				if hasSpace(name) {
+				if strings.ContainsFunc(name, pycompat.IsPySpace) {
 					return nil, errf("stacks/%s/%s/%s.md: whitespace in a file name cannot go in the generated header", stack, sub, name)
 				}
 				rel := "stacks/" + stack + "/" + sub + "/" + name + ".md"
@@ -281,7 +282,7 @@ func stackOutputs(cfg *Config, playbook, sha string) ([]output, error) {
 
 // stackFileNames is the file names (without .md) of a stack's sub folder: the configured modules
 // for "modules", the sorted .md files of the folder for "rules" (none when the folder is missing).
-func stackFileNames(cfg *Config, playbook, stack, sub string) ([]string, error) {
+func stackFileNames(cfg *projconfig.Config, playbook, stack, sub string) ([]string, error) {
 	if sub == "modules" {
 		return cfg.Modules[stack], nil
 	}
@@ -305,11 +306,11 @@ func stackFileNames(cfg *Config, playbook, stack, sub string) ([]string, error) 
 
 // checkOverridesMatch refuses a core file without globs and without an override that gives it
 // paths or skips it, and an override that names no generated file.
-func checkOverridesMatch(cfg *Config, outputs []output) error {
+func checkOverridesMatch(cfg *projconfig.Config, outputs []output) error {
 	for _, o := range outputs {
 		ov := cfg.Overrides[o.name]
-		if strings.HasPrefix(o.rel, "core/rules/") && o.corePaths == nil && !ov.HasPaths && !Truthy(ov.Skip) {
-			return errf("%s has no column in the 'Globs per stack' table of core/rules/README.md; add the column to the playbook or set [overrides.\"%s\"] paths in %s", o.rel, o.name, ConfigName)
+		if strings.HasPrefix(o.rel, "core/rules/") && o.corePaths == nil && !ov.HasPaths && !ov.Skip {
+			return errf("%s has no column in the 'Globs per stack' table of core/rules/README.md; add the column to the playbook or set [overrides.\"%s\"] paths in %s", o.rel, o.name, projconfig.Name)
 		}
 	}
 	var unknown []string
@@ -331,7 +332,7 @@ type codeUse struct{ marked, open, reached int }
 
 // codeStacks is the stacks whose [code] globs a marked output takes, in cfg.Stacks order: for a
 // stack file only its own stack, for a core file every stack with a [code] entry.
-func codeStacks(cfg *Config, o output) (stacks []string) {
+func codeStacks(cfg *projconfig.Config, o output) (stacks []string) {
 	for _, s := range cfg.Stacks {
 		if _, ok := cfg.Code[s]; !ok {
 			continue
@@ -346,7 +347,7 @@ func codeStacks(cfg *Config, o output) (stacks []string) {
 
 // noteSkippedCode counts a skipped marked file as marked and not open, so the refusal names the
 // skip and not the ref. A file that cannot be read or parsed is not counted (it is skipped anyway).
-func noteSkippedCode(cfg *Config, playbook string, o output, use map[string]*codeUse) {
+func noteSkippedCode(cfg *projconfig.Config, playbook string, o output, use map[string]*codeUse) {
 	src, err := readText(filepath.Join(playbook, o.rel))
 	if err != nil {
 		return
@@ -363,7 +364,7 @@ func noteSkippedCode(cfg *Config, playbook string, o output, use map[string]*cod
 }
 
 // checkCodeReached refuses a [code] stack none of whose globs reached a file, one message per cause.
-func checkCodeReached(cfg *Config, use map[string]*codeUse) error {
+func checkCodeReached(cfg *projconfig.Config, use map[string]*codeUse) error {
 	for _, s := range cfg.CodeNames {
 		u := use[s]
 		switch {
@@ -382,14 +383,14 @@ func checkCodeReached(cfg *Config, use map[string]*codeUse) error {
 // the glob-table rows and the notes, skipping the outputs an override skips. A code-layer file
 // (`code: true`) takes the [code] globs after its own. The text is the one for the project's
 // `[spec] ui` (SelectUI).
-func render(root string, cfg *Config, playbook, sha string, outputs []output, appScoped map[string]bool) ([]outFile, []tableEntry, []string, error) {
+func render(root string, cfg *projconfig.Config, playbook, sha string, outputs []output, appScoped map[string]bool) ([]outFile, []tableEntry, []string, error) {
 	var files []outFile
 	var table []tableEntry
 	var notes []string
 	use := map[string]*codeUse{}
 	for _, o := range outputs {
 		ov := cfg.Overrides[o.name]
-		if Truthy(ov.Skip) {
+		if ov.Skip {
 			noteSkippedCode(cfg, playbook, o, use)
 			continue
 		}

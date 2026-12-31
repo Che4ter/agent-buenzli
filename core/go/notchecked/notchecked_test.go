@@ -1,38 +1,56 @@
 package notchecked
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
-
-	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
-func TestAppend(t *testing.T) {
-	what := []string{"folder-ü1", "folder-ü2", "folder-ü3"}
-	const full = "é\nNot checked (time): folder-ü1, folder-ü2, folder-ü3"
-	const one, none = "é\nNot checked (time): folder-ü1 (2 more)", "é\nNot checked (time): (3 more)"
-	for _, unit := range []model.Unit{model.Bytes, model.UTF16} {
-		b := model.Budget{Unit: unit, Max: 10000}
-		for _, tc := range []struct {
-			name, want string
-			room       int
-			ok         bool
-		}{
-			{"all fit", full, b.Len(full), true},
-			{"one short of all", "é\nNot checked (time): folder-ü1, folder-ü2 (1 more)", b.Len(full) - 1, true},
-			{"one fits", one, b.Len(one), true},
-			{"only the count fits", none, b.Len(one) - 1, true},
-			{"not even the count", "é", b.Len(none) - 1, false},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				got, ok := Append(model.HookEnv{Budget: b, Room: tc.room}, "é", "time", what)
-				if got != tc.want || ok != tc.ok {
-					t.Errorf("Append(unit %v, room %d) = %q, %v, want %q, %v", unit, tc.room, got, ok, tc.want, tc.ok)
-				}
-			})
+func TestOneLine(t *testing.T) {
+	cases := []struct {
+		name, in string
+		limit    int
+		want     string
+	}{
+		{"as it is", "a b/ü.rs", 20, "a b/ü.rs"},
+		{"at the limit", "abcde", 5, "abcde"},
+		{"over the limit", "abcdef", 5, "abcd…"},
+		{"line breaks and controls", " a\nb\r\x00c\u2028d\u200be ", 20, "a b  c d e"},
+		{"not UTF-8", "a\xff\xfeb", 20, "a\ufffdb"},
+		{"no room", "abc", 0, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := OneLine(tc.in, tc.limit); got != tc.want {
+				t.Errorf("OneLine(%q, %d) = %q, want %q", tc.in, tc.limit, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWhere(t *testing.T) {
+	top := t.TempDir()
+	base := filepath.Join(top, "p")
+	below := filepath.Join(base, "crates", "app")
+	odd := filepath.Join(base, "a\nb")
+	for _, d := range []string{below, odd} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Skip("cannot make the folder:", err)
 		}
 	}
-	got, ok := Append(model.HookEnv{}, "", "time", what)
-	if want := Line("time", what...); got != want || !ok {
-		t.Errorf("Append with no cap and no text = %q, %v, want %q, true", got, ok, want)
+	cases := []struct{ name, base, root, want string }{
+		{"the base", base, base, "the project root"},
+		{"below", base, below, "crates/app"},
+		{"above", base, top, top},
+		{"beside", below, odd, filepath.Join(base, "a b")},
+		{"no base", "", base, base},
+		{"a line break below", base, odd, "a b"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Where(tc.base, tc.root); got != tc.want {
+				t.Errorf("Where(%q, %q) = %q, want %q", tc.base, tc.root, got, tc.want)
+			}
+		})
 	}
 }

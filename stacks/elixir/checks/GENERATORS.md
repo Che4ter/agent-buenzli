@@ -20,13 +20,12 @@ the app and web namespaces from their module arguments).
   goes to `lib/<app>_web/live/`, its test to `test/<app>_web/live/`. Bad arguments (wrong count,
   unknown switch, a module not matching `\A[A-Z]\w*(\.[A-Z]\w*)*\z`, a name not
   `snake_case`) print the usage and exit 2 without writing; the app prefix
-  (`<App>.Repo`, `<App>.DataCase`) and the web prefix (`<Web>.ConnCase`,
-  `<Web>.LiveAssert`) are the first segments of the module arguments. `live_list` cuts
+  (`<App>.Repo`, `<App>.DataCase`) and the web prefix (`<Web>.ConnCase`) are the first segments of the module arguments. `live_list` cuts
   one `s` off the list name for the singular, or takes it from `--singular NAME`, and takes
   `--helper Mod.fun` (default `<App>.Messages.ignore`): the generated catch-all
   `handle_info(message, socket)` calls that shared helper (OTP-17) and writes no private
   copy; pass the project's own helper, the one HandleInfoCatchAllViaHelper's `helper:`
-  names. `live_list --edit PATH` adds rows that are edited in place, several at once: a
+  names (the task prints one for a project without it). `live_list --edit PATH` adds rows that are edited in place, several at once: a
   LiveComponent per open row (`<LiveView>.Editor`) owns the row, the text and the version, the
   open rows stand in the URL, and a deleted row stays until its editor is closed (deleted while the connection is down, its text
   is lost and the page says so). The package test

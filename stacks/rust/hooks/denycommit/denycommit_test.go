@@ -23,6 +23,7 @@ const (
 	pkg     = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
 	summary = `{"fields":{"bans":{"errors":0}},"type":"summary"}` + "\n"
 	seeAll  = ". Run there: " + handCommand
+	header  = "cargo deny finds these errors in the workspace (some may be older than this commit):"
 )
 
 // diagnostic is one line of cargo-deny about the crate name.
@@ -104,7 +105,7 @@ func changed(t *testing.T) string {
 func handle(ctx context.Context, t *testing.T, s *stub, root string, env model.HookEnv) []string {
 	t.Helper()
 	ev := model.Event{Kind: model.PreShell, Cwd: root, Root: root, SessionID: "s", Command: "git commit -m x"}
-	d, err := hook{cargoproj.Seams{Run: s.run}}.handle(ctx, ev, env)
+	d, err := check(cargoproj.Seams{Run: s.run}).Commit()(ctx, ev, env)
 	if err != nil || len(d.Block) != 0 {
 		t.Fatalf("handle = %+v, %v; want no error and no block", d, err)
 	}
@@ -191,6 +192,7 @@ func TestWhichWorkspaces(t *testing.T) {
 		"a configuration below a manifest":             {files: beside, change: []string{"sub/deny.toml"}, want: []string{"sub/x"}},
 		"a configuration in a member's folder":         {files: member, change: []string{"a/deny.toml"}},
 		"a deleted configuration with one above":       {files: member, delete: "deny.toml", want: []string{"."}},
+		"a copy in the build folder":                   {files: map[string]string{"Cargo.toml": pkg, "deny.toml": ""}, change: []string{"target/package/x/Cargo.toml"}},
 		"a vendored crate":                             {files: map[string]string{"Cargo.toml": pkg, "deny.toml": "", "vendor/x/Cargo.toml": pkg, "vendor/x/.cargo-checksum.json": "{}"}, change: []string{"vendor/x/Cargo.toml"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -258,7 +260,7 @@ func TestNotCheckedIsToldOnce(t *testing.T) {
 		"errors unread": {out: cargoproj.Output{Code: 2, Stderr: []byte(summary)}, want: skipLine("cargo deny: it ended with code 2 and no error that this hook can read", see)},
 		"broken member": {out: cargoproj.Output{Code: 1, Stderr: []byte(logged("`cargo metadata` exited with an error: error: extra characters"))}, want: skipLine("cargo deny: error: extra characters", see)},
 		"killed":        {out: cargoproj.Output{Code: -1}, want: skipLine("cargo deny: it ended without a summary", see)},
-		"output cut":    {out: cargoproj.Output{Code: 2, StderrTruncated: true, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned"))}, want: "Not checked (cargo-deny's output is too long for this hook): the project root" + seeAll},
+		"output cut":    {out: cargoproj.Output{Code: 2, StderrTruncated: true, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned"))}, want: "Not checked by cargo deny (its output is too long for this hook): the project root" + seeAll},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, env := changed(t), model.HookEnv{DataDir: t.TempDir()}
@@ -273,7 +275,7 @@ func TestEndOfTheBudgetIsToldEachTime(t *testing.T) {
 	root, env := changed(t), model.HookEnv{DataDir: t.TempDir()}
 	s := &stub{out: cargoproj.Output{Code: -1, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned"))}, err: context.DeadlineExceeded}
 	for range 2 {
-		want(t, handle(t.Context(), t, s, root, env), "Not checked (time): cargo-deny in the project root"+seeAll)
+		want(t, handle(t.Context(), t, s, root, env), "Not checked by cargo deny (time): the project root"+seeAll)
 	}
 }
 
@@ -283,7 +285,7 @@ func TestFailedGitIsTold(t *testing.T) {
 			root, env := changed(t), model.HookEnv{DataDir: t.TempDir()}
 			write(t, root, file, "damaged")
 			s := says(0, summary)
-			want(t, handle(t.Context(), t, s, root, env), "Not checked (git failed): whether a Cargo manifest changed in the project root, so cargo-deny did not run.")
+			want(t, handle(t.Context(), t, s, root, env), "Not checked by cargo deny (git failed): the changed Cargo manifests in the project root")
 			want(t, handle(t.Context(), t, s, root, env))
 		})
 	}
@@ -347,20 +349,20 @@ func TestManyLateWorkspaces(t *testing.T) {
 	root := repo(t, files)
 	write(t, root, "deny.toml", "# changed\n")
 	calls := 0
-	h := hook{cargoproj.Seams{Run: func(context.Context, cargoproj.Call) (cargoproj.Output, error) {
+	h := check(cargoproj.Seams{Run: func(context.Context, cargoproj.Call) (cargoproj.Output, error) {
 		if calls++; calls > 1 {
 			return cargoproj.Output{Code: -1}, context.DeadlineExceeded
 		}
 		return cargoproj.Output{Code: 2, Stderr: []byte(diagnostic("error", "banned", "evil", "crate 'evil = 1.0.0' is explicitly banned") + summary)}, nil
-	}}}
+	}})
 	ev := model.Event{Kind: model.PreShell, Cwd: root, Root: root, SessionID: "s", Command: "git commit -m x"}
 	env := model.HookEnv{DataDir: t.TempDir(), Budget: model.Budget{Unit: model.Bytes, Max: 10_000}, Room: 1000}
-	d, err := h.handle(t.Context(), ev, env)
+	d, err := h.Commit()(t.Context(), ev, env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want(t, d.Context, header, "- banned: crate 'evil = 1.0.0' is explicitly banned [p00]",
-		"Not checked (time): cargo-deny in p01, p02, p03, p04, p05 and 34 more folders. Run there: "+handCommand)
+		"Not checked by cargo deny (time): p01, p02, p03, p04, p05 and 34 more folders. Run there: "+handCommand)
 }
 
 func TestErrorsWithoutRoomAreCounted(t *testing.T) {
@@ -368,13 +370,13 @@ func TestErrorsWithoutRoomAreCounted(t *testing.T) {
 	env := model.HookEnv{DataDir: t.TempDir(), Budget: model.Budget{Unit: model.Bytes, Max: 10_000}, Room: 200}
 	root := changed(t)
 	for range 2 {
-		want(t, handle(t.Context(), t, s, root, env), "cargo deny: 1 error has no room in this message"+seeAll)
+		want(t, handle(t.Context(), t, s, root, env), "cargo deny: 1 finding has no room in this message.")
 	}
 }
 
 func TestLongList(t *testing.T) {
 	var out strings.Builder
-	for i := range maxShown + 3 {
+	for i := range 15 {
 		out.WriteString(diagnostic("error", "unlicensed", fmt.Sprintf("c%d", 10+i), fmt.Sprintf("c%d = 1.0.0 is unlicensed", 10+i)))
 	}
 	s := says(2, out.String()+summary)
@@ -399,7 +401,7 @@ func TestExplain(t *testing.T) {
 	s := says(0, summary)
 	root := changed(t)
 	handle(t.Context(), t, s, root, model.HookEnv{Explain: rep})
-	for _, line := range []string{"file: Cargo.toml, differs from HEAD", "workspace: " + root + ", rules: deny.toml", "would run: cargo deny --offline --locked"} {
+	for _, line := range []string{"file: Cargo.toml, differs from HEAD", "workspace: " + root + "\n", "rules: deny.toml", "would run: cargo deny --offline --locked"} {
 		if !strings.Contains(rep.String(), line) {
 			t.Errorf("explain = %s\nwant %q in it", rep.String(), line)
 		}

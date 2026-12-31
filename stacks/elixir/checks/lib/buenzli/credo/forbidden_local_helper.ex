@@ -437,19 +437,7 @@ defmodule Buenzli.Credo.ForbiddenLocalHelper do
 
   defp trimmed_param(_c, _kind, _fname, _line, _head, _body), do: []
 
-  defp head_vars(head) do
-    {_ast, vars} =
-      Macro.prewalk(head, MapSet.new(), fn
-        {name, _, ctx} = node, acc when is_atom(name) and is_atom(ctx) ->
-          {node,
-           if(String.starts_with?(to_string(name), "_"), do: acc, else: MapSet.put(acc, name))}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    vars
-  end
+  defp head_vars(head), do: head |> Calls.pattern_vars() |> MapSet.new()
 
   defp trim_of_param?({_, _, [arg | _]} = call, params, aliases),
     do: trim?(call, aliases) and param_var?(arg, {params, aliases})

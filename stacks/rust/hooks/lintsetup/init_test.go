@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ import (
 
 func TestInit(t *testing.T) {
 	root := build(t, map[string]string{"Cargo.toml": pkgManifest})
-	note := `rust: modules are opt-in; add those that fit under [modules] in buenzli.toml: rust = ["library", "cli", "async", "http-client"]`
+	note := `rust: modules are opt-in; add those that fit under [modules] in buenzli.toml: rust = ["library", "cli", "async", "http-client", "desktop", "gui-iced"]`
 	for _, tc := range []struct {
 		name      string
 		requested []string
@@ -37,8 +38,22 @@ func TestInit(t *testing.T) {
 	}
 	// The line the note names is TOML, with module names of the form the config check takes.
 	var m struct{ Rust []string }
-	if _, err := toml.Decode(regexp.MustCompile(`rust = \[.*\]$`).FindString(note), &m); err != nil || len(m.Rust) != 4 {
-		t.Errorf("the line of the note = %q, %v; want four modules", m.Rust, err)
+	if _, err := toml.Decode(regexp.MustCompile(`rust = \[.*\]$`).FindString(note), &m); err != nil {
+		t.Fatalf("the line of the note does not parse: %v", err)
+	}
+	files, err := filepath.Glob("../../modules/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modules []string
+	for _, f := range files {
+		if name := strings.TrimSuffix(filepath.Base(f), ".md"); name != "README" {
+			modules = append(modules, name)
+		}
+	}
+	slices.Sort(m.Rust)
+	if !slices.Equal(m.Rust, modules) {
+		t.Errorf("the note names %q, stacks/rust/modules holds %q", m.Rust, modules)
 	}
 }
 

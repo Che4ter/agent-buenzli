@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
@@ -273,6 +274,9 @@ func several(t *testing.T, names ...string) (string, []cargoproj.Package, *cargo
 	return root, ps, &cargoStub{t: t, workspaces: []cargoproj.Metadata{{Root: root, Packages: ps}}}
 }
 
+// header is the line above the findings.
+const header = "cargo clippy on the Rust lines this commit changes:"
+
 func commit(root, command string) model.Event {
 	return model.Event{Kind: model.PreShell, Cwd: root, Root: root, SessionID: "s1", Command: command}
 }
@@ -280,12 +284,12 @@ func commit(root, command string) model.Event {
 // handle runs the hook for a commit in root and returns its context.
 func handle(t *testing.T, s *cargoStub, root string, env model.HookEnv) []string {
 	t.Helper()
-	return handleEvent(t.Context(), t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit -m x"), env)
+	return handleEvent(t.Context(), t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit -m x"), env)
 }
 
-func handleEvent(ctx context.Context, t *testing.T, h hook, ev model.Event, env model.HookEnv) []string {
+func handleEvent(ctx context.Context, t *testing.T, h checkrun.Check, ev model.Event, env model.HookEnv) []string {
 	t.Helper()
-	d, err := h.handle(ctx, ev, env)
+	d, err := h.Commit()(ctx, ev, env)
 	if err != nil || len(d.Block) != 0 {
 		t.Fatalf("handle = %+v, %v; want no error and no block", d, err)
 	}
@@ -346,7 +350,7 @@ func TestCommitBinaryOnly(t *testing.T) {
 	want(t, "second commit", handle(t, s, root, env), stillOpen)
 	ev := commit(root, "git commit -m x")
 	ev.AgentID = "agent-1"
-	if got := handleEvent(t.Context(), t, hook{Seams: cargoproj.Seams{Run: s.run}}, ev, env); len(got) != 1 {
+	if got := handleEvent(t.Context(), t, check(cargoproj.Seams{Run: s.run}), ev, env); len(got) != 1 {
 		t.Errorf("other agent = %q, want the finding", got)
 	}
 }
@@ -514,8 +518,8 @@ func TestCommitDoesNotCompile(t *testing.T) {
 		out: cargoproj.Output{Code: 101, Stderr: []byte("error: could not compile `app` (lib) due to 1 previous error\n")}})
 	env := model.HookEnv{DataDir: t.TempDir()}
 	want(t, "first commit", handle(t, s, root, env), header, "- web/src/lib.rs:2: "+unwrap+": "+unwrapText,
-		"Not checked (does not compile): app (app/src/lib.rs:4: mismatched types)",
-		"Not checked (a crate it depends on was not built): top")
+		"Not checked by cargo clippy (does not compile): app (app/src/lib.rs:4: mismatched types)",
+		"Not checked by cargo clippy (a crate it depends on was not built): top")
 	want(t, "second commit", handle(t, s, root, env), stillOpen)
 }
 
@@ -536,7 +540,7 @@ func TestCommitDoesNotCompilePlaces(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root, p, s := single(t, "lib")
 			s.clippy = always(printed{lines: [][]byte{about(t, p, 0, "error", "", tc.text, tc.spans...), ended(false)}, out: cargoproj.Output{Code: 101}})
-			toldOnce(t, s, root, "Not checked (does not compile): "+tc.want)
+			toldOnce(t, s, root, "Not checked by cargo clippy (does not compile): "+tc.want)
 		})
 	}
 }
@@ -554,16 +558,16 @@ func TestCommitDeniedLint(t *testing.T) {
 	env := model.HookEnv{DataDir: t.TempDir()}
 	want(t, "first commit", handle(t, s, root, env), header,
 		"- only/src/lib.rs:2: "+unwrap+": "+unwrapText, "- src/lib.rs:2: "+unwrap+": "+unwrapText,
-		"Not checked (a denied lint stopped the build): app (src/main.rs, tests/it.rs)",
-		"Not checked (a crate it depends on was not built): top")
+		"Not checked by cargo clippy (a denied lint stopped the build): app (src/main.rs, tests/it.rs)",
+		"Not checked by cargo clippy (a crate it depends on was not built): top")
 	want(t, "second commit", handle(t, s, root, env), "cargo clippy: 2 findings told before are still open on the lines this commit changes.")
 }
 
 // The targets that the command does not ask for are never missed, and a library's test build is a
 // build of its own.
 func TestCommitTargets(t *testing.T) {
-	const line = "Not checked (a crate it depends on was not built): app"
-	const left = "Not checked (a target that this check does not build): "
+	const line = "Not checked by cargo clippy (a crate it depends on was not built): app"
+	const left = "Not checked by cargo clippy (a target that this check does not build): "
 	for _, tc := range []struct {
 		name  string
 		kinds []string
@@ -598,7 +602,7 @@ func TestCommitTargets(t *testing.T) {
 // A message does not say which build stopped, cargo's stderr does: a build that neither succeeded
 // nor stopped with errors was not checked.
 func TestCommitWhichBuildStopped(t *testing.T) {
-	const denied = "Not checked (a denied lint stopped the build): app (src/lib.rs)"
+	const denied = "Not checked by cargo clippy (a denied lint stopped the build): app (src/lib.rs)"
 	for name, tc := range map[string]struct {
 		stderr  string
 		want    []string // of a run that finished
@@ -619,8 +623,8 @@ func TestCommitWhichBuildStopped(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			s.clippy = overBudget(cancel, tc.stderr, l)
-			got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{})
-			if late := strings.Contains(strings.Join(got, ""), "Not checked (time): app"); late != tc.timeout {
+			got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{})
+			if late := strings.Contains(strings.Join(got, ""), "Not checked by cargo clippy (time): app"); late != tc.timeout {
 				t.Errorf("over budget = %q, want the package named: %v", got, tc.timeout)
 			}
 		})
@@ -630,7 +634,7 @@ func TestCommitWhichBuildStopped(t *testing.T) {
 // cargo names an integration test and an example by their names: one that stopped is not a target
 // that was never reached.
 func TestCommitStoppedTestOrExample(t *testing.T) {
-	const denied = "Not checked (a denied lint stopped the build): app "
+	const denied = "Not checked by cargo clippy (a denied lint stopped the build): app "
 	for _, tc := range []struct{ build, file, left string }{
 		{`test "it"`, "tests/it.rs", "(examples/ex.rs)"},
 		{`example "ex"`, "examples/ex.rs", "(tests/it.rs)"},
@@ -661,8 +665,8 @@ func TestCommitFeaturedRootBehindALink(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s.clippy = overBudget(cancel, "")
-	want(t, "commit", handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{}),
-		"Not checked (time): app in the project root."+afterTime+"cargo clippy --locked -p app@0.1.0 --bins --tests --examples"+continues)
+	want(t, "commit", handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{}),
+		"Not checked by cargo clippy (time): app in the project root."+afterTime+"cargo clippy --locked -p app@0.1.0 --bins --tests --examples"+continues)
 }
 
 // A package may be both: a lint denied in the library, a test that does not compile.
@@ -671,7 +675,7 @@ func TestCommitBrokenAndDenied(t *testing.T) {
 	s.clippy = always(printed{lines: [][]byte{lint(t, p, "error", unwrap, unwrapText, "src/lib.rs", 2),
 		about(t, p, 1, "error", "E0308", "mismatched types", span("tests/it.rs", 1, 1, 1, nil)), ended(false)}, out: cargoproj.Output{Code: 101}})
 	want(t, "commit", handle(t, s, root, model.HookEnv{}), header, "- src/lib.rs:2: "+unwrap+": "+unwrapText,
-		"Not checked (does not compile): app (tests/it.rs:1: mismatched types)")
+		"Not checked by cargo clippy (does not compile): app (tests/it.rs:1: mismatched types)")
 }
 
 // An error in Clippy's configuration is not one of the code.
@@ -705,7 +709,7 @@ func TestCommitTargetNotBuilt(t *testing.T) {
 	p.Targets[2].NeedsFeatures = true
 	env := model.HookEnv{DataDir: t.TempDir()}
 	s.clippy = always(printed{lines: append(built(t, *p), ended(true))})
-	want(t, "first commit", handle(t, s, root, env), "Not checked (a target that this check does not build): benches/b.rs, src/main.rs")
+	want(t, "first commit", handle(t, s, root, env), "Not checked by cargo clippy (a target that this check does not build): benches/b.rs, src/main.rs")
 	want(t, "second commit", handle(t, s, root, env))
 	if recs := logs(); !hasRecord(recs, "file", filepath.Join(root, "benches", "util", "mod.rs")) {
 		t.Errorf("log = %v, want the file of no target", recs)
@@ -742,8 +746,8 @@ func TestCommitLockWait(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			s.clippy = overBudget(cancel, tc.stderr)
-			got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{})
-			want(t, "commit", got, "Not checked (time): app in the project root."+afterTime+
+			got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{})
+			want(t, "commit", got, "Not checked by cargo clippy (time): app in the project root."+afterTime+
 				"cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples"+continues+tc.more)
 		})
 	}
@@ -754,7 +758,7 @@ func TestCommitBudget(t *testing.T) {
 	root, ps, s := several(t, "app", "broken", "cli", "done")
 	app, broken, done := ps[0], ps[1], ps[3]
 	env := model.HookEnv{DataDir: t.TempDir()}
-	line := "Not checked (time): app, cli in the project root." + afterTime +
+	line := "Not checked by cargo clippy (time): app, cli in the project root." + afterTime +
 		"cargo clippy --locked -p app@0.1.0 -p cli@0.1.0 -p done@0.1.0 --lib --bins --tests --examples" + continues
 	run := func() []string {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -763,10 +767,10 @@ func TestCommitBudget(t *testing.T) {
 			lint(t, app, "warning", unwrap, unwrapText, "app/src/lib.rs", 2),
 			lint(t, broken, "error", "", "bad", "broken/src/lib.rs", 1))
 		s.clippy = overBudget(cancel, "", lines...)
-		return handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), env)
+		return handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), env)
 	}
 	want(t, "first commit", run(), header, "- app/src/lib.rs:2: "+unwrap+": "+unwrapText,
-		"Not checked (does not compile): broken (broken/src/lib.rs:1: bad)", line)
+		"Not checked by cargo clippy (does not compile): broken (broken/src/lib.rs:1: bad)", line)
 	want(t, "second commit", run(), line, stillOpen)
 	if recs := logs(); !hasRecord(recs, "outcome", "timeout") {
 		t.Errorf("log = %v, want a timeout", recs)
@@ -781,10 +785,10 @@ func TestCommitBudgetNextUnit(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s.clippy = overBudget(cancel, "")
-	got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{})
+	got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{})
 	want(t, "commit", got,
-		"Not checked (time): a in a."+afterTime+"cargo clippy --locked -p a@0.1.0 --lib --bins --tests --examples"+continues,
-		"Not checked (time): b in b."+afterTime+"cargo clippy --locked -p b@0.1.0 --bins --tests --examples"+continues)
+		"Not checked by cargo clippy (time): a in a."+afterTime+"cargo clippy --locked -p a@0.1.0 --lib --bins --tests --examples"+continues,
+		"Not checked by cargo clippy (time): b in b."+afterTime+"cargo clippy --locked -p b@0.1.0 --bins --tests --examples"+continues)
 	if n := len(s.clippyCalls()); n != 1 {
 		t.Errorf("clippy ran %d times, want once", n)
 	}
@@ -797,8 +801,8 @@ func TestCommitBudgetAfterTheBuild(t *testing.T) {
 	defer cancel()
 	s.clippy = overBudget(cancel, stoppedBuild("app", "lib", "lib test"), append(built(t, ps[2]),
 		lint(t, ps[0], "error", unwrap, unwrapText, "app/src/lib.rs", 2), ended(false))...)
-	want(t, "commit", handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{}), header,
-		"- app/src/lib.rs:2: "+unwrap+": "+unwrapText, "Not checked (a crate it depends on was not built): top")
+	want(t, "commit", handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{}), header,
+		"- app/src/lib.rs:2: "+unwrap+": "+unwrapText, "Not checked by cargo clippy (a crate it depends on was not built): top")
 }
 
 func TestCommitBudgetBeforeMetadata(t *testing.T) {
@@ -807,25 +811,9 @@ func TestCommitBudgetBeforeMetadata(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		for range 2 {
-			got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{DataDir: t.TempDir()})
-			want(t, "commit", got, "Not checked (time): the changed Rust files in the project root.")
+			got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{DataDir: t.TempDir()})
+			want(t, "commit", got, "Not checked by cargo clippy (time): the changed Rust files in the project root")
 		}
-		if len(s.calls) != 0 {
-			t.Errorf("cargo ran: %v", s.calls)
-		}
-	})
-	t.Run("lines", func(t *testing.T) {
-		root, _, s := single(t, "lib", "bin")
-		first := true
-		h := hook{Seams: cargoproj.Seams{Run: s.run, Clock: func() time.Time {
-			if first {
-				first = false
-				return time.Now()
-			}
-			return time.Now().Add(time.Hour)
-		}}}
-		got := handleEvent(t.Context(), t, h, commit(root, "git commit"), model.HookEnv{})
-		want(t, "commit", got, "Not checked (time): 2 changed Rust files in the project root.")
 		if len(s.calls) != 0 {
 			t.Errorf("cargo ran: %v", s.calls)
 		}
@@ -837,10 +825,24 @@ func TestCommitBudgetBeforeMetadata(t *testing.T) {
 		}
 		env := model.HookEnv{DataDir: t.TempDir()}
 		for range 2 {
-			want(t, "commit", handle(t, s, root, env), "Not checked (time): 1 changed Rust file in the project root.")
+			want(t, "commit", handle(t, s, root, env), "Not checked by cargo clippy (time): 1 changed Rust file in the project root")
 		}
 		if n := len(s.clippyCalls()); n != 0 {
 			t.Errorf("clippy ran %d times, want never", n)
+		}
+	})
+	t.Run("metadata is not asked again", func(t *testing.T) {
+		files := map[string]string{}
+		for _, dir := range []string{"a", "b", "c"} {
+			files[dir+"/Cargo.toml"], files[dir+"/src/lib.rs"] = pkg, old
+		}
+		root := repo(t, files)
+		s := &cargoStub{t: t, metadata: func(cargoproj.Call) (cargoproj.Output, error) {
+			return cargoproj.Output{Code: -1}, context.DeadlineExceeded
+		}}
+		want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked by cargo clippy (time): 1 changed Rust file in a, 1 changed Rust file in b, 1 changed Rust file in c")
+		if len(s.calls) != 1 {
+			t.Errorf("cargo ran %d times, want once: %v", len(s.calls), s.calls)
 		}
 	})
 	// What was grouped before is still checked.
@@ -856,7 +858,7 @@ func TestCommitBudgetBeforeMetadata(t *testing.T) {
 		}
 		s.clippy = always(printed{lines: append(built(t, a), lint(t, a, "warning", unwrap, unwrapText, "src/lib.rs", 2), ended(true))})
 		want(t, "commit", handle(t, s, root, model.HookEnv{}), header, "- a/src/lib.rs:2: "+unwrap+": "+unwrapText,
-			"Not checked (time): 1 changed Rust file in the project root.")
+			"Not checked by cargo clippy (time): 1 changed Rust file in b")
 	})
 }
 
@@ -870,7 +872,7 @@ func TestCommitDeadline(t *testing.T) {
 			root, p, s := single(t, "lib")
 			s.clippy = always(printed{lines: append(built(t, p), ended(true))})
 			start := time.Now()
-			h := hook{Seams: cargoproj.Seams{Run: s.run, Clock: func() time.Time { return start }}}
+			h := check(cargoproj.Seams{Run: s.run, Clock: func() time.Time { return start }})
 			handleEvent(t.Context(), t, h, commit(root, "git commit"), model.HookEnv{Options: model.NewOptions(tc.options)})
 			if n := len(s.deadlines); n != 2 || !s.deadlines[1].Equal(start.Add(tc.want)) {
 				t.Errorf("deadlines %v from %v, want clippy's after %v", s.deadlines, start, tc.want)
@@ -889,8 +891,8 @@ func TestCommitLinkedWorktree(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s.clippy = overBudget(cancel, "")
-	got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git -C "+filepath.ToSlash(tree)+" commit"), model.HookEnv{})
-	want(t, "commit", got, "Not checked (time): app in "+tree+"."+afterTime+"cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples"+continues)
+	got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git -C "+filepath.ToSlash(tree)+" commit"), model.HookEnv{})
+	want(t, "commit", got, "Not checked by cargo clippy (time): app in "+tree+"."+afterTime+"cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples"+continues)
 	if calls := s.clippyCalls(); len(calls) != 1 || calls[0].Dir != tree {
 		t.Errorf("clippy calls = %v, want one in %s", calls, tree)
 	}
@@ -908,20 +910,20 @@ func TestCommitBuildScriptFails(t *testing.T) {
 	t.Run("of the package", func(t *testing.T) {
 		root, p, s := single(t, "lib", "custom-build")
 		s.clippy = always(printed{lines: [][]byte{artifact(t, p, 1, false), ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(script(root))}})
-		toldOnce(t, s, root, "Not checked (does not compile): app (failed to run custom build command: need libfoo)")
+		toldOnce(t, s, root, "Not checked by cargo clippy (does not compile): app (failed to run custom build command: need libfoo)")
 	})
 	t.Run("without a word of its own", func(t *testing.T) {
 		root, _, s := single(t, "lib")
 		stderr := strings.Replace(script(root), "error: app@0.1.0: need libfoo\n", "", 1)
 		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(stderr)}})
-		toldOnce(t, s, root, "Not checked (does not compile): app (failed to run custom build command)")
+		toldOnce(t, s, root, "Not checked by cargo clippy (does not compile): app (failed to run custom build command)")
 	})
 	// A script that says cargo::error= and exits with 0: cargo names no failed command.
 	logged := "   Compiling app v0.1.0\nerror: app@0.1.0: need libfoo\nerror: app@0.1.0: and libbar\nerror: build script logged errors\n"
 	t.Run("errors of its own that it logged", func(t *testing.T) {
 		root, p, s := single(t, "lib", "custom-build")
 		s.clippy = always(printed{lines: [][]byte{artifact(t, p, 1, false), ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(logged)}})
-		toldOnce(t, s, root, "Not checked (does not compile): app (failed to run custom build command: need libfoo)")
+		toldOnce(t, s, root, "Not checked by cargo clippy (does not compile): app (failed to run custom build command: need libfoo)")
 	})
 	t.Run("errors logged by a dependency of another version", func(t *testing.T) {
 		root, _, s := single(t, "lib")
@@ -932,8 +934,8 @@ func TestCommitBuildScriptFails(t *testing.T) {
 		root, ps, s := several(t, "app", "web")
 		s.clippy = always(printed{lines: [][]byte{ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(script(filepath.Dir(ps[0].Manifest)))}})
 		env := model.HookEnv{DataDir: t.TempDir()}
-		want(t, "commit", handle(t, s, root, env), "Not checked (does not compile): app (failed to run custom build command: need libfoo)",
-			"Not checked (a crate it depends on was not built): web")
+		want(t, "commit", handle(t, s, root, env), "Not checked by cargo clippy (does not compile): app (failed to run custom build command: need libfoo)",
+			"Not checked by cargo clippy (a crate it depends on was not built): web")
 	})
 }
 
@@ -986,7 +988,7 @@ func TestCommitUnknownFailure(t *testing.T) {
 
 // What could not be read of a run is told, and what was read is reported.
 func TestCommitPartOfTheOutput(t *testing.T) {
-	const line = "Not checked (part of Clippy's output could not be read): app"
+	const line = "Not checked by cargo clippy (part of the output could not be read): app"
 	for name, tc := range map[string]struct {
 		more []byte
 		out  cargoproj.Output
@@ -1017,8 +1019,8 @@ func TestCommitPartOfTheOutput(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		s.clippy = overBudget(cancel, "", append(built(t, ps[0]), []byte(`{"reason":"compiler-message"}`))...)
-		got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{})
-		want(t, "commit", got, line, "Not checked (time): cli in the project root."+afterTime+
+		got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{})
+		want(t, "commit", got, line, "Not checked by cargo clippy (time): cli in the project root."+afterTime+
 			"cargo clippy --locked -p app@0.1.0 -p cli@0.1.0 --lib --bins --tests --examples"+continues)
 	})
 	// What stderr lost says nothing about a build that the end of the budget stopped.
@@ -1028,14 +1030,14 @@ func TestCommitPartOfTheOutput(t *testing.T) {
 		defer cancel()
 		s.clippy = always(printed{lines: [][]byte{artifact(t, p, 0, false)}, after: cancel,
 			out: cargoproj.Output{Code: -1, StderrTruncated: true}, err: context.DeadlineExceeded})
-		got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{})
-		want(t, "commit", got, "Not checked (time): app in the project root."+afterTime+
+		got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{})
+		want(t, "commit", got, "Not checked by cargo clippy (time): app in the project root."+afterTime+
 			"cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples"+continues)
 	})
 	t.Run("a package that does not compile", func(t *testing.T) {
 		root, p, s := single(t, "lib")
 		s.clippy = always(printed{lines: [][]byte{lint(t, p, "error", "", "bad", "src/lib.rs", 1), ended(false)}, out: cargoproj.Output{Code: 101, StdoutTruncated: true}})
-		want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked (does not compile): app (src/lib.rs:1: bad)")
+		want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked by cargo clippy (does not compile): app (src/lib.rs:1: bad)")
 	})
 }
 
@@ -1066,7 +1068,7 @@ func TestCommitOpenBesideACutFinding(t *testing.T) {
 	s.clippy = always(printed{lines: append(built(t, p), old, added, ended(true))})
 	narrow := env
 	narrow.Budget, narrow.Room = model.Budget{Unit: model.Bytes, Max: 10000}, len(stillOpen)
-	want(t, "room for the count only", handle(t, s, root, narrow))
+	want(t, "room for the count only", handle(t, s, root, narrow), "cargo clippy: 1 finding has no room in this message.")
 	want(t, "ample room", handle(t, s, root, env), header, "- src/lib.rs:2: l1: "+strings.Repeat("m", 200), stillOpen)
 }
 
@@ -1076,7 +1078,7 @@ func TestCommitNotACommit(t *testing.T) {
 	other := commit(root, "git commit")
 	other.Kind = model.PostShell
 	for _, ev := range []model.Event{commit(root, "git status"), commit(root, "echo git commit"), other} {
-		want(t, ev.Command, handleEvent(t.Context(), t, hook{Seams: cargoproj.Seams{Run: s.run}}, ev, model.HookEnv{}))
+		want(t, ev.Command, handleEvent(t.Context(), t, check(cargoproj.Seams{Run: s.run}), ev, model.HookEnv{}))
 	}
 	if recs := logs(); len(s.calls) != 0 || len(recs) != 0 {
 		t.Errorf("calls %v, log %v; want neither", s.calls, recs)
@@ -1097,7 +1099,7 @@ func TestCommitOtherFolder(t *testing.T) {
 			s.calls = nil
 			ev := commit(root, command)
 			ev.Cwd, ev.Root = cwd, ""
-			want(t, "commit", handleEvent(t.Context(), t, hook{Seams: cargoproj.Seams{Run: s.run}}, ev, model.HookEnv{}), header,
+			want(t, "commit", handleEvent(t.Context(), t, check(cargoproj.Seams{Run: s.run}), ev, model.HookEnv{}), header,
 				"- "+filepath.Join(root, "src", "lib.rs")+":2: "+unwrap+": "+unwrapText)
 			if n := len(s.clippyCalls()); n != 1 {
 				t.Errorf("clippy ran %d times, want once", n)
@@ -1133,7 +1135,7 @@ func TestCommitOnlyLinesGone(t *testing.T) {
 	write(t, root, "src/lib.rs", "")
 	s.clippy = always(printed{lines: [][]byte{lint(t, p, "warning", unwrap, unwrapText, "src/lib.rs", 1),
 		lint(t, p, "error", "E0425", "cannot find function `old`", "src/a.rs", 3), ended(false)}, out: cargoproj.Output{Code: 101}})
-	want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked (does not compile): app (src/a.rs:3: cannot find function `old`)")
+	want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked by cargo clippy (does not compile): app (src/a.rs:3: cannot find function `old`)")
 }
 
 func TestCommitFailsOpen(t *testing.T) {
@@ -1142,7 +1144,7 @@ func TestCommitFailsOpen(t *testing.T) {
 			root, _, s := single(t, "lib")
 			logs := logLines(t)
 			write(t, root, file, "damaged")
-			want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked (git failed): the changed Rust files in the project root.")
+			want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked by cargo clippy (git failed): the changed Rust files in the project root")
 			if recs := logs(); len(s.calls) != 0 || !hasRecord(recs, "outcome", "error") {
 				t.Errorf("calls %v, log %v; want none and an error", s.calls, recs)
 			}
@@ -1189,55 +1191,8 @@ func TestCommitLinks(t *testing.T) {
 		lint(t, p, "warning", "l1", "m", "link/src/lib.rs", 2),
 		lint(t, p, "warning", "l2", "m", "link/src/z.rs", 1), // an old line of other.rs
 		lint(t, p, "warning", "l3", "m", "link/src/z.rs", 2), ended(true))})
-	want(t, "commit", handle(t, s, root, model.HookEnv{}), header, "- real/src/lib.rs:2: l1: m", "- real/src/other.rs:2: l3: m")
-}
-
-// TestCommitRoomOfTheHarness: for every room the message fits in it, and what it leaves out of the
-// lines told once comes with the next run.
-func TestCommitRoomOfTheHarness(t *testing.T) {
-	root, ps, s := several(t, "app", "broken", "cli", "top")
-	app, broken := ps[0], ps[1]
-	b := model.Budget{Unit: model.Bytes, Max: 100000}
-	examine := func(timeout bool) *run {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		lines := append(built(t, app), lint(t, app, "warning", "l1", "ü", "app/src/lib.rs", 2), lint(t, app, "warning", "l2", "m", "app/src/lib.rs", 2),
-			lint(t, broken, "error", "", "bad", "broken/src/lib.rs", 1))
-		if s.clippy = overBudget(cancel, "", lines...); !timeout {
-			s.clippy = always(printed{lines: append(lines, ended(false)), out: cargoproj.Output{Code: 101}})
-		}
-		return hook{Seams: cargoproj.Seams{Run: s.run}}.examine(ctx, commit(root, "git commit"), model.HookEnv{}, []string{root}, time.Minute)
-	}
-	late, finished := examine(true), examine(false)
-	tell := func(r *run, dataDir string, room int) string {
-		return strings.Join(r.decision(t.Context(), model.HookEnv{DataDir: dataDir, Budget: b, Room: room}).Context, "\n\n")
-	}
-	whole := tell(late, "", 100000)
-	if !strings.Contains(whole, "l2: m\nNot checked (does not compile)") || !strings.Contains(whole, "\nNot checked (time): cli, top") {
-		t.Fatalf("with room = %q, want findings, the broken package and the time line", whole)
-	}
-	short := "Not checked (time): 4 changed Rust files in the project root."
-	for name, r := range map[string]*run{"over budget": late, "finished": finished} {
-		for room := 0; room <= b.Len(whole); room += 5 {
-			dataDir := t.TempDir()
-			first := tell(r, dataDir, room)
-			if b.Len(first) > room {
-				t.Fatalf("%s, room %d: %d used by %q", name, room, b.Len(first), first)
-			}
-			if r == late && room >= len(short) && !strings.Contains(first, "Not checked (time)") {
-				t.Errorf("%s, room %d: %q lacks the time line", name, room, first)
-			}
-			second := tell(finished, dataDir, 100000)
-			for _, part := range []string{"l1: ü", "l2: m", "broken (broken/src/lib.rs:1: bad)"} {
-				if strings.Contains(first, part) == strings.Contains(second, part) {
-					t.Errorf("%s, room %d: %q is not told exactly once:\n%s\n---\n%s", name, room, part, first, second)
-				}
-			}
-		}
-	}
-	if got := tell(late, "", b.Len(whole)); got != whole {
-		t.Errorf("with just enough room = %q, want all of it", got)
-	}
+	want(t, "commit", handle(t, s, root, model.HookEnv{}), header, "- real/src/lib.rs:2: l1: m", "- real/src/other.rs:2: l3: m",
+		"Not checked by cargo clippy (symbolic link): real/src/z.rs")
 }
 
 // Of two lines with room for one, the other is told by the next run.
@@ -1266,13 +1221,13 @@ func TestCommitManyPackages(t *testing.T) {
 	}
 	s.clippy = always(printed{lines: append(lines, ended(false)), out: cargoproj.Output{Code: 101}})
 	env := model.HookEnv{DataDir: t.TempDir()}
-	want(t, "first commit", handle(t, s, root, env), "Not checked (does not compile): "+strings.Join(names[:12], ", ")+", … and 2 more")
-	want(t, "second commit", handle(t, s, root, env), "Not checked (does not compile): p12, p13")
+	want(t, "first commit", handle(t, s, root, env), "Not checked by cargo clippy (does not compile): "+strings.Join(names[:12], ", ")+", … and 2 more")
+	want(t, "second commit", handle(t, s, root, env), "Not checked by cargo clippy (does not compile): p12, p13")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s.clippy = overBudget(cancel, "")
-	got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), env)
-	if len(got) != 1 || !strings.HasPrefix(got[0], "Not checked (time): "+strings.Join(names[:12], ", ")+", … and 2 more in the project root.") || !strings.Contains(got[0], "-p p13@0.1.0 ") {
+	got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), env)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "Not checked by cargo clippy (time): "+strings.Join(names[:12], ", ")+", … and 2 more in the project root.") || !strings.Contains(got[0], "-p p13@0.1.0 ") {
 		t.Errorf("over budget = %q, want 12 names, the count and the whole command", got)
 	}
 }
@@ -1284,7 +1239,7 @@ func TestCommitRecordedAfterTheBudget(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s.clippy = overBudget(cancel, "", append(built(t, p), lint(t, p, "warning", unwrap, unwrapText, "src/lib.rs", 2))...)
-	want(t, "over budget", handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), env), header, "- src/lib.rs:2: "+unwrap+": "+unwrapText)
+	want(t, "over budget", handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), env), header, "- src/lib.rs:2: "+unwrap+": "+unwrapText)
 	s.clippy = always(printed{lines: append(built(t, p), lint(t, p, "warning", unwrap, unwrapText, "src/lib.rs", 2), ended(true))})
 	want(t, "next commit", handle(t, s, root, env), stillOpen)
 }
@@ -1321,12 +1276,12 @@ func TestCommitFeaturesOnByDefault(t *testing.T) {
 			denied := lint(t, p, "error", unwrap, unwrapText, "src/lib.rs", 2)
 			found := []string{header, "- src/lib.rs:2: " + unwrap + ": " + unwrapText}
 			s.clippy = always(printed{lines: [][]byte{denied, ended(false)}, out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", "lib", "lib test"))}})
-			want(t, "denied", handle(t, s, root, model.HookEnv{}), append(found, "Not checked (a denied lint stopped the build): app (src/main.rs)")...)
+			want(t, "denied", handle(t, s, root, model.HookEnv{}), append(found, "Not checked by cargo clippy (a denied lint stopped the build): app (src/main.rs)")...)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			s.clippy = overBudget(cancel, "", artifact(t, p, 0, false), artifact(t, p, 0, true))
-			got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{})
-			want(t, "over budget", got, "Not checked (time): app in the project root."+afterTime+
+			got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{})
+			want(t, "over budget", got, "Not checked by cargo clippy (time): app in the project root."+afterTime+
 				"cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples"+continues)
 		})
 	}
@@ -1372,7 +1327,7 @@ func TestCommitFeaturedRootAtTheDeadline(t *testing.T) {
 		changed bool
 		want    []string
 	}{
-		"changed": {true, []string{"Not checked (time): app in the project root." + afterTime +
+		"changed": {true, []string{"Not checked by cargo clippy (time): app in the project root." + afterTime +
 			"cargo clippy --locked -p app@0.1.0 --lib --bins --tests --examples" + continues}},
 		"unchanged": {false, nil},
 	} {
@@ -1386,7 +1341,7 @@ func TestCommitFeaturedRootAtTheDeadline(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			s.clippy = overBudget(cancel, "", built(t, *p)...)
-			want(t, "commit", handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{}), tc.want...)
+			want(t, "commit", handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{}), tc.want...)
 		})
 	}
 }
@@ -1402,7 +1357,7 @@ func TestCommitBenchWithTests(t *testing.T) {
 	s.clippy = always(printed{lines: append(slices.Clone(lib), lint(t, *p, "error", unwrap, unwrapText, "src/lib.rs", 2), ended(false)),
 		out: cargoproj.Output{Code: 101}})
 	want(t, "not reached", handle(t, s, root, model.HookEnv{}), header, "- src/lib.rs:2: "+unwrap+": "+unwrapText,
-		"Not checked (a denied lint stopped the build): app (benches/b.rs)")
+		"Not checked by cargo clippy (a denied lint stopped the build): app (benches/b.rs)")
 	s.clippy = always(printed{lines: append(slices.Clone(lib), ended(false)),
 		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("app", `bench "app"`))}})
 	want(t, "stopped by errors", handle(t, s, root, model.HookEnv{}))
@@ -1439,7 +1394,7 @@ func TestCommitNamedFileIsRead(t *testing.T) {
 
 // Only what a cut stream may have held counts as not read.
 func TestCommitCutStream(t *testing.T) {
-	const line = "Not checked (part of Clippy's output could not be read): app"
+	const line = "Not checked by cargo clippy (part of the output could not be read): app"
 	for name, tc := range map[string]struct {
 		out     cargoproj.Output
 		success bool
@@ -1539,6 +1494,7 @@ func TestCheckTargetsSharedRootsAndLinks(t *testing.T) {
 	}
 	write(t, root, "src/shared.rs", old)
 	write(t, root, "benches/b.rs", old)
+	rusttest.Git(t, root, "init", "-q")
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(root, link); err != nil {
 		t.Skip("cannot make a symbolic link:", err)
@@ -1559,11 +1515,19 @@ func TestCheckTargetsSharedRootsAndLinks(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := cargoproj.Package{ID: "p", Name: "app", Targets: tc.targets}
-			r := &run{ev: model.Event{Cwd: root}, packages: map[cargoproj.Reason][]item{}}
-			r.checkTargets(t.Context(), unit{meta: cargoproj.Metadata{Root: root}, pkgs: []cargoproj.Package{p}, files: []string{tc.file}}, answer{})
+			var out checkrun.Outcome
+			c := check(cargoproj.Seams{})
+			c.Files = []string{":(glob)src/*.rs"}
+			c.Group = checkrun.PerFile(func(top, _ string) (root, skip string) { return top, "" })
+			c.Run = func(ctx context.Context, job checkrun.Job, _ []checkrun.Unit) []checkrun.Outcome {
+				u := unit{meta: cargoproj.Metadata{Root: root}, pkgs: []cargoproj.Package{p}, files: []string{tc.file}, out: &out}
+				(&run{job: job}).checkTargets(ctx, u, answer{})
+				return []checkrun.Outcome{out}
+			}
+			handleEvent(t.Context(), t, c, commit(root, "git commit"), model.HookEnv{})
 			var got []string
-			for _, i := range r.packages[targetNotBuilt] {
-				got = append(got, filepath.Base(i.text))
+			for _, i := range out.Gaps {
+				got = append(got, filepath.Base(i.Text))
 			}
 			var want []string
 			for _, w := range tc.want {
@@ -1574,21 +1538,6 @@ func TestCheckTargetsSharedRootsAndLinks(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The files of which the changed lines were not looked up in time are counted, not those before.
-func TestCommitBudgetAtTheSecondFile(t *testing.T) {
-	root, p, s := single(t, "lib", "bin")
-	s.clippy = always(printed{lines: append(built(t, p), ended(true))})
-	calls := 0
-	h := hook{Seams: cargoproj.Seams{Run: s.run, Clock: func() time.Time {
-		if calls++; calls <= 2 { // the deadline, and the first file
-			return time.Now()
-		}
-		return time.Now().Add(time.Hour)
-	}}}
-	got := handleEvent(t.Context(), t, h, commit(root, "git commit"), model.HookEnv{})
-	want(t, "commit", got, "Not checked (time): 1 changed Rust file in the project root.")
 }
 
 // failingGit puts a git first on PATH that ends with exit 128 when arg is one of its arguments.
@@ -1612,18 +1561,22 @@ func failingGit(t *testing.T, arg string) {
 // A git that fails is told once per agent, with the files it failed for, or with the worktree when it
 // could not list them.
 func TestCommitGitFails(t *testing.T) {
-	for name, tc := range map[string]struct{ sub, want string }{
-		"on the lines": {"-U0", "Not checked (git failed): src/lib.rs"},
-		"on the list":  {"--numstat", "Not checked (git failed): the changed Rust files in the project root."},
+	for name, tc := range map[string]struct {
+		sub, want string
+		calls     int // of cargo in the two commits
+	}{
+		"on the lines": {"-U0", "Not checked by cargo clippy (git failed): src/lib.rs", 4},
+		"on the list":  {"--numstat", "Not checked by cargo clippy (git failed): the changed Rust files in the project root", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			root, _, s := single(t, "lib")
+			root, p, s := single(t, "lib")
+			s.clippy = always(printed{lines: append(built(t, p), lint(t, p, "warning", unwrap, unwrapText, "src/lib.rs", 2), ended(true))})
 			failingGit(t, tc.sub)
 			env := model.HookEnv{DataDir: t.TempDir()}
 			want(t, "first commit", handle(t, s, root, env), tc.want)
 			want(t, "second commit", handle(t, s, root, env))
-			if len(s.calls) != 0 {
-				t.Errorf("cargo ran: %v", s.calls)
+			if len(s.calls) != tc.calls {
+				t.Errorf("cargo ran %d times, want %d: %v", len(s.calls), tc.calls, s.calls)
 			}
 		})
 	}
@@ -1680,19 +1633,6 @@ func TestCommitVendored(t *testing.T) {
 		if got := rep.String(); strings.Contains(got, "file: src/lib.rs: skipped, vendored") {
 			t.Errorf("explain = %s\nwant the file of the root crate not skipped", got)
 		}
-	})
-	t.Run("before the lines are looked up", func(t *testing.T) {
-		root, s := setup(t)
-		first := true
-		h := hook{Seams: cargoproj.Seams{Run: s.run, Clock: func() time.Time {
-			if first {
-				first = false
-				return time.Now()
-			}
-			return time.Now().Add(time.Hour)
-		}}}
-		got := handleEvent(t.Context(), t, h, commit(root, "git commit"), model.HookEnv{})
-		want(t, "commit", got, "Not checked (time): 1 changed Rust file in the project root.")
 	})
 	t.Run("explain", func(t *testing.T) {
 		root, s := setup(t)

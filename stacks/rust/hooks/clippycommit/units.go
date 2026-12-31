@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
 
@@ -14,6 +15,7 @@ type unit struct {
 	meta  cargoproj.Metadata
 	pkgs  []cargoproj.Package // in the order their first file came in
 	files []string
+	out   *checkrun.Outcome // what the run tells of it
 }
 
 // miss is a package whose workspace cargo did not tell: its files are not checked.
@@ -29,8 +31,7 @@ type miss struct {
 var errNotListed = errors.New("cargo metadata does not list the package")
 
 // units groups files (absolute paths below the Git root top) by the workspace of their package,
-// asking `cargo metadata` once per workspace. A file that belongs to no package is logged and left
-// out. A package whose metadata failed is a miss, asked about once. When ctx or the time for one
+// asking `cargo metadata` once per workspace. Each file belongs to a package. A package whose metadata failed is a miss, asked about once. When ctx or the time for one
 // `cargo metadata` ends, cargo is not asked again: late is then the files whose workspace is not
 // known.
 func units(ctx context.Context, run cargoproj.RunFunc, top string, files []string) (found []unit, misses []miss, late []string) {
@@ -43,10 +44,6 @@ func units(ctx context.Context, run cargoproj.RunFunc, top string, files []strin
 		if !ok {
 			manifest = packageManifest(dir, top)
 			manifests[dir] = manifest
-		}
-		if manifest == "" {
-			cargoproj.LogEvent(ctx, hookName, map[string]any{"outcome": "skipped", "reason": "no_package", "file": file})
-			continue
 		}
 		at, known := unitOf[manifest]
 		if !known {

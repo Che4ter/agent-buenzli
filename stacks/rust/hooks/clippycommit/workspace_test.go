@@ -14,8 +14,8 @@ import (
 
 const (
 	wholeBroken = "Does not compile with the whole workspace (this commit changes it or a package it uses; it may have been broken before): "
-	noTime      = "Not checked (time), though they use a package this commit changes: "
-	notBuilt    = "Not checked (not built), though they use a package this commit changes: "
+	noTime      = "Not checked by cargo clippy (time), though they use a package this commit changes: "
+	notBuilt    = "Not checked by cargo clippy (not built), though they use a package this commit changes: "
 	buildAll    = " in the project root. To build them once, run there: cargo clippy --locked --workspace --lib --bins --tests --examples"
 )
 
@@ -109,7 +109,7 @@ func TestCommitBrokenWithItsDependents(t *testing.T) {
 	root, core, _, _, s := chain(t, "core/src/lib.rs")
 	s.clippy = always(printed{lines: [][]byte{lint(t, core, "error", "E0308", "mismatched types", "core/src/lib.rs", 2), ended(false)},
 		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("core", "lib", "lib test"))}})
-	want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked (does not compile): core (core/src/lib.rs:2: mismatched types)")
+	want(t, "commit", handle(t, s, root, model.HookEnv{}), "Not checked by cargo clippy (does not compile): core (core/src/lib.rs:2: mismatched types)")
 }
 
 func TestCommitDependentsOverTime(t *testing.T) {
@@ -120,7 +120,7 @@ func TestCommitDependentsOverTime(t *testing.T) {
 		defer cancel()
 		s.clippy = inTurn(printed{lines: append(built(t, core), ended(true))},
 			printed{lines: built(t, core, mid), after: cancel, out: cargoproj.Output{Code: -1}, err: context.DeadlineExceeded})
-		return handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), env)
+		return handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), env)
 	}
 	want(t, "first commit", run(), noTime+"app"+buildAll+continues)
 	want(t, "second commit", run())
@@ -132,8 +132,8 @@ func TestCommitNoTimeForDependents(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s.clippy = overBudget(cancel, "")
-	got := handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), model.HookEnv{})
-	want(t, "commit", got, "Not checked (time): core in the project root."+afterTime+
+	got := handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), model.HookEnv{})
+	want(t, "commit", got, "Not checked by cargo clippy (time): core in the project root."+afterTime+
 		"cargo clippy --locked -p core@0.1.0 --lib --bins --tests --examples"+continues)
 	if n := len(s.asked(core, mid, app)); n != 1 {
 		t.Errorf("%d Clippy runs, want 1", n)
@@ -312,7 +312,7 @@ func TestCommitDependentsOverTimeOfAnotherLibrary(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		s.clippy = inTurn(printed{lines: append(built(t, p), ended(true))}, printed{after: cancel, out: cargoproj.Output{Code: -1}, err: context.DeadlineExceeded})
-		return handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), env)
+		return handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), env)
 	}
 	write(t, root, "b/src/lib.rs", old)
 	want(t, "a changed", run(a), noTime+"app"+buildAll+continues)
@@ -351,7 +351,7 @@ func TestCommitUsersNotBuiltBesideAnError(t *testing.T) {
 		bad := lint(t, other, "error", "E0308", "mismatched types", "other/src/lib.rs", 1)
 		s.clippy = inTurn(printed{lines: append(built(t, core), bad, ended(false)), out: cargoproj.Output{Code: 101}},
 			printed{lines: append(slices.Clone(midDenies), bad, ended(false)), out: cargoproj.Output{Code: 101, Stderr: stderr}})
-		want(t, "commit", handle(t, s, root, model.HookEnv{}), notBuilt+"app", "Not checked (does not compile): other (other/src/lib.rs:1: mismatched types)")
+		want(t, "commit", handle(t, s, root, model.HookEnv{}), notBuilt+"app", "Not checked by cargo clippy (does not compile): other (other/src/lib.rs:1: mismatched types)")
 	})
 	t.Run("of what they use", func(t *testing.T) {
 		s.clippy = inTurn(printed{lines: append(built(t, core), ended(true))},
@@ -368,7 +368,7 @@ func TestCommitUsersLateThenNotBuilt(t *testing.T) {
 	defer cancel()
 	alone := printed{lines: append(built(t, core), ended(true))}
 	s.clippy = inTurn(alone, printed{lines: built(t, core, mid), after: cancel, out: cargoproj.Output{Code: -1}, err: context.DeadlineExceeded})
-	want(t, "first commit", handleEvent(ctx, t, hook{Seams: cargoproj.Seams{Run: s.run}}, commit(root, "git commit"), env), noTime+"app"+buildAll+continues)
+	want(t, "first commit", handleEvent(ctx, t, check(cargoproj.Seams{Run: s.run}), commit(root, "git commit"), env), noTime+"app"+buildAll+continues)
 	s.clippy = inTurn(alone, printed{lines: append(built(t, core), lint(t, mid, "error", unwrap, unwrapText, "mid/src/lib.rs", 1), ended(false)),
 		out: cargoproj.Output{Code: 101, Stderr: []byte(stoppedBuild("mid", "lib", "lib test"))}})
 	want(t, "second commit", handle(t, s, root, env), notBuilt+"app")

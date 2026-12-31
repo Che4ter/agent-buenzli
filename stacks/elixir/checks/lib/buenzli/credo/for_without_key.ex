@@ -164,11 +164,8 @@ defmodule Buenzli.Credo.ForWithoutKey do
 
   defp tag_start(text, pos), do: last_index(binary_part(text, 0, pos), "<") || 0
 
-  # The opening tag from `at` to the next `>` outside braces.
-  defp tag_from(text, at) do
-    rest = binary_part(text, at, byte_size(text) - at)
-    binary_part(rest, 0, tag_end(rest, 0, 0, byte_size(rest)))
-  end
+  # The opening tag from `at` up to its closing `>`.
+  defp tag_from(text, at), do: binary_part(text, at, Heex.tag_end(text, at) - at)
 
   # A row with its own DOM id is a stream row when its parent is a stream container.
   defp stream_row?(tag), do: Regex.match?(~r/\sid\s*=/, tag)
@@ -384,10 +381,9 @@ defmodule Buenzli.Credo.ForWithoutKey do
        when c in ?a..?z or c in ?A..?Z or c in [?., ?:] do
     <<"<", rest::binary>> = all
     {name, _} = take_name(rest)
-    len = tag_end(rest, 0, 0, byte_size(rest))
-    tag = "<" <> binary_part(rest, 0, len)
-    skip = min(len + 1, byte_size(rest))
-    after_tag = binary_part(rest, skip, byte_size(rest) - skip)
+    tag = tag_from(all, 0)
+    skip = min(byte_size(tag) + 1, byte_size(all))
+    after_tag = binary_part(all, skip, byte_size(all) - skip)
 
     cond do
       String.ends_with?(tag, "/") or name in @void -> open_tags(after_tag, stack)
@@ -422,17 +418,6 @@ defmodule Buenzli.Credo.ForWithoutKey do
 
   # `<:slot :for={…}>` repeats a slot entry, not a row.
   defp slot_tag?(tag), do: String.starts_with?(tag, "<:")
-
-  defp tag_end(_rest, i, _depth, size) when i >= size, do: size
-
-  defp tag_end(rest, i, depth, size) do
-    case :binary.at(rest, i) do
-      ?{ -> tag_end(rest, i + 1, depth + 1, size)
-      ?} -> tag_end(rest, i + 1, max(depth - 1, 0), size)
-      ?> when depth == 0 -> i
-      _ -> tag_end(rest, i + 1, depth, size)
-    end
-  end
 
   # The code between the braces that open just before `start`.
   defp for_expression(text, start) do

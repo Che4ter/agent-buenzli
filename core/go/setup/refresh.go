@@ -7,12 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/refreshbranch"
-	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
@@ -87,7 +86,7 @@ func (p Probe) Refresh(ctx context.Context, root, pin, ref string) (Refresh, boo
 	if inside && from.Pre != "" {
 		return Refresh{}, false
 	}
-	cfg, err := fetchrules.Load(root)
+	cfg, err := projconfig.Load(root)
 	if err != nil || cfg.Ref != ref {
 		return Refresh{}, false
 	}
@@ -169,7 +168,7 @@ func (p Probe) Refresh(ctx context.Context, root, pin, ref string) (Refresh, boo
 		out.Fix = "Run" + command
 	}
 	if ref != "" && !out.Waiting && out.ByHand == "" {
-		if fix := p.UncommittedPin(ctx, root, fetchrules.ConfigName, pin, refOf); fix != "" {
+		if fix := p.UncommittedPin(ctx, root, projconfig.Name, pin, refOf); fix != "" {
 			out.Fix, out.Uncommitted = fix, true
 		}
 	}
@@ -178,11 +177,8 @@ func (p Probe) Refresh(ctx context.Context, root, pin, ref string) (Refresh, boo
 
 // refOf is the `ref` in data, the text of a buenzli.toml.
 func refOf(data []byte) (string, error) {
-	var cfg struct {
-		Ref string `toml:"ref"`
-	}
-	_, err := tomlfile.Decode(string(data), &cfg)
-	return cfg.Ref, err
+	cfg, err := projconfig.Parse(data)
+	return cfg.Written().Ref, err
 }
 
 // UncommittedPin is the fix in place of a refresh where pin, read from file at root (a file name), is

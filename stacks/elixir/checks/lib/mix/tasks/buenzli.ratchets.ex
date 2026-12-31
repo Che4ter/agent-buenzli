@@ -27,7 +27,8 @@ defmodule Mix.Tasks.Buenzli.Ratchets do
 
   @impl Mix.Task
   def run(args) do
-    with {opts, []} <- OptionParser.parse!(args, strict: [write: :boolean, allow_rise: :boolean]),
+    with {opts, [], []} <-
+           OptionParser.parse(args, strict: [write: :boolean, allow_rise: :boolean]),
          true <- !opts[:allow_rise] or !!opts[:write] do
       report(opts)
     else

@@ -46,7 +46,7 @@
         "context": {
           "event": "PostToolUse",
           "contains": [
-            "lib/demo_app/a.ex:2: [Other] m"
+            "lib/demo_app/a.ex:2: m (Other)"
           ]
         },
         "files": {

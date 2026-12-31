@@ -35,6 +35,8 @@ mix deps.get
 
 Copy `deps/buenzli_elixir/stacks/elixir/checks/config.credo.exs.example` (the git dependency is a full checkout, so the whole repo layout including `core/` sits under `deps/buenzli_elixir/`) to `config/.credo.exs`, replace `MyApp`/`my_app` with the project's names, and keep only the checks that fit (a check that is not enabled reports nothing, also in the hook); ask the user which fit. Every placeholder name in the file (for example `MyApp.TimeSource.utc_now`, `MyApp.Accounts.display_name`) must become a real module or function of the project, or the line is removed: never a mechanical `MyApp` rename. In an umbrella the globs refer to each app's paths (`apps/<app>/lib/...`). Tell the user that the `pure:` / `pure_names:` lists and the `render-ok` and `spread-ok` markers are precision workarounds for what the checks cannot see, never quality signals: a long list or many markers is a reason to fix the code or report a false positive, not a sign the code is sound.
 
+Then run `mix format`: the length of the project's names decides where the lines of the config break, and `mix format --check-formatted` reads it too.
+
 Five adoption items for the config:
 
 - ForbiddenCall (ECTO-11) and UnsafeApi cover `priv/repo/`, which Credo's default run does not read: add `"priv/repo/"` to `files: %{included: [...]}` of the project's `.credo.exs` (where there is none, create it first: [the checks README](https://github.com/Che4ter/agent-buenzli/blob/main/stacks/elixir/checks/README.md#install) gives the command), not of `config/.credo.exs`, whose `files:` would replace the project's list. Credo's built-in checks then read these files too: tell the user before.

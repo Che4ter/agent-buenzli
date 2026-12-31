@@ -67,7 +67,7 @@
         "exit": 0,
         "context": {
           "event": "PreToolUse",
-          "equals": "cargo clippy on the Rust lines this commit changes:\n- src/lib.rs:6: clippy::unwrap_used: used `unwrap()` on an `Option` value\nNot checked (a denied lint stopped the build): app (src/main.rs, tests/it.rs)"
+          "equals": "cargo clippy on the Rust lines this commit changes:\n- src/lib.rs:6: clippy::unwrap_used: used `unwrap()` on an `Option` value\nNot checked by cargo clippy (a denied lint stopped the build): app (src/main.rs, tests/it.rs)"
         },
         "log": [
           {

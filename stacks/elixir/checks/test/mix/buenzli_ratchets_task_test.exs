@@ -5,7 +5,7 @@ defmodule Mix.Tasks.Buenzli.RatchetsTaskTest do
   alias Mix.Tasks.Buenzli.Ratchets
 
   @moduletag :tmp_dir
-  @file_path "test/quality/ratchets.exs"
+  @file_path "config/buenzli_ratchets.exs"
 
   setup %{tmp_dir: dir} do
     shell = Mix.shell()
@@ -104,6 +104,14 @@ defmodule Mix.Tasks.Buenzli.RatchetsTaskTest do
       assert error.message =~ "usage: mix buenzli.ratchets"
       refute File.exists?(Path.join(dir, @file_path))
       refute_received {:mix_shell, _, _}
+    end
+  end
+
+  test "a mistyped flag is a usage error with exit 2" do
+    for args <- [["--wriet"], ["--write", "--alow-rise"], ["--write=maybe"]] do
+      error = assert_raise Mix.Error, fn -> Mix.Tasks.Buenzli.Ratchets.run(args) end
+      assert error.mix == 2
+      assert error.message =~ "usage: mix buenzli."
     end
   end
 end

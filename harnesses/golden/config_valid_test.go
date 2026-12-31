@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
 
 // invalidOnPurpose names the cases whose config text is invalid on purpose (the case proves what
@@ -37,7 +37,7 @@ func configProblems(name string, configs []string, expected []string) []string {
 	var bad []string
 	met := map[string]bool{}
 	for _, text := range configs {
-		pc, err := fetchrules.ParseConfig([]byte(text), "buenzli.toml")
+		pc, err := projconfig.Parse([]byte(text))
 		if err == nil {
 			_, err = pc.Validate()
 		}

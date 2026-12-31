@@ -1,14 +1,17 @@
 package vetchanged
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gotool"
 	"github.com/Che4ter/agent-buenzli/stacks/go/hooks/gowork"
@@ -21,8 +24,8 @@ type tools interface {
 	// forModule is the tools for the module: outside every workspace when the go.work in effect
 	// does not list it. With an error, which says that this is not known, they are unchanged.
 	forModule(ctx context.Context, modRoot string) (tools, error)
-	// gofmt reports whether `gofmt -l file` lists file (not gofmt-formatted).
-	gofmt(ctx context.Context, goroot, file string) (bool, error)
+	// gofmt is what gofmt would change in the file, whose content is source.
+	gofmt(ctx context.Context, goroot, file string, source []byte) ([]checkrun.Hunk, error)
 	// importPath is `go list -f {{.ImportPath}}` of the folder dir, run in the module root.
 	importPath(ctx context.Context, modRoot, dir string) (string, error)
 	// leftOut is gotool.LeftOut of files, run in the module root.
@@ -38,15 +41,25 @@ var (
 	errFailed  = errors.New("failed")
 	errCut     = errors.New("output over the cap")
 	errNoGofmt = errors.New("no gofmt")
+	errSyntax  = errors.New("does not parse")
 )
 
 const (
 	// outputCap bounds what one child's stdout and stderr keep each (unit: bytes). Output over it is
 	// not read at all: cut JSON does not decode, and part of it does not tell what was checked.
 	outputCap = 1 << 20
+	// formatCap is outputCap for gofmt, whose diff holds the file twice at most (unit: bytes).
+	formatCap = 3 * maxSource
 )
 
-// goTools is the real toolchain: `go` from PATH, never downloading (GOPROXY=off, GOTOOLCHAIN=local),
+// diffHeader starts a part of gofmt's diff, syntaxAt a line of its stderr that places an error in the
+// code; a `//line` gives it any file name, and perhaps no column.
+var (
+	diffHeader = regexp.MustCompile(`^@@ -([0-9]+)(?:,[0-9]+)? \+[0-9]+(?:,[0-9]+)? @@`)
+	syntaxAt   = regexp.MustCompile(`(?m)^\S.*?:[0-9]+(?::[0-9]+)?: `)
+)
+
+// goTools is the real toolchain: `go` from PATH, never downloading (GOPROXY=off),
 // and with GOWORK=off when noWork is set.
 type goTools struct{ noWork bool }
 
@@ -72,7 +85,13 @@ func (e *loadError) Unwrap() error { return errFailed }
 // ended), gotool.ErrToolchain (the module asks for a toolchain that is not installed), errCut (an
 // output over outputCap) or errFailed (it could not start); a non-zero exit is no error, its code is returned.
 func (t goTools) run(ctx context.Context, dir, name string, args ...string) (stdout, stderr string, code int, err error) {
-	res, runErr := gotool.Run(ctx, gotool.Child{Dir: dir, Env: t.env(), Argv: append([]string{name}, args...), OutputCap: outputCap})
+	return t.child(ctx, gotool.Child{Dir: dir, Argv: append([]string{name}, args...), OutputCap: outputCap})
+}
+
+// child is run for c, whose environment it sets.
+func (t goTools) child(ctx context.Context, c gotool.Child) (stdout, stderr string, code int, err error) {
+	c.Env = t.env()
+	res, runErr := gotool.Run(ctx, c)
 	var exit *exec.ExitError
 	switch {
 	case errors.Is(runErr, exec.ErrNotFound):
@@ -111,19 +130,30 @@ func (t goTools) goroot(ctx context.Context, modRoot string) (string, error) {
 	return root, nil
 }
 
-func (t goTools) gofmt(ctx context.Context, goroot, file string) (bool, error) {
+// gofmt compares the file as it would be with line breaks of "\n" only, the form that Git stores and
+// gofmt writes: a checkout with "\r\n" is not unformatted for that.
+func (t goTools) gofmt(ctx context.Context, goroot, file string, source []byte) ([]checkrun.Hunk, error) {
 	tool := filepath.Join(goroot, "bin", "gofmt")
 	if _, err := exec.LookPath(tool); errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Errorf("%w in %s", errNoGofmt, filepath.Dir(tool))
+		return nil, fmt.Errorf("%w in %s", errNoGofmt, filepath.Dir(tool))
 	}
-	out, stderr, code, err := t.run(ctx, filepath.Dir(file), tool, "-l", file)
-	if err != nil {
-		return false, err
+	source = bytes.ReplaceAll(source, []byte("\r\n"), []byte("\n"))
+	out, stderr, code, err := t.child(ctx, gotool.Child{Dir: filepath.Dir(file), Argv: []string{tool, "-d"}, Stdin: source, OutputCap: formatCap})
+	switch {
+	case err != nil:
+		return nil, err
+	case code != 0 && syntaxAt.MatchString(stderr): // the agent is mid-edit
+		return nil, fmt.Errorf("%w: gofmt: %s", errSyntax, gotool.FirstLine(stderr))
+	case code != 0 && out == "": // a difference is exit 1 too
+		return nil, fmt.Errorf("%w: gofmt exit %d: %s", errFailed, code, gotool.FirstLine(stderr))
+	case out == "":
+		return nil, nil
 	}
-	if code != 0 { // a file that does not parse: vet says so, or the agent is mid-edit
-		return false, fmt.Errorf("%w: gofmt: %s", errFailed, gotool.FirstLine(stderr))
+	hunks := checkrun.Hunks([]byte(out), diffHeader, bytes.Count(source, []byte("\n"))+1)
+	if len(hunks) == 0 {
+		return nil, fmt.Errorf("%w: gofmt: output of an unknown form", errFailed)
 	}
-	return strings.TrimSpace(out) != "", nil
+	return hunks, nil
 }
 
 // importPath names dir to go list relative to the module root: below a linked module folder an

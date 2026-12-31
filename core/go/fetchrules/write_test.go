@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/google/go-cmp/cmp"
 )
@@ -324,7 +325,7 @@ func TestRunWritesChecksAndPrunes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rules, "android-old.md"), []byte(extra), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantDrift := "rules: .claude/rules/android-b.md is changed\nrules: .claude/rules/core-time.md is missing\nrules: .claude/rules/android-old.md is extra\nRun `core/scripts/fetch-rules` to regenerate.\n"
+	wantDrift := "rules: .claude/rules/android-b.md is changed\nrules: .claude/rules/core-time.md is missing\nrules: .claude/rules/android-old.md is extra\nRun `buenzli fetch-rules` to regenerate.\n"
 	code, out, _ = runMain(t, root, "--check")
 	if code != 1 || out != wantDrift {
 		t.Errorf("drift: %d %q", code, out)
@@ -521,7 +522,7 @@ func TestWarnUmbrellaSkipsFilesWithoutAppGlobs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg := &Config{Core: true, Stacks: []string{"elixir"}, Elixir: &ElixirTable{}}
+	cfg := &projconfig.Config{Core: true, Stacks: []string{"elixir"}, Elixir: &projconfig.ElixirTable{}}
 	files, _, _, err := build(root, cfg, pb, strings.Repeat("a", 40))
 	if err != nil {
 		t.Fatal(err)
@@ -568,7 +569,7 @@ func TestCoreOnlyWritesCoreSpecOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg := &Config{Core: true, Stacks: []string{}}
+	cfg := &projconfig.Config{Core: true, Stacks: []string{}}
 	files, table, _, err := build(t.TempDir(), cfg, pb, strings.Repeat("a", 40))
 	if err != nil {
 		t.Fatal(err)
@@ -587,7 +588,7 @@ func TestCoreOnlyWritesCoreSpecOnly(t *testing.T) {
 		t.Fatalf("table[0].paths mismatch (-want +got):\n%s", diff)
 	}
 	// with a stack nothing changes: the stack row is used and both files are written
-	cfg = &Config{Core: true, Stacks: []string{"go"}}
+	cfg = &projconfig.Config{Core: true, Stacks: []string{"go"}}
 	files, _, _, err = build(t.TempDir(), cfg, pb, strings.Repeat("a", 40))
 	if err != nil {
 		t.Fatal(err)
@@ -662,7 +663,7 @@ func TestUnwiredUmbrellaReaderIsAnInternalError(t *testing.T) {
 		t.Error("an unwired run wrote files")
 	}
 	// a run without an Elixir config never asks the reader
-	cfg := &Config{Core: true, Stacks: []string{"android"}}
+	cfg := &projconfig.Config{Core: true, Stacks: []string{"android"}}
 	if err := warnUmbrella(nil, root, cfg, nil, io.Discard); err != nil {
 		t.Errorf("android run: %v", err)
 	}

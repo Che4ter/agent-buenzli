@@ -134,7 +134,6 @@ def test_unknown_key_refused(tmp_path):
         ),
         ("timeout = 90", 'timeout = 90\nharnesses = ["claude", "claude"]', "harnesses repeats a name"),
         ('sources = ["startup", "clear"]', 'sources = ["startup", "startup"]', "sources repeats a name"),
-        ('status = "Linting"', 'status = ""', "status must be a non-empty string"),
         ("timeout = 90", 'timeout = 90\noptions = "x"', "options must be a table"),
     ],
 )
@@ -216,7 +215,7 @@ def test_context_limit_only_on_context_events(tmp_path):
     assert codex["post_edit"].context_limit == codex["post_shell"].context_limit == 4000
     assert codex["pre_shell"].context_limit is None
     assert codex["session_start"].context_limit is None
-    assert codex["post_edit"].status == "Linting" and codex["pre_shell"].timeout == 90
+    assert codex["post_edit"].status == "agent-buenzli: Checking the edited files" and codex["pre_shell"].timeout == 90
     # the snapshot is not the check: pre_shell shows no status of the shell hook
     assert codex["pre_shell"].status is None
     # Claude Code has neither setting
@@ -321,7 +320,7 @@ def test_guidance_flag_reaches_dispatch_json_only_when_set(tmp_path):
             "guidance must be true or false",
         ),
         (
-            'call = "demo.lint"\nevents = ["post_edit", "post_shell"]\nshell = true\nsuffixes = [".dm"]\ntimeout = 90\nstatus = "Linting"\ncontext_limit = 4000\n',
+            'call = "demo.lint"\nevents = ["post_edit", "post_shell"]\nshell = true\nsuffixes = [".dm"]\ntimeout = 90\ncontext_limit = 4000\n',
             'call = "demo.lint"\nevents = ["instructions_loaded"]\nharnesses = ["claude"]\nguidance = true\n',
             "guidance needs an event that takes context",
         ),
@@ -368,7 +367,7 @@ def test_no_hooks_for_the_harness_no_hooks_folder(tmp_path):
         'events = ["session_start", "subagent_start"]\n',
         'events = ["session_start", "subagent_start"]\nharnesses = ["codex"]\n',
     )
-    text = text.replace('status = "Linting"\n', 'status = "Linting"\nharnesses = ["codex"]\n')
+    text = text.replace("context_limit = 4000\n", 'context_limit = 4000\nharnesses = ["codex"]\n')
     root, stack = demo(tmp_path, text)
     assert all(hook.harnesses == ("codex",) for hook in stack.hooks)
     # core still has Claude hooks; a repo whose core has none gets a plugin without a hooks folder

@@ -217,8 +217,8 @@ func fetchRulesSetup(t *testing.T) (bin, project string, env []string, pidFile s
 	return bin, project, baseEnv(root, fake), pidFile
 }
 
-// fetchRulesTimeoutStderr is the stderr of a `buenzli fetch-rules` whose git ls-remote was cancelled.
-const fetchRulesTimeoutStderr = "fetch-rules: git ls-remote timed out after 10m0s\n"
+// fetchRulesInterruptedStderr is the stderr of a `buenzli fetch-rules` whose git ls-remote was cancelled.
+const fetchRulesInterruptedStderr = "fetch-rules: git ls-remote was interrupted\n"
 
 // TestSignalStopsChildren: a SIGTERM during `buenzli fetch-rules` ends the hanging git within 2 s
 // and answers as the git timeout does (exit 2, the step named on stderr).
@@ -233,7 +233,7 @@ func TestSignalStopsChildren(t *testing.T) {
 	if got, want := run.cmd.ProcessState.ExitCode(), 2; got != want {
 		t.Errorf("buenzli fetch-rules after SIGTERM: exit %d, want %d (stderr %q)", got, want, run.stderr.String())
 	}
-	if got, want := run.stderr.String(), fetchRulesTimeoutStderr; got != want {
+	if got, want := run.stderr.String(), fetchRulesInterruptedStderr; got != want {
 		t.Errorf("buenzli fetch-rules after SIGTERM: stderr %q, want %q", got, want)
 	}
 	assertGone(t, "the fake git", gitPID)
@@ -256,7 +256,7 @@ func TestTerminalInterruptReachesGroup(t *testing.T) {
 	if got, want := run.cmd.ProcessState.ExitCode(), 2; got != want {
 		t.Errorf("buenzli fetch-rules after a group SIGINT: exit %d, want %d (stderr %q)", got, want, run.stderr.String())
 	}
-	if got, want := run.stderr.String(), fetchRulesTimeoutStderr; got != want {
+	if got, want := run.stderr.String(), fetchRulesInterruptedStderr; got != want {
 		t.Errorf("buenzli fetch-rules after a group SIGINT: stderr %q, want %q", got, want)
 	}
 	assertGone(t, "the fake git", gitPID)

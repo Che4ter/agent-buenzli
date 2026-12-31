@@ -50,7 +50,7 @@ defmodule Mix.Tasks.Buenzli.Gen.ContextWrite do
     The steps touch only rows of `scope`. Returns `{:ok, result}` or `{:error, reason}`
     with the failing step's reason.
     \"\"\"
-    @spec <%= @fun %>(%Scope{}, map()) :: {:ok, map()} | {:error, Ecto.Changeset.t() | :not_found}
+    @spec <%= @fun %>(struct(), map()) :: {:ok, map()} | {:error, Ecto.Changeset.t() | :not_found}
     def <%= @fun %>(%Scope{} = scope, attrs) when is_map(attrs) do
       Repo.transact(fn ->
         with {:ok, first} <- step_one(scope, attrs),

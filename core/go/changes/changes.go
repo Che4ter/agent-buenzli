@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -338,14 +339,11 @@ func pythonErrorName(err error, path string) (string, errkind.Kind) {
 	return "OSError", errkind.IO
 }
 
-// ChangedLines is Lookup.ChangedLines for one file.
-func ChangedLines(ctx context.Context, root string, f model.EditedFile, timeout time.Duration) (map[int]bool, bool, error) {
-	return new(Lookup).ChangedLines(ctx, root, f, timeout)
-}
-
-// ChangedLines returns the changed lines of one edited file: from its new texts when the harness gave
-// them (Claude Edit/MultiEdit), else from the diff against HEAD (at most timeout). A file that cannot be
-// read as UTF-8 returns a *LookupError (the caller skips it).
+// ChangedLines returns the changed lines of one edited file: the added ones of the diff against HEAD (at
+// most timeout), and of them only those of its new texts when the harness gave them (Claude
+// Edit/MultiEdit): a new text repeats lines around the edit, and may stand elsewhere in the file too. The
+// new texts alone count when git cannot tell. A file with new texts that cannot be read as UTF-8 returns a
+// *LookupError.
 func (l *Lookup) ChangedLines(ctx context.Context, root string, f model.EditedFile, timeout time.Duration) (map[int]bool, bool, error) {
 	if f.ByDiff {
 		return l.LinesSinceHead(ctx, root, f.Path, timeout)
@@ -355,5 +353,16 @@ func (l *Lookup) ChangedLines(ctx context.Context, root string, f model.EditedFi
 		return nil, false, err
 	}
 	lines, all := LinesFromNewTexts(text, f.NewTexts)
-	return lines, all, nil
+	if !all && len(lines) == 0 {
+		return lines, false, nil
+	}
+	since, every, err := l.LinesSinceHead(ctx, root, f.Path, timeout)
+	switch {
+	case err != nil || every:
+		return lines, all, nil
+	case all:
+		return since, false, nil
+	}
+	maps.DeleteFunc(lines, func(n int, _ bool) bool { return !since[n] })
+	return lines, false, nil
 }

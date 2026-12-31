@@ -1,5 +1,5 @@
 // Package projlock is the per-project lock and the pending queue of the hooks that run a slow
-// tool on a project (the Credo hook): one run at a time per project root, and the files edited
+// tool on a project (core/go/checkrun): one run at a time per project root, and the files edited
 // while a run is busy wait in a queue file for the next run.
 //
 // The lock is flock on Unix and an exclusively created file on Windows (the standard library has
@@ -22,7 +22,8 @@ import (
 
 const (
 	// StaleAfter is the age past which a Windows lock file counts as left behind by a killed hook:
-	// the Credo hook's whole deadline, so no live holder is older.
+	// longer than a run of core/go/checkrun can hold the lock (its longest budget, 60 s, and the ends of a
+	// killed tool and of the queue), so no live holder is older.
 	StaleAfter = 75 * time.Second
 
 	// pause is the wait between two attempts on a busy lock.

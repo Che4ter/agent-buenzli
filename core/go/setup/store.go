@@ -14,6 +14,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
 // The decline store: the user's no to a setup item, written by `buenzli setup decline`
@@ -22,8 +23,9 @@ import (
 //	{"version": 1, "declined": [{"item": "<id>"}, {"item": "<id>", "root": "<absolute root>"},
 //	  {"item": "<id>", "root": "<absolute root>", "for": "v<major>.<minor>"}]}
 //
-// A project item is declined for one root, a machine item (or a decline without a root) for the
-// whole machine. With "for" the no counts only while the plugin has that minor version, without it
+// A project item is declined for one root, in every worktree of its repository: the root is kept as the
+// main worktree has it (project.InMainWorktree). A machine item (or a decline without a root) is
+// declined for the whole machine. With "for" the no counts only while the plugin has that minor version, without it
 // for good. Roots are compared after filepath.Clean, filepath.EvalSymlinks when the path
 // resolves and, on Windows, case folding. The file is rewritten whole through a temp file in the
 // same folder and a rename (WRITE-01); a repeated decline of the same (id, root, for) is a no-op, the
@@ -39,7 +41,9 @@ import (
 // file, and honours either. The file is written only when the data folder is "". It belongs in
 // .gitignore: it holds absolute local paths, and a committed machine record would silence that
 // item for every clone. A machine item
-// declined here is declined for this project only, the only place this file is read.
+// declined here is declined for this project only, the only place this file is read. In a linked
+// worktree the file of the main one is read too, and a no is written to the worktree's own, since an
+// agent may not be allowed to write outside its folder.
 
 // FallbackFile is the fallback decline file's path under the project root, slash-separated.
 const FallbackFile = ".claude/buenzli-setup-declines"
@@ -77,7 +81,8 @@ type Declines struct {
 	minor string
 }
 
-// normRoot is root cleaned, with links resolved when it resolves and case folded on Windows.
+// normRoot is root cleaned, as the main worktree of its repository has it, with links resolved when it
+// resolves and case folded on Windows.
 func normRoot(root string) string { return normRootFor(runtime.GOOS, root) }
 
 // normRootFor is normRoot for the operating system goos (a runtime.GOOS value).
@@ -85,14 +90,19 @@ func normRootFor(goos, root string) string {
 	if root == "" {
 		return ""
 	}
-	root = filepath.Clean(root)
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
-		root = resolved
-	}
+	root = resolved(project.InMainWorktree(resolved(filepath.Clean(root))))
 	if goos == "windows" {
 		root = strings.ToLower(root)
 	}
 	return root
+}
+
+// resolved is path with its links resolved, or path when it does not resolve.
+func resolved(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
 }
 
 // Has reports whether item is declined for root. A decline written without a root covers every
@@ -130,8 +140,9 @@ var errTooLarge = errkind.New(errkind.TooLarge, "decline file is over the size c
 // UnreadableError is a decline file that cannot be read, so it is not written either;
 // `buenzli setup reset` without an item removes it.
 type UnreadableError struct {
-	File string // StoreFile or FallbackFile
-	Err  error
+	File   string // StoreFile or FallbackFile
+	Folder string // the data folder or the project folder it is of
+	Err    error
 }
 
 func (e *UnreadableError) Error() string {
@@ -195,7 +206,7 @@ func Decline(dataDir, id, root, minor string) (added bool, err error) {
 	}
 	current, err := read(dataDir)
 	if err != nil {
-		return false, &UnreadableError{StoreFile, err}
+		return false, &UnreadableError{StoreFile, dataDir, err}
 	}
 	root = normRoot(root)
 	for _, r := range current.list {
@@ -232,7 +243,7 @@ func ResetItem(dataDir, id, root string) (n int, err error) {
 	}
 	current, err := read(dataDir)
 	if err != nil {
-		return 0, &UnreadableError{StoreFile, err}
+		return 0, &UnreadableError{StoreFile, dataDir, err}
 	}
 	root = normRoot(root)
 	kept := []record{}
@@ -303,22 +314,34 @@ func writeFallback(projectRoot string, recs []fallbackRecord) error {
 	return replace.Write(filepath.Dir(path), filepath.Base(path), []byte(b.String()), 0o700)
 }
 
-// loadAllDeclines reads the data folder store and then the project's fallback file; either
-// one's decline counts. Neither fails: an unreadable file reads as no declines, one line logged.
+// loadAllDeclines reads the data folder store and then the project's fallback files; each
+// one's decline counts. None fails: an unreadable file reads as no declines, one line logged.
 func loadAllDeclines(log hooklog.Logger, dataDir, projectRoot string) Declines {
 	d := loadDeclines(log, dataDir)
 	if projectRoot == "" {
 		return d
 	}
-	recs, err := readFallback(projectRoot)
-	if err != nil {
-		logStore(log, FallbackFile, "decline file not readable", err)
-		return d
-	}
-	for _, r := range recs {
-		d.list = append(d.list, record{Item: r.ID, Root: r.Root, For: r.For})
+	for _, folder := range FallbackFolders(projectRoot) {
+		recs, err := readFallback(folder)
+		if err != nil {
+			logStore(log, FallbackFile, "decline file not readable", err)
+			continue
+		}
+		for _, r := range recs {
+			d.list = append(d.list, record{Item: r.ID, Root: r.Root, For: r.For})
+		}
 	}
 	return d
+}
+
+// FallbackFolders are the folders whose fallback file counts in the project at projectRoot: its own
+// and, in a linked worktree, the same folder of the main one.
+func FallbackFolders(projectRoot string) []string {
+	folders := []string{projectRoot}
+	if real := resolved(projectRoot); project.InMainWorktree(real) != real {
+		folders = append(folders, project.InMainWorktree(real))
+	}
+	return folders
 }
 
 // DeclineFallback is Decline for the fallback file under projectRoot.
@@ -328,7 +351,7 @@ func DeclineFallback(projectRoot, id, root, minor string) (added bool, err error
 	}
 	recs, err := readFallback(projectRoot)
 	if err != nil {
-		return false, &UnreadableError{FallbackFile, err}
+		return false, &UnreadableError{FallbackFile, projectRoot, err}
 	}
 	root = normRoot(root)
 	for _, r := range recs {
@@ -348,7 +371,7 @@ func ResetFallback(projectRoot, id, root string) (n int, err error) {
 	}
 	recs, rerr := readFallback(projectRoot)
 	if rerr != nil && id != "" {
-		return 0, &UnreadableError{FallbackFile, rerr}
+		return 0, &UnreadableError{FallbackFile, projectRoot, rerr}
 	}
 	root = normRoot(root)
 	kept := []fallbackRecord{}

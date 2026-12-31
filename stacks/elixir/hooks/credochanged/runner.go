@@ -5,29 +5,61 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Che4ter/agent-buenzli/core/go/capbuf"
 	"github.com/Che4ter/agent-buenzli/core/go/proctree"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
 )
 
-// credoRunner runs one Credo call (runCredo in the binary).
-type credoRunner func(ctx context.Context, root, rel string, budget time.Duration, mix mixrun.Command) (issues []credoIssue, err error)
+// Limits of a run.
+const (
+	// maxCredoBytes caps Credo's captured stdout (unit: bytes; not measured).
+	maxCredoBytes = 16 << 20
+	// stderrKeep is how much of the end of stderr is kept (unit: bytes; not measured).
+	stderrKeep = 64 << 10
+	// stderrTail is how many characters of a failed run's stderr the opt-in log keeps (unit: characters).
+	stderrTail = 500
+	// killWait is how long a killed run is waited for before its pipes are closed (unit: time.Duration).
+	killWait = 5 * time.Second
+)
 
-// errTimeout is a Credo run that hit its budget.
+// credoRunner runs Credo on the file rel of the project root (runCredo in the binary).
+type credoRunner func(ctx context.Context, root, rel string, budget time.Duration, mix mixrun.Command) ([]issue, error)
+
+// errTimeout is a Credo run that hit its budget or that the caller ended.
 var errTimeout = errors.New("credo run timed out")
 
-// The other ways a run checks nothing; runCredoCapped has logged each of them.
-var (
-	errFailed      = errors.New("credo run failed")
-	errOverCap     = errors.New("credo output over cap")
-	errNoReport    = errors.New("no credo json")
-	errDepsMissing = errors.New("mix dependencies are missing")
+// The reasons of a failedRun, as the reader sees them.
+const (
+	whyFailed   = "it failed"
+	whyOverCap  = "output over the cap"
+	whyNoReport = "it gave no report"
+	whyDeps     = "dependencies missing, run mix deps.get"
 )
+
+// A failedRun is a Credo run that ended without an answer.
+type failedRun struct {
+	reason      string
+	code        int    // the exit code
+	stderr      string // the end of it
+	stderrBytes int    // of all of it
+}
+
+func (e *failedRun) Error() string { return "credo run: " + e.reason }
+
+// record is what the log says of the run. The text of stderr holds compiler output, so it needs an
+// opt-in.
+func (e *failedRun) record() map[string]any {
+	rec := map[string]any{"reason": e.reason, "exit": e.code, "stderr_bytes": e.stderrBytes}
+	if os.Getenv("BUENZLI_CREDO_LOG_STDERR") == "1" {
+		rec["stderr"] = tailChars(e.stderr, stderrTail)
+	}
+	return rec
+}
 
 // depsMissing reports whether the stderr of a failed run says that Mix stopped on dependencies
 // that are not fetched (elixir 1.20.5, Mix.Dep.format_status/1 and Mix.Tasks.Deps.Loadpaths:
@@ -57,27 +89,19 @@ var unreadWarnings = [...]struct{ text, reason string }{
 // unread is the *unreadError of a run on one file with the warnings stderr and the report issues,
 // or nil when Credo read the file. The warning names the reason; the check's issue alone (a Credo
 // that words the warning differently) does not.
-func unread(stderr string, issues []credoIssue) error {
+func unread(stderr string, issues []issue) error {
 	for _, w := range unreadWarnings {
 		if strings.Contains(stderr, w.text) {
 			return &unreadError{w.reason}
 		}
 	}
 	for _, i := range issues {
-		if check, _ := i.checkName(); check == unreadCheck { // "" for a check that is no string
+		if i.name() == unreadCheck {
 			return &unreadError{"Credo did not read it"}
 		}
 	}
 	return nil
 }
-
-// maxCredoBytes caps Credo's captured stdout (rule INPUT-03); a run over it is logged as "credo output
-// over cap" and fails open. stderrKeep is how much of the end of stderr is kept, at least the
-// stderrTail characters the opt-in log needs.
-const (
-	maxCredoBytes = 16 << 20
-	stderrKeep    = 64 << 10
-)
 
 // tailBuffer keeps the last keep bytes written to it and counts them all.
 type tailBuffer struct {
@@ -95,32 +119,29 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// tail is the kept end of the stream (at most keep bytes) and whether anything before it was dropped.
-func (t *tailBuffer) tail() ([]byte, bool) {
-	if len(t.data) > t.keep {
-		return t.data[len(t.data)-t.keep:], true
-	}
-	return t.data, t.total > len(t.data)
+// tail is the kept end of the stream, at most keep bytes.
+func (t *tailBuffer) tail() []byte { return t.data[max(0, len(t.data)-t.keep):] }
+
+// credoArgs is the command line of the run on the file rel.
+func credoArgs(mix mixrun.Command, rel string) []string {
+	return append(slices.Clone(mix.Args), "credo", "--strict", "--format", "json", "--mute-exit-status", rel)
 }
 
-// runCredo runs `<mix.Args> credo ...` for rel in root, at most budget. The issue list, or
-// errFailed, errDepsMissing, errOverCap or errNoReport when the run checked nothing (logged here);
-// errTimeout when the budget ran out (the run is killed: Unix the
-// process, which Mise and the Elixir launcher exec into the BEAM, Windows the tree; the same when ctx
-// is cancelled by the caller), errIssueNotObject for a report of a clean run
-// whose issues list holds something other than a JSON object, an *unreadError for a clean run that
-// left the file out, another error when the run could not start.
-func runCredo(ctx context.Context, root, rel string, budget time.Duration, mix mixrun.Command) (issues []credoIssue, err error) {
-	return runCredoCapped(ctx, root, rel, budget, mix, maxCredoBytes)
+// mixOutput is what a Mix run that ended by itself printed.
+type mixOutput struct {
+	stdout      string
+	cut         bool   // stdout went over the cap
+	stderr      string // the end of it
+	stderrBytes int    // of all of it
+	code        int
 }
 
-// runCredoCapped is runCredo with Credo's stdout captured up to stdoutCap bytes. A run that a
-// Ctrl-C ended before the caller's ctx was cancelled is classified as the cancel (proctree.AfterExit
-// on the caller's ctx); a run that fails on its own before the budget ran out is logged as a
-// failure, even with less than the grace left.
-func runCredoCapped(parent context.Context, root, rel string, budget time.Duration, mix mixrun.Command, stdoutCap int) (issues []credoIssue, err error) {
-	runner := mix.Runner
-	argv := append(append([]string(nil), mix.Args...), "credo", "--strict", "--format", "json", "--mute-exit-status", rel)
+// runMix runs argv in root, at most budget, with its stdout captured up to stdoutCap bytes; errTimeout
+// when the budget ran out or the caller's ctx ended (the run is killed: Unix the process, which Mise
+// and the Elixir launcher exec into the BEAM, Windows the tree), another error when it could not start.
+// A run that a Ctrl-C ended before the caller's ctx was cancelled is classified as the cancel
+// (proctree.AfterExit on the caller's ctx).
+func runMix(parent context.Context, root string, argv []string, budget time.Duration, stdoutCap int) (mixOutput, error) {
 	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -139,65 +160,80 @@ func runCredoCapped(parent context.Context, root, rel string, budget time.Durati
 	cmd.Stdout, cmd.Stderr = stdout, stderr // captured (bounded), never inherited: stdout is the response only
 	cmd.WaitDelay = killWait
 	runErr := proctree.Run(ctx, cmd, proctree.Process)
-	ended := ctx.Err() != nil // the budget ran out or the caller cancelled: the same timeout branch
+	ended := ctx.Err() != nil
 	if !ended {
 		proctree.AfterExit(parent, runErr, true)
 		ended = parent.Err() != nil // the caller's cancel only: the budget's own clock no longer counts
 	}
 	if ended {
-		return nil, errTimeout
+		return mixOutput{}, errTimeout
 	}
 	code := 0
 	var exit *exec.ExitError
 	if errors.As(runErr, &exit) {
 		code = exit.ExitCode()
 	} else if runErr != nil {
-		return nil, runErr
+		return mixOutput{}, runErr
 	}
-	errRaw, cut := stderr.tail()
-	errText := pycompat.UniversalNewlines(pycompat.DecodeReplace(errRaw))
-	stderrBytes := len(errText)
-	if cut {
-		stderrBytes = stderr.total // only the end was kept: the raw byte count
-	}
-	if stdout.Cut() {
-		rec := map[string]any{"file": rel, "outcome": "error", "runner": runner,
-			"error": "credo output over cap", "exit": code, "stderr_bytes": stderrBytes}
-		if os.Getenv("BUENZLI_CREDO_LOG_STDERR") == "1" {
-			rec["stderr"] = tailChars(errText, stderrTail)
-		}
-		logEvent(parent, rec)
-		return nil, errOverCap
-	}
-	out := pycompat.UniversalNewlines(pycompat.DecodeReplace(stdout.Bytes()))
-	issues, found, err := parseIssues(out)
-	if !found || code != 0 { // a failed run's report is not read, so its issues are never a decode error
-		rec := map[string]any{"file": rel, "outcome": "error", "runner": runner,
-			"error": "credo exited nonzero", "exit": code, "stderr_bytes": stderrBytes}
-		if !found {
-			rec["error"] = "no credo json"
-		}
-		if os.Getenv("BUENZLI_CREDO_LOG_STDERR") == "1" {
-			rec["stderr"] = tailChars(errText, stderrTail)
-		}
-		logEvent(parent, rec)
-		switch {
-		case code != 0 && depsMissing(errText):
-			return nil, errDepsMissing
-		case code != 0:
-			return nil, errFailed
-		}
-		return nil, errNoReport
-	}
+	return mixOutput{stdout: string(stdout.Bytes()), cut: stdout.Cut(), stderr: string(stderr.tail()), stderrBytes: stderr.total, code: code}, nil
+}
+
+// runCredo runs Credo on rel in root, at most budget, and returns its issues; errTimeout when the
+// budget ran out or the caller's ctx ended, a *failedRun without an answer, an *unreadError for a run
+// that left the file out, another error when the run could not start.
+func runCredo(ctx context.Context, root, rel string, budget time.Duration, mix mixrun.Command) ([]issue, error) {
+	return runCredoCapped(ctx, root, rel, budget, mix, maxCredoBytes)
+}
+
+// runCredoCapped is runCredo with Credo's stdout captured up to stdoutCap bytes.
+func runCredoCapped(ctx context.Context, root, rel string, budget time.Duration, mix mixrun.Command, stdoutCap int) ([]issue, error) {
+	out, err := runMix(ctx, root, credoArgs(mix, rel), budget, stdoutCap)
 	if err != nil {
 		return nil, err
 	}
-	if !isTemplate(rel) {
-		if err := unread(errText, issues); err != nil {
+	failed := func(reason string) error {
+		return &failedRun{reason: reason, code: out.code, stderr: out.stderr, stderrBytes: out.stderrBytes}
+	}
+	if out.cut {
+		return nil, failed(whyOverCap)
+	}
+	issues, found := parseIssues(out.stdout)
+	switch {
+	case out.code != 0 && depsMissing(out.stderr):
+		return nil, failed(whyDeps)
+	case out.code != 0: // its report, if there is one, is not whole
+		return nil, failed(whyFailed)
+	case !found:
+		return nil, failed(whyNoReport)
+	}
+	if !strings.HasSuffix(rel, template) {
+		if err := unread(out.stderr, issues); err != nil {
 			return nil, err
 		}
 	}
 	return issues, nil
+}
+
+// credoLister lists the files that the project's own Credo run reads (listCredo in the binary).
+type credoLister func(ctx context.Context, root string, budget time.Duration, mix mixrun.Command) ([]string, error)
+
+// errNoList is a listing that does not tell which files the project's own run reads.
+var errNoList = errors.New("credo info gave no whole list of files")
+
+// listCredo asks Credo which files `mix credo` reads in root, by the project's config: a file named on
+// the command line, as in credoArgs, takes the place of the config's `included`. Credo leaves out of
+// its answer a file that it had no time to parse, so such a list is errNoList; it can be told from the
+// whole stderr only.
+func listCredo(ctx context.Context, root string, budget time.Duration, mix mixrun.Command) ([]string, error) {
+	out, err := runMix(ctx, root, append(slices.Clone(mix.Args), "credo", "info", "--verbose", "--format", "json"), budget, maxCredoBytes)
+	if err != nil {
+		return nil, err
+	}
+	files := parseFiles(out.stdout)
+	if out.code != 0 || out.cut || len(files) == 0 || out.stderrBytes > stderrKeep || strings.Contains(out.stderr, unreadWarnings[0].text) {
+		return nil, errNoList
+	}
+	return files, nil
 }
 
 // tailChars is the last n characters (code points) of s.

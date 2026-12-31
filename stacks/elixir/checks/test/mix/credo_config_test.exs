@@ -234,4 +234,21 @@ defmodule Buenzli.CredoConfigTest do
     refute CredoConfig.in_scope?("priv/x.exs", files)
     assert CredoConfig.in_scope?("anything.ex", nil)
   end
+
+  @tag :tmp_dir
+  test "checks/1 reads what Credo accepts and leaves out a check that is switched off", %{
+    tmp_dir: dir
+  } do
+    file = Path.join(dir, ".credo.exs")
+
+    for {checks, want} <- [
+          {"%{extra: [{A, [x: 1]}, {B, false}, {C, []}]}", [{A, [x: 1]}, {C, []}]},
+          {"%{extra: [{A}]}", [{A, []}]},
+          {"[{A, []}, {B, false}]", [{A, []}]},
+          {"%{enabled: [{A, []}]}", []}
+        ] do
+      File.write!(file, "%{configs: [%{name: \"default\", checks: #{checks}}]}")
+      assert CredoConfig.checks(file) == want
+    end
+  end
 end

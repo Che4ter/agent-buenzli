@@ -1,6 +1,7 @@
 package staticcheckcommit
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +16,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
@@ -227,40 +228,32 @@ func TestChangedPackages(t *testing.T) {
 		"README.md":       "y\n",                      // no Go file
 	})
 	git(t, root, "add", "a/x.go")
-	top, files, err := changedGoFiles(t.Context(), filepath.Join(root, "a"))
-	if err != nil || top != root {
-		t.Fatalf("changedGoFiles = %q, %v, want %q", top, err, root)
-	}
-	mods, orphans := byModule(files, top)
 	type got struct {
 		Root     string
 		Files    []string
 		Patterns []string
 	}
 	var have []got
-	for _, m := range mods {
+	c := check()
+	c.Run = checkrun.Each(func(_ context.Context, _ checkrun.Job, u checkrun.Unit) checkrun.Outcome {
+		m := newModule(u)
 		var rel []string
 		for _, f := range m.files {
 			rel = append(rel, gotool.RelTo(root, f))
 		}
 		have = append(have, got{gotool.RelTo(root, m.root), rel, m.patterns()})
+		return checkrun.Outcome{Checked: true}
+	})
+	if _, err := c.Commit()(t.Context(), preShell(filepath.Join(root, "a"), "git commit -m x"), model.HookEnv{}); err != nil {
+		t.Fatal(err)
 	}
 	want := []got{
 		{"a", []string{filepath.Join("a", "x.go")}, []string{"."}},
 		{"b", []string{filepath.Join("b", "sub", "z.go"), filepath.Join("b", "y.go")}, []string{"./sub", "."}},
 	}
-	if diff := cmp.Diff(want, have); diff != "" || len(orphans) != 0 {
-		t.Errorf("byModule(changedGoFiles) mismatch (-want +got):\n%s\norphans %v", diff, orphans)
+	if diff := cmp.Diff(want, have); diff != "" {
+		t.Errorf("modules mismatch (-want +got):\n%s", diff)
 	}
-}
-
-// relFiles is files relative to root, slash-separated.
-func relFiles(root string, files []string) []string {
-	var out []string
-	for _, f := range files {
-		out = append(out, filepath.ToSlash(gotool.RelTo(root, f)))
-	}
-	return out
 }
 
 // breakFilter makes every git command that reads a changed file matching pattern fail: a required
@@ -270,190 +263,6 @@ func breakFilter(t *testing.T, root, pattern string) {
 	writeIn(t, root, map[string]string{".git/info/attributes": pattern + " filter=broken\n"})
 	git(t, root, "config", "filter.broken.clean", "buenzli-test-no-such-filter")
 	git(t, root, "config", "filter.broken.required", "true")
-}
-
-func TestChangedGoFilesNoCommit(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	root := write(t, map[string]string{"a.go": "package m\n", "sub/b.go": "package sub\n", "README.md": "x\n"})
-	git(t, root, "init", "-q")
-	git(t, root, "add", "-A")
-	writeIn(t, root, map[string]string{"sub/c.go": "package sub\n"})
-	_, files, err := changedGoFiles(t.Context(), root)
-	want := []string{"a.go", "sub/b.go", "sub/c.go"}
-	if diff := cmp.Diff(want, relFiles(root, files)); err != nil || diff != "" {
-		t.Errorf("changedGoFiles(no commit) error %v, mismatch (-want +got):\n%s", err, diff)
-	}
-}
-
-func TestChangedGoFilesDiffFails(t *testing.T) {
-	root := repo(t, map[string]string{"a.go": "package m\n", "b.go": "package m\n"})
-	breakFilter(t, root, "*.go")
-	writeIn(t, root, map[string]string{"a.go": "package m\n\nvar x = 1\n"})
-	_, files, err := changedGoFiles(t.Context(), root)
-	if !errors.Is(err, errGit) || len(files) != 0 {
-		t.Fatalf("changedGoFiles(failing diff) = %q, %v, want no files and errGit", relFiles(root, files), err)
-	}
-	// the message is what the log and explain show: the failing call and git's own words
-	if msg := err.Error(); !strings.Contains(msg, "diff exit ") || !strings.Contains(msg, "buenzli-test-no-such-filter") {
-		t.Errorf("changedGoFiles(failing diff) error %q, want the diff and git's stderr", msg)
-	}
-}
-
-// TestChangedGoFilesHeadUnknown: only exit 1 of rev-parse says "no commit yet".
-func TestChangedGoFilesHeadUnknown(t *testing.T) {
-	unixOnly(t)
-	real, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("no git")
-	}
-	root := repo(t, map[string]string{"a.go": "package m\n"})
-	dir := t.TempDir()
-	script := `#!/bin/sh
-case " $* " in
-*" --show-toplevel "*) exec ` + real + ` "$@" ;;
-*" diff "*) echo "fatal: diff broke" >&2; exit 128 ;;
-*" rev-parse "*) echo "fatal: HEAD broke" >&2; exit 128 ;;
-esac
-exec ` + real + ` "$@"
-`
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	_, files, err := changedGoFiles(t.Context(), root)
-	if !errors.Is(err, errGit) || !strings.Contains(err.Error(), "diff broke") || len(files) != 0 {
-		t.Errorf("changedGoFiles(HEAD unknown) = %q, %v, want no files and the diff's error", files, err)
-	}
-}
-
-// TestChangedGoFilesListingFails: without a commit, a failing listing is an error, not no files.
-func TestChangedGoFilesListingFails(t *testing.T) {
-	unixOnly(t)
-	real, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("no git")
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	root := write(t, map[string]string{"a.go": "package m\n"})
-	git(t, root, "init", "-q")
-	dir := t.TempDir()
-	script := `#!/bin/sh
-case " $* " in
-*" --cached "*) echo "fatal: listing broke" >&2; exit 128 ;;
-esac
-exec ` + real + ` "$@"
-`
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	if _, files, err := changedGoFiles(t.Context(), root); !errors.Is(err, errGit) || len(files) != 0 {
-		t.Errorf("changedGoFiles(listing fails) = %q, %v, want no files and errGit", files, err)
-	}
-}
-
-// TestChangedGoFilesUntrackedListingFails: beside a diff that worked, a failing listing of the
-// untracked files is an error, not a shorter list.
-func TestChangedGoFilesUntrackedListingFails(t *testing.T) {
-	unixOnly(t)
-	real, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("no git")
-	}
-	root := repo(t, map[string]string{"a.go": "package m\n"})
-	writeIn(t, root, map[string]string{"a.go": "package m\n\nvar x = 1\n"})
-	dir := t.TempDir()
-	script := `#!/bin/sh
-case " $* " in
-*" --others "*) echo "fatal: listing broke" >&2; exit 128 ;;
-esac
-exec ` + real + ` "$@"
-`
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	if _, files, err := changedGoFiles(t.Context(), root); !errors.Is(err, errGit) || len(files) != 0 {
-		t.Errorf("changedGoFiles(untracked listing fails) = %q, %v, want no files and errGit", files, err)
-	}
-}
-
-func TestChangedGoFilesPathspecEnv(t *testing.T) {
-	// GIT_GLOB_PATHSPECS stops "*" at a slash, GIT_LITERAL_PATHSPECS turns every pathspec into a
-	// file name: with either set, the nested files must still be found.
-	for _, name := range []string{"GIT_GLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS"} {
-		t.Run(name, func(t *testing.T) {
-			committed := repo(t, map[string]string{"a.go": "package m\n", "p/q/b.go": "package q\n", "p/same.go": "package p\n"})
-			writeIn(t, committed, map[string]string{"a.go": "package m // x\n", "p/q/b.go": "package q // x\n", "p/q/new.go": "package q\n"})
-			unborn := write(t, map[string]string{"a.go": "package m\n", "p/q/b.go": "package q\n"})
-			git(t, unborn, "init", "-q")
-			git(t, unborn, "add", "-A")
-			writeIn(t, unborn, map[string]string{"p/q/new.go": "package q\n"})
-			t.Setenv(name, "1")
-			for root, want := range map[string][]string{
-				committed: {"a.go", "p/q/b.go", "p/q/new.go"},
-				unborn:    {"a.go", "p/q/b.go", "p/q/new.go"},
-			} {
-				_, files, err := changedGoFiles(t.Context(), root)
-				if diff := cmp.Diff(want, relFiles(root, files)); err != nil || diff != "" {
-					t.Errorf("changedGoFiles(%s=1) error %v, mismatch (-want +got):\n%s", name, err, diff)
-				}
-			}
-		})
-	}
-}
-
-// TestChangedGoFilesAsksForGoFilesOnly: the listing calls carry the pathspec, so a large tree of
-// other files is not read into memory. The result alone does not show it: the suffix is checked too.
-func TestChangedGoFilesAsksForGoFilesOnly(t *testing.T) {
-	unixOnly(t)
-	real, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("no git")
-	}
-	root := write(t, map[string]string{"a.go": "package m\n"})
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	git(t, root, "init", "-q") // no commit: all three listing calls run
-	dir := t.TempDir()
-	calls := filepath.Join(dir, "calls")
-	script := "#!/bin/sh\necho \"$*\" >>" + calls + "\nexec " + real + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	if _, _, err := changedGoFiles(t.Context(), root); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(calls)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var listed int
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if !strings.Contains(line, " diff ") && !strings.Contains(line, " ls-files ") {
-			continue
-		}
-		listed++
-		if !strings.HasSuffix(line, " -- "+goFiles) {
-			t.Errorf("git %s: want the pathspec %s", line, goFiles)
-		}
-	}
-	if listed != 3 {
-		t.Errorf("%d diff and ls-files calls, want 3:\n%s", listed, data)
-	}
-}
-
-func TestChangedGoFilesIgnoresOtherFiles(t *testing.T) {
-	root := repo(t, map[string]string{"a.go": "package m\n", "same.go": "package m\n", "p/x.bin": "1\n"})
-	breakFilter(t, root, "*.bin")
-	writeIn(t, root, map[string]string{"a.go": "package m // x\n", "p/x.bin": "22\n"})
-	_, files, err := changedGoFiles(t.Context(), root)
-	if diff := cmp.Diff([]string{"a.go"}, relFiles(root, files)); err != nil || diff != "" {
-		t.Errorf("changedGoFiles(failing filter on a .bin file) error %v, mismatch (-want +got):\n%s", err, diff)
-	}
 }
 
 // fakeFinding is a staticcheck script that prints a finding on line 3 and one on line 1 of a.go
@@ -482,15 +291,15 @@ func TestHandleReportsChangedLinesOnce(t *testing.T) {
 	logs := logLines(t)
 	root := commitRepo(t)
 	env := model.HookEnv{DataDir: t.TempDir()}
-	d, err := Handle(t.Context(), preShell(root, "git add -A && git commit -m x"), env)
-	want := header + "\na.go:3: value never used (SA4006)"
+	d, err := Handler()(t.Context(), preShell(root, "git add -A && git commit -m x"), env)
+	want := header + "\n- a.go:3: value never used (SA4006)"
 	if err != nil || len(d.Context) != 1 || d.Context[0] != want {
 		t.Errorf("Handle(commit) = %q, %v, want %q", d.Context, err, want)
 	}
 	if !hasRecord(logs(), map[string]any{"hook": hookName, "outcome": "checked", "source": string(SourcePath), "issues": float64(1), "packages": float64(1)}) {
 		t.Errorf("log %v, want a checked record with 1 issue", logs())
 	}
-	if d, err := Handle(t.Context(), preShell(root, "git commit -m x"), env); err != nil || !slices.Equal(d.Context, []string{stillOpen}) {
+	if d, err := Handler()(t.Context(), preShell(root, "git commit -m x"), env); err != nil || !slices.Equal(d.Context, []string{stillOpen}) {
 		t.Errorf("Handle(second commit) = %q, %v, want %q (a finding is told once per session)", d.Context, err, stillOpen)
 	}
 }
@@ -513,7 +322,7 @@ func TestCommitInOtherRepository(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			d, err := Handle(t.Context(), preShell(tc.session, tc.command), model.HookEnv{DataDir: t.TempDir()})
+			d, err := Handler()(t.Context(), preShell(tc.session, tc.command), model.HookEnv{DataDir: t.TempDir()})
 			got := strings.Join(d.Context, "\n")
 			if err != nil || strings.Contains(got, "a.go:3: value never used (SA4006)") != tc.found || !tc.found && got != "" {
 				t.Errorf("Handle(%q) = %q, %v, want a finding: %v", tc.command, got, err, tc.found)
@@ -537,16 +346,16 @@ exit 1
 	root := repo(t, map[string]string{"go.mod": goMod, "a.go": "package m\n"})
 	writeIn(t, root, map[string]string{"a.go": "package m\n" + strings.Repeat("var _ = 1\n", 14)})
 	env := model.HookEnv{DataDir: t.TempDir()}
-	first, err := Handle(t.Context(), preShell(root, "git commit -am x"), env)
-	if err != nil || len(first.Context) != 1 || strings.Count(first.Context[0], "\na.go:") != maxFindings ||
-		!strings.HasSuffix(first.Context[0], "\n(2 more not shown)") {
-		t.Fatalf("Handle(14 findings) = %q, %v, want 12 findings and (2 more not shown)", first.Context, err)
+	first, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env)
+	if err != nil || len(first.Context) != 1 || strings.Count(first.Context[0], "\n- a.go:") != 12 ||
+		!strings.HasSuffix(first.Context[0], "\n… and 2 more") {
+		t.Fatalf("Handle(14 findings) = %q, %v, want 12 findings and … and 2 more", first.Context, err)
 	}
-	second, err := Handle(t.Context(), preShell(root, "git commit -am x"), env)
-	if err != nil || len(second.Context) != 1 || strings.Count(second.Context[0], "\na.go:") != 2 || strings.Contains(second.Context[0], "more not shown") {
+	second, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env)
+	if err != nil || len(second.Context) != 1 || strings.Count(second.Context[0], "\n- a.go:") != 2 || strings.Contains(second.Context[0], " more") {
 		t.Errorf("Handle(second commit) = %q, %v, want the 2 findings cut before", second.Context, err)
 	}
-	if third, err := Handle(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(third.Context) != 1 || !strings.HasPrefix(third.Context[0], "staticcheck: 14 findings told before are still open") {
+	if third, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(third.Context) != 1 || !strings.HasPrefix(third.Context[0], "staticcheck: 14 findings told before are still open") {
 		t.Errorf("Handle(third commit) = %q, %v, want only the count of the 14 findings", third.Context, err)
 	}
 }
@@ -564,21 +373,21 @@ exit 1
 	root := repo(t, map[string]string{"go.mod": goMod, "a.go": "package m\n"})
 	writeIn(t, root, map[string]string{"a.go": "package m\n" + strings.Repeat("var _ = 1\n", 4)})
 	b := model.Budget{Unit: model.Bytes, Max: 10000}
-	line := "\na.go:2: m2 (SA4006)"
-	room := b.Len(header) + b.Len(line) + b.Len("\n(NN more not shown)")
+	line := "\n- a.go:2: m2 (SA4006)"
+	room := b.Len(header) + b.Len(line) + b.Len("\n… and 2 more")
 	dataDir := t.TempDir()
-	first, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: dataDir, Budget: b, Room: room})
-	if want := header + line + "\n(2 more not shown)"; err != nil || len(first.Context) != 1 || first.Context[0] != want {
+	first, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: dataDir, Budget: b, Room: room})
+	if want := header + line + "\n… and 2 more"; err != nil || len(first.Context) != 1 || first.Context[0] != want {
 		t.Fatalf("Handle(room for 1 of 3) = %q, %v, want %q", first.Context, err, want)
 	}
 	// Room for the count of the open finding, not for a new one: the count alone would hide the new ones.
-	none, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: dataDir, Budget: b, Room: b.Len(stillOpen)})
-	if err != nil || len(none.Context) != 0 {
-		t.Errorf("Handle(room for the count only) = %q, %v, want nothing", none.Context, err)
+	none, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: dataDir, Budget: b, Room: b.Len(stillOpen)})
+	if want := "staticcheck: 2 findings have no room in this message."; err != nil || len(none.Context) != 1 || none.Context[0] != want {
+		t.Errorf("Handle(room for the count only) = %q, %v, want %q", none.Context, err, want)
 	}
-	rest, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: dataDir, Budget: b, Room: 10000})
-	if err != nil || len(rest.Context) != 1 || strings.Count(rest.Context[0], "\na.go:") != 2 ||
-		strings.Contains(rest.Context[0], "\na.go:2:") || strings.Contains(rest.Context[0], "more not shown") {
+	rest, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: dataDir, Budget: b, Room: 10000})
+	if err != nil || len(rest.Context) != 1 || strings.Count(rest.Context[0], "\n- a.go:") != 2 ||
+		strings.Contains(rest.Context[0], "\n- a.go:2:") || strings.Contains(rest.Context[0], " more") {
 		t.Errorf("Handle(ample room) = %q, %v, want the 2 findings cut before", rest.Context, err)
 	}
 }
@@ -592,7 +401,7 @@ func TestHandleNotACommit(t *testing.T) {
 	root := commitRepo(t)
 	for _, command := range []string{"git status", "echo git commit", ""} {
 		t.Run(fmt.Sprintf("%q", command), func(t *testing.T) {
-			d, err := Handle(t.Context(), preShell(root, command), model.HookEnv{})
+			d, err := Handler()(t.Context(), preShell(root, command), model.HookEnv{})
 			if err != nil || len(d.Context) != 0 {
 				t.Errorf("Handle(%q) = %q, %v, want nothing", command, d.Context, err)
 			}
@@ -622,7 +431,7 @@ func TestHandleSilentWhenSkipped(t *testing.T) {
 			bin(t, c.tools)
 			logs := logLines(t)
 			root := commitRepo(t)
-			d, err := Handle(t.Context(), preShell(root, "git commit -m x"), model.HookEnv{DataDir: t.TempDir()})
+			d, err := Handler()(t.Context(), preShell(root, "git commit -m x"), model.HookEnv{DataDir: t.TempDir()})
 			if err != nil || len(d.Context) != 0 {
 				t.Errorf("Handle(%s) = %q, %v, want nothing", c.name, d.Context, err)
 			}
@@ -640,8 +449,8 @@ func TestHandleBudget(t *testing.T) {
 	root := commitRepo(t)
 	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": 300})}
 	start := time.Now()
-	d, err := Handle(t.Context(), preShell(root, "git commit -m x"), env)
-	want := header + "\nNot checked (time): ."
+	d, err := Handler()(t.Context(), preShell(root, "git commit -m x"), env)
+	want := "Not checked by staticcheck (time): ."
 	if err != nil || len(d.Context) != 1 || d.Context[0] != want {
 		t.Errorf("Handle(slow staticcheck) = %q, %v, want %q", d.Context, err, want)
 	}
@@ -653,79 +462,13 @@ func TestHandleBudget(t *testing.T) {
 	}
 }
 
-// TestHandleLookupTimeoutNamesTheModule: when the changed-line lookups have no time left, the module
-// is named in the "Not checked (time)" line and staticcheck is never started, instead of the run
-// dropping every finding and logging 0 issues.
-func TestHandleLookupTimeoutNamesTheModule(t *testing.T) {
-	unixOnly(t)
-	root0 := t.TempDir()
-	ran := filepath.Join(root0, "ran")
-	bin(t, map[string]string{"staticcheck": "touch '" + ran + "'\n" + fakeFinding})
-	logs := logLines(t)
-	root := commitRepo(t)
-	t0 := time.Now()
-	calls := 0
-	clock := func() time.Time { // the deadline is set from the first reading; every later one is past it
-		calls++
-		if calls == 1 {
-			return t0
-		}
-		return t0.Add(time.Hour)
-	}
-	env := model.HookEnv{DataDir: t.TempDir()}
-	d, err := hook{clock: clock}.handle(t.Context(), preShell(root, "git commit -m x"), env)
-	want := header + "\nNot checked (time): ."
-	if err != nil || len(d.Context) != 1 || d.Context[0] != want {
-		t.Errorf("handle(no time for lookups) = %q, %v, want %q", d.Context, err, want)
-	}
-	if _, err := os.Stat(ran); err == nil {
-		t.Error("staticcheck ran, want the lookups to come first")
-	}
-	if !hasRecord(logs(), map[string]any{"outcome": "timeout", "step": "changed lines"}) {
-		t.Errorf("log %v, want a timeout record of the changed-lines step", logs())
-	}
-}
-
-// TestRenderCapsAtTwelve: the message names at most twelve findings and counts the rest.
-func TestRenderCapsAtTwelve(t *testing.T) {
-	var fresh []reported.Key
-	for i := 1; i <= 13; i++ {
-		fresh = append(fresh, reported.Key{File: "/w/a.go", Line: i, Message: "m"})
-	}
-	got := render(nil, fresh, 12, "", "/w", "/w")
-	if n := strings.Count(got, "\na.go:"); n != 12 || !strings.HasSuffix(got, "\n(1 more not shown)") {
-		t.Errorf("render(13 findings) = %q, want 12 findings and %q", got, "(1 more not shown)")
-	}
-}
-
-// TestLateLineLeavesRoomForFindings: a long list of unchecked packages takes at most half of the
-// room when there are findings, and all of it when there are none.
-func TestLateLineLeavesRoomForFindings(t *testing.T) {
-	var late []string
-	for i := range 300 {
-		late = append(late, fmt.Sprintf("pkg%03d", i))
-	}
-	env := model.HookEnv{Budget: model.Budget{Unit: model.Bytes, Max: 1000}, Room: 1000}
-	fresh := []reported.Key{{File: "/w/a.go", Line: 1, Message: "unused (U1000)"}}
-	line := lateLine(env, nil, fresh, late, "/w", "/w")
-	shown := fit(env, nil, fresh, line, "/w", "/w")
-	text := render(nil, fresh, shown, line, "/w", "/w")
-	if shown != 1 || len(text) > env.Room || len(line) > env.Room/2 || !strings.HasSuffix(line, " more)") {
-		t.Errorf("render = %q (%d shown), want the finding and a cut line of unchecked packages within %d bytes", text, shown, env.Room)
-	}
-	alone := lateLine(env, nil, nil, late, "/w", "/w")
-	if got := render(nil, nil, 0, alone, "/w", "/w"); len(got) > env.Room || len(alone) <= env.Room/2 {
-		t.Errorf("render with no finding = %q, want the line over half and the message within %d bytes", got, env.Room)
-	}
-}
-
 func TestHandleNoChangedGoFiles(t *testing.T) {
 	unixOnly(t)
 	bin(t, map[string]string{"staticcheck": fakeFinding})
 	logs := logLines(t)
 	root := repo(t, map[string]string{"go.mod": goMod, "a.go": "package m\n", "README.md": "x\n"})
 	writeIn(t, root, map[string]string{"README.md": "y\n"})
-	d, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{})
+	d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{})
 	if err != nil || len(d.Context) != 0 {
 		t.Errorf("Handle(no Go change) = %q, %v, want nothing", d.Context, err)
 	}
@@ -764,15 +507,15 @@ func TestExplainRunsNothing(t *testing.T) {
 	logs := logLines(t)
 	root := commitRepo(t)
 	rep := explain.New()
-	d, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{Explain: rep})
+	d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{Explain: rep})
 	if err != nil || len(d.Context) != 0 {
 		t.Errorf("Handle(explain) = %q, %v, want nothing", d.Context, err)
 	}
 	text := rep.String()
-	for _, want := range []string{"git commit in: " + root, "changed file: a.go", "tool: " + filepath.Join(dir, "staticcheck") + " (PATH)",
+	for _, want := range []string{"git commit in: " + root, "file: a.go, 2 changed lines", "module: " + root, "tool: " + filepath.Join(dir, "staticcheck") + " (PATH)",
 		"would run: " + filepath.Join(dir, "staticcheck") + " -f json . in " + root,
 		"tool build: not probed by explain", "the setup check reports that as go.staticcheck_tool",
-		"decision: if the tool runs, report the findings", "workspace: not probed by explain", "module cache: not probed by explain", "logs the cause (modules_missing", "not checked: with no go binary", "a failed run", "a run in which perhaps no package loaded", "a list of changed files that git cannot give"} {
+		"decision: report the findings on the changed lines", "workspace: not probed by explain", "module cache: not probed by explain"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("explain report lacks %q:\n%s", want, text)
 		}
@@ -788,7 +531,7 @@ func TestExplainRunsNothing(t *testing.T) {
 func TestExplainUnknownFolder(t *testing.T) {
 	rep := explain.New()
 	in := "cd $X && git commit"
-	if _, err := Handle(t.Context(), preShell(t.TempDir(), in), model.HookEnv{Explain: rep}); err != nil {
+	if _, err := Handler()(t.Context(), preShell(t.TempDir(), in), model.HookEnv{Explain: rep}); err != nil {
 		t.Errorf("Handle(explain %q) error = %v, want nil", in, err)
 	}
 	want := "the command runs no git commit in a folder the hook can tell"
@@ -822,11 +565,11 @@ func TestHandleModulesMissing(t *testing.T) {
 			logs := logLines(t)
 			root := commitRepo(t)
 			env := model.HookEnv{DataDir: t.TempDir()}
-			d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env)
+			d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env)
 			if err != nil || len(d.Context) != 1 || d.Context[0] != c.notice {
 				t.Errorf("Handle(%s) = %q, %v, want [%q]", c.name, d.Context, err, c.notice)
 			}
-			if d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 0 {
+			if d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 0 {
 				t.Errorf("Handle(%s, again) = %q, %v, want nothing", c.name, d.Context, err)
 			}
 			if !hasRecord(logs(), map[string]any{"outcome": "skipped", "reason": c.reason, "packages": float64(1)}) {
@@ -844,12 +587,12 @@ func TestHandleModulesMissingSharedWithVet(t *testing.T) {
 	bin(t, map[string]string{"staticcheck": lookupEntry + "exit 0\n"})
 	root := commitRepo(t)
 	fresh := model.HookEnv{DataDir: t.TempDir()}
-	if d, err := Handle(t.Context(), preShell(root, "git commit -am x"), fresh); err != nil || len(d.Context) != 1 || d.Context[0] != rootNotice {
+	if d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), fresh); err != nil || len(d.Context) != 1 || d.Context[0] != rootNotice {
 		t.Fatalf("Handle(fresh session) = %q, %v, want [%q]", d.Context, err, rootNotice)
 	}
 	told := model.HookEnv{DataDir: t.TempDir()}
 	reported.Open(told.DataDir, "s1", "").Record(t.Context(), []reported.Key{gonotice.Key(root, gonotice.CacheMissing)})
-	if d, err := Handle(t.Context(), preShell(root, "git commit -am x"), told); err != nil || len(d.Context) != 0 {
+	if d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), told); err != nil || len(d.Context) != 0 {
 		t.Errorf("Handle(notice already told by vet) = %q, %v, want nothing", d.Context, err)
 	}
 }
@@ -887,8 +630,8 @@ func TestOwnPackageImportIsNoCause(t *testing.T) {
 		bin(t, map[string]string{"staticcheck": `echo '{"code":"compile","location":{"file":"a.go","line":3,"column":8},"message":"` + msg + `"}'` + "\nexit 1\n"})
 		logs := logLines(t)
 		root := commitRepo(t)
-		d, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
-		if diff := cmp.Diff([]string{"Not checked (a package does not load): ."}, d.Context); err != nil || diff != "" {
+		d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
+		if diff := cmp.Diff([]string{"Not checked by staticcheck (a package does not load): ."}, d.Context); err != nil || diff != "" {
 			t.Errorf("Handle(missing own package) error %v, context (-want +got):\n%s", err, diff)
 		}
 		if !hasRecord(logs(), map[string]any{"outcome": "skipped", "reason": reasonNoneLoaded, "not_compiling": float64(1)}) {
@@ -912,61 +655,13 @@ func TestHandleRealFindingWithCompileEntry(t *testing.T) {
 	bin(t, map[string]string{"staticcheck": lookupEntry + fakeFinding})
 	logs := logLines(t)
 	root := commitRepo(t)
-	d, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
-	want := header + "\na.go:3: value never used (SA4006)\n" + partialLine + "."
+	d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
+	want := header + "\n- a.go:3: value never used (SA4006)\n" + partialLine + "."
 	if err != nil || len(d.Context) != 1 || d.Context[0] != want {
 		t.Errorf("Handle(finding + compile entry) = %q, %v, want [%q]", d.Context, err, want)
 	}
 	if !hasRecord(logs(), map[string]any{"outcome": "checked", "issues": float64(1), "not_compiling": float64(1)}) {
 		t.Errorf("log %v, want a checked record with 1 issue and not_compiling 1", logs())
-	}
-}
-
-func TestGitLinesKeepsTheCauseKind(t *testing.T) {
-	t.Setenv("PATH", t.TempDir()) // no git
-	_, err := gitLines(t.Context(), t.TempDir(), "diff")
-	if !errors.Is(err, errGit) || !errors.Is(err, exec.ErrNotFound) || errkind.Of(err) != errkind.NotFound {
-		t.Errorf("gitLines(no git) = %v (kind %q); want errGit and exec.ErrNotFound, kind %q", err, errkind.Of(err), errkind.NotFound)
-	}
-}
-
-// A file with a new time and the same content is not changed. A file git treats as binary (here by
-// the attribute -diff) is named either way, since git does not compare its content.
-func TestChangedGoFilesSkipsTouchedFile(t *testing.T) {
-	root := repo(t, map[string]string{
-		".gitattributes": "gen/*.go -diff\n",
-		"touched.go":     "package a\n",
-		"edited.go":      "package a\n",
-		"old.go":         "package a\n\nfunc moved() {}\n",
-		"mode.go":        "package a\n",
-		"gen/edited.go":  "package g\n",
-		"gen/touched.go": "package g\n",
-	})
-	writeIn(t, root, map[string]string{"edited.go": "package a\n\nvar x int\n", "gen/edited.go": "package g\n\nvar x int\n", "empty.go": ""})
-	git(t, root, "add", "empty.go")
-	git(t, root, "mv", "old.go", "new.go")
-	git(t, root, "update-index", "--chmod=+x", "mode.go")
-	if err := os.Chmod(filepath.Join(root, "mode.go"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	past := time.Now().Add(-time.Hour) // TIME-01: a file time, so that the index holds another one
-	for _, name := range []string{"touched.go", "gen/touched.go"} {
-		if err := os.Chtimes(filepath.Join(root, filepath.FromSlash(name)), past, past); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_, files, err := changedGoFiles(t.Context(), root)
-	var got []string
-	for _, f := range files {
-		rel, relErr := filepath.Rel(root, f)
-		if relErr != nil {
-			t.Fatal(relErr)
-		}
-		got = append(got, filepath.ToSlash(rel))
-	}
-	want := []string{"edited.go", "empty.go", "gen/edited.go", "gen/touched.go", "mode.go", "new.go"}
-	if diff := cmp.Diff(want, got); err != nil || diff != "" {
-		t.Errorf("changedGoFiles() error = %v, files mismatch (-want +got):\n%s", err, diff)
 	}
 }
 
@@ -1000,8 +695,8 @@ func TestStaticcheckModuleOutsideWorkspace(t *testing.T) {
 			root := repo(t, map[string]string{"go.work": tc.work, "a/go.mod": "module example.com/a\n\ngo 1.22\n",
 				"b/go.mod": "module example.com/b\n\ngo 1.22\n", "b/a.go": "package b\n"})
 			writeIn(t, root, map[string]string{"b/a.go": "package b\n\nvar x = 1\n"})
-			d, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
-			want := header + "\nb/a.go:3: value never used (SA4006)"
+			d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
+			want := header + "\n- b/a.go:3: value never used (SA4006)"
 			if err != nil || len(d.Context) != 1 || d.Context[0] != want {
 				t.Errorf("Handle(finding in b) = %q, %v, want [%q]", d.Context, err, want)
 			}
@@ -1020,7 +715,7 @@ func TestUnknownWorkspaceKeepsTheEnvironment(t *testing.T) {
 	t.Setenv("GOWORK", "/w/go.work")
 	logs := logLines(t)
 	root := commitRepo(t)
-	d, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
+	d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
 	if err != nil || len(d.Context) != 1 {
 		t.Errorf("Handle(go env fails) = %q, %v, want the finding", d.Context, err)
 	}
@@ -1097,7 +792,7 @@ func TestNoPackageLoaded(t *testing.T) {
 			}
 			entries := strings.ReplaceAll(tc.entries, "ROOT", root)
 			bin(t, map[string]string{"staticcheck": printEntries(entries)})
-			d, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
+			d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
 			if diff := cmp.Diff(tc.told, d.Context); err != nil || diff != "" {
 				t.Errorf("Handle(%s) error %v, context (-want +got):\n%s", tc.name, err, diff)
 			}
@@ -1112,13 +807,13 @@ func TestNoPackageLoaded(t *testing.T) {
 
 // The heads of the lines that name what a package that did not load left unchecked.
 const (
-	noPackageLine      = "Not checked (a package does not load): "
-	notLoadedMaybeLine = "Not checked (perhaps not loaded: a package does not load): "
-	partialLine        = "Not checked (does not load, nor do packages that import it): "
-	excludedLine       = "Not checked (build constraints exclude it; packages that import it are not checked either): "
-	maybeLine          = "Not checked (perhaps stopped by a package that does not load): "
-	configLine         = "Not checked (staticcheck.conf cannot be read): "
-	configMaybeLine    = "Not checked (perhaps stopped by a staticcheck.conf that cannot be read): "
+	noPackageLine      = "Not checked by staticcheck (a package does not load): "
+	notLoadedMaybeLine = "Not checked by staticcheck (perhaps not loaded: a package does not load): "
+	partialLine        = "Not checked by staticcheck (does not load, nor do packages that import it): "
+	excludedLine       = "Not checked by staticcheck (build constraints exclude it; packages that import it are not checked either): "
+	maybeLine          = "Not checked by staticcheck (perhaps stopped by a package that does not load): "
+	configLine         = "Not checked by staticcheck (staticcheck.conf cannot be read): "
+	configMaybeLine    = "Not checked by staticcheck (perhaps stopped by a staticcheck.conf that cannot be read): "
 )
 
 // configEntry is an entry with the code staticcheck gives every parse error.
@@ -1137,7 +832,7 @@ func excluded(dir string) string {
 func TestPartlyLoadedBesideFindings(t *testing.T) {
 	unixOnly(t)
 	const (
-		finding = header + "\na.go:3: value never used (SA4006)"
+		finding = header + "\n- a.go:3: value never used (SA4006)"
 		broken  = "# example.com/m/p2\np2/a.go:2:1: undefined: y"
 		other   = "# example.com/m/q\nq/a.go:2:13: undefined: y"
 	)
@@ -1156,19 +851,19 @@ func TestPartlyLoadedBesideFindings(t *testing.T) {
 			writeIn(t, root, map[string]string{"p2/a.go": "package p\n"})
 			env := model.HookEnv{DataDir: t.TempDir(), Budget: model.Budget{Unit: model.Bytes, Max: 1000}, Room: len(finding) + 5}
 			for _, want := range [][]string{{finding}, {tc.notice + "\n" + stillOpen}, {stillOpen}} {
-				d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env)
+				d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env)
 				if diff := cmp.Diff(want, d.Context); err != nil || diff != "" {
 					t.Errorf("Handle(%s) error %v, context (-want +got):\n%s", tc.name, err, diff)
 				}
 				env.Room = 1000
 			}
 			env = model.HookEnv{DataDir: t.TempDir()}
-			d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env)
+			d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env)
 			if diff := cmp.Diff([]string{finding + "\n" + tc.notice}, d.Context); err != nil || diff != "" {
 				t.Errorf("Handle(%s, no cap) error %v, context (-want +got):\n%s", tc.name, err, diff)
 			}
-			bin(t, map[string]string{"staticcheck": printEntries(loadEntry("", 0, "# example.com/m\na.go:3:5: undefined: y") + loadEntry("", 0, broken))})
-			d, err = Handle(t.Context(), preShell(root, "git commit -am x"), env)
+			bin(t, map[string]string{"staticcheck": printEntries(loadEntry("", 0, "# example.com/m\n- a.go:3:5: undefined: y") + loadEntry("", 0, broken))})
+			d, err = Handler()(t.Context(), preShell(root, "git commit -am x"), env)
 			if diff := cmp.Diff([]string{noPackageLine + "., p2"}, d.Context); err != nil || diff != "" {
 				t.Errorf("Handle(%s, later no package) error %v, context (-want +got):\n%s", tc.name, err, diff)
 			}
@@ -1199,8 +894,8 @@ func TestFindingDoesNotHideANamedFolder(t *testing.T) {
 			writeIn(t, root, map[string]string{tc.file: "package p\n"})
 			finding := loadFinding(root+"/"+tc.file, 1)
 			bin(t, map[string]string{"staticcheck": printEntries(loadEntry("", 0, tc.entry) + finding)})
-			d, err := Handle(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
-			want := []string{header + "\n" + tc.file + ":1: value never used (SA4006)\n" + tc.notice}
+			d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), model.HookEnv{DataDir: t.TempDir()})
+			want := []string{header + "\n- " + tc.file + ":1: value never used (SA4006)\n" + tc.notice}
 			if diff := cmp.Diff(want, d.Context); err != nil || diff != "" {
 				t.Errorf("Handle(%s) error %v, context (-want +got):\n%s", tc.name, err, diff)
 			}
@@ -1226,7 +921,7 @@ func TestPerhapsDoesNotSilenceNoneLoaded(t *testing.T) {
 		{"an entry for the package", loadEntry("", 0, "# example.com/m/p1\np1/a.go:2:1: undefined: y"), noPackageLine + "p1"},
 	} {
 		bin(t, map[string]string{"staticcheck": printEntries(tc.output)})
-		d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env)
+		d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env)
 		if diff := cmp.Diff([]string{tc.want}, d.Context); err != nil || diff != "" {
 			t.Errorf("Handle(%s) error %v, context (-want +got):\n%s", tc.name, err, diff)
 		}
@@ -1243,11 +938,11 @@ func TestPartlyLoadedDoesNotSilenceNoneLoaded(t *testing.T) {
 	entry := strings.ReplaceAll(excluded("win"), "ROOT", root)
 	env := model.HookEnv{DataDir: t.TempDir()}
 	for _, tc := range []struct{ name, output, want string }{
-		{"a finding beside it", entry + loadFinding(root+"/p1/a.go", 1), header + "\np1/a.go:1: value never used (SA4006)\n" + maybeLine + "imp"},
+		{"a finding beside it", entry + loadFinding(root+"/p1/a.go", 1), header + "\n- p1/a.go:1: value never used (SA4006)\n" + maybeLine + "imp"},
 		{"nothing known to be loaded", entry, notLoadedMaybeLine + "imp, p1"},
 	} {
 		bin(t, map[string]string{"staticcheck": printEntries(tc.output)})
-		d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env)
+		d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env)
 		if diff := cmp.Diff([]string{tc.want}, d.Context); err != nil || diff != "" {
 			t.Errorf("Handle(%s) error %v, context (-want +got):\n%s", tc.name, err, diff)
 		}
@@ -1262,7 +957,7 @@ func TestUnreadableConfig(t *testing.T) {
 	const parse = `unexpected EOF; expected value (last key parsed: "checks")`
 	config := func(file string) string { return configEntry(file, parse) }
 	wrongType := loadEntry("", 0, `toml: line 1 (last key "checks"): incompatible types: TOML value has type int64; destination has type string`)
-	const finding = header + "\np1/a.go:1: value never used (SA4006)"
+	const finding = header + "\n- p1/a.go:1: value never used (SA4006)"
 	tests := []struct {
 		name    string
 		output  string // ROOT stands for the module root
@@ -1286,7 +981,7 @@ func TestUnreadableConfig(t *testing.T) {
 			writeIn(t, root, map[string]string{"p1/a.go": "package p\n", "p2/a.go": "package p\n"})
 			// printf takes the text as an argument, so the quotes of the messages stay
 			bin(t, map[string]string{"staticcheck": printEntries(strings.ReplaceAll(tc.output, "ROOT", root))})
-			toldOnce(t, hook{}, root, tc.want, nil)
+			toldOnce(t, check(), root, tc.want, nil)
 			recs := logs()
 			if !hasRecord(recs, map[string]any{"outcome": tc.outcome, "config_unreadable": true}) || recs[len(recs)-1]["reason"] != tc.reason {
 				t.Errorf("log %v, want a %s record with config_unreadable and the reason %v", recs, tc.outcome, tc.reason)
@@ -1295,20 +990,6 @@ func TestUnreadableConfig(t *testing.T) {
 				t.Errorf("log detail = %q, want the message, after the file when the entry names one", detail)
 			}
 		})
-	}
-}
-
-// TestChangedGoFilesWithoutHead: before the first commit `git diff HEAD` fails, and every file in
-// the index counts as changed.
-func TestChangedGoFilesWithoutHead(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	root := write(t, map[string]string{"a.go": "package m\n"})
-	git(t, root, "init", "-q")
-	git(t, root, "add", "a.go")
-	top, files, err := changedGoFiles(t.Context(), root)
-	if want := []string{filepath.Join(root, "a.go")}; err != nil || top != root || !slices.Equal(files, want) {
-		t.Errorf("changedGoFiles(no HEAD) = %q, %q, %v, want %q, %q, nil", top, files, err, root, want)
 	}
 }
 
@@ -1328,7 +1009,7 @@ func TestSilentReasonsAreSetupItems(t *testing.T) {
 			logs := logLines(t)
 			root := commitRepo(t)
 			env := model.HookEnv{DataDir: t.TempDir()}
-			if d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 0 {
+			if d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 0 {
 				t.Errorf("Handle = %q, %v, want silence", d.Context, err)
 			}
 			if !hasRecord(logs(), map[string]any{"outcome": "skipped", "reason": tc.name}) {
@@ -1358,10 +1039,10 @@ func TestNotCheckedIsTold(t *testing.T) {
 		mod          string
 		reason       string // the log reason
 	}{
-		{"over the cap", "Not checked (output over the cap): .", map[string]string{"staticcheck": "head -c 5000000 /dev/zero\n"}, goMod, "output over the cap"},
-		{"toolchain", "Not checked (toolchain not available): .", map[string]string{"staticcheck": toolchain}, goMod, "toolchain not available"},
-		{"no go", "Not checked (no go binary): .", map[string]string{"staticcheck": noGo}, goMod, "no go binary"},
-		{"go tool too old", "Not checked (staticcheck is built with an older Go): .",
+		{"over the cap", "Not checked by staticcheck (output over the cap): .", map[string]string{"staticcheck": "head -c 5000000 /dev/zero\n"}, goMod, "output over the cap"},
+		{"toolchain", "Not checked by staticcheck (toolchain not available): .", map[string]string{"staticcheck": toolchain}, goMod, "toolchain not available"},
+		{"no go", "Not checked by staticcheck (no go binary): .", map[string]string{"staticcheck": noGo}, goMod, "no go binary"},
+		{"go tool too old", "Not checked by staticcheck (it is built with an older Go): .",
 			map[string]string{"go": "case \"$1\" in tool) echo 'unsupported version 3 for export data' >&2; exit 1;; esac\n"}, toolDirective, "too_old"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1373,14 +1054,14 @@ func TestNotCheckedIsTold(t *testing.T) {
 			root := repo(t, map[string]string{"go.mod": tc.mod, "a.go": "package m\n"})
 			writeIn(t, root, map[string]string{"a.go": "package m\n\nvar x = 1\n"})
 			env := model.HookEnv{DataDir: t.TempDir()}
-			d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env)
+			d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env)
 			if err != nil || len(d.Context) != 1 || d.Context[0] != tc.notice {
 				t.Errorf("Handle = %q, %v, want [%q]", d.Context, err, tc.notice)
 			}
 			if !hasRecord(logs(), map[string]any{"outcome": "skipped", "reason": tc.reason}) {
 				t.Errorf("log %v, want a skipped record with reason %q", logs(), tc.reason)
 			}
-			if d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 0 {
+			if d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 0 {
 				t.Errorf("Handle(again) = %q, %v, want silence", d.Context, err)
 			}
 			if tc.name == "no go" { // the setup probe fails there, so the item does not report it
@@ -1400,25 +1081,25 @@ func TestNotCheckedBesideFindings(t *testing.T) {
 	linkTool(t, "head")
 	root := repo(t, map[string]string{"go.mod": goMod, "a.go": "package m\n", "sub/go.mod": goMod, "sub/b.go": "package b\n"})
 	writeIn(t, root, map[string]string{"a.go": "package m\n\nvar x = 1\n", "sub/b.go": "package b\n\nvar y = 1\n"})
-	finding := header + "\na.go:3: value never used (SA4006)"
-	const notice = "Not checked (output over the cap): sub"
+	finding := header + "\n- a.go:3: value never used (SA4006)"
+	const notice = "Not checked by staticcheck (output over the cap): sub"
 	env := model.HookEnv{DataDir: t.TempDir()}
-	d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env)
+	d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env)
 	if want := finding + "\n" + notice; err != nil || len(d.Context) != 1 || d.Context[0] != want {
 		t.Errorf("Handle = %q, %v, want [%q]", d.Context, err, want)
 	}
 	env = model.HookEnv{DataDir: t.TempDir(), Budget: model.Budget{Unit: model.Bytes, Max: 1000}, Room: len(finding) + 5}
-	d, err = Handle(t.Context(), preShell(root, "git commit -am x"), env)
+	d, err = Handler()(t.Context(), preShell(root, "git commit -am x"), env)
 	if err != nil || len(d.Context) != 1 || d.Context[0] != finding {
 		t.Errorf("Handle(room for the finding) = %q, %v, want [%q]", d.Context, err, finding)
 	}
 	env.Room = 1000
-	if d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 1 || d.Context[0] != notice+"\n"+stillOpen {
+	if d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 1 || d.Context[0] != notice+"\n"+stillOpen {
 		t.Errorf("Handle(next run) = %q, %v, want the notice %q and the open finding", d.Context, err, notice)
 	}
 	// no room for the finding: the notice alone, without a header over nothing
 	env = model.HookEnv{DataDir: t.TempDir(), Budget: model.Budget{Unit: model.Bytes, Max: 1000}, Room: len(notice)}
-	if d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 1 || d.Context[0] != notice {
+	if d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 1 || d.Context[0] != notice {
 		t.Errorf("Handle(room for the notice only) = %q, %v, want [%q]", d.Context, err, notice)
 	}
 }
@@ -1452,26 +1133,32 @@ func TestOverCapOfBothHooksIsTold(t *testing.T) {
 	root := commitRepo(t)
 	env := model.HookEnv{DataDir: t.TempDir()}
 	reported.Open(env.DataDir, "s1", "").Record(t.Context(), []reported.Key{gonotice.Key(root, gonotice.VetOverCap)})
-	want := "Not checked (output over the cap): ."
-	if d, err := Handle(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 1 || d.Context[0] != want {
+	want := "Not checked by staticcheck (output over the cap): ."
+	if d, err := Handler()(t.Context(), preShell(root, "git commit -am x"), env); err != nil || len(d.Context) != 1 || d.Context[0] != want {
 		t.Errorf("Handle = %q, %v, want [%q]", d.Context, err, want)
 	}
 }
+
+// header is the line above the findings.
+const header = "staticcheck on the Go lines this commit changes:"
 
 // stillOpen is the line of a commit whose one finding was told before.
 const stillOpen = "staticcheck: 1 finding told before is still open on the lines this commit changes."
 
 // toldOnce runs the commit check twice with one data folder: the first run says want, the second
-// nothing, or only that the finding in want is still open.
-func toldOnce(t *testing.T, h hook, root, want string, options map[string]any) {
+// nothing, or only that the finding in want is still open; what ran out of time is told both times.
+func toldOnce(t *testing.T, c checkrun.Check, root, want string, options map[string]any) {
 	t.Helper()
 	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(options)}
 	var again []string
-	if strings.HasPrefix(want, header) {
+	switch {
+	case strings.HasPrefix(want, header):
 		again = []string{stillOpen}
+	case strings.HasPrefix(want, "Not checked by staticcheck (time)"):
+		again = []string{want} // no later run tells it
 	}
 	for _, wanted := range [][]string{{want}, again} {
-		d, err := h.handle(t.Context(), preShell(root, "git commit -am x"), env)
+		d, err := c.Commit()(t.Context(), preShell(root, "git commit -am x"), env)
 		if diff := cmp.Diff(wanted, d.Context); err != nil || diff != "" {
 			t.Errorf("handle error %v, context (-want +got):\n%s", err, diff)
 		}
@@ -1487,7 +1174,7 @@ func TestListingFailureIsTold(t *testing.T) {
 	root := commitRepo(t)
 	breakFilter(t, root, "*.go")
 	writeIn(t, root, map[string]string{"a.go": "package m\n\nvar y = 1\n"})
-	toldOnce(t, hook{}, root, "Not checked (git failed): .", nil)
+	toldOnce(t, check(), root, "Not checked by staticcheck (git failed): the changed Go files in the project root", nil)
 	if !hasRecord(logs(), map[string]any{"outcome": "error", "step": "changed files"}) {
 		t.Errorf("log %v, want an error record of the listing", logs())
 	}
@@ -1501,7 +1188,7 @@ func TestUnknownRootIsTold(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, ".git", "HEAD")); err != nil {
 		t.Fatal(err)
 	}
-	toldOnce(t, hook{}, root, "Not checked (git failed): .", nil)
+	toldOnce(t, check(), root, "Not checked by staticcheck (git failed): the changed Go files in the project root", nil)
 }
 
 // failingGit puts a git first on PATH that ends with exit 128 when arg is one of its arguments.
@@ -1529,7 +1216,7 @@ func TestGitFailureIsTold(t *testing.T) {
 	bin(t, map[string]string{"staticcheck": fakeFinding})
 	root := commitRepo(t)
 	failingGit(t, "-U0")
-	toldOnce(t, hook{}, root, "Not checked (git failed): a.go", nil)
+	toldOnce(t, check(), root, "Not checked by staticcheck (git failed): a.go", nil)
 }
 
 // TestExcludedFileIsTold: staticcheck does not see a file that this host does not build. When the
@@ -1541,9 +1228,9 @@ func TestExcludedFileIsTold(t *testing.T) {
 		t.Skip("no go on PATH")
 	}
 	for _, tc := range []struct{ name, file, output, want string }{
-		{"beside a file that is built", "b.go", "exit 0\n", "Not checked (not in this host's build): b.go"},
+		{"beside a file that is built", "b.go", "exit 0\n", "Not checked by staticcheck (not in this host's build): b.go"},
 		// as when staticcheck used up the time: go list no longer answers after it
-		{"whatever happens during the run", "b.go", "echo broken > go.mod\nexit 0\n", "Not checked (not in this host's build): b.go"},
+		{"whatever happens during the run", "b.go", "echo broken > go.mod\nexit 0\n", "Not checked by staticcheck (not in this host's build): b.go"},
 		{"alone in its folder", "p1/b.go", excluded("p1"), excludedLine + "p1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1557,7 +1244,7 @@ func TestExcludedFileIsTold(t *testing.T) {
 				"go":          "exec '" + goTool + "' \"$@\"\n",
 				"staticcheck": staticcheck,
 			})
-			toldOnce(t, hook{}, root, tc.want, nil)
+			toldOnce(t, check(), root, tc.want, nil)
 		})
 	}
 }
@@ -1567,12 +1254,12 @@ func TestListingTimeoutIsTold(t *testing.T) {
 	unixOnly(t)
 	for _, tc := range []struct {
 		name    string
-		h       hook
+		clock   func() time.Time
 		sleeps  bool
 		options map[string]any
 	}{
-		{"in the diff", hook{}, true, map[string]any{"budget_ms": 500}},
-		{"before the root is known", hook{clock: func() time.Time { return time.Now().Add(-time.Hour) }}, false, nil},
+		{"in the diff", nil, true, map[string]any{"budget_ms": 500}},
+		{"before the root is known", func() time.Time { return time.Now().Add(-time.Hour) }, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bin(t, map[string]string{"staticcheck": fakeFinding})
@@ -1584,36 +1271,14 @@ func TestListingTimeoutIsTold(t *testing.T) {
 				writeIn(t, root, map[string]string{"a.go": "package m\n\nvar y = 1\n"})
 			}
 			start := time.Now()
-			toldOnce(t, tc.h, root, "Not checked (time): .", tc.options)
+			c := check()
+			c.Clock = tc.clock
+			toldOnce(t, c, root, "Not checked by staticcheck (time): the changed Go files in the project root", tc.options)
 			if took := time.Since(start); took > 10*time.Second {
 				t.Errorf("handle took %v, want it stopped near the budget", took)
 			}
 			if !hasRecord(logs(), map[string]any{"outcome": "timeout", "step": "changed files"}) {
 				t.Errorf("log %v, want a timeout record of the listing", logs())
-			}
-		})
-	}
-}
-
-func TestListingCause(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		ended bool
-		top   string
-		err   error
-		want  gonotice.Cause
-	}{
-		{"listed", false, "/r", nil, ""},
-		{"listed as the time ran out", true, "/r", nil, ""},
-		{"outside Git", false, "", nil, ""},
-		{"no root in time", true, "", nil, gonotice.StaticcheckListTimeout},
-		{"diff out of time", true, "/r", errGit, gonotice.StaticcheckListTimeout},
-		{"diff fails", false, "/r", errGit, gonotice.StaticcheckListFailed},
-		{"no root in a repository", false, "", errGit, gonotice.StaticcheckListFailed},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := listingCause(tc.ended, tc.top, tc.err); got != tc.want {
-				t.Errorf("listingCause(%v, %q, %v) = %q, want %q", tc.ended, tc.top, tc.err, got, tc.want)
 			}
 		})
 	}
@@ -1625,7 +1290,7 @@ func TestFailedRunIsTold(t *testing.T) {
 	bin(t, map[string]string{"staticcheck": "echo boom >&2\nexit 2\n"})
 	logs := logLines(t)
 	root := commitRepo(t)
-	toldOnce(t, hook{}, root, "Not checked (staticcheck failed): .", nil)
+	toldOnce(t, check(), root, "Not checked by staticcheck (it failed): .", nil)
 	if !hasRecord(logs(), map[string]any{"outcome": "error"}) {
 		t.Errorf("log %v, want an error record", logs())
 	}
@@ -1634,10 +1299,10 @@ func TestFailedRunIsTold(t *testing.T) {
 // TestNoPackageLoadedIsTold: at the commit, a package that does not compile is named.
 func TestNoPackageLoadedIsTold(t *testing.T) {
 	unixOnly(t)
-	bin(t, map[string]string{"staticcheck": printEntries(loadEntry("", 0, "# example.com/m\na.go:3:5: undefined: y"))})
+	bin(t, map[string]string{"staticcheck": printEntries(loadEntry("", 0, "# example.com/m\n- a.go:3:5: undefined: y"))})
 	logs := logLines(t)
 	root := commitRepo(t)
-	toldOnce(t, hook{}, root, "Not checked (a package does not load): .", nil)
+	toldOnce(t, check(), root, "Not checked by staticcheck (a package does not load): .", nil)
 	want := map[string]any{"outcome": "skipped", "reason": reasonNoneLoaded, "detail": "# example.com/m", "not_compiling": float64(1)}
 	if !hasRecord(logs(), want) {
 		t.Errorf("log %v, want a record %v", logs(), want)

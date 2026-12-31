@@ -14,6 +14,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -712,7 +713,7 @@ func TestCompareFollowsUI(t *testing.T) {
 	if diff := cmp.Diff(map[string]string{"core-spec.md": RestOwn, "marker.md": RestOwn, "screen.md": RestPlaybook, "unit.md": RestOwn}, rests); diff != "" {
 		t.Errorf("compare(no [spec]) rests (-want +got):\n%s", diff)
 	}
-	put(t, filepath.Join(root, fetchrules.ConfigName), "[spec]\nui = false\n")
+	put(t, filepath.Join(root, projconfig.Name), "[spec]\nui = false\n")
 	verdicts, rests = judged()
 	if diff := cmp.Diff(map[string]string{"SPEC-01": Unknown, "SPEC-10": Covered, "SPEC-05": Covered}, verdicts); diff != "" {
 		t.Errorf("compare(ui = false) verdicts (-want +got):\n%s", diff)
@@ -732,7 +733,7 @@ func TestInvalidSpecTableExitsTwo(t *testing.T) {
 	playbook(t)
 	root := t.TempDir()
 	rule(t, root, "core-time.md", "- **TIME-01** Use the clock.\n")
-	put(t, filepath.Join(root, fetchrules.ConfigName), "[spec]\nui = \"no\"\n")
+	put(t, filepath.Join(root, projconfig.Name), "[spec]\nui = \"no\"\n")
 	code, out, errs := run(t, "compare", "--root", root)
 	if want := "buenzli.toml: [spec]: ui must be true or false\n"; code != 2 || out != "" || !strings.HasSuffix(errs, want) {
 		t.Errorf("compare(ui = \"no\") = %d, %q, %q; want 2, no output, %q", code, out, errs, want)
@@ -742,7 +743,7 @@ func TestInvalidSpecTableExitsTwo(t *testing.T) {
 // A buenzli.toml that is not UTF-8 is exit 2 with one stderr line, nothing on stdout.
 func TestUnreadableConfigExitsTwo(t *testing.T) {
 	root := t.TempDir()
-	put(t, filepath.Join(root, fetchrules.ConfigName), "\xff")
+	put(t, filepath.Join(root, projconfig.Name), "\xff")
 	code, out, errs := run(t, "compare", "--root", root)
 	want := "rules compare: UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\n"
 	if code != 2 || out != "" || errs != want {

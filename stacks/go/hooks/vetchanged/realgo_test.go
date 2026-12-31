@@ -1,10 +1,45 @@
 package vetchanged
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 )
+
+// TestWithTheRealGofmt: only the changed lines count, with "\r\n" too, and a file without a last line break.
+func TestWithTheRealGofmt(t *testing.T) {
+	needGo(t)
+	const old = "package m\n\nfunc  old() {}\n\nfunc one() {}\n"
+	for name, tc := range map[string]struct{ head, now, want string }{
+		"an old unformatted line":     {head: old, now: old + "\nfunc two() {}\n"},
+		"a new one beside it":         {head: old, now: old + "\nfunc  two() {}\n", want: "line 7 is not formatted as gofmt formats it"},
+		"line breaks of Windows":      {head: "package m\r\n", now: "package m\r\n\r\nfunc one() {}\r\n"},
+		"unformatted, of Windows too": {head: "package m\r\n", now: "package m\r\n\r\nfunc  one() {}\r\n", want: "line 3 is not formatted as gofmt formats it"},
+		"a new field moves the types above": {head: "package m\n\ntype T struct {\n\tA int\n\tB string\n}\n",
+			now: "package m\n\ntype T struct {\n\tA int\n\tB string\n\tLongName int\n}\n", want: "lines 4-5 are not formatted as gofmt formats them"},
+		"a new key moves the values around": {head: "package m\n\nvar m = map[string]int{\n\t\"a\": 1,\n\t\"b\": 2,\n}\n",
+			now: "package m\n\nvar m = map[string]int{\n\t\"a\": 1,\n\t\"long\": 3,\n\t\"b\": 2,\n}\n", want: "lines 4, 6 are not formatted as gofmt formats them"},
+		"a new comment moves the ones above": {head: "package m\n\nconst (\n\ta = 1 // x\n\tb = 2 // y\n)\n",
+			now: "package m\n\nconst (\n\ta = 1 // x\n\tb = 2 // y\n\tcc = 3 // z\n)\n", want: "lines 4-5 are not formatted as gofmt formats them"},
+		"no last line break": {head: "package m\n", now: "package m\n\nfunc one() {}", want: "line 3 is not formatted as gofmt formats it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := module(t, map[string]string{"a.go": tc.head})
+			gitIn(t, root, "init", "-q")
+			gitIn(t, root, "-c", "core.autocrlf=false", "add", "-A")
+			gitIn(t, root, "commit", "-q", "-m", "init")
+			if err := os.WriteFile(filepath.Join(root, "a.go"), []byte(tc.now), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if tc.want != "" {
+				want = header + "\n- a.go: " + tc.want
+			}
+			toldOnce(t, hook{}, root, "a.go", t.TempDir(), want)
+		})
+	}
+}
 
 // TestWithTheRealGo: what the installed go prints for a package that it does not vet is read right.
 func TestWithTheRealGo(t *testing.T) {
@@ -12,8 +47,8 @@ func TestWithTheRealGo(t *testing.T) {
 		t.Skip("no go on PATH")
 	}
 	const (
-		broken  = "Not checked (a package it imports does not build): "
-		leftOut = "Not checked (go vet: not in this host's build): "
+		broken  = "Not checked by go vet (a package it imports does not build): "
+		leftOut = "Not checked by go vet (not in this host's build): "
 	)
 	files := map[string]string{
 		"x/internal/y/y.go": "package y\n",
@@ -57,7 +92,7 @@ func TestWithTheRealGo(t *testing.T) {
 		"an import named as its tests":       {edit: "twin/a.go", want: broken + "twin"},
 		"its own external tests":             {edit: "ext/a.go"},
 		"a tag that is not set":              {edit: "build/tag.go", want: leftOut + "build/tag.go"},
-		"a tag that GOFLAGS sets, in quotes": {edit: "build/tag.go", env: map[string]string{"GOFLAGS": "'-tags=e2e'"}, want: header + "\nbuild/tag.go:7: fmt.Printf format %d has arg \"x\" of wrong type string"},
+		"a tag that GOFLAGS sets, in quotes": {edit: "build/tag.go", env: map[string]string{"GOFLAGS": "'-tags=e2e'"}, want: header + "\n- build/tag.go:7: fmt.Printf format %d has arg \"x\" of wrong type string (printf)"},
 		"a name with an underscore":          {edit: "build/_x.go", want: leftOut + "build/_x.go"},
 		"cgo that is off":                    {edit: "build/c.go", want: leftOut + "build/c.go"},
 		"the only file of its folder":        {edit: "only/a.go", want: leftOut + "only/a.go"},
@@ -68,7 +103,7 @@ func TestWithTheRealGo(t *testing.T) {
 				t.Setenv(k, v)
 			}
 			root := module(t, files)
-			toldOnce(t, hook{}, root, tc.edit, t.TempDir(), filepath.FromSlash(tc.want))
+			toldOnce(t, hook{}, root, tc.edit, t.TempDir(), tc.want)
 		})
 	}
 }

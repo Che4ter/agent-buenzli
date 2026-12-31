@@ -20,8 +20,8 @@ const setupUsage = `usage: buenzli setup decline <item> [--root DIR] [--for vX.Y
        buenzli setup reset [<item> [--root DIR]] [--data-dir DIR] [--project-dir DIR]
 
 decline records the user's no to a setup item, so the session-start setup check stops listing it:
-for the project folder --root (an absolute path) or, without it, for the whole machine; with
---for only while the plugin has that minor version (v0.8), without it for good. reset
+for the project folder --root (an absolute path), in every worktree of its repository, or, without
+it, for the whole machine; with --for only while the plugin has that minor version (v0.8), without it for good. reset
 forgets every recorded no (both stores); with an item only that item's records (every root), with an item and
 --root only its record for that root (--root alone is a usage error). Both write one file in the
 plugin data folder (--data-dir, else the folder the harness gives the plugin), creating the
@@ -49,8 +49,9 @@ var setupConfig = argparse.Config{
 	Positionals: true,
 }
 
-// setupCmd runs `buenzli setup decline|reset`: the one writer of the decline store.
-func setupCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+// setupCmd runs `buenzli setup decline|reset`: the one writer of the decline store. stacks are the
+// wired detectors; without any, the binary cannot tell an unknown item and takes every id.
+func setupCmd(ctx context.Context, args []string, stacks map[string]setup.Detector, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, setupUsage)
 		return 2
@@ -115,6 +116,9 @@ func setupCmd(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if verb == "reset" {
 		return setupReset(r.Args, root, dataDir, projectDir, projectNamed, stdout, stderr)
 	}
+	if len(r.Args) == 1 && len(stacks) > 0 && setup.ValidID(r.Args[0]) && !setup.KnownID(r.Args[0], stacks) {
+		return setupFail(stderr, "no setup item is called %q; the setup check prints the decline command of each item it lists", r.Args[0])
+	}
 	return setupDecline(r.Args, root, minor, dataDir, projectDir, stdout, stderr)
 }
 
@@ -142,11 +146,15 @@ func setupReset(positional []string, root, dataDir, projectDir string, projectNa
 	if len(positional) > 1 || (root != "" && len(positional) == 0) {
 		return setupFail(stderr, "reset takes at most one item, and --root only with an item\n%s", setupUsage)
 	}
+	folders := []string{projectDir}
+	if !projectNamed {
+		folders = setup.FallbackFolders(projectDir)
+	}
 	if len(positional) == 0 {
-		n, changed, err := resetBoth(dataDir, projectDir, func(d string) (int, error) { return setup.Reset(d) },
+		n, changed, err := resetBoth(dataDir, folders, func(d string) (int, error) { return setup.Reset(d) },
 			func(p string) (int, error) { return setup.ResetFallback(p, "", "") })
 		if err != nil {
-			return storeFail(stderr, "reset", err, dataDir, projectDir)
+			return storeFail(stderr, "reset", err)
 		}
 		fmt.Fprintf(stdout, "forgot %d declined %s\n%s", n, plural(n, "item"), changed)
 		if !projectNamed {
@@ -158,10 +166,10 @@ func setupReset(positional []string, root, dataDir, projectDir string, projectNa
 	if msg := setupItemError(item, root); msg != "" {
 		return setupFail(stderr, "%s", msg)
 	}
-	n, changed, err := resetBoth(dataDir, projectDir, func(d string) (int, error) { return setup.ResetItem(d, item, root) },
+	n, changed, err := resetBoth(dataDir, folders, func(d string) (int, error) { return setup.ResetItem(d, item, root) },
 		func(p string) (int, error) { return setup.ResetFallback(p, item, root) })
 	if err != nil {
-		return storeFail(stderr, "reset", err, dataDir, projectDir)
+		return storeFail(stderr, "reset", err)
 	}
 	fmt.Fprintf(stdout, "forgot %d declined %s of %s\n%s", n, plural(n, "record"), item, changed)
 	if !projectNamed {
@@ -191,7 +199,7 @@ func setupDecline(positional []string, root, minor, dataDir, projectDir string, 
 		where += " (kept in " + filepath.Join(projectDir, filepath.FromSlash(setup.FallbackFile)) + "; add it to .gitignore)"
 	}
 	if err != nil {
-		return storeFail(stderr, "decline", err, dataDir, projectDir)
+		return storeFail(stderr, "decline", err)
 	}
 	if root == "" {
 		fmt.Fprintf(stdout, "declined %s on this machine%s\n", item, where)
@@ -212,15 +220,16 @@ func noteDataStore(stderr io.Writer, dataDir string) {
 
 // storeFail prints a store error and returns exit 2; for a decline file that cannot be read the
 // line ends with the command that clears it.
-func storeFail(stderr io.Writer, verb string, err error, dataDir, projectDir string) int {
+func storeFail(stderr io.Writer, verb string, err error) int {
 	var unreadable *setup.UnreadableError
 	if !errors.As(err, &unreadable) {
 		return setupFail(stderr, "buenzli setup %s: %v", verb, err)
 	}
-	if unreadable.File == setup.StoreFile {
-		projectDir = "" // the data store needs no project folder
-	} else {
-		dataDir = "" // a reset with --project-dir alone clears the project file
+	// The data store needs no project folder, and a reset with --project-dir alone clears the project
+	// file, here or in the main worktree.
+	dataDir, projectDir := unreadable.Folder, ""
+	if unreadable.File != setup.StoreFile {
+		dataDir, projectDir = "", unreadable.Folder
 	}
 	return setupFail(stderr, "buenzli setup %s: %v; to clear it, run: %s", verb, err, setup.ResetCommand(dataDir, projectDir))
 }
@@ -233,22 +242,24 @@ func plural(n int, word string) string {
 	return word + "s"
 }
 
-// resetBoth runs the data store reset when there is a data folder and the fallback reset when
-// there is a project folder. It adds the counts and names, one line each, the files that were
-// changed or removed. A failing second reset says how many records the first has already forgotten.
-func resetBoth(dataDir, projectDir string, data, fallback func(string) (int, error)) (n int, changed string, err error) {
+// resetBoth runs the data store reset when there is a data folder, and the fallback reset on each of
+// the project folders. It adds the counts and names, one line each, the files that were changed or
+// removed. A failing later reset says how many records the ones before have already forgotten.
+func resetBoth(dataDir string, projectDirs []string, data, fallback func(string) (int, error)) (n int, changed string, err error) {
 	if dataDir != "" {
 		n, changed, err = resetFile(filepath.Join(dataDir, setup.StoreFile), dataDir, data)
 		if err != nil {
 			return 0, "", err
 		}
 	}
-	if projectDir != "" {
-		k, also, err := resetFile(filepath.Join(projectDir, filepath.FromSlash(setup.FallbackFile)), projectDir, fallback)
-		if err != nil {
-			if dataDir != "" {
-				return n, "", fmt.Errorf("%w (%d %s already forgotten in the plugin data folder)", err, n, plural(n, "record"))
-			}
+	for i, dir := range projectDirs {
+		k, also, err := resetFile(filepath.Join(dir, filepath.FromSlash(setup.FallbackFile)), dir, fallback)
+		switch {
+		case err != nil && i > 0:
+			return n, "", fmt.Errorf("%w (%d %s already forgotten)", err, n, plural(n, "record"))
+		case err != nil && dataDir != "":
+			return n, "", fmt.Errorf("%w (%d %s already forgotten in the plugin data folder)", err, n, plural(n, "record"))
+		case err != nil:
 			return 0, "", err
 		}
 		n, changed = n+k, changed+also

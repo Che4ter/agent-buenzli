@@ -61,7 +61,7 @@ def test_generated_rust_project(tmp_path):
     sha = commit_playbook(playbook)
     r = cli(project, "--init", "--stack", "rust")
     assert r.returncode == 0, r.stderr
-    assert 'rust = ["library", "cli", "async", "http-client"]' in r.stdout, r.stdout
+    assert 'rust = ["library", "cli", "async", "http-client", "desktop", "gui-iced"]' in r.stdout, r.stdout
     write(project, f'repo = {json.dumps(str(playbook))}\nref = {json.dumps(sha)}\nstacks = ["rust"]\n')
     r = cli(project)
     assert r.returncode == 0, r.stderr

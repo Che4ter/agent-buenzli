@@ -40,7 +40,7 @@
             "edited path: lib/demo_app/a.ex",
             "match: elixir-code.md (glob lib/**/*.ex, path lib/demo_app/a.ex)",
             "decision: send elixir-code.md",
-            "changed lines: 3 (of the diff against HEAD)",
+            "file: lib/demo_app/a.ex, 1 changed line: 3",
             "would run: mix credo --strict"
           ],
           "not_contains": [

@@ -106,6 +106,20 @@ defmodule Buenzli.RatchetsTest do
            }
   end
 
+  test "a ratchet file from before 0.14.0 stays where it is", %{tmp_dir: dir} do
+    opts = fixture!(dir)
+    assert Ratchets.ratchet_file(opts) == Path.join(dir, "config/buenzli_ratchets.exs")
+
+    old = Path.join(dir, "test/quality/ratchets.exs")
+    File.mkdir_p!(Path.dirname(old))
+    File.write!(old, Ratchets.render(Ratchets.measure(opts)))
+
+    assert Ratchets.ratchet_file(opts) == old
+    assert Ratchets.check(opts) == :ok
+    assert {:ok, _} = Ratchets.write(opts)
+    refute File.exists?(Path.join(dir, "config/buenzli_ratchets.exs"))
+  end
+
   test "write/1 refuses a rise with the options of the call, unless it is allowed",
        %{tmp_dir: dir} do
     opts = fixture!(dir)
@@ -117,7 +131,7 @@ defmodule Buenzli.RatchetsTest do
     before = File.read!(file)
 
     assert Ratchets.write(opts) ==
-             {:error, ["raw_form_tags test/quality/ratchets.exs: committed 1, now 2"]}
+             {:error, ["raw_form_tags config/buenzli_ratchets.exs: committed 1, now 2"]}
 
     assert File.read!(file) == before
     assert {:ok, %{raw_form_tags: 2}} = Ratchets.write(opts ++ [allow_rise: true])

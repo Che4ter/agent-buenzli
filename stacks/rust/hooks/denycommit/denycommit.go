@@ -12,7 +12,8 @@
 // The hook is advisory (context, never a block) and fails open. A workspace that was not checked
 // (no cargo-deny, a crate that is not downloaded, a configuration it cannot read, ...) is told once
 // per agent of a session, under the keys that the other Rust hooks use too; running out of the
-// budget (option budget_ms, default 20000) is told at every commit.
+// budget (option budget_ms, default 20000) is told at every commit. The
+// flow around cargo-deny is that of checkrun.
 //
 // Env: BUENZLI_RUST_LOG (append the outcome, workspace and timing of each run as JSON lines).
 package denycommit
@@ -23,13 +24,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
-	"time"
+	"strings"
 
-	"github.com/Che4ter/agent-buenzli/core/go/errkind"
-	"github.com/Che4ter/agent-buenzli/core/go/gitcmd"
+	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
 	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
 )
@@ -44,6 +42,9 @@ const (
 	hookName = "rust.deny_commit"
 	// outputUnread is the reason for a workspace whose output was over maxOutput.
 	outputUnread cargoproj.Reason = "deny_output_unread"
+	// maxFolders is how many workspaces without time the message names, maxMistakes how many errors
+	// of a configuration (count): enough to act on, the rest is counted.
+	maxFolders, maxMistakes = 5, 3
 )
 
 // args is the arguments of the cargo call, run in the workspace's folder.
@@ -52,125 +53,118 @@ var args = []string{"deny", "--offline", "--locked", "--format", "json", "check"
 // handCommand is the command a person or an agent runs to see what args checks.
 const handCommand = "cargo deny --locked check bans licenses sources"
 
-// hook is the seams of one run. The zero hook is the binary's.
-type hook struct {
-	cargoproj.Seams
-}
-
 // Handler is the hook: on a pre_shell event whose command runs `git commit`, cargo-deny's errors in
 // the workspaces whose manifests, lock file or configuration changed, as advisory context.
-func Handler() model.Handler { return hook{}.handle }
+func Handler() model.Handler { return check(cargoproj.Seams{}).Commit() }
 
-// item is a piece of the message that is told once.
-type item struct {
-	key  reported.Key
-	text string
+// check is cargo-deny on the workspaces of a commit, with the seams of its runs.
+func check(seams cargoproj.Seams) checkrun.Check {
+	files := make([]string, len(watched))
+	for i, name := range watched {
+		files[i] = cargoproj.Named(name)
+	}
+	return checkrun.Check{
+		Hook:        hookName,
+		LogVariable: cargoproj.LogVariable,
+		Language:    "Rust",
+		Kind:        "Cargo manifest",
+		Tool:        "cargo deny",
+		// The commit touches the dependencies or their rules, but an error may have been there before.
+		Header: "cargo deny finds these errors in the workspace (some may be older than this commit):",
+		Place:  "workspace",
+		Files:  files,
+		Budget: defaultBudget,
+		Whole:  true,
+		Group:  workspaces,
+		Run: func(ctx context.Context, job checkrun.Job, units []checkrun.Unit) []checkrun.Outcome {
+			return run(ctx, seams, job, units)
+		},
+		Plan:      plan,
+		StillOpen: stillOpen,
+		Clock:     seams.Clock,
+	}
 }
 
-// run is the state of one hook run: what it found and what it did not check.
-type run struct {
-	hook
-	ev       model.Event
-	env      model.HookEnv
-	base     string // what a message names folders from
-	findings []item
-	skipped  []item
-	late     []string // told at every commit
-	unread   []string // the workspaces that the budget left out, as a message names them
+// plan is what run would do with u.
+func plan(_ context.Context, u checkrun.Unit) (steps []string, skip string) {
+	return []string{
+		"rules: " + cargoproj.RelativeTo(u.Top, configOf(u.Root, u.Top)),
+		"would run: cargo " + strings.Join(args, " ") + " (not run by explain)",
+	}, ""
 }
 
-func (h hook) handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
-	if ev.Kind != model.PreShell {
-		return model.Decision{}, nil
-	}
-	dirs := gitcmd.CommitDirs(ev.Command, ev.Cwd)
-	budget := time.Duration(max(1, env.Options.Int("budget_ms", defaultBudget))) * time.Millisecond
-	if env.Explain.Enabled() {
-		explainRun(ctx, env, dirs, budget)
-		return model.Decision{}, nil
-	}
-	if len(dirs) == 0 {
-		return model.Decision{}, nil
-	}
-	r := &run{hook: h, ev: ev, env: env, base: cmp.Or(ev.Root, ev.Cwd)}
-	r.examine(ctx, dirs, budget)
-	return r.decision(ctx), nil // the budget does not end the record of what was told
-}
-
-// examine checks the commits in the folders dirs within the budget.
-func (r *run) examine(ctx context.Context, dirs []string, budget time.Duration) {
-	ctx, cancel := context.WithDeadline(ctx, r.Now().Add(budget))
-	defer cancel()
-	var tops []string // several commits in one worktree are one check
-	for _, dir := range dirs {
-		c, err := lookUp(ctx, r.env, dir)
-		if c.top != "" && slices.Contains(tops, c.top) {
-			continue
-		}
-		tops = append(tops, c.top)
-		where := r.where(cmp.Or(c.top, dir))
-		switch {
-		case err != nil && r.env.OffIn(dir, c.top):
-			r.log(ctx, map[string]any{"outcome": "skipped", "reason": "switched off"})
-			continue
-		case err != nil && ctx.Err() != nil:
-			r.log(ctx, map[string]any{"outcome": "timeout", "step": "changed files"})
-			r.late = append(r.late, notchecked.Line("time", "whether a Cargo manifest changed in "+where+"."))
-			continue
-		case err != nil:
-			r.log(ctx, map[string]any{"outcome": "error", "step": "changed files", "detail": err.Error(), "error": string(errkind.Of(err))})
-			r.skipped = append(r.skipped, item{
-				key:  cargoproj.NoticeKey(cmp.Or(c.top, dir), cargoproj.GitFailed, hookName),
-				text: notchecked.Line("git failed", "whether a Cargo manifest changed in "+where+", so cargo-deny did not run."),
-			})
-			continue
-		case len(c.roots) == 0:
-			r.log(ctx, map[string]any{"outcome": "skipped", "reason": c.why()})
-		}
-		for _, root := range c.roots {
-			r.deny(ctx, root, configOf(root, c.top))
+// run runs cargo-deny in each workspace.
+func run(ctx context.Context, seams cargoproj.Seams, job checkrun.Job, units []checkrun.Unit) []checkrun.Outcome {
+	out := make([]checkrun.Outcome, len(units))
+	var late []int
+	for i, u := range units {
+		if out[i] = deny(ctx, seams, job, u); out[i].Log["outcome"] == timedOut {
+			late = append(late, i)
 		}
 	}
+	var folders []string
+	for _, i := range late[:min(len(late), maxFolders)] {
+		folders = append(folders, job.Where(units[i].Root))
+	}
+	named := strings.Join(folders, ", ")
+	if left := len(late) - len(folders); left > 0 {
+		named += fmt.Sprintf(" and %d more folders", left)
+	}
+	for _, i := range late { // one line for all of them
+		out[i].Gaps = append(out[i].Gaps, checkrun.Gap{Late: true, Text: job.NotChecked("time") + ": " + named + ". Run there: " + handCommand})
+	}
+	return out
 }
 
-// deny runs cargo-deny in the workspace folder root, whose configuration is the file config, and
-// notes what it says.
-func (r *run) deny(ctx context.Context, root, config string) {
-	t0 := r.Now()
+// timedOut is the outcome in the log of a workspace that the budget left out.
+const timedOut = "timeout"
+
+// deny runs cargo-deny in the workspace u. The gap of one that ran out of time is run's to tell.
+func deny(ctx context.Context, seams cargoproj.Seams, job checkrun.Job, u checkrun.Unit) (o checkrun.Outcome) {
+	t0 := job.Now()
 	var out cargoproj.Output
 	err := ctx.Err()
 	if err == nil {
-		out, err = r.Runner()(ctx, cargoproj.Call{Dir: root, Name: "cargo", Args: args, MaxErr: maxOutput})
+		out, err = seams.Runner()(ctx, cargoproj.Call{Dir: u.Root, Name: "cargo", Args: args, MaxErr: maxOutput})
 	}
 	rep := decode(out.Stderr)
-	rec := map[string]any{"workspace": root, "outcome": "checked", "code": out.Code, "errors": len(rep.errors),
-		"seconds": math.Round(r.Now().Sub(t0).Seconds()*100) / 100}
-	defer func() { r.log(ctx, rec) }()
+	where := job.Where(u.Root)
+	o.Log = map[string]any{"workspace": u.Root, "outcome": "checked", "code": out.Code, "errors": len(rep.errors),
+		"seconds": math.Round(job.Now().Sub(t0).Seconds()*100) / 100}
+	miss := func(reason cargoproj.Reason, detail, text string) {
+		o.Log["outcome"], o.Log["reason"], o.Log["detail"] = "not_checked", string(reason), detail
+		o.Gaps = append(o.Gaps, checkrun.Gap{Key: cargoproj.NoticeKey(u.Root, reason, detail), Text: text})
+	}
 	switch {
 	case out.StderrTruncated:
-		rec["outcome"], rec["reason"] = "not_checked", string(outputUnread)
-		r.skipped = append(r.skipped, item{
-			key:  cargoproj.NoticeKey(root, outputUnread, ""),
-			text: notchecked.Line("cargo-deny's output is too long for this hook", r.where(root)+". Run there: "+handCommand),
-		})
+		miss(outputUnread, "", job.NotChecked("its output is too long for this hook")+": "+where+". Run there: "+handCommand)
 	case rep.finished && (out.Code == 0 || len(rep.errors) > 0):
-		r.found(root, rep.errors)
+		o.Checked = true
+		o.Findings = findings(u.Root, where, rep.errors)
 	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
-		rec["outcome"] = "timeout"
-		r.unread = append(r.unread, r.where(root))
+		o.Log["outcome"] = timedOut
 	default:
-		r.found(root, rep.errors) // it ended early: what it found until then stands
-		reason, detail := failure(rep, out, err, root, config)
-		rec["outcome"], rec["reason"], rec["detail"] = "not_checked", string(reason), detail
-		r.skipped = append(r.skipped, item{key: cargoproj.NoticeKey(root, reason, detail), text: cargoproj.Notice(r.where(root), reason, detail)})
+		o.Findings = findings(u.Root, where, rep.errors) // it ended early: what it found until then stands
+		reason, detail := failure(rep, out, err, u.Root, configOf(u.Root, u.Top))
+		miss(reason, detail, cargoproj.Notice(where, reason, detail))
 	}
+	return o
 }
 
-// found notes the errors of the workspace folder root.
-func (r *run) found(root string, errs []denyError) {
-	for _, e := range errs {
-		r.findings = append(r.findings, item{key: reported.Key{File: root, Message: "cargo deny: " + e.id}, text: r.line(root, e)})
+// findings is the errors of the workspace folder root, which a message calls where.
+func findings(root, where string, errs []denyError) []checkrun.Finding {
+	out := make([]checkrun.Finding, len(errs))
+	for i, e := range errs {
+		text := e.text
+		if e.through != "" {
+			text += ", through " + e.through
+		}
+		if where != "the project root" {
+			text += " [" + where + "]"
+		}
+		out[i] = checkrun.Finding{Key: reported.Key{File: root, Message: "cargo deny: " + e.id}, Text: text}
 	}
+	return out
 }
 
 // failure is why cargo-deny gave no answer, or none that the hook can read.
@@ -189,6 +183,23 @@ func failure(rep report, out cargoproj.Output, err error, root, config string) (
 	return reason, detail
 }
 
-func (r *run) where(root string) string { return cargoproj.Where(r.base, root) }
+// mistakesIn is the first mistakes of the configuration file name, each with its line.
+func mistakesIn(name string, mistakes []mistake) string {
+	var parts []string
+	for i, m := range mistakes {
+		if i == maxMistakes {
+			parts = append(parts, fmt.Sprintf("%d more", len(mistakes)-i))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s:%d: %q: %s", name, m.line, m.span, m.text))
+	}
+	return strings.Join(parts, "; ")
+}
 
-func (r *run) log(ctx context.Context, rec map[string]any) { cargoproj.LogEvent(ctx, hookName, rec) }
+// stillOpen is the line for n errors that the agent was told before.
+func stillOpen(n int) string {
+	if n == 1 {
+		return "cargo deny: 1 error told before is still open in the workspace."
+	}
+	return fmt.Sprintf("cargo deny: %d errors told before are still open in the workspace.", n)
+}

@@ -19,8 +19,8 @@ import (
 	"slices"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
 )
 
@@ -97,16 +97,15 @@ func SwitchedOff(ctx context.Context, detectors map[string]Detector, def Def, di
 func switchedOff(ctx context.Context, d Detector, root, top string) string {
 	atTop := project.SameDir(top)
 	for dir := root; ; dir = filepath.Dir(dir) {
-		if pc, err := fetchrules.ReadConfig(dir); err == nil {
-			if value, ok := pc.Raw()["stacks"]; ok {
-				list, isList := value.([]any)
-				if !isList || len(list) > 0 {
+		if pc, err := projconfig.Read(dir); err == nil {
+			if cfg := pc.Written(); cfg.HasStacks {
+				if !cfg.NoStacks() {
 					return ""
 				}
 				if at, err := run(ctx, d, dir, top); err != nil || !project.SameDir(dir)(at) {
 					return ""
 				}
-				return filepath.Join(dir, fetchrules.ConfigName)
+				return filepath.Join(dir, projconfig.Name)
 			}
 		}
 		if top == "" || atTop(dir) || filepath.Dir(dir) == dir {

@@ -29,7 +29,6 @@ stack.toml (paths relative to the file's folder; `core/stack.toml` is the stack 
     suffixes = [".ex", ".exs"]           #   registers pre_shell for the snapshot
     sources = ["startup", "clear"]       # session_start only; dispatch filters by them
     timeout = 90                         # seconds, both harnesses
-    status = "Checking edited Elixir lines"   # Codex statusMessage
     context_limit = 16000                # Codex additionalContextLimit (context events only)
     guidance = true                      # its output (a setup message, not rule text) comes first in
                                          # the merged context, so the output budget cuts rules first;
@@ -80,9 +79,8 @@ guard (no launcher file: exit 0, so a tree without its binary never fails a sess
 registration per (neutral event, harness): the harness event and tool matcher come from `harnesses/hook-events.json`, the session_start matcher is the union of
 the entries' sources, the timeout the SUM of the timeouts the entries on that event declare (a shell hook's also
 on its pre_shell snapshot; the dispatch runs them one after the other in one process and caps none
-of them itself, so the harness must wait for all), the Codex statusMessage the `status` of the slowest
-entry on that event (the longest wait; the first on a tie)
-(none on the snapshot), the Codex limit 0 when an entry asks for the full text, else the largest.
+of them itself, so the harness must wait for all), the Codex statusMessage the `status` of the event in
+`harnesses/hook-events.json` (none on the snapshot; it names no language: a registration runs in every project), the Codex limit 0 when an entry asks for the full text, else the largest.
 A Codex `dispatch.json` carries `context_limits` (neutral event -> that limit in tokens, 0 = no
 cap), which the binary reads for its output budget.
 """
@@ -107,6 +105,8 @@ CONTEXT_EVENTS = tuple(_TABLES["context_events"])
 HARNESS_EVENTS = {
     kind: {h: (e["event"], e["matcher"]) for h, e in hs.items()} for kind, hs in _TABLES["harness_events"].items()
 }
+# What Codex shows while the hooks of an event run.
+CODEX_STATUS = {kind: hs["codex"]["status"] for kind, hs in _TABLES["harness_events"].items() if "codex" in hs}
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
 HOOK_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -125,7 +125,6 @@ HOOK_KEYS = {
     "suffixes",
     "sources",
     "timeout",
-    "status",
     "context_limit",
     "guidance",
     "options",
@@ -211,7 +210,6 @@ class Hook:
     suffixes: tuple[str, ...] = ()
     sources: tuple[str, ...] | None = None
     timeout: int | None = None
-    status: str | None = None
     context_limit: int | None = None
     guidance: bool = False
     options: Mapping[str, object] = field(default_factory=dict)
@@ -356,9 +354,6 @@ def _hook(raw, stack_name: str, base: Path, repo: Path, where: str) -> Hook:
             _fail(where, "sources apply to session_start only")
         sources = _names(raw["sources"], SESSION_SOURCES, where, "sources")
     timeout = _int(raw["timeout"], where, "timeout", 1) if "timeout" in raw else None
-    status = raw.get("status")
-    if status is not None and (not isinstance(status, str) or not status):
-        _fail(where, "status must be a non-empty string")
     limit = None
     if "context_limit" in raw:
         limit = _int(raw["context_limit"], where, "context_limit", 0)
@@ -381,7 +376,6 @@ def _hook(raw, stack_name: str, base: Path, repo: Path, where: str) -> Hook:
         suffixes=tuple(suffixes),
         sources=sources,
         timeout=timeout,
-        status=status,
         context_limit=limit,
         guidance=guidance,
         options=dict(options),
@@ -701,10 +695,6 @@ def registrations(stack: Stack, harness: str) -> list[Registration]:
                 union = {source for hook in on for source in hook.sources}
                 matcher = "|".join(s for s in SESSION_SOURCES if s in union)
         timeouts = [hook.timeout for hook in timed if hook.timeout is not None]
-        # the status names the check: a pre_shell snapshot taken for a shell hook shows none; with
-        # several entries it is the slowest one's (the longest wait), the first on a tie
-        slowest = sorted((hook for hook in on if hook.status), key=lambda hook: -(hook.timeout or 0))
-        statuses = [hook.status for hook in slowest]
         limits = [hook.context_limit for hook in on if hook.context_limit is not None]
         limit = None
         if harness == "codex" and kind in CONTEXT_EVENTS and limits:
@@ -715,7 +705,7 @@ def registrations(stack: Stack, harness: str) -> list[Registration]:
                 event=event,
                 matcher=matcher,
                 timeout=sum(timeouts) if timeouts else None,
-                status=statuses[0] if statuses and harness == "codex" else None,
+                status=CODEX_STATUS[kind] if on and harness == "codex" else None,  # no word for a mere snapshot
                 context_limit=limit,
             )
         )

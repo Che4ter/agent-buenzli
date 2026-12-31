@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
 
 // WriteRequest names the project Write and Drift work on.
@@ -52,7 +54,7 @@ func (o Options) Drift(ctx context.Context, r WriteRequest, stderr io.Writer) ([
 
 // prepareRequest is prepare for the buenzli.toml at r.Root, outside Elixir mode.
 func (o Options) prepareRequest(ctx context.Context, r WriteRequest, stderr io.Writer) ([]outFile, []string, error) {
-	cfg, err := Load(r.Root)
+	cfg, err := projconfig.Load(r.Root)
 	if err != nil {
 		return nil, nil, err
 	}

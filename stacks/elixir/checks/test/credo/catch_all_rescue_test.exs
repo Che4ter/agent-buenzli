@@ -159,4 +159,13 @@ defmodule Buenzli.Credo.CatchAllRescueTest do
     |> check()
     |> refute_issues()
   end
+
+  test "`e in _` is a catch-all too, unless it re-raises" do
+    code = fn body ->
+      "defmodule S do\n  def run do\n    work()\n  rescue\n    e in _ -> #{body}\n  end\nend\n"
+    end
+
+    code.("{:error, e}") |> check() |> assert_issue()
+    code.("reraise e, __STACKTRACE__") |> check() |> refute_issues()
+  end
 end

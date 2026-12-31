@@ -64,7 +64,7 @@
         ],
         "context": {
           "event": "PostToolUse",
-          "equals": "Not checked (output over the cap): ."
+          "equals": "Not checked by go vet (output over the cap): ."
         }
       }
     },

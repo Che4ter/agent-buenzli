@@ -93,6 +93,36 @@ defmodule Mix.Tasks.Buenzli.Gen.Common do
     Mix.Generator.create_file(path, [Code.format_string!(source), ?\n])
   end
 
+  @doc "The `alias` lines of `modules` for a template, in the order of Credo's AliasOrder."
+  def aliases(modules),
+    do: modules |> Enum.sort_by(&String.downcase/1) |> Enum.map_join("\n", &"  alias #{&1}")
+
+  @doc "What the project needs for the shared `helper` (`Mod.fun`) of a generated catch-all."
+  def helper_steps(helper) do
+    {module, [fun]} = helper |> String.split(".") |> Enum.split(-1)
+
+    """
+
+    The catch-all handle_info/2 calls #{helper}/2, one function for all views (OTP-17). A project
+    without it writes it once, or passes its own with --helper:
+
+        defmodule #{Enum.join(module, ".")} do
+          @moduledoc "What a view does with a message it does not know."
+          require Logger
+
+          @doc "Logs the kind of the message, never its content, and leaves the socket as it is."
+          def #{fun}(message, socket) do
+            Logger.debug("unhandled message \#{inspect(kind(message))} in \#{inspect(socket.view)}")
+            {:noreply, socket}
+          end
+
+          defp kind(message) when is_tuple(message) and tuple_size(message) > 0, do: elem(message, 0)
+          defp kind(message) when is_atom(message), do: message
+          defp kind(_message), do: :other
+        end
+    """
+  end
+
   @doc "The last segment of a module name."
   def last(module), do: module |> String.split(".") |> List.last()
 

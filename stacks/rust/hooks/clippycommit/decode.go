@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Che4ter/agent-buenzli/stacks/rust/hooks/cargoproj"
+	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 )
 
 const (
@@ -193,7 +193,7 @@ func (d *decoder) message(l wireLine) {
 	}
 	code := ""
 	if m.Code != nil {
-		code = cargoproj.OneLine(m.Code.Code, maxLint)
+		code = notchecked.OneLine(m.Code.Code, maxLint)
 	}
 	switch {
 	// "error: internal compiler error" is the compiler's own crash.
@@ -228,7 +228,7 @@ const crateDocs = "missing documentation for the crate"
 // files, which are not on this machine under that name.
 func (d *decoder) read(m *wireMessage, code string) finding {
 	text, _, _ := strings.Cut(m.Message, "\n")
-	f := finding{Lint: code, Text: cargoproj.OneLine(text, maxText)}
+	f := finding{Lint: code, Text: notchecked.OneLine(text, maxText)}
 	for i := range m.Spans {
 		if !m.Spans[i].Primary {
 			continue

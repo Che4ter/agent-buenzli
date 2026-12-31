@@ -329,10 +329,10 @@ func detectRef(ctx context.Context, p Probe, at refAt) (Result, error) {
 // without a `ref` and for one that is not a version (a sha, a branch): unknown, so silent.
 func readRef(p Probe, root string) (cfg configState, check versions.Verdict, ok bool, err error) {
 	cfg, err = readConfig(p, root)
-	if err != nil || !cfg.ok || cfg.ref == "" {
+	if err != nil || !cfg.ok || cfg.Ref == "" {
 		return cfg, 0, false, err
 	}
-	v, err := versions.Parse(cfg.ref)
+	v, err := versions.Parse(cfg.Ref)
 	if err != nil {
 		return cfg, 0, false, nil
 	}
@@ -345,12 +345,12 @@ func rulesRefreshAt(ctx context.Context, p Probe, root string) (Result, bool, er
 	if err != nil || !ok || check != versions.InRange {
 		return Result{}, false, err
 	}
-	refresh, ok := p.Refresh(ctx, root, cfg.ref, cfg.ref)
+	refresh, ok := p.Refresh(ctx, root, cfg.Ref, cfg.Ref)
 	if !ok {
 		return Result{Root: root}, false, nil
 	}
 	return Result{Missing: true, Root: root, DeclineFor: refresh.Minor, Vars: map[string]string{
-		"problem": fmt.Sprintf("buenzli.toml pins %s; this plugin is %s.", cfg.ref, refresh.To),
+		"problem": fmt.Sprintf("buenzli.toml pins %s; this plugin is %s.", cfg.Ref, refresh.To),
 		"fix":     refresh.Fix,
 	}}, refresh.Waiting, nil
 }
@@ -364,14 +364,14 @@ func rulesRefAt(ctx context.Context, p Probe, root string) (Result, bool, error)
 	if check == versions.InRange {
 		return Result{Root: root}, false, nil
 	}
-	refresh, refreshes := p.Refresh(ctx, root, cfg.ref, cfg.ref)
+	refresh, refreshes := p.Refresh(ctx, root, cfg.Ref, cfg.Ref)
 	// Where the config lists elixir, or will have to (no `stacks` and Elixir code at its root),
 	// fetch-rules refuses `ref`: there is nothing to bump or to update the plugin for.
-	listed := slices.Contains(cfg.stacks, "elixir")
-	elixir := listed || !cfg.stacksSet && elixirAt(p, root)
-	problem := fmt.Sprintf("buenzli.toml pins %s; this plugin supports %s.", cfg.ref, versions.RangeText())
+	listed := cfg.Lists("elixir")
+	elixir := listed || !cfg.HasStacks && elixirAt(p, root)
+	problem := fmt.Sprintf("buenzli.toml pins %s; this plugin supports %s.", cfg.Ref, versions.RangeText())
 	if check == versions.ProjectNewer {
-		problem = fmt.Sprintf("buenzli.toml pins %s, which is newer than this plugin supports (%s).", cfg.ref, versions.RangeText())
+		problem = fmt.Sprintf("buenzli.toml pins %s, which is newer than this plugin supports (%s).", cfg.Ref, versions.RangeText())
 	}
 	var fix string
 	switch {
@@ -389,7 +389,7 @@ func rulesRefAt(ctx context.Context, p Probe, root string) (Result, bool, error)
 		if fix, err = updateCommand(p); err != nil {
 			return Result{}, false, err
 		}
-	case !cfg.stacksSet && !(project.SameDir(root)(p.Top) && (cfg.hasRepo || len(stacksAt(p, root)) > 0)):
+	case !cfg.HasStacks && !(project.SameDir(root)(p.Top) && (cfg.HasRepo || len(stacksAt(p, root)) > 0)):
 		// core.stacks is silent here and the bumped file would still be refused without `stacks`,
 		// so the whole way to a valid file is said here.
 		fix = bumpWithStacks(cfg, stacksAt(p, root))
@@ -411,7 +411,7 @@ func bumpWithStacks(cfg configState, stacks []string) string {
 		add += " (the core rules)"
 	}
 	edits := append([]string{"set `ref` to the newest release tag (not a -rc one)", add}, elixirOnly(cfg)...)
-	if !cfg.hasRepo {
+	if !cfg.HasRepo {
 		edits = append(edits, "add `repo = \""+fetchrules.DefaultRepo+"\"`")
 	}
 	return stacksFix(edits, "{buenzli} fetch-rules --root {root}")
@@ -421,9 +421,9 @@ func bumpWithStacks(cfg configState, stacks []string) string {
 // removes them.
 func repoAndRef(cfg configState) string {
 	switch {
-	case cfg.hasRepo && cfg.hasRef:
+	case cfg.HasRepo && cfg.HasRef:
 		return "`repo` and `ref`"
-	case cfg.hasRepo:
+	case cfg.HasRepo:
 		return "`repo`"
 	}
 	return "`ref`"
@@ -434,7 +434,7 @@ func repoAndRef(cfg configState) string {
 // package delivers an Elixir project's rules and CI line). Without `stacks` the file only records
 // answers or other tables, and fetch-rules refuses it.
 func (c configState) rulesProject() bool {
-	return c.stacksSet && c.stacksErr == nil && !slices.Contains(c.stacks, "elixir")
+	return c.HasStacks && !c.StacksRefused && !c.Lists("elixir")
 }
 
 // nonElixirConfig is the gate of core.rules and core.ci: the config at root is a rulesProject.

@@ -329,6 +329,24 @@ func TestLinkedWorktree(t *testing.T) {
 			}
 		})
 	}
+	git(base, "clone", "-q", "--bare", main, filepath.Join(base, "bare.git"))
+	git(filepath.Join(base, "bare.git"), "worktree", "add", "-q", "-b", "c", filepath.Join(base, "ofbare"))
+	for _, tt := range []struct{ name, dir, want string }{
+		{"the main worktree", main, main},
+		{"a linked worktree", filepath.Join(base, "linked"), main},
+		{"a folder of a linked worktree that is not there", filepath.Join(base, "linked", "a", "b"), filepath.Join(main, "a", "b")},
+		{"a relative gitdir", relative, main},
+		{"a submodule", filepath.Join(main, "sub"), filepath.Join(main, "sub")},
+		{"a worktree of a bare repository", filepath.Join(base, "ofbare", "a"), filepath.Join(base, "bare.git", "a")},
+		{"a folder without .git", filepath.Join(base, "none"), filepath.Join(base, "none")},
+		{"a .git file that names no gitdir", filepath.Join(base, "broken"), filepath.Join(base, "broken")},
+	} {
+		t.Run("in the main worktree: "+tt.name, func(t *testing.T) {
+			if got := InMainWorktree(tt.dir); got != tt.want {
+				t.Errorf("InMainWorktree(%s) = %s, want %s", tt.dir, got, tt.want)
+			}
+		})
+	}
 }
 
 // A folder in a repository whose root git cannot name is not one outside Git.

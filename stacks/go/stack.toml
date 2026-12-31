@@ -18,7 +18,6 @@ events = ["post_edit", "post_shell"]
 shell = true
 suffixes = [".go"]
 timeout = 45
-status = "Checking edited Go lines"
 
 # Advisory only: before a shell command that runs git commit, staticcheck on the packages holding Go
 # files changed against HEAD, reported on the changed lines. Detects from the working folder like
@@ -28,7 +27,6 @@ name = "staticcheck_commit"
 call = "go.staticcheck_commit"
 events = ["pre_shell"]
 timeout = 45
-status = "Running staticcheck on the changed Go packages"
 
 # Package folders the go-errors.md row of .claude/rules/glob-table.json does not reach (the [code]
 # globs of buenzli.toml are missing). Looks at the Git root, then at each module root holding its

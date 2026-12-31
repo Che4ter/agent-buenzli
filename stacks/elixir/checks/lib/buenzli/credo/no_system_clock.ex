@@ -14,7 +14,13 @@ defmodule Buenzli.Credo.NoSystemClock do
         ":os.system_time",
         ":erlang.system_time",
         ":calendar.universal_time",
-        ":calendar.local_time"
+        ":calendar.local_time",
+        "DateTime.now",
+        "DateTime.now!",
+        ":os.timestamp",
+        ":erlang.timestamp",
+        ":erlang.universaltime",
+        ":erlang.localtime"
       ],
       clock: "MyApp.TimeSource.utc_now/0",
       marker_aliases: [],

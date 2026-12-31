@@ -48,7 +48,11 @@ func TestModuleRoots(t *testing.T) {
 		"testdata/go.mod":         "module z\n",
 		"vendor/example/m/go.mod": "module v\n",
 		"tool/notgo.mod":          "x\n",
+		"gone/go.mod":             "module g\n",
 	})
+	if err := os.RemoveAll(filepath.Join(root, "gone")); err != nil {
+		t.Fatal(err)
+	}
 	got, err := ModuleRoots(t.Context(), root)
 	want := []string{root, filepath.Join(root, "svc")}
 	if err != nil || !cmp.Equal(got, want) {

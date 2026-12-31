@@ -23,14 +23,15 @@ defmodule Buenzli.Credo.EditedRowOnlyInSocket do
       and `handle_params/3`. Local functions are followed, a row that is read again by the id from
       the socket too.
 
-      Silent when a string in the code the event reaches names a row (`"id"`, `"note_id"`, `"key"`,
-      `"slug"`, `"index"` and the like), whatever the code does with it. A version alone names no
-      row: two rows can stand at the same one.
+      Silent when a string in the code the event reaches names a row (`"id"`, `"note_id"`, `"row"`,
+      `"key"`, `"slug"`, `"index"` and the like), whatever the code does with it. A version alone
+      names no row: two rows can stand at the same one.
 
       Not seen: a row that a link (`<.link patch>`), `mount/3` or `update/2` puts there, a row that
       another module puts there or writes, one that lies inside a struct in the socket, an id under
       another name (`%{"note" => id}`), one put there with `update(socket, :editing, ...)`, and a
-      write through an imported function or through `cast/3` straight into the Repo.
+      write through an imported function or through `cast/3` straight into the Repo. A form that is
+      itself called `row`, `key` or `slot` looks as if it named its row and is passed.
 
       Marker, for a form in a dialog that covers the other rows, a save that is refused once another
       row is open, or an id and a version that only the context reads: `# edited-row-ok: <reason>`.
@@ -45,7 +46,7 @@ defmodule Buenzli.Credo.EditedRowOnlyInSocket do
   alias Buenzli.Credo.Common.Calls
 
   # A string that names a row among the params. A version is none: two rows can stand at the same one.
-  @names_row ~r/^([a-z0-9]+[_-])*(id|ids|key|slug|uuid|ref|index|idx|slot)$/
+  @names_row ~r/^([a-z0-9]+[_-])*(id|ids|key|slug|uuid|ref|row|index|idx|slot)$/
   # Modules whose functions write no row, whatever their name.
   @no_row ~w(Map Keyword List Enum MapSet Process Agent Access Phoenix.* :ets :maps)
 

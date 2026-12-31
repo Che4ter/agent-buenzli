@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
 )
 
@@ -86,7 +86,7 @@ func (p project) tempWorktree(t *testing.T) string {
 func TestErrorAfterEachStep(t *testing.T) {
 	breakConfig := func(t *testing.T, p project) {
 		t.Helper()
-		writeFile(t, filepath.Join(p.tempWorktree(t), fetchrules.ConfigName), "ref = \n")
+		writeFile(t, filepath.Join(p.tempWorktree(t), projconfig.Name), "ref = \n")
 	}
 	gitPath := func(t *testing.T, p project, args ...string) string {
 		t.Helper()

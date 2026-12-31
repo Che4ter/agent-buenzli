@@ -327,3 +327,18 @@ func TestCommitDirs(t *testing.T) {
 		})
 	}
 }
+
+func TestDriveFolder(t *testing.T) {
+	for _, tc := range []struct{ goos, dir, want string }{
+		{"windows", "/c/work/app", "c:/work/app"},
+		{"windows", "/D", "D:/"},
+		{"windows", "/tmp/app", "/tmp/app"},
+		{"windows", "sub/c/x", "sub/c/x"},
+		{"windows", "C:/work", "C:/work"},
+		{"linux", "/c/work", "/c/work"},
+	} {
+		if got := driveFolder(tc.goos, tc.dir); got != tc.want {
+			t.Errorf("driveFolder(%q, %q) = %q, want %q", tc.goos, tc.dir, got, tc.want)
+		}
+	}
+}

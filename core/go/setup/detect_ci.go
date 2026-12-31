@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -293,7 +294,7 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		return Result{}, err
 	}
 	if command == "" {
-		command, note = escapeBraces(binarySpecGate(gateCfg.ref)), binaryGateNote
+		command, note = escapeBraces(binarySpecGate(gateCfg.Ref)), binaryGateNote
 	}
 	g, err := gateCfg.globs()
 	if err != nil {
@@ -318,6 +319,12 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(top, filepath.FromSlash(dir))
 	}
+	// husky 9 points core.hooksPath at its generated, git-ignored <dir>/_, whose hooks run the
+	// project's own <dir>/<hook> through the script h
+	// (https://github.com/typicode/husky/blob/main/index.js).
+	if filepath.Base(dir) == "_" && isRegular(filepath.Join(dir, "h")) {
+		dir = filepath.Dir(dir)
+	}
 	hook := filepath.Join(dir, "pre-commit")
 	data, err := fileio.Read(hook, HeaderBytes)
 	switch {
@@ -329,6 +336,11 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		return Result{Root: top}, nil
 	}
 	return Result{Missing: true, Root: top, Vars: map[string]string{"command": command, "hook": escapeBraces(sh.quote(hook)), "note": note}}, nil
+}
+
+func isRegular(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // The two notes on the offered line, one per form: a project without Elixir reads nothing about Mix.

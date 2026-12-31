@@ -4,7 +4,8 @@ Modules of the `:buenzli_elixir` dependency for a project's own tests (they are
 compiled with the dependency in `:dev` and `:test`; nothing is copied).
 
 - `Buenzli.LiveAssert`: `capture_renders/2` (changed assign keys and stream
-  inserts/deletes/resets per render, from `[:phoenix, :live_view, :render, :start]`),
+  inserts/deletes/resets per render, from `[:phoenix, :live_view, :render, :start]`; those of a
+  LiveComponent too, also when its parent draws it),
   `stream_ops/1`, `changed_keys/1`, `socket_size/1`. Reads the private
   `Phoenix.LiveView.LiveStream` fields; the package test
   `test/test_support/live_assert_test.exs` pins them (LiveView 1.x). Needs LiveView (and `:telemetry`):
@@ -23,7 +24,9 @@ compiled with the dependency in `:dev` and `:test`; nothing is copied).
 - `Buenzli.Ratchets`: source counts that may only fall (raw `<form>`, inline
   `to_form`/map forms, `:for` without `:key`, components without attr/slot, helper
   copies, orders that end in no unique key, second-precision `timestamps`). Paths default to `lib/<app>_web`, `lib`, `lib/<app>/ecto_helpers.ex` and the
-  ratchet file `test/quality/ratchets.exs`; override with
+  ratchet file `config/buenzli_ratchets.exs` (`test/quality/ratchets.exs` where a project has it from
+  before 0.14.0: move it, or name it in `test_ignore_filters:` of `mix.exs`, else Elixir 1.19 and newer warn about it
+  and `mix test --warnings-as-errors` fails); override with
   `config :buenzli_elixir, :ratchets, web: ..., lib: ..., blank_to_nil_home: ...,
   ratchet_file: ..., unique_keys: [...], pagination_calls: [...]` or per call.
   `mix buenzli.ratchets --write` writes the file; it refuses a count above the committed one
@@ -85,6 +88,12 @@ defmodule MyApp.Quality.ReferenceModulesTest do
   @references ["lib/my_app_web/live/note_live/index.ex", "lib/my_app/notes.ex"]
   @checks CredoConfig.checks("config/.credo.exs")
 
+  # the dependency is `runtime: false`, so nothing has started Credo
+  setup_all do
+    {:ok, _apps} = Application.ensure_all_started(:credo)
+    :ok
+  end
+
   for file <- @references do
     test "#{file} passes every guardrail check in scope" do
       file = unquote(file)
@@ -101,7 +110,8 @@ defmodule MyApp.Quality.ReferenceModulesTest do
 end
 ```
 
-The vendored Phoenix usage rules match `deps/phoenix/usage-rules/`:
+Only for a project that vendors the Phoenix usage rules with the deprecated `mix buenzli.sync_usage_rules`
+(`mix buenzli.rules_sync --check` does this job otherwise): they match `deps/phoenix/usage-rules/`:
 
 ```elixir
 defmodule MyApp.Quality.UsageRulesSyncTest do
