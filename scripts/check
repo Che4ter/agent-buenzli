@@ -100,7 +100,8 @@ SUITES=(
   # of core/go/testhooks and the binary they are built into), which the untagged run skips
   # The temp folder of the tests is reached through a link, as on macOS (/var) and with a short name on Windows: a test
   # that compares a path as given with a resolved one fails here. The staged copy (export: public tests) runs without it.
-  "go: test|t=\$(mktemp -d) && mkdir \$t/real && ln -s real \$t/link && export TMPDIR=\$t/link CGO_ENABLED=1 && go test -race -count=1 ./... && go test -race -count=1 -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/; rc=\$?; rm -rf \$t; [ \$rc -eq 0 ]"
+  # The system's Git config is that of Git for Windows in one point, core.autocrlf: files that Git writes get CRLF.
+  "go: test|t=\$(mktemp -d) && mkdir \$t/real && ln -s real \$t/link && printf '[core]\n\tautocrlf = true\n' > \$t/gitconfig && export TMPDIR=\$t/link GIT_CONFIG_SYSTEM=\$t/gitconfig CGO_ENABLED=1 && go test -race -count=1 ./... && go test -race -count=1 -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/; rc=\$?; rm -rf \$t; [ \$rc -eq 0 ]"
   # The Rust hooks, setup items and README blocks on the real cargo, Clippy and rustfmt: the toolchain of the rust row
   # of harnesses/toolchains.txt, first on PATH. A missing tool or another version fails, never skips (build tag rusttools).
   # scripts/pinned-cargo-deny downloads the pinned cargo-deny once (needs the network then).

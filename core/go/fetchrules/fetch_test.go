@@ -670,6 +670,37 @@ func TestNoHome(t *testing.T) {
 	}
 }
 
+// TestFetchKeepsLineEndings: `git archive` writes the files as a checkout would, so the user's
+// settings, and on Windows the system's autocrlf, turn LF into CRLF, and the tree check then refuses them.
+func TestFetchKeepsLineEndings(t *testing.T) {
+	for _, tc := range []struct{ name, attributes, config string }{
+		{"core.autocrlf", "", "[core]\n\tautocrlf = true\n"},
+		{"core.eol with text=auto", "* text=auto\n", "[core]\n\teol = crlf\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gitEnvForTest(t)
+			cacheEnv(t)
+			files := map[string]string{"core/a.md": "x\ny\n"}
+			if tc.attributes != "" {
+				files[".gitattributes"] = tc.attributes
+			}
+			repo, sha := committed(t, files, "")
+			settings := filepath.Join(t.TempDir(), "gitconfig")
+			if err := os.WriteFile(settings, []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_CONFIG_SYSTEM", settings)
+			dest, err := fetcher{}.fetch(t.Context(), repo, sha, []string{"core"}, nil)
+			if err != nil {
+				t.Fatalf("fetch = %v, want the folder", err)
+			}
+			if got, err := os.ReadFile(filepath.Join(dest, "core", "a.md")); err != nil || string(got) != "x\ny\n" {
+				t.Errorf("core/a.md = %q, %v, want %q", got, err, "x\ny\n")
+			}
+		})
+	}
+}
+
 // A hook of the user is for the user's repositories: the calls in the cache clone run none, however
 // the hook is set, up to the hash of the files.
 func TestFetchRunsNoHookOfTheUser(t *testing.T) {

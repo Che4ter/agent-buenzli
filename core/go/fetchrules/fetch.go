@@ -136,10 +136,11 @@ func git(ctx context.Context, cwd string, args ...string) (string, error) {
 var readers = map[string]bool{"archive": true, "cat-file": true, "ls-remote": true, "ls-tree": true, "rev-parse": true}
 
 // gitWithin is git bounded by timeout instead of gitTimeout. No hook of the user runs: the
-// repository is the program's own, and a global hook is meant for the user's.
+// repository is the program's own, and a global hook is meant for the user's. Nor do the user's line
+// endings reach `git archive`, which writes files as a checkout does: the tree check needs them as stored.
 func gitWithin(ctx context.Context, timeout time.Duration, cwd string, args ...string) (string, error) {
 	if readers[args[0]] {
-		return gitWith(ctx, timeout, cwd, nil, gitEnv(), args...)
+		return gitWith(ctx, timeout, cwd, []string{"-c", "core.autocrlf=false", "-c", "core.eol=lf"}, gitEnv(), args...)
 	}
 	hooksOff, env, err := hooksOffFor(ctx, timeout, cwd, args)
 	if err != nil {
