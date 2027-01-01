@@ -523,7 +523,11 @@ func TestMovedHeadChangesNoFile(t *testing.T) {
 	gitIn(t, root, "reset", "-q", "--soft", "HEAD~1")
 	writeFile(t, filepath.Join(root, "lib/two.ex"), "two\n")
 	got := rel(root, Changed(t.Context(), event(root, model.PostShell, "s", "t"), env(data), []string{".ex"}))
-	if want := []string{"lib/two.ex"}; !slices.Equal(got, want) {
+	want := []string{"lib/two.ex"}
+	if runtime.GOOS == "windows" { // no time of a file's last change there: too many rather than too few
+		want = []string{"lib/dirty.ex", "lib/one.ex", "lib/two.ex"}
+	}
+	if !slices.Equal(got, want) {
 		t.Errorf("Changed = %q, want %q", got, want)
 	}
 }

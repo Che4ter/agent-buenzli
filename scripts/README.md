@@ -69,7 +69,8 @@ The test suites of this repo: what each covers and how to run it. `scripts/check
   - Tests: the first command needs cgo; the second runs the goldentest-tagged tests of the hook seams, which the untagged run skips. Both are in the gate suite `go: test` and CI's `go-checks` job. In the gate they run:
     - with `-count=1`, since the golden cases build the binary in a child process that the test cache does not see;
     - with `TMPDIR` reached through a link, which finds a test that compares a path as given with a resolved one before macOS or Windows does;
-    - with `core.autocrlf` on in the system's Git config, as Git for Windows has it.
+    - with `core.autocrlf` on in the system's Git config, as Git for Windows has it;
+    - without the user's Git config and without an identity, as in CI.
   - Slow Git: the tests with a fake Git once more with each of its starts 700 ms late (`FAKEGIT_SLOW_START`, the gate suite `go: slow Git`, not in CI). A test that gives a program a fixed time to start fails here before it fails on a busy Windows runner.
   - gofmt must print nothing. The gate suite `go: gofmt` also fails on gofmt's exit code and on an empty list; pinned by `scripts/test/test_check_suites.py`.
   - govulncheck is the gate suite `go: govulncheck`, also in CI's `go-checks` job. A reachable vulnerability fails it, and so does a missing network, on purpose: the vulnerability database is online only. The version is pinned by `scripts/test/test_toolchain_pins.py`.

@@ -22,13 +22,27 @@ import (
 // gitIn runs real git in dir with an isolated configuration.
 func gitIn(t *testing.T, dir string, args ...string) {
 	t.Helper()
+	if out, err := gitCommand(dir, args...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// gitCommand is a git in dir with an identity of its own and no settings of the user.
+func gitCommand(dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=demo", "GIT_AUTHOR_EMAIL=demo@example.invalid",
 		"GIT_COMMITTER_NAME=demo", "GIT_COMMITTER_EMAIL=demo@example.invalid")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
+	return cmd
+}
+
+// gitConflict runs a git that must stop at a conflict and not for another reason.
+func gitConflict(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	out, err := gitCommand(dir, args...).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "CONFLICT") {
+		t.Fatalf("git %v: %v, want a conflict\n%s", args, err, out)
 	}
 }
 
@@ -676,9 +690,7 @@ func TestLinesOfTheOtherCommitAreNotChanged(t *testing.T) {
 			gitIn(t, root, "checkout", "-q", "-")
 			write(t, filepath.Join(root, "both.ex"), strings.Replace(numbered(9), "line 5\n", "ours\n", 1))
 			gitIn(t, root, "commit", "-qam", "ours")
-			if err := exec.Command("git", "-C", root, command, "other").Run(); err == nil {
-				t.Fatalf("git %s met no conflict", command)
-			}
+			gitConflict(t, root, command, "other")
 			write(t, filepath.Join(root, "both.ex"), strings.Replace(numbered(9), "line 5\n", "ours\ntheirs\nresolved\n", 1))
 			write(t, filepath.Join(root, "new.ex"), "first\n"+numbered(3))
 			for name, want := range map[string]map[int]bool{"a.ex": set(), "both.ex": set(7), "new.ex": set(1)} {
@@ -792,9 +804,7 @@ func TestLinesOfTheOtherCommitInARenamedFile(t *testing.T) {
 	gitIn(t, root, "mv", "a.ex", "b.ex")
 	write(t, filepath.Join(root, "both.ex"), strings.Replace(numbered(9), "line 5\n", "ours\n", 1))
 	gitIn(t, root, "commit", "-qam", "ours")
-	if err := exec.Command("git", "-C", root, "merge", "other").Run(); err == nil {
-		t.Fatal("git merge met no conflict")
-	}
+	gitConflict(t, root, "merge", "other")
 	path := filepath.Join(root, "b.ex")
 	lines, all, err := LinesSinceHead(t.Context(), root, path, 10*time.Second)
 	wantLines(t, lines, all, err, set())
