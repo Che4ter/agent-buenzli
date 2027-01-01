@@ -18,7 +18,7 @@
         "url": "https://github.com/Che4ter/agent-buenzli-marketplace.git",
         "path": "claude/agent-buenzli",
         "ref": "main",
-        "sha": "c47d9c40c6217f33c9a19079ad030f02ce832eaa"
+        "sha": "e194bb6c1d108cd09b8272488c0393c10bb60e9c"
       },
       "description": "Language-free rule delivery and the hooks of each detected stack (Elixir: Credo on changed lines, setup check, skills; Go: gofmt, go vet and staticcheck; Rust: rustfmt and Clippy; Android: rules only, no hooks)."
     }
