@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -109,7 +108,7 @@ func TestRunWarnsWhenRulesAreIgnored(t *testing.T) {
 	cacheEnv(t)
 	t.Setenv("BUENZLI_CHECKOUT", "")
 	root := initRepo(t, ".claude/*\n!.claude/settings.json\n")
-	writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \"v1\"\nstacks = [\"android\"]\n[modules]\nandroid = [\"room\"]\n")
+	writeCfg(t, root, "repo = "+jsonStr(repo)+"\nref = \"v1\"\nstacks = [\"android\"]\n[modules]\nandroid = [\"room\"]\n")
 	code, out, errs := runMain(t, root)
 	want := "fetch-rules: warning: git ignores 6 generated file(s) (.claude/rules/core-input.md); colleagues will not get them: " + UnignoreAdvice + "\n"
 	if code != 0 || out != "rules: wrote 6 files\n" || errs != want {
@@ -148,7 +147,7 @@ func TestFetchRulesWarnsAboutGlobsWithoutAFile(t *testing.T) {
 		}
 	}
 	mustGit(t, root, "add", "api")
-	writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n"+
+	writeCfg(t, root, "repo = "+jsonStr(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n"+
 		"[code]\ngo = [\"api/**/*.go\", \"atuh/**/*.go\"]\n"+
 		"[overrides.\"go-style.md\"]\npaths = [\"/*.go\", \"apy/**\", \"gen/**\", \"{api,x}/*.go\"]\n")
 	const want = "fetch-rules: warning: no file of the project matches these globs of buenzli.toml, so they load no rule: " +
@@ -174,7 +173,7 @@ func TestFetchRulesKnowsTheFilesOfASubmodule(t *testing.T) {
 	mustGit(t, lib, "commit", "-q", "-m", "a")
 	root := initRepo(t, "")
 	mustGit(t, root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "sub")
-	writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n[code]\ngo = [\"sub/*.go\"]\n")
+	writeCfg(t, root, "repo = "+jsonStr(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n[code]\ngo = [\"sub/*.go\"]\n")
 	if code, _, errs := runMain(t, root); code != 0 || errs != "" {
 		t.Errorf("%d, stderr %q, want none", code, errs)
 	}

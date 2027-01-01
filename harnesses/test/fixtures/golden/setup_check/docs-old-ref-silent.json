@@ -43,7 +43,7 @@
         "exit": 0,
         "context": {
           "event": "SessionStart",
-          "contains": ["pins v0.4.0; this plugin supports 0.14 to 0.15"],
+          "contains": ["pins v0.4.0; this plugin supports 0.15 to 0.16"],
           "not_contains": ["core.docs"]
         }
       }

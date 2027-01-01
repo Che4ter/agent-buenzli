@@ -93,7 +93,7 @@ func Append(ctx context.Context, record map[string]any) {
 	record = line0
 	var line bytes.Buffer
 	enc := json.NewEncoder(&line)
-	enc.SetEscapeHTML(false) // no ASCII or HTML escaping (kept byte-identical with 0.4.0 output; tests pin it)
+	enc.SetEscapeHTML(false) // the log is read by people and tools, never as HTML
 	if enc.Encode(record) != nil {
 		return
 	}

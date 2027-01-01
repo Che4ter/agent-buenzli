@@ -6,8 +6,12 @@ defmodule Buenzli.Credo.IndexFromParams do
       check: """
       The browser sends any index it likes (WEB-20). `Enum.at/2`, `List.replace_at/3` and the
       others count a negative one from the end, so a forged `-1` edits the last item, and
-      `Enum.fetch!/2` raises on one that is too large. Parse it, then check
-      `0 <= i < length(list)`; or send the item's id and look that up.
+      `Enum.fetch!/2` raises on one that is too large. Send the item's id and look that up; in a
+      list that never changes, parse the index and check `0 <= i < length(list)`.
+
+      `List.delete_at` reports with a range check too: the list changes, and a second click that
+      leaves before the answer to the first still has the old position, so it removes another row
+      than the one clicked. Give each row a key, send the key and find the row by it.
 
       Reads `handle_event/3`: the index argument of `Enum.at`, `fetch`, `fetch!` and
       `List.replace_at`, `delete_at`, `update_at`, `insert_at`, `pop_at`, when it is a param, or
@@ -19,16 +23,22 @@ defmodule Buenzli.Credo.IndexFromParams do
       (`valid_index?(i, items)`), or an `Enum.any?` whose function reads it, counts as the range
       check anywhere in the clause, whatever its bounds; `==` and `is_integer/1` do not.
 
+      For `List.delete_at` none of these counts, and a position stays one through `max` and `min`.
+      Two cases are fine. A list that the same event brings (`params["rows"]`) needs the range
+      check only. Where the event brings the version of the list and the server compares it
+      first, as for a drag, the check cannot see that: mark the line.
+
       A param that a call hands to a function of the project is followed into it, up to four
       calls deep, by the module's name, a `defdelegate` or an `import` written in the file. An
       index used in another file is reported at the line of the call in this one, with the name of
       the function; the marker stands there. A `handle_event/3` that is called is read in
       its own file.
 
-      Not seen: a param inside a map, list or tuple argument, or put into the socket first; a call
-      of a function that is not in the run (the one-file hook knows one file), that a `use` brings
-      in, or through a dynamic module; a parser that parses with another function of its own; and
-      a list index used elsewhere (`elem/2`, `Enum.slice/3`).
+      Not seen: a range-checked position in any function but `List.delete_at`, though the list may
+      have changed there too; a param inside a map, list or tuple argument, or put into the socket
+      first; a call of a function that is not in the run (the one-file hook knows one file), that a
+      `use` brings in, or through a dynamic module; a parser that parses with another function of
+      its own; and a list index used elsewhere (`elem/2`, `Enum.slice/3`).
       See "Credo on changed files only" in the package README.
 
       Marker: `# index-ok: <reason>`.
@@ -61,6 +71,8 @@ defmodule Buenzli.Credo.IndexFromParams do
   @hands_on [:__block__, :{}, :elem, :to_string, :returned, :if, :unless, :is_integer, :is_nil] ++
               [:||, :&&, :!, :and, :or, :not, :==, :!=, :===, :!==, :+, :-]
   @ranges [:<, :<=, :>, :>=, :in]
+  # What else a helper may do with a number that is still a position afterwards.
+  @bounds_it @ranges ++ [:max, :min]
   @blocks [:do, :else, :rescue, :catch, :after]
 
   # How many calls deep an index is followed from `handle_event/3`.
@@ -89,26 +101,35 @@ defmodule Buenzli.Credo.IndexFromParams do
       checked: MapSet.new(),
       depth: @max_depth,
       seen: MapSet.new(),
-      helper: false
+      helper: false,
+      # whether this pass looks for the removals from a list of the server, range-checked or not
+      removal: false
     }
 
     for clause <- Map.get(functions, {:handle_event, 3}, []),
         {line, {trigger, place}} <- event_hits(clause, env),
         not Common.marked?(lines, line, ["index"], previous_line: false) do
-      message =
-        "WEB-20: #{trigger}#{place && " in " <> place} takes an index from the browser; " <>
-          "check `0 <= i < length(list)` first, or look the item up by its id"
-
-      Common.issue(issue_meta, __MODULE__, message, line, trigger)
+      Common.issue(issue_meta, __MODULE__, message(trigger, place), line, trigger)
     end
     |> Common.finish(__MODULE__, source_file, issue_meta)
   end
 
+  defp message("List.delete_at" = trigger, place) do
+    "WEB-20: #{trigger}#{place && " in " <> place} removes a row by a position from the browser; " <>
+      "after a quick second click that is another row, in range or not: " <>
+      "send the row's key and find the row by it, or compare the list's version and mark the line"
+  end
+
+  defp message(trigger, place) do
+    "WEB-20: #{trigger}#{place && " in " <> place} takes an index from the browser; " <>
+      "look the item up by its id, or check `0 <= i < length(list)` first if the list never changes"
+  end
+
   # Whether the clauses of a function parse a number and only hand it on: what they return is
   # still the param they got. One that knows a bound, or gives the number to any other call, does
-  # not.
+  # not, except for a removal.
   defp parser?(clauses, env) do
-    if collect(Enum.map(clauses, &[&1.guard, &1.body]), &bound/1) == [] do
+    if env.removal or collect(Enum.map(clauses, &[&1.guard, &1.body]), &bound/1) == [] do
       uses = Enum.flat_map(clauses, &uses(&1, %{env | helper: true}))
       :returned in uses and :given not in uses
     else
@@ -147,12 +168,14 @@ defmodule Buenzli.Credo.IndexFromParams do
 
   defp bounds?(name), do: name in [:max, :min, :clamp] or predicate?(name)
 
-  defp event_hits(%{args: [_event, params, _socket]} = clause, env),
-    do: hits(clause, MapSet.new(Calls.pattern_vars(params)), env)
+  defp event_hits(%{args: [_event, params, _socket]} = clause, env) do
+    names = MapSet.new(Calls.pattern_vars(params))
+    Enum.flat_map([false, true], &hits(clause, names, %{env | removal: &1}))
+  end
 
   # The index calls that get one of `names` unchecked, in the clause or in a function it calls.
   defp hits(clause, names, env) do
-    checked = range_checked([clause.guard, clause.body])
+    checked = range_checked([clause.guard, clause.body], env)
     {_names, found} = walk(clause.body, {names, []}, %{env | checked: checked})
 
     for {line, trigger, index} <- found,
@@ -202,7 +225,7 @@ defmodule Buenzli.Credo.IndexFromParams do
   # The index calls in `clauses` that get one of the arguments at the places `given`.
   defp used(clauses, args, given, env) do
     taken = for clause <- clauses, {:ok, taken} <- [taken(clause, args)], do: {clause, taken}
-    given = given -- Enum.flat_map(taken, &checked_places/1)
+    given = given -- Enum.flat_map(taken, &checked_places(&1, env))
 
     Enum.flat_map(taken, fn {clause, taken} ->
       names = given |> Enum.map(&Enum.at(taken, &1)) |> Calls.pattern_vars() |> MapSet.new()
@@ -235,8 +258,8 @@ defmodule Buenzli.Credo.IndexFromParams do
 
   # The places whose argument a clause checks: `def move(s, i) when i < 0` speaks for the clauses
   # after it too.
-  defp checked_places({clause, taken}) do
-    checked = range_checked([clause.guard, clause.body])
+  defp checked_places({clause, taken}, env) do
+    checked = range_checked([clause.guard, clause.body], env)
 
     for {{name, _, ctx}, i} <- Enum.with_index(taken),
         is_atom(ctx) and MapSet.member?(checked, name),
@@ -332,7 +355,7 @@ defmodule Buenzli.Credo.IndexFromParams do
     acc = walk(form, acc, env)
     {names, found} = walk(args, acc, env)
 
-    case indexed(node, env) do
+    case indexed(node, names, env) do
       {_line, _trigger, index} = hit ->
         {names, if(any_param?(index, names, env), do: [hit | found], else: found)}
 
@@ -383,29 +406,33 @@ defmodule Buenzli.Credo.IndexFromParams do
   end
 
   # In a helper: every use of a value that is more than handing it on.
-  defp indexed({:returned, _, [value]}, %{helper: true}), do: {nil, :returned, value}
+  defp indexed({:returned, _, [value]}, _names, %{helper: true}), do: {nil, :returned, value}
 
-  defp indexed({form, _, [_ | _] = args} = node, %{helper: true} = env) do
+  defp indexed({form, _, [_ | _] = args} = node, _names, %{helper: true} = env) do
     case Calls.named_call(node, env.aliases) do
       {:remote, mod, fun, _arity, _line} when is_binary(mod) ->
         if not Calls.call_matches?(mod, fun, @passes), do: {nil, :given, args}
 
       _other ->
-        if form not in @hands_on, do: {nil, :given, args}
+        if form not in @hands_on and not (env.removal and bounds_it?(form)),
+          do: {nil, :given, args}
     end
   end
 
-  defp indexed(_node, %{helper: true}), do: nil
+  defp indexed(_node, _names, %{helper: true}), do: nil
 
-  defp indexed(node, env) do
+  defp indexed(node, names, env) do
     with {:remote, mod, fun, arity, line} when arity > 1 <- Calls.named_call(node, env.aliases),
          true <- fun in Map.get(@indexed, mod, []),
-         {_, _, [_list, index | _]} <- node do
+         {_, _, [list, index | _]} <- node,
+         true <- env.removal == (fun == :delete_at and not param?(list, names, env)) do
       {line, {"#{mod}.#{fun}", nil}, index}
     else
       _ -> nil
     end
   end
+
+  defp bounds_it?(form), do: form in @bounds_it or (is_atom(form) and predicate?(form))
 
   defp any_param?(args, names, env) when is_list(args),
     do: Enum.any?(args, &param?(&1, names, env))
@@ -421,6 +448,9 @@ defmodule Buenzli.Credo.IndexFromParams do
   defp param?({:=, _, [_pattern, value]}, names, env), do: param?(value, names, env)
 
   defp param?({op, _, [left, right]}, names, env) when op in [:+, :-, :||],
+    do: param?(left, names, env) or param?(right, names, env)
+
+  defp param?({form, _, [left, right]}, names, %{removal: true} = env) when form in [:max, :min],
     do: param?(left, names, env) or param?(right, names, env)
 
   defp param?({form, _, [value | _]}, names, env) when form in [:to_string, :elem],
@@ -455,7 +485,10 @@ defmodule Buenzli.Credo.IndexFromParams do
     end
   end
 
-  defp range_checked(ast) do
+  # The variables that the code checks a range of; none where that does not help.
+  defp range_checked(_ast, %{removal: true}), do: MapSet.new()
+
+  defp range_checked(ast, _env) do
     ast
     |> collect(fn
       {op, _, [left, right]} when op in @ranges -> [vars(left), vars(right)]

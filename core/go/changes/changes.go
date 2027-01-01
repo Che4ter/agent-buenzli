@@ -14,9 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -29,13 +27,10 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
 // LookupError says the changed lines could not be looked up, or the file could not be read.
-// Detail is the hook log's "detail" value: a git timeout, a failed git, or the name of a read error. The names
-// (IsADirectoryError, UnicodeDecodeError, FileNotFoundError, ...) are kept byte-identical with
-// 0.4.0 output; tests pin them, so they never take Go names. Kind is the Go side of the same failure.
+// Detail is the hook log's "detail" value: a git timeout, a failed git, or the kind of a read error.
 type LookupError struct {
 	Detail string
 	kind   errkind.Kind // set with Detail where the error is built
@@ -276,7 +271,7 @@ func renames(ctx context.Context, root string, timeout time.Duration) map[string
 // addedLines is the lines of the new file that the hunks of diff cover.
 func addedLines(diff []byte) map[int]bool {
 	lines := map[int]bool{}
-	for _, line := range pycompat.SplitLinesBytes(diff) {
+	for line := range bytes.Lines(diff) {
 		m := hunk.FindSubmatch(line)
 		if m == nil {
 			continue
@@ -302,41 +297,17 @@ func addedLines(diff []byte) map[int]bool {
 // unreadable one.
 const MaxTextBytes = 16 * 1024 * 1024
 
-// readText reads a file as strict UTF-8 with universal newlines ("\r\n" and "\r" become "\n";
-// kept byte-identical with 0.4.0 output, tests pin it).
+// readText reads a file as strict UTF-8, every line end as "\n".
 func readText(path string) (string, error) {
 	data, err := fileio.Read(path, MaxTextBytes)
-	var big *fileio.TooLargeError
-	switch {
-	case errors.As(err, &big):
-		return "", &LookupError{Detail: "FileTooLarge", kind: errkind.TooLarge}
-	case errors.Is(err, fileio.ErrNotRegular):
-		if st, serr := os.Stat(path); serr == nil && st.IsDir() {
-			return "", &LookupError{Detail: "IsADirectoryError", kind: errkind.NotRegular}
-		}
-		return "", &LookupError{Detail: "NotARegularFile", kind: errkind.NotRegular}
+	if err == nil && !utf8.Valid(data) {
+		err = errkind.NotUTF8(path, data)
 	}
 	if err != nil {
-		// a folder never gets here: fileio.Read reports it as ErrNotRegular on every OS (above)
-		name, kind := pythonErrorName(err, path)
-		return "", &LookupError{Detail: name, kind: kind}
+		kind := errkind.Of(err)
+		return "", &LookupError{Detail: string(kind), kind: kind}
 	}
-	if !utf8.Valid(data) {
-		return "", &LookupError{Detail: "UnicodeDecodeError", kind: errkind.Decode}
-	}
-	return pycompat.UniversalNewlines(string(data)), nil
-}
-
-// pythonErrorName is the Python exception name the hook log carries for a read error (kept
-// byte-identical with 0.4.0 output; tests pin it), and its kind.
-func pythonErrorName(err error, path string) (string, errkind.Kind) {
-	switch {
-	case fileio.IsNotExist(err, path): // a path below a file is OSError, as on Linux (ENOTDIR)
-		return "FileNotFoundError", errkind.NotFound
-	case errors.Is(err, fs.ErrPermission):
-		return "PermissionError", errkind.Permission
-	}
-	return "OSError", errkind.IO
+	return fileio.Newlines(string(data)), nil
 }
 
 // ChangedLines returns the changed lines of one edited file: the added ones of the diff against HEAD (at

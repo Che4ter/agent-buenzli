@@ -132,13 +132,16 @@ func rel(root string, files []string) []string {
 	return out
 }
 
-func TestStateNameIsTheHashOfTheJSONArray(t *testing.T) {
-	// sha256 of the JSON array [root, session_id, tool_use_id]
-	if got := StateName("/tmp/demo_app", "s1", "t1"); got != "55ed0e01368d03804ca01cb591682643de173ac91173baaa85539bd569a329bc" {
-		t.Errorf("state name %s", got)
+// TestStateName: one name per (root, session, call), whatever way the root is written.
+func TestStateName(t *testing.T) {
+	name := StateName("/tmp/demo_app", "s1", "t1")
+	if got := StateName("/tmp//demo_app/", "s1", "t1"); got != name {
+		t.Errorf("StateName of the root written another way = %q, want %q", got, name)
 	}
-	if got := StateName("/tmp/démo app", "sé1", "t1"); got != "ed1972c57dd437899931eb2f1671da971f740a648a89db6c2de3a1157861d4b0" {
-		t.Errorf("non-ASCII state name %s", got)
+	for _, c := range [][3]string{{"/tmp/demo", "s1", "t1"}, {"/tmp/demo_app", "s2", "t1"}, {"/tmp/demo_app", "s1", "t2"}, {"/tmp/demo_app", "s1t1", ""}} {
+		if got := StateName(c[0], c[1], c[2]); got == name {
+			t.Errorf("StateName(%q) is the name of another call", c)
+		}
 	}
 }
 

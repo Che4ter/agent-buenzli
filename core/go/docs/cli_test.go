@@ -50,13 +50,13 @@ func TestUnreadableConfigIsAConfigError(t *testing.T) {
 	put(t, root, "buenzli.toml", "\xff")
 	var out, errOut bytes.Buffer
 	if code := testOptions.Main(t.Context(), []string{"check", "--root", root}, &out, &errOut); code != 2 ||
-		errOut.String() != "buenzli docs check: UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\n" {
+		errOut.String() != "buenzli docs check: buenzli.toml is not UTF-8 text (byte 1)\n" {
 		t.Errorf("check: exit %d, out %q, err %q", code, out.String(), errOut.String())
 	}
 	out.Reset()
 	errOut.Reset()
 	if code := testOptions.Main(t.Context(), []string{"inventory", "--root", root, "--json"}, &out, &errOut); code != 0 ||
-		!strings.Contains(out.String(), "UnicodeDecodeError") {
+		!strings.Contains(out.String(), "buenzli.toml is not UTF-8 text") {
 		t.Errorf("inventory: exit %d, out %q, err %q", code, out.String(), errOut.String())
 	}
 }

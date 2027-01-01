@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
 )
@@ -57,6 +59,15 @@ func configHooks(t *testing.T, repo, scope, name, marker string) {
 	}
 }
 
+// opened is one Git call in dir, opened for it.
+func opened(ctx context.Context, dir string, args ...string) (string, error) {
+	r, err := openRepository(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	return r.git(ctx, args...)
+}
+
 func TestHooksDoNotRun(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -93,7 +104,7 @@ func TestHooksDoNotRun(t *testing.T) {
 			tc.setup(t, repo, hooks, marker)
 			writingCalls(t, repo, func(dir string, args ...string) {
 				t.Helper()
-				if _, err := git(t.Context(), dir, args...); err != nil {
+				if _, err := opened(t.Context(), dir, args...); err != nil {
 					t.Fatal(err)
 				}
 			})
@@ -101,6 +112,40 @@ func TestHooksDoNotRun(t *testing.T) {
 				t.Errorf("hooks ran: %q (%v)", got, err)
 			}
 		})
+	}
+}
+
+// The project's own tools run between the first Git call and the commit, and can bring a hook.
+func TestHookThatTheMoveBrings(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	p, o := stackProject(t, nil)
+	o.Movers["stack"] = &fakeMover{pin: "v0.7.0", move: func(m Move) (Moved, error) {
+		configHooks(t, p.top, "--global", "brought", marker)
+		return Moved{Paths: []string{"pin.txt"}}, os.WriteFile(filepath.Join(m.Root, "pin.txt"), nil, 0o600)
+	}}
+	if got, err := p.run(t, t.Context(), o); err != nil || got.Branch != branch080 {
+		t.Errorf("Run = %+v, %v, want the branch", got, err)
+	}
+	if got, err := os.ReadFile(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("hooks ran: %q (%v)", got, err)
+	}
+}
+
+// A line end in a folder's name does not mix up the answers about the place.
+func TestLookInAFolderWithALineEnd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no line end in a name")
+	}
+	repo := refreshtest.Fixture(t)
+	root := filepath.Join(repo, "a\nb")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(refreshtest.Git(t, repo, "rev-parse", "HEAD"))
+	top := strings.TrimSpace(refreshtest.Git(t, repo, "rev-parse", "--show-toplevel"))
+	want := place{root: root, top: top, rel: "a\nb", head: head, on: "main"}
+	if got, err := look(t.Context(), root); err != nil || got != want {
+		t.Errorf("look = %+v, %v, want %+v", got, err, want)
 	}
 }
 
@@ -126,7 +171,7 @@ func TestMarkingHooksRun(t *testing.T) {
 	})
 	t.Run("in the configuration", func(t *testing.T) {
 		repo, marker := refreshtest.Fixture(t), filepath.Join(t.TempDir(), "ran")
-		needConfigHooks(t, repo)
+		gitruntest.NeedConfigHooks(t, repo)
 		configHooks(t, repo, "--local", "lint", marker)
 		configHooks(t, repo, "--local", "Spell.check=de x", marker)
 		configHooks(t, repo, "--global", "everywhere", marker)
@@ -134,16 +179,45 @@ func TestMarkingHooksRun(t *testing.T) {
 	})
 }
 
-// needConfigHooks skips the test when this Git knows no hooks in its configuration (before 2.54).
-func needConfigHooks(t *testing.T, repo string) {
-	t.Helper()
-	const usage = 129 // the exit code for an unknown subcommand; no hook is 1
-	_, _, code, err := gitrun.RunEnv(t.Context(), repo, nil, []string{"hook", "list", "pre-commit"}, gitTimeout)
+// In a partial clone the plan's read of a file fetches it, and Git starts hooks for a fetch.
+func TestPlanOfAPartialCloneRunsNoHook(t *testing.T) {
+	origin := refreshtest.Fixture(t)
+	if err := os.WriteFile(filepath.Join(origin, "buenzli.toml"), []byte("stacks = []\nrepo = \"x\"\nref = \"v0.7.0\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refreshtest.Git(t, origin, "add", "buenzli.toml")
+	refreshtest.Git(t, origin, "commit", "-qm", "pin")
+	refreshtest.Git(t, origin, "config", "uploadpack.allowFilter", "true")
+	clone := func() (dir, marker string) {
+		t.Helper()
+		dir = filepath.Join(t.TempDir(), "clone")
+		url := "file://" + filepath.ToSlash(origin)
+		if runtime.GOOS == "windows" {
+			url = "file:///" + filepath.ToSlash(origin)
+		}
+		refreshtest.Git(t, origin, "clone", "-q", "--no-checkout", "--filter=blob:none", url, dir)
+		_, marker = markingHooks(t, dir)
+		return dir, marker
+	}
+	control, marker := clone()
+	refreshtest.Git(t, control, "show", "HEAD:buenzli.toml")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the control: no hook ran for a read that fetches: %v", err)
+	}
+	dir, marker := clone()
+	at, err := look(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code == usage {
-		t.Skip("this Git has no hooks in its configuration")
+	top, err := openRepository(t.Context(), at.top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := (Options{}).plan(t.Context(), top, at, "v0.8.0"); err != nil || plan.Pin.Version != "v0.7.0" {
+		t.Errorf("plan = %+v, %v, want the pin v0.7.0", plan, err)
+	}
+	if got, err := os.ReadFile(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("hooks ran: %q (%v)", got, err)
 	}
 }
 
@@ -151,8 +225,8 @@ func needConfigHooks(t *testing.T, repo string) {
 func TestUnreadableHookSettings(t *testing.T) {
 	repo := refreshtest.Fixture(t)
 	fakegit.Install(t, fakegit.Rule{Sub: "config", Exit: 3})
-	if out, err := git(t.Context(), repo, "rev-parse", "HEAD"); err == nil || !strings.HasPrefix(err.Error(), "git rev-parse: git cannot read its configuration: ") {
-		t.Errorf("git = %q, %v, want an error that names the configuration", out, err)
+	if _, err := openRepository(t.Context(), repo); !errors.Is(err, gitrun.ErrConfig) || !strings.HasPrefix(err.Error(), "open the repository of "+repo+": git cannot read its configuration: ") {
+		t.Errorf("openRepository = %v, want an error that names the configuration", err)
 	}
 }
 
@@ -178,7 +252,7 @@ func TestGitSettings(t *testing.T) {
 		{"a path is no pattern", "", []string{"ls-files", "--", "*.txt"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := git(t.Context(), repo, tc.args...)
+			got, err := opened(t.Context(), repo, tc.args...)
 			if err != nil || got != tc.want {
 				t.Errorf("git(%q) = %q, %v, want %q, nil", tc.args, got, err, tc.want)
 			}
@@ -194,14 +268,14 @@ func TestForeignGitEnv(t *testing.T) {
 	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
 	t.Setenv("GIT_WORK_TREE", other)
 	for _, args := range [][]string{{"add", "untracked.txt"}, {"commit", "-m", "added"}} {
-		if _, err := git(t.Context(), repo, args...); err != nil {
+		if _, err := opened(t.Context(), repo, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if diff := cmp.Diff(before, refreshtest.Snapshot(t, other)); diff != "" {
 		t.Errorf("the other repository changed (-before +after):\n%s", diff)
 	}
-	top, err := git(t.Context(), repo, "log", "-1", "--format=%s")
+	top, err := opened(t.Context(), repo, "log", "-1", "--format=%s")
 	if err != nil || top != "added\n" {
 		t.Errorf("last commit of the given folder = %q, %v, want \"added\\n\"", top, err)
 	}
@@ -210,15 +284,19 @@ func TestForeignGitEnv(t *testing.T) {
 func TestGitFailures(t *testing.T) {
 	repo := refreshtest.Fixture(t)
 	t.Run("git's message and the subcommand", func(t *testing.T) {
-		out, err := git(t.Context(), repo, "--no-optional-locks", "-c", "x.y=z", "rev-parse", "--verify", "no-such-ref")
+		out, err := opened(t.Context(), repo, "--no-optional-locks", "-c", "x.y=z", "rev-parse", "--verify", "no-such-ref")
 		if out != "" || err == nil || !strings.HasPrefix(err.Error(), "git rev-parse failed: fatal: ") || strings.HasSuffix(err.Error(), "\n") {
 			t.Errorf("git = %q, %v, want git rev-parse failed: fatal: ...", out, err)
 		}
 	})
 	t.Run("a cancelled context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
+		r, err := openRepository(ctx, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
 		cancel()
-		_, err := git(ctx, repo, "--no-optional-locks", "rev-parse", "HEAD")
+		_, err = r.git(ctx, "--no-optional-locks", "rev-parse", "HEAD")
 		if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "git rev-parse: ") {
 			t.Errorf("git = %v, want git rev-parse: context canceled", err)
 		}

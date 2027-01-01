@@ -19,8 +19,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 )
 
 // gitEnvForTest gives git an identity and no user or system config; the tests use local repos only.
@@ -38,7 +39,7 @@ func gitEnvForTest(t *testing.T) {
 	}
 }
 
-func mustGit(t *testing.T, dir string, args ...string) string {
+func mustGit(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
@@ -52,17 +53,7 @@ func mustGit(t *testing.T, dir string, args ...string) string {
 // tinyRepo is a one-commit playbook with a core/ folder; it returns the repo and the commit sha.
 func tinyRepo(t *testing.T) (string, string) {
 	t.Helper()
-	repo := filepath.Join(t.TempDir(), "pb")
-	if err := os.MkdirAll(filepath.Join(repo, "core"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, "core", "a.md"), []byte("x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mustGit(t, repo, "init", "-q", "-b", "main")
-	mustGit(t, repo, "add", "-A")
-	mustGit(t, repo, "commit", "-q", "-m", "c")
-	return repo, mustGit(t, repo, "rev-parse", "HEAD")
+	return committed(t, map[string]string{"core/a.md": "x\n"}, "")
 }
 
 func cacheEnv(t *testing.T) string {
@@ -298,24 +289,23 @@ func TestTarFilterRefusals(t *testing.T) {
 		h    []tar.Header
 		want string
 	}{
-		{"parent traversal", []tar.Header{{Name: "../evil.md", Typeflag: tar.TypeReg, Mode: 0o644}}, "OutsideDestinationError"},
-		{"nested traversal", []tar.Header{{Name: "a/../../evil.md", Typeflag: tar.TypeReg, Mode: 0o644}}, "OutsideDestinationError"},
-		{"absolute symlink", []tar.Header{{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}}, "AbsoluteLinkError"},
-		{"symlink out", []tar.Header{{Name: "d/l", Typeflag: tar.TypeSymlink, Linkname: "../../x"}}, "LinkOutsideDestinationError"},
-		{"absolute hardlink", []tar.Header{{Name: "h", Typeflag: tar.TypeLink, Linkname: "/etc/passwd"}}, "AbsoluteLinkError"},
-		{"hardlink out", []tar.Header{{Name: "h", Typeflag: tar.TypeLink, Linkname: "../x"}}, "LinkOutsideDestinationError"},
-		{"fifo", []tar.Header{{Name: "f", Typeflag: tar.TypeFifo, Mode: 0o644}}, "SpecialFileError"},
-		{"char device", []tar.Header{{Name: "c", Typeflag: tar.TypeChar, Mode: 0o644}}, "SpecialFileError"},
+		{"parent traversal", []tar.Header{{Name: "../evil.md", Typeflag: tar.TypeReg, Mode: 0o644}}, "outside the destination"},
+		{"nested traversal", []tar.Header{{Name: "a/../../evil.md", Typeflag: tar.TypeReg, Mode: 0o644}}, "outside the destination"},
+		{"absolute symlink", []tar.Header{{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}}, "is a link to an absolute path"},
+		{"symlink out", []tar.Header{{Name: "d/l", Typeflag: tar.TypeSymlink, Linkname: "../../x"}}, "would link to"},
+		{"absolute hardlink", []tar.Header{{Name: "h", Typeflag: tar.TypeLink, Linkname: "/etc/passwd"}}, "is a link to an absolute path"},
+		{"hardlink out", []tar.Header{{Name: "h", Typeflag: tar.TypeLink, Linkname: "../x"}}, "would link to"},
+		{"fifo", []tar.Header{{Name: "f", Typeflag: tar.TypeFifo, Mode: 0o644}}, "is a special file"},
+		{"char device", []tar.Header{{Name: "c", Typeflag: tar.TypeChar, Mode: 0o644}}, "is a special file"},
 		{"write through a link", []tar.Header{
 			{Name: "d", Typeflag: tar.TypeSymlink, Linkname: "."},
 			{Name: "d/../../x", Typeflag: tar.TypeReg, Mode: 0o644},
-		}, "OutsideDestinationError"},
+		}, "outside the destination"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dest := filepath.Join(t.TempDir(), "out")
 			err := extractTar(archive(t, c.h...), dest)
-			var py *uncaughtError
-			if err == nil || !asUncaught(err, &py) || py.Name != c.want {
+			if err == nil || !strings.Contains(err.Error(), c.want) || errkind.Of(err) != errkind.Refused {
 				t.Errorf("%s: got %v, want %s", c.name, err, c.want)
 			}
 			if _, err := os.Lstat(filepath.Join(filepath.Dir(dest), "evil.md")); err == nil {
@@ -325,14 +315,14 @@ func TestTarFilterRefusals(t *testing.T) {
 	}
 }
 
-func TestTarFilterMessagesAreThoseOfPython(t *testing.T) {
+func TestTarFilterMessages(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "out")
 	err := extractTar(archive(t, tar.Header{Name: "l", Typeflag: tar.TypeSymlink, Linkname: "/etc/x"}), dest)
-	if err == nil || err.Error() != "AbsoluteLinkError: 'l' is a link to an absolute path" {
+	if err == nil || err.Error() != `archive member "l" is a link to an absolute path` {
 		t.Errorf("got %v", err)
 	}
 	err = extractTar(archive(t, tar.Header{Name: "f", Typeflag: tar.TypeFifo, Mode: 0o644}), dest)
-	if err == nil || err.Error() != "SpecialFileError: 'f' is a special file" {
+	if err == nil || err.Error() != `archive member "f" is a special file` {
 		t.Errorf("got %v", err)
 	}
 }
@@ -403,7 +393,7 @@ func TestTarFilterLinkLoop(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need a privilege on Windows")
 	}
-	dest := filepath.Join(t.TempDir(), "out")
+	dest := filepath.Join(fileio.Real(t.TempDir()), "out")
 	err := extractTar(archive(t,
 		tar.Header{Name: "a", Typeflag: tar.TypeSymlink, Linkname: "b"},
 		tar.Header{Name: "b", Typeflag: tar.TypeSymlink, Linkname: "a"},
@@ -436,19 +426,19 @@ func TestTarFilterSubfolderLinkedOutside(t *testing.T) {
 	}{
 		{"file below the link", tar.Header{Name: "rules/x.md", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2},
 			func(o string) string {
-				return "OutsideDestinationError: 'rules/x.md' would be extracted to " + pycompat.ReprString(filepath.Join(o, "x.md")) + ", which is outside the destination"
+				return fmt.Sprintf("archive member %q would be extracted to %q, which is outside the destination", "rules/x.md", filepath.Join(o, "x.md"))
 			}},
 		{"folder below the link", tar.Header{Name: "rules/sub/", Typeflag: tar.TypeDir, Mode: 0o755},
 			func(o string) string {
-				return "OutsideDestinationError: 'rules/sub' would be extracted to " + pycompat.ReprString(filepath.Join(o, "sub")) + ", which is outside the destination"
+				return fmt.Sprintf("archive member %q would be extracted to %q, which is outside the destination", "rules/sub", filepath.Join(o, "sub"))
 			}},
 		{"symlink below the link", tar.Header{Name: "rules/l", Typeflag: tar.TypeSymlink, Linkname: "x.md"},
 			func(o string) string {
-				return "OutsideDestinationError: 'rules/l' would be extracted to " + pycompat.ReprString(filepath.Join(o, "l")) + ", which is outside the destination"
+				return fmt.Sprintf("archive member %q would be extracted to %q, which is outside the destination", "rules/l", filepath.Join(o, "l"))
 			}},
 		{"hardlink to a file below the link", tar.Header{Name: "h", Typeflag: tar.TypeLink, Linkname: "rules/keep.md"},
 			func(o string) string {
-				return "LinkOutsideDestinationError: 'h' would link to " + pycompat.ReprString(filepath.Join(o, "keep.md")) + ", which is outside the destination"
+				return fmt.Sprintf("archive member %q would link to %q, which is outside the destination", "h", filepath.Join(o, "keep.md"))
 			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -551,30 +541,16 @@ func TestInside(t *testing.T) {
 	for _, rel := range []string{"link/x.md", "../x", "a/../../x"} {
 		t.Run(rel, func(t *testing.T) {
 			err := inside(base, rel)
-			if err == nil || !strings.Contains(err.Error(), "resolves outside "+fileio.Lenient(base)) || !strings.HasPrefix(err.Error(), "path "+pycompat.ReprString(rel)) {
+			if err == nil || !strings.Contains(err.Error(), "resolves outside "+fileio.Lenient(base)) || !strings.HasPrefix(err.Error(), fmt.Sprintf("path %q", rel)) {
 				t.Errorf("inside(%q): %v", rel, err)
 			}
 		})
 	}
 }
 
-// TestSplitLinesAsFetchRulesReadsIt: fetch-rules splits git output and README text with
-// pycompat.SplitLines, the one line splitter; "\r\n" is one break.
-func TestSplitLinesAsFetchRulesReadsIt(t *testing.T) {
-	got := pycompat.SplitLines("a\r\nb\rc\x0bd e\n")
-	if strings.Join(got, "|") != "a|b|c|d|e" {
-		t.Errorf("%q", got)
-	}
-	if got := pycompat.SplitLines(""); len(got) != 0 {
-		t.Errorf("%q", got)
-	}
-}
-
 var errNotEmpty = syscall.ENOTEMPTY
 
 func asError(err error, target **Error) bool { return errors.As(err, target) }
-
-func asUncaught(err error, target **uncaughtError) bool { return errors.As(err, target) }
 
 func TestCacheRootWithoutHOMEIsNotRelative(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", "")
@@ -775,8 +751,52 @@ func TestFetchInAProjectWithABrokenRepository(t *testing.T) {
 	if _, err := fetch(t.Context(), repo, sha, []string{"core"}, nil); err != nil {
 		t.Errorf("fetch = %v, want the folder", err)
 	}
-	var refused *Error
-	if _, err := git(t.Context(), "", "ls-remote", "--", repo); !errors.As(err, &refused) || !strings.HasPrefix(err.Error(), "git ls-remote -- failed: git cannot read its configuration: ") {
-		t.Errorf("git ls-remote = %v, want an *Error that names git's configuration", err)
+	for sub, want := range map[string]string{
+		"ls-remote": "git ls-remote -- failed: fatal: ",
+		"fetch":     "git fetch -- failed: git cannot read its configuration: ", // asks for hooks first
+	} {
+		var refused *Error
+		if _, err := git(t.Context(), "", sub, "--", repo); !errors.As(err, &refused) || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("git %s = %v, want an *Error that starts with %q", sub, err, want)
+		}
+	}
+}
+
+// The readers start no hook in a repository that holds its objects; the commit beside them shows
+// that the hooks of this test do start.
+func TestReadersStartNoHook(t *testing.T) {
+	gitEnvForTest(t)
+	repo, sha := tinyRepo(t)
+	gitruntest.NeedConfigHooks(t, repo)
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	mustGit(t, repo, "config", "hook.mark.command", "echo ran >> '"+filepath.ToSlash(marker)+"'; true")
+	for _, event := range []string{ // githooks(5) of Git 2.98.0, without those of a server, git am and git p4
+		"pre-commit", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
+		"pre-push", "reference-transaction", "pre-auto-gc", "post-rewrite", "post-index-change",
+	} {
+		mustGit(t, repo, "config", "--add", "hook.mark.event", event)
+	}
+	ran := func(args ...string) bool {
+		t.Helper()
+		mustGit(t, repo, args...)
+		return os.Remove(marker) == nil
+	}
+	if !ran("commit", "-q", "--allow-empty", "-m", "c") {
+		t.Fatal("the control: no hook ran for a commit")
+	}
+	calls := map[string][]string{
+		"archive":   {"archive", "--format=tar", "-o", filepath.Join(dir, "a.tar"), sha, "core"},
+		"cat-file":  {"cat-file", "-e", sha + "^{commit}"},
+		"ls-remote": {"ls-remote", "--", repo},
+		"ls-tree":   {"ls-tree", "-d", "--name-only", sha, "core"},
+		"rev-parse": {"rev-parse", sha + ":core"},
+	}
+	for name := range readers {
+		if args, known := calls[name]; !known {
+			t.Errorf("readers names %s, which this test does not call", name)
+		} else if ran(args...) {
+			t.Errorf("git %q started a hook", args)
+		}
 	}
 }

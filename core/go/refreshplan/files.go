@@ -108,15 +108,19 @@ func (d dir) List(_ context.Context, name string) ([]string, bool, error) {
 
 // Commit is the Files of the project in rel, a folder below the Git top ("" for the top itself), as
 // commit holds them. It keeps what it read, and is not for concurrent use.
-func Commit(top, commit, rel string) Files { return commitFiles(top, commit, rel, false) }
+func Commit(top, commit, rel string) Files {
+	return commitFiles(commit, rel, func(ctx context.Context, args ...string) (string, error) {
+		return git(ctx, top, false, args...)
+	})
+}
 
-func commitFiles(top, commit, rel string, local bool) *tree {
-	return &tree{top: top, commit: commit, rel: rel, local: local, asked: map[string]bool{}, entries: map[string]treeEntry{}, blobs: map[string][]byte{}}
+func commitFiles(commit, rel string, run Git) *tree {
+	return &tree{git: run, commit: commit, rel: rel, asked: map[string]bool{}, entries: map[string]treeEntry{}, blobs: map[string][]byte{}}
 }
 
 type tree struct {
-	top, commit, rel string
-	local            bool // read no object that a partial clone lacks: Git would fetch it
+	git         Git
+	commit, rel string
 	// asked are the paths from the Git top that ls-tree was asked for, entries what it found.
 	asked   map[string]bool
 	entries map[string]treeEntry
@@ -273,9 +277,8 @@ func (t *tree) List(ctx context.Context, name string) ([]string, bool, error) {
 	return names, true, nil
 }
 
-func (t *tree) git(ctx context.Context, args ...string) (string, error) {
-	return git(ctx, t.top, t.local, args...)
-}
+// Git returns the stdout of `git <args>` in the repository of a project.
+type Git func(ctx context.Context, args ...string) (string, error)
 
 // gitTimeout bounds one Git call; each only reads.
 const gitTimeout = time.Minute

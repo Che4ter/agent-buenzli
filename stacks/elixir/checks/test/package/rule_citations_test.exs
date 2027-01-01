@@ -63,7 +63,7 @@ defmodule Buenzli.Package.RuleCitationsTest do
   # Mix tasks of Elixir, Hex and the dependencies the rules may cite; the package's own come
   # from its modules. `mix help` and the task's docs are the source of a new entry.
   @mix_tasks ~w(compile credo deps.audit format gettext.extract hex.audit hex.package
-                phx.gen.auth phx.gen.live test tailwind.install esbuild.install)
+                phx.gen.auth phx.gen.live phx.new test tailwind.install esbuild.install)
 
   test "every cited mix task exists" do
     cited =

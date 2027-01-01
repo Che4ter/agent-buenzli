@@ -923,6 +923,12 @@ func TestFmtRoomForEveryPart(t *testing.T) {
 	if len(whole) != 1 || !strings.Contains(whole[0], "\nNot checked by rustfmt (time)") || !strings.Contains(whole[0], "\n- src/b.rs") {
 		t.Fatalf("with room = %q, want all three parts", whole)
 	}
+	// Without a git on PATH the files count as new, as they do with one here, outside every
+	// repository: more than a thousand processes less, which are slow to start on Windows.
+	t.Setenv("PATH", "")
+	if got := handle(t, parts(), ev, model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: 10000}); !slices.Equal(got, whole) {
+		t.Fatalf("without git = %q, want %q", got, whole)
+	}
 	for room := range b.Len(whole[0]) + 1 {
 		got := handle(t, parts(), ev, model.HookEnv{DataDir: t.TempDir(), Budget: b, Room: room})
 		if len(got) == 1 && b.Len(got[0]) > room {

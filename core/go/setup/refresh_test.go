@@ -20,13 +20,12 @@ func commitFile(t *testing.T, root, name, text string) {
 }
 
 // refreshProject is a Git repository with a committed go rules config at ref, plus extra, and a probe
-// of a final binary 0.15.0 there.
+// of a final binary 0.16.0 there.
 func refreshProject(t *testing.T, ref, extra string) (string, Probe) {
 	t.Helper()
-	root := refreshtest.Fixture(t)
-	commitFile(t, root, configName, "repo = \"https://example.invalid/r.git\"\nref = \""+ref+"\"\nstacks = [\"go\"]\n"+extra)
+	root := refreshtest.FixtureWith(t, map[string]string{configName: "repo = \"https://example.invalid/r.git\"\nref = \"" + ref + "\"\nstacks = [\"go\"]\n" + extra})
 	p := probe(root, nil)
-	p.binary = "0.15.0"
+	p.binary = "0.16.0"
 	return root, p
 }
 
@@ -34,7 +33,7 @@ const autoOn = "[refresh]\nauto = true\n"
 
 func TestNoRefreshOfferFromAPreRelease(t *testing.T) {
 	root, p := refreshProject(t, "v0.3.1", "")
-	for binary, want := range map[string]bool{"0.15.0": true, "0.15.0-rc.1": false, "0.0.0-dev": false, "nightly": false, "": false} {
+	for binary, want := range map[string]bool{"0.16.0": true, "0.16.0-rc.1": false, "0.0.0-dev": false, "nightly": false, "": false} {
 		t.Run(binary, func(t *testing.T) {
 			p.binary = binary // "" is the test binary's own, a dev build
 			if _, got := p.Refresh(t.Context(), root, "v0.3.1"); got != want {
@@ -61,8 +60,8 @@ func TestNoRefreshOfferThatIsSureToFail(t *testing.T) {
 		{"no Git", noGit, root, "v0.3.1", false},
 		{"a root outside the Git top", elsewhere, root, "v0.3.1", false},
 		{"no config", p, noConfig, "v0.3.1", false},
-		{"the pin is the binary's", p, root, "v0.15.0", false},
-		{"a newer pin", p, root, "v0.15.1", false},
+		{"the pin is the binary's", p, root, "v0.16.0", false},
+		{"a newer pin", p, root, "v0.16.1", false},
 		{"a pin by commit", p, root, "0123456789abcdef0123456789abcdef01234567", false},
 	}
 	for _, tt := range tests {
@@ -87,16 +86,16 @@ func TestRefreshInsideTheRange(t *testing.T) {
 		branch                   bool // the refresh branch is there
 		want                     string
 	}{
-		{name: "an older minor", pin: "v0.14.0", binary: "0.15.0", want: asks},
-		{name: "an older minor with a patch", pin: "v0.14.2", binary: "0.15.1", want: asks},
-		{name: "auto = false", pin: "v0.14.0", extra: "[refresh]\nauto = false\n", binary: "0.15.0", want: asks},
-		{name: "an older patch", pin: "v0.15.0", binary: "0.15.1", want: silent},
-		{name: "a pre-release", pin: "v0.14.0-rc.1", binary: "0.15.0", want: silent},
-		{name: "the branch is there", pin: "v0.14.0", binary: "0.15.0", branch: true, want: silent},
-		{name: "auto, an older minor", pin: "v0.14.0", extra: autoOn, binary: "0.15.0", want: unasked},
-		{name: "auto, an older patch", pin: "v0.15.0", extra: autoOn, binary: "0.15.1", want: unasked},
-		{name: "auto, a pre-release", pin: "v0.15.0-rc.2", extra: autoOn, binary: "0.15.0", want: silent},
-		{name: "auto, the branch is there", pin: "v0.14.0", extra: autoOn, binary: "0.15.0", branch: true, want: waits},
+		{name: "an older minor", pin: "v0.15.0", binary: "0.16.0", want: asks},
+		{name: "an older minor with a patch", pin: "v0.15.2", binary: "0.16.1", want: asks},
+		{name: "auto = false", pin: "v0.15.0", extra: "[refresh]\nauto = false\n", binary: "0.16.0", want: asks},
+		{name: "an older patch", pin: "v0.16.0", binary: "0.16.1", want: silent},
+		{name: "a pre-release", pin: "v0.15.0-rc.1", binary: "0.16.0", want: silent},
+		{name: "the branch is there", pin: "v0.15.0", binary: "0.16.0", branch: true, want: silent},
+		{name: "auto, an older minor", pin: "v0.15.0", extra: autoOn, binary: "0.16.0", want: unasked},
+		{name: "auto, an older patch", pin: "v0.16.0", extra: autoOn, binary: "0.16.1", want: unasked},
+		{name: "auto, a pre-release", pin: "v0.16.0-rc.2", extra: autoOn, binary: "0.16.0", want: silent},
+		{name: "auto, the branch is there", pin: "v0.15.0", extra: autoOn, binary: "0.16.0", branch: true, want: waits},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -120,20 +119,20 @@ func TestRefreshInsideTheRange(t *testing.T) {
 // with auto too, since that setting speaks of the command.
 func TestRefreshThatTheCommandRefuses(t *testing.T) {
 	const (
-		name    = "buenzli/refresh-v0.15.0"
+		name    = "buenzli/refresh-v0.16.0"
 		command = "{buenzli} refresh"
-		hand    = "Ask the user one question: move the rules to v0.15.0? `buenzli refresh` cannot do it here: buenzli.toml: `ref` is not written as one line `ref = \"<version>\"`. On a yes, by hand: set ref = \"v0.15.0\" in buenzli.toml; "
+		hand    = "Ask the user one question: move the rules to v0.16.0? `buenzli refresh` cannot do it here: buenzli.toml: `ref` is not written as one line `ref = \"<version>\"`. On a yes, by hand: set ref = \"v0.16.0\" in buenzli.toml; "
 	)
 	tests := []struct {
 		name, pin, extra string
 		git              func(t *testing.T, root string)
 		want, not        string
 	}{
-		{"inside the range", "v0.14.0", "", nil, hand, command},
-		{"auto", "v0.14.0", autoOn, nil, hand, command},
+		{"inside the range", "v0.15.0", "", nil, hand, command},
+		{"auto", "v0.15.0", autoOn, nil, hand, command},
 		{"below the range", "v0.3.1", "", nil, hand, "decline command"},
-		{"the branch is there", "v0.14.0", autoOn, func(t *testing.T, root string) { refreshtest.CommitBranch(t, root, name) }, "Tell the user: \"the branch " + name + " waits for your merge\".", "by hand"},
-		{"the branch is merged here", "v0.13.0", "", func(t *testing.T, root string) {
+		{"the branch is there", "v0.15.0", autoOn, func(t *testing.T, root string) { refreshtest.CommitBranch(t, root, name) }, "Tell the user: \"the branch " + name + " waits for your merge\".", "by hand"},
+		{"the branch is merged here", "v0.14.0", "", func(t *testing.T, root string) {
 			refreshtest.Git(t, root, "update-ref", "HEAD", refreshtest.CommitBranch(t, root, name))
 		}, hand, "git branch -d"},
 	}
@@ -154,7 +153,7 @@ func TestRefreshThatTheCommandRefuses(t *testing.T) {
 
 // A ref that keeps Git from making the branch comes before the command.
 func TestRefreshWithARefInTheWay(t *testing.T) {
-	const name = "buenzli/refresh-v0.15.0"
+	const name = "buenzli/refresh-v0.16.0"
 	for _, tt := range []struct {
 		name string
 		git  func(t *testing.T, root string)
@@ -166,7 +165,7 @@ func TestRefreshWithARefInTheWay(t *testing.T) {
 			[]string{"Tell the user: \"the file ", "is a ref that Git cannot read", "before they deleted that file."}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			root, p := refreshProject(t, "v0.14.0", "")
+			root, p := refreshProject(t, "v0.15.0", "")
 			tt.git(t, root)
 			fix := run(t, detectRulesRefresh, p).Vars["fix"]
 			for _, want := range tt.want {
@@ -180,7 +179,7 @@ func TestRefreshWithARefInTheWay(t *testing.T) {
 
 // Outside the range only core.rules_ref speaks.
 func TestRulesRefreshSilentOutsideTheRange(t *testing.T) {
-	for _, pin := range []string{"v0.13.0", "v0.16.0", "main"} {
+	for _, pin := range []string{"v0.14.0", "v0.17.0", "main"} {
 		t.Run(pin, func(t *testing.T) {
 			_, p := refreshProject(t, pin, autoOn)
 			if res := run(t, detectRulesRefresh, p); res.Missing {
@@ -196,11 +195,11 @@ func TestRefreshInsideTheRangeInALinkedWorktree(t *testing.T) {
 	for name, extra := range map[string]string{"without auto": "", "auto": autoOn} {
 		t.Run(name, func(t *testing.T) {
 			log := logTo(t)
-			main, _ := refreshProject(t, "v0.15.0", "")
+			main, _ := refreshProject(t, "v0.16.0", "")
 			linked := filepath.Join(filepath.Dir(main), "linked")
-			put(t, filepath.Join(linked, configName), "repo = \"r\"\nref = \"v0.14.0\"\nstacks = [\"go\"]\n"+extra)
+			put(t, filepath.Join(linked, configName), "repo = \"r\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n"+extra)
 			p := probe(linked, nil)
-			p.binary = "0.15.0"
+			p.binary = "0.16.0"
 			t.Setenv("PATH", "")
 			if res := run(t, detectRulesRefresh, p); res.Missing {
 				t.Errorf("detectRulesRefresh in a linked worktree = %+v, want silence", res)
@@ -216,7 +215,7 @@ func TestRefreshInsideTheRangeInALinkedWorktree(t *testing.T) {
 // outside it still gets its fix.
 func TestRefreshWithAnUnreadableGitFile(t *testing.T) {
 	log := logTo(t)
-	root, p := refreshProject(t, "v0.14.0", "")
+	root, p := refreshProject(t, "v0.15.0", "")
 	if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +226,7 @@ func TestRefreshWithAnUnreadableGitFile(t *testing.T) {
 	if data, err := os.ReadFile(log); err != nil || !strings.Contains(string(data), `"skipped"`) {
 		t.Errorf("log = %q, %v, want the skipped file", data, err)
 	}
-	put(t, filepath.Join(root, configName), "repo = \"r\"\nref = \"v0.13.0\"\nstacks = [\"go\"]\n")
+	put(t, filepath.Join(root, configName), "repo = \"r\"\nref = \"v0.14.0\"\nstacks = [\"go\"]\n")
 	if res := run(t, detectRulesRef, p); !res.Missing {
 		t.Errorf("detectRulesRef = %+v, want the old pin", res)
 	}
@@ -236,15 +235,15 @@ func TestRefreshWithAnUnreadableGitFile(t *testing.T) {
 // Of several roots inside the range one is named: one that needs something before one whose branch
 // waits, and the next one after a decline.
 func TestRulesRefreshOfSeveralRoots(t *testing.T) {
-	top, p := refreshProject(t, "v0.14.0", autoOn)
+	top, p := refreshProject(t, "v0.15.0", autoOn)
 	svc := filepath.Join(top, "svc")
-	commitFile(t, top, "svc/"+configName, "repo = \"r\"\nref = \"v0.14.0\"\nstacks = [\"go\"]\n")
+	commitFile(t, top, "svc/"+configName, "repo = \"r\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n")
 	p.StackRoots = map[string]string{"go": svc}
 	p.ItemID = "core.rules_refresh"
 	if res := run(t, detectRulesRefresh, p); res.Root != top {
 		t.Errorf("detectRulesRefresh = %+v, want the Git root", res)
 	}
-	refreshtest.CommitBranch(t, top, "buenzli/refresh-v0.15.0")
+	refreshtest.CommitBranch(t, top, "buenzli/refresh-v0.16.0")
 	if res := run(t, detectRulesRefresh, p); res.Root != svc || !strings.HasPrefix(res.Vars["fix"], "Ask ") {
 		t.Errorf("detectRulesRefresh with the branch of the Git root = %+v, want the offer for %s", res, svc)
 	}
@@ -272,7 +271,7 @@ func TestNoRefreshOfferForAnInvalidConfig(t *testing.T) {
 		"an unknown table": autoOn + "[unknown]\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, p := refreshProject(t, "v0.14.0", extra)
+			_, p := refreshProject(t, "v0.15.0", extra)
 			if got := run(t, detectRulesRefresh, p); got.Missing {
 				t.Errorf("detectRulesRefresh = %+v, want silence", got)
 			}
@@ -281,8 +280,8 @@ func TestNoRefreshOfferForAnInvalidConfig(t *testing.T) {
 }
 
 func TestDeclineWinsOverAuto(t *testing.T) {
-	root, _ := refreshProject(t, "v0.14.0", autoOn)
-	o := Options{binary: "0.15.0"}
+	root, _ := refreshProject(t, "v0.15.0", autoOn)
+	o := Options{binary: "0.16.0"}
 	opts := items(it("core.rules_refresh", "core.rules_refresh", map[string]any{"message": "{problem}", "fix": "{fix}", "options": map[string]any{"vars": []any{"problem", "fix"}}}))
 	data := t.TempDir()
 	got := text(t, handled(t)(o.handle(t.Context(), event(root), env(opts, data))))
@@ -303,7 +302,7 @@ func TestDeclineWinsOverAuto(t *testing.T) {
 func TestRefreshDeclineHoldsForTheMinor(t *testing.T) {
 	for _, store := range []string{"data folder", "project file"} {
 		t.Run(store, func(t *testing.T) {
-			root, _ := refreshProject(t, "v0.14.0", "")
+			root, _ := refreshProject(t, "v0.15.0", "")
 			opts := items(it("core.rules_refresh", "core.rules_refresh", map[string]any{"message": "{problem}", "fix": "{fix}", "options": map[string]any{"vars": []any{"problem", "fix"}}}))
 			data := ""
 			if store == "data folder" {
@@ -325,14 +324,14 @@ func TestRefreshDeclineHoldsForTheMinor(t *testing.T) {
 				}
 				return true
 			}
-			if !asks("0.15.0", "v0.14.0") {
+			if !asks("0.16.0", "v0.15.0") {
 				t.Fatal("no offer before the decline")
 			}
 			var err error
 			if data != "" {
-				_, err = Decline(data, "core.rules_refresh", root, "v0.15")
+				_, err = Decline(data, "core.rules_refresh", root, "v0.16")
 			} else {
-				_, err = DeclineFallback(root, "core.rules_refresh", root, "v0.15")
+				_, err = DeclineFallback(root, "core.rules_refresh", root, "v0.16")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -340,9 +339,9 @@ func TestRefreshDeclineHoldsForTheMinor(t *testing.T) {
 			for _, tt := range []struct {
 				binary, pin string
 				want        bool
-			}{{"0.15.0", "v0.14.0", false}, {"0.15.3", "v0.14.0", false}, {"0.16.0", "v0.15.0", true}} {
+			}{{"0.16.0", "v0.15.0", false}, {"0.16.3", "v0.15.0", false}, {"0.17.0", "v0.16.0", true}} {
 				if got := asks(tt.binary, tt.pin); got != tt.want {
-					t.Errorf("after a no for v0.15, plugin %s asks about pin %s = %v, want %v", tt.binary, tt.pin, got, tt.want)
+					t.Errorf("after a no for v0.16, plugin %s asks about pin %s = %v, want %v", tt.binary, tt.pin, got, tt.want)
 				}
 			}
 		})
@@ -356,14 +355,14 @@ func TestQuestionSilentWhileABranchOfTheMinorWaits(t *testing.T) {
 		name, branch, extra string
 		want                bool
 	}{
-		{"an earlier patch", "buenzli/refresh-v0.15.0", "", false},
-		{"another minor", "buenzli/refresh-v0.14.3", "", true},
-		{"another root", "buenzli/refresh-v0.15.0-svc", "", true},
-		{"an earlier patch, auto", "buenzli/refresh-v0.15.0", autoOn, true},
+		{"an earlier patch", "buenzli/refresh-v0.16.0", "", false},
+		{"another minor", "buenzli/refresh-v0.15.3", "", true},
+		{"another root", "buenzli/refresh-v0.16.0-svc", "", true},
+		{"an earlier patch, auto", "buenzli/refresh-v0.16.0", autoOn, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			root, p := refreshProject(t, "v0.14.0", tt.extra)
-			p.binary = "0.15.2"
+			root, p := refreshProject(t, "v0.15.0", tt.extra)
+			p.binary = "0.16.2"
 			refreshtest.Git(t, root, "branch", tt.branch)
 			if res := run(t, detectRulesRefresh, p); res.Missing != tt.want {
 				t.Errorf("detectRulesRefresh with %s = %+v, want Missing %v", tt.branch, res, tt.want)
@@ -376,7 +375,7 @@ func TestQuestionSilentWhileABranchOfTheMinorWaits(t *testing.T) {
 // GIT_DIR and GIT_WORK_TREE): no question, and one log line.
 func TestNoQuestionWhenTheBranchLookupFails(t *testing.T) {
 	log := logTo(t)
-	root, p := refreshProject(t, "v0.14.0", "")
+	root, p := refreshProject(t, "v0.15.0", "")
 	if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
 		t.Fatal(err)
 	}
@@ -421,10 +420,10 @@ func pinFirstOf(pin string) string {
 	return "The pinned playbook " + pin + " does not have \"rust\" yet, so the pin moves first. "
 }
 
-// youngerStackFix is the fix of core.stacks at root for the stack rust, which only 0.15.0 brings.
+// youngerStackFix is the fix of core.stacks at root for the stack rust, which only 0.16.0 brings.
 func youngerStackFix(t *testing.T, p Probe, root string) string {
 	t.Helper()
-	p.Stacks, p.StackRoots, p.since = []string{"rust"}, map[string]string{"rust": root}, map[string]string{"rust": "0.15.0"}
+	p.Stacks, p.StackRoots, p.since = []string{"rust"}, map[string]string{"rust": root}, map[string]string{"rust": "0.16.0"}
 	return run(t, detectStacks, p).Vars["fix"]
 }
 
@@ -432,7 +431,7 @@ func youngerStackFix(t *testing.T, p Probe, root string) string {
 // the user is on gets it from there. The item on the pin and core.stacks say the same.
 func TestRefreshBranchMergedElsewhere(t *testing.T) {
 	const (
-		name   = "buenzli/refresh-v0.15.0"
+		name   = "buenzli/refresh-v0.16.0"
 		waits  = "Tell the user: \"the branch " + name + " waits for your merge\"."
 		merged = "Tell the user: \"the branch " + name + " is merged into main already; this branch gets it by taking main in\"."
 	)
@@ -446,14 +445,14 @@ func TestRefreshBranchMergedElsewhere(t *testing.T) {
 		{"the branch alone", []string{"refs/remotes/origin/" + name}, waits},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			root, p := refreshProject(t, "v0.13.0", "")
+			root, p := refreshProject(t, "v0.14.0", "")
 			mergedElsewhere(t, root, name, tt.refs...)
-			got, ok := p.Refresh(t.Context(), root, "v0.13.0")
+			got, ok := p.Refresh(t.Context(), root, "v0.14.0")
 			want := tt.want + " Do not run the refresh again."
 			if !ok || !got.Waiting || got.Fix != want {
 				t.Errorf("Refresh = %+v, %v, want Waiting and the fix %q", got, ok, want)
 			}
-			if fix := youngerStackFix(t, p, root); !strings.HasPrefix(fix, pinFirstOf("v0.13.0")+want) {
+			if fix := youngerStackFix(t, p, root); !strings.HasPrefix(fix, pinFirstOf("v0.14.0")+want) {
 				t.Errorf("detectStacks fix = %q, want %q in it", fix, want)
 			}
 		})
@@ -465,9 +464,9 @@ func TestRefreshBranchMergedElsewhere(t *testing.T) {
 // refresh runs again. Deleting needs a yes, with auto too.
 func TestRefreshBranchMergedHere(t *testing.T) {
 	const (
-		name = "buenzli/refresh-v0.15.0"
+		name = "buenzli/refresh-v0.16.0"
 		tell = "Tell the user: \"this branch holds the commit of " + name + " already, but the pin here is "
-		ask  = "\". Ask the user one question: delete the branch " + name + ", here and on the remote, and move the rules to v0.15.0? " +
+		ask  = "\". Ask the user one question: delete the branch " + name + ", here and on the remote, and move the rules to v0.16.0? " +
 			"On a yes look again where a remote has the branch too: `git fetch <remote>`, then `git log HEAD..<remote>/" + name + "`; if that shows a commit, stop and tell the user. " +
 			"Else delete the branch with `git branch -d " + name + "` (never -D), then on the remote, and run {buenzli} refresh --root {root}"
 	)
@@ -476,17 +475,17 @@ func TestRefreshBranchMergedHere(t *testing.T) {
 		detect           Detector
 		silent           bool // the item on the pin
 	}{
-		{"below the range", "v0.13.0", "", detectRulesRef, false},
-		{"below the range, auto", "v0.13.0", autoOn, detectRulesRef, false},
-		{"inside the range, auto", "v0.14.0", autoOn, detectRulesRefresh, false},
-		{"inside the range", "v0.14.0", "", detectRulesRefresh, true},
+		{"below the range", "v0.14.0", "", detectRulesRef, false},
+		{"below the range, auto", "v0.14.0", autoOn, detectRulesRef, false},
+		{"inside the range, auto", "v0.15.0", autoOn, detectRulesRefresh, false},
+		{"inside the range", "v0.15.0", "", detectRulesRefresh, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root, p := refreshProject(t, tt.pin, tt.extra)
 			refreshtest.Git(t, root, "update-ref", "HEAD", refreshtest.CommitBranch(t, root, name))
 			want := tell + tt.pin + ask
 			fix := run(t, tt.detect, p).Vars["fix"]
-			if tt.silent != (fix == "") || !tt.silent && !strings.HasPrefix(fix, want+": it moves the pin to v0.15.0 ") {
+			if tt.silent != (fix == "") || !tt.silent && !strings.HasPrefix(fix, want+": it moves the pin to v0.16.0 ") {
 				t.Errorf("fix = %q, want it to start with %q, or none: %v", fix, want, tt.silent)
 			}
 			if stacks := youngerStackFix(t, p, root); !strings.HasPrefix(stacks, pinFirstOf(tt.pin)+want) {
@@ -498,12 +497,12 @@ func TestRefreshBranchMergedHere(t *testing.T) {
 
 // A commit that only the remote's branch has is not lost by an advice to delete it: the branch waits.
 func TestRefreshBranchMergedHereButForACommitOfTheRemote(t *testing.T) {
-	const name = "buenzli/refresh-v0.15.0"
-	root, p := refreshProject(t, "v0.13.0", "")
+	const name = "buenzli/refresh-v0.16.0"
+	root, p := refreshProject(t, "v0.14.0", "")
 	refreshtest.Git(t, root, "config", "remote.origin.url", "../elsewhere")
 	refreshtest.Git(t, root, "update-ref", "HEAD", refreshtest.CommitBranch(t, root, name))
 	refreshtest.CommitOn(t, root, name, "refs/remotes/origin/"+name)
-	got, ok := p.Refresh(t.Context(), root, "v0.13.0")
+	got, ok := p.Refresh(t.Context(), root, "v0.14.0")
 	if want := "Tell the user: \"the branch " + name + " waits for your merge\". Do not run the refresh again."; !ok || got.Fix != want {
 		t.Errorf("Refresh = %+v, %v, want the fix %q", got, ok, want)
 	}
@@ -514,27 +513,27 @@ func TestRefreshBranchMergedHereButForACommitOfTheRemote(t *testing.T) {
 // matter.
 func TestRefreshOfAnUncommittedPin(t *testing.T) {
 	const (
-		name = "buenzli/refresh-v0.15.0"
+		name = "buenzli/refresh-v0.16.0"
 		wait = " Do not run the refresh before they commit or undo that change: it starts from HEAD."
 	)
 	told := func(head string) string {
-		return "Tell the user: \"the pin v0.14.0 is an uncommitted change of buenzli.toml, HEAD holds " + head + "\"." + wait
+		return "Tell the user: \"the pin v0.15.0 is an uncommitted change of buenzli.toml, HEAD holds " + head + "\"." + wait
 	}
 	for _, tt := range []struct {
 		name, head, extra string // the pin and the end of the committed file; "" for no file in HEAD
 		here              bool   // HEAD holds the commit of the refresh branch
 		want              string // the whole fix; "" for one that names the command
 	}{
-		{"HEAD is at the target", "v0.15.0", autoOn, false, told("v0.15.0")},
-		{"HEAD is at the target after the merge", "v0.15.0", autoOn, true, told("v0.15.0")},
-		{"HEAD is older", "v0.13.0", autoOn, false, told("v0.13.0")},
+		{"HEAD is at the target", "v0.16.0", autoOn, false, told("v0.16.0")},
+		{"HEAD is at the target after the merge", "v0.16.0", autoOn, true, told("v0.16.0")},
+		{"HEAD is older", "v0.14.0", autoOn, false, told("v0.14.0")},
 		{"HEAD holds a branch name", "main {x}", autoOn, false, told("another one")},
-		{"the same pin", "0.14.0", autoOn, false, ""},
-		{"another line of the file", "v0.14.0", "# mine\n" + autoOn, false, ""},
-		{"no file in HEAD", "", "", false, "Tell the user: \"the pin v0.14.0 in buenzli.toml is not committed yet\"." + wait},
+		{"the same pin", "0.15.0", autoOn, false, ""},
+		{"another line of the file", "v0.15.0", "# mine\n" + autoOn, false, ""},
+		{"no file in HEAD", "", "", false, "Tell the user: \"the pin v0.15.0 in buenzli.toml is not committed yet\"." + wait},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			root, p := refreshProject(t, cmp.Or(tt.head, "v0.14.0"), tt.extra)
+			root, p := refreshProject(t, cmp.Or(tt.head, "v0.15.0"), tt.extra)
 			if tt.head == "" {
 				refreshtest.Git(t, root, "rm", "-q", "--cached", configName)
 				refreshtest.Git(t, root, "commit", "-q", "-m", "no pin")
@@ -542,12 +541,12 @@ func TestRefreshOfAnUncommittedPin(t *testing.T) {
 			if tt.here {
 				refreshtest.Git(t, root, "update-ref", "HEAD", refreshtest.CommitBranch(t, root, name))
 			}
-			put(t, filepath.Join(root, configName), "repo = \"r\"\nref = \"v0.14.0\"\nstacks = [\"go\"]\n"+autoOn)
+			put(t, filepath.Join(root, configName), "repo = \"r\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n"+autoOn)
 			fix := run(t, detectRulesRefresh, p).Vars["fix"]
 			if tt.want == "" && !strings.Contains(fix, "{buenzli} refresh --root {root}") || tt.want != "" && fix != tt.want {
 				t.Errorf("fix = %q, want %q, or the command for \"\"", fix, tt.want)
 			}
-			if stacks := youngerStackFix(t, p, root); !strings.HasPrefix(stacks, pinFirstOf("v0.14.0")+tt.want) {
+			if stacks := youngerStackFix(t, p, root); !strings.HasPrefix(stacks, pinFirstOf("v0.15.0")+tt.want) {
 				t.Errorf("detectStacks fix = %q, want %q in it", stacks, tt.want)
 			}
 		})
@@ -561,7 +560,7 @@ func TestRefreshWhenHeadCannotBeRead(t *testing.T) {
 		pin    string
 		detect Detector
 		want   bool
-	}{{"v0.14.0", detectRulesRefresh, false}, {"v0.13.0", detectRulesRef, true}} {
+	}{{"v0.15.0", detectRulesRefresh, false}, {"v0.14.0", detectRulesRef, true}} {
 		t.Run(tt.pin, func(t *testing.T) {
 			log := logTo(t)
 			_, p := refreshProject(t, tt.pin, "")
@@ -579,14 +578,14 @@ func TestRefreshWhenHeadCannotBeRead(t *testing.T) {
 
 // A look-up of the merge that fails keeps the text for a branch that waits, and is logged.
 func TestWaitingBranchWhenTheMergeLookupFails(t *testing.T) {
-	const name = "buenzli/refresh-v0.15.0"
+	const name = "buenzli/refresh-v0.16.0"
 	for _, sub := range []string{"--contains", "rev-list"} {
 		t.Run(sub, func(t *testing.T) {
 			log := logTo(t)
-			root, p := refreshProject(t, "v0.13.0", "")
+			root, p := refreshProject(t, "v0.14.0", "")
 			mergedElsewhere(t, root, name, "refs/heads/main")
 			fakegit.Install(t, fakegit.Rule{Sub: sub, Exit: 3})
-			got, ok := p.Refresh(t.Context(), root, "v0.13.0")
+			got, ok := p.Refresh(t.Context(), root, "v0.14.0")
 			if want := "Tell the user: \"the branch " + name + " waits for your merge\". Do not run the refresh again."; !ok || got.Fix != want {
 				t.Errorf("Refresh = %+v, %v, want the fix %q", got, ok, want)
 			}
@@ -600,9 +599,9 @@ func TestWaitingBranchWhenTheMergeLookupFails(t *testing.T) {
 // The branch of a root below the Git top is named for the folder as Git names it, whatever links
 // lead there.
 func TestRefreshBranchOfALinkedRoot(t *testing.T) {
-	top, p := refreshProject(t, "v0.15.0", "")
+	top, p := refreshProject(t, "v0.16.0", "")
 	commitFile(t, top, "svc/"+configName, "repo = \"r\"\nref = \"v0.3.1\"\nstacks = [\"go\"]\n")
-	refreshtest.CommitBranch(t, top, "buenzli/refresh-v0.15.0-svc")
+	refreshtest.CommitBranch(t, top, "buenzli/refresh-v0.16.0-svc")
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(filepath.Join(top, "svc"), link); err != nil {
 		t.Skipf("no symlinks: %v", err)
@@ -617,19 +616,19 @@ func TestRefreshBranchOfALinkedRoot(t *testing.T) {
 func TestStacksEntryBesideAnOldPin(t *testing.T) {
 	const item = " If an item on this pin is in this session too, ask for that one first; on a yes this edit comes after the merge of its branch."
 	there := func(patch string) string {
-		return " The branch buenzli/refresh-v0.15." + patch + " is there and changes the same files: if the user wants it, merge it before this edit."
+		return " The branch buenzli/refresh-v0.16." + patch + " is there and changes the same files: if the user wants it, merge it before this edit."
 	}
 	for _, tt := range []struct{ name, pin, branch, binary, want string }{
-		{"offered", "v0.14.0", "", "0.15.0", item},
-		{"out of the range", "v0.13.0", "", "0.15.0", item},
-		{"the branch waits, silently inside the range", "v0.14.0", "0", "0.15.0", there("0")},
-		{"the branch of an earlier patch", "v0.14.0", "0", "0.15.1", there("0")},
-		{"at the version of the plugin", "v0.15.0", "", "0.15.0", "propose the commit."},
+		{"offered", "v0.15.0", "", "0.16.0", item},
+		{"out of the range", "v0.14.0", "", "0.16.0", item},
+		{"the branch waits, silently inside the range", "v0.15.0", "0", "0.16.0", there("0")},
+		{"the branch of an earlier patch", "v0.15.0", "0", "0.16.1", there("0")},
+		{"at the version of the plugin", "v0.16.0", "", "0.16.0", "propose the commit."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root, p := refreshProject(t, tt.pin, "")
 			if tt.branch != "" {
-				refreshtest.CommitBranch(t, root, "buenzli/refresh-v0.15."+tt.branch)
+				refreshtest.CommitBranch(t, root, "buenzli/refresh-v0.16."+tt.branch)
 			}
 			p.binary = tt.binary
 			p.Stacks, p.StackRoots, p.since = []string{"rust"}, map[string]string{"rust": root}, map[string]string{"rust": "0.8.0"}
@@ -642,10 +641,10 @@ func TestStacksEntryBesideAnOldPin(t *testing.T) {
 
 // A branch of an earlier patch brings the stack too, so no second one is made beside it.
 func TestYoungerStackWithABranchOfAnEarlierPatch(t *testing.T) {
-	const name = "buenzli/refresh-v0.15.0"
-	root, p := refreshProject(t, "v0.13.0", "")
+	const name = "buenzli/refresh-v0.16.0"
+	root, p := refreshProject(t, "v0.14.0", "")
 	refreshtest.CommitBranch(t, root, name)
-	p.binary = "0.15.1"
+	p.binary = "0.16.1"
 	if fix := youngerStackFix(t, p, root); !strings.Contains(fix, "the branch "+name+" is there already") || strings.Contains(fix, "{buenzli} refresh") {
 		t.Errorf("fix = %q, want the branch %s and no command", fix, name)
 	}
@@ -656,12 +655,12 @@ func TestSlowRefreshWhenHeadCannotBeRead(t *testing.T) {
 	logTo(t)
 	root := refreshtest.Fixture(t)
 	put(t, filepath.Join(root, configName), "stacks = [\"elixir\"]\notp_app = \"demo\"\n")
-	put(t, filepath.Join(root, "pin.txt"), "v0.13.0")
+	put(t, filepath.Join(root, "pin.txt"), "v0.14.0")
 	p := probe(root, nil)
-	p.binary = "0.15.0"
+	p.binary = "0.16.0"
 	p.pinners = map[string]Pinner{"elixir": fakePinner{}}
 	fakegit.Install(t, fakegit.Rule{Sub: "rev-parse", Exit: 3})
-	if got, ok := p.Refresh(t.Context(), root, "v0.13.0"); !ok || !strings.Contains(got.Fix, "20 minutes") {
+	if got, ok := p.Refresh(t.Context(), root, "v0.14.0"); !ok || !strings.Contains(got.Fix, "20 minutes") {
 		t.Errorf("Refresh = %q, %v, want the command with the hint", got.Fix, ok)
 	}
 }

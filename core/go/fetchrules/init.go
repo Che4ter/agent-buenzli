@@ -12,7 +12,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
@@ -78,7 +78,7 @@ func runInit(ctx context.Context, inits map[string]InitFunc, binary, root string
 	}
 	for _, name := range extra {
 		if !projconfig.ValidStack(name) {
-			return fail(fmt.Sprintf("--stack %s: a stack name is lowercase letters, digits, - and _", pycompat.Repr(name)))
+			return fail(fmt.Sprintf("--stack %s: a stack name is lowercase letters, digits, - and _", tomlfile.Text(name)))
 		}
 		if !slices.Contains(stacks, name) {
 			stacks = append(stacks, name)

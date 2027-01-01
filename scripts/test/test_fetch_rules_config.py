@@ -91,9 +91,9 @@ def test_tables_validated(tmp_path):
     r = cli(tmp_path, "--needs")
     assert (r.returncode, r.stderr) == (0, ""), r.stdout
     for table, message in (
-        ('[spec]\nspecz = ["a"]\n', "[spec]: unknown key(s) 'specz'"),
+        ('[spec]\nspecz = ["a"]\n', '[spec]: unknown key(s) "specz"'),
         ("[spec]\nplans = []\n", "`plans` must be a non-empty list of strings"),
-        ("[refresh]\nevery = 1\n", "[refresh]: unknown key(s) 'every'"),
+        ("[refresh]\nevery = 1\n", '[refresh]: unknown key(s) "every"'),
     ):
         write(tmp_path, ELIXIR + table)
         r = cli(tmp_path, "--needs")

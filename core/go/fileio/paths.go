@@ -61,7 +61,7 @@ const maxLinks = 40
 // Lenient resolves path without requiring it to exist: symlinks of the existing prefix are followed, the missing tail is appended (with ".." handled lexically). A relative path is
 // taken against the working directory; a symlink loop falls back to the cleaned absolute path.
 //
-// On POSIX the result is kept byte-identical with 0.4.0 output. On Windows a path is walked from its
+// On Windows a path is walked from its
 // volume ("C:" or a UNC share) and both slash forms separate segments. A rooted path without a
 // volume (`\dir`) is not absolute there (filepath.IsAbs) and is taken against the working
 // directory; the 8.3 short names, junction semantics and case folding of a full Windows resolver

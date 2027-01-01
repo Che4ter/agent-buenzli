@@ -142,3 +142,17 @@ def test_stage_keeps_git_config(tmp_path, hook):
     r, stages = stage_copy(tmp_path, f'mkdir "$1" && ({READ_SETTINGS}) >"$1/seen"', {**env, **SETTINGS})
     assert len(stages) == 1, r.stdout + r.stderr
     assert (stages[0] / "seen").read_text() == "kept\nkept\n"
+
+
+@STAGE_SKIP
+def test_every_failing_part_of_the_public_tests_counts(tmp_path, hook):
+    """The stage is empty, so every part fails but pytest, whose Python here is a stub."""
+    env, _ = hook
+    r, _ = stage_copy(tmp_path, 'mkdir "$1" && echo staged >"$1/a.md"', env)
+    lines = r.stdout.splitlines()
+    failed = [line for line in lines if line.startswith("FAIL ")]
+    passed = [line for line in lines if line.startswith("ok   ")]
+    assert r.returncode == 1
+    assert [line.split(" (")[0] for line in passed] == ["ok   python -m pytest -q -p no:cacheprovider"]
+    assert f"export-public-tests: {len(failed) + 1} run, {len(failed)} failed" in lines
+    assert failed[-1] == "FAIL go test ./..."

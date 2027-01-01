@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -37,20 +38,19 @@ func TestTwoWritersInterleavedKeepAValidState(t *testing.T) {
 	}
 }
 
-func TestStateNameIsTheHashOfTheJSONArray(t *testing.T) {
-	// the file name of 0.4.0 (sha256 of the JSON array [root, session_id])
-	for _, c := range []struct{ root, session, want string }{
-		{"/tmp/demo_app", "abc123", "81b0c4fcdb22ea16f6ee159f72bc0d447ce1fbaf6a9915550227f0727683dcb1"},
-		{"/tmp/démo ä/ö app", "s\"1\\x\n", "a6c64a1462b326e228b7255c53f545db0b645610082d86aad7626f3f7a13bdc3"},
-		{"/tmp/\U0001F600/x", "thr_123", "88e2632577f5128d472f1625112cad48068e18878bc3b2dbc7bf9135744a51ca"},
-		{"/tmp/a\x7fb\x01", "é", "c5c390c0619f5fe7714c6a46941e3ec26f84789524a08ca8da13ecb5d92e3c70"},
-		{"/tmp//demo_app/", "abc123", "81b0c4fcdb22ea16f6ee159f72bc0d447ce1fbaf6a9915550227f0727683dcb1"}, // str(Path) normalises
-	} {
-		t.Run(c.root+" "+c.session, func(t *testing.T) {
-			if got := StateName(c.root, c.session); got != c.want+".json" {
-				t.Errorf("StateName(%q, %q) = %s, want %s.json", c.root, c.session, got, c.want)
-			}
-		})
+// TestStateName: one name per (root, session), whatever way the root is written.
+func TestStateName(t *testing.T) {
+	name := StateName("/tmp/demo_app", "s1")
+	if !regexp.MustCompile(`^[0-9a-f]{64}\.json$`).MatchString(name) {
+		t.Errorf("StateName = %q, want a hash and .json", name)
+	}
+	if got := StateName("/tmp//demo_app/", "s1"); got != name {
+		t.Errorf("StateName of the root written another way = %q, want %q", got, name)
+	}
+	for _, c := range [][2]string{{"/tmp/demo_app", "s2"}, {"/tmp/demo", "s1"}, {"/tmp/demo_app\", \"s1", ""}, {"", "/tmp/demo_app s1"}} {
+		if got := StateName(c[0], c[1]); got == name {
+			t.Errorf("StateName(%q, %q) is the name of another session", c[0], c[1])
+		}
 	}
 }
 

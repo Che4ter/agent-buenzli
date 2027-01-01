@@ -745,7 +745,7 @@ func TestUnreadableConfigExitsTwo(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, projconfig.Name), "\xff")
 	code, out, errs := run(t, "compare", "--root", root)
-	want := "rules compare: UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\n"
+	want := "rules compare: buenzli.toml is not UTF-8 text (byte 1)\n"
 	if code != 2 || out != "" || errs != want {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errs)
 	}

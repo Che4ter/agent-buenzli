@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
@@ -58,7 +58,7 @@ func TestAFileInTheAppsFolderIsNoApp(t *testing.T) {
 // oneLine checks that log is one skipped line naming path.
 func oneLine(t *testing.T, log, path string) {
 	t.Helper()
-	if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"outcome":"skipped"`) || !strings.Contains(log, pycompat.JSONString(path)) {
+	if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"outcome":"skipped"`) || !strings.Contains(log, strconv.Quote(path)) {
 		t.Errorf("hook log = %q; want one skipped line naming %s", log, path)
 	}
 }

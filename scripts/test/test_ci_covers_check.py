@@ -2,6 +2,7 @@
 it cannot run in the public CI. A new suite fails `test_every_gate_suite_is_decided` until it is placed."""
 
 import re
+import subprocess
 from pathlib import Path
 
 from gate_copy import suites_text
@@ -195,7 +196,24 @@ def test_windows_job_runs_vet_and_tests_on_windows():
     assert any(re.match(r"^\s+timeout-minutes:\s*40\s*$", ln) for ln in block)
     assert any(re.match(r"^\s+contents:\s*read\s*$", ln) for ln in block)
     runs = run_lines(block)
-    assert "go vet ./..." in runs and "go test -timeout 30m ./..." in runs
+    assert "go vet ./..." in runs and "go list ./... | grep ${{ matrix.select }} | xargs go test -timeout 30m" in runs
+
+
+def test_windows_parts_hold_each_package_once():
+    """The parts of go-windows select packages with grep; one that no part or two parts select shows here."""
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    block = dict(job_blocks(text))["go-windows"]
+    selects = [m.groups() for ln in block if (m := re.match(r"^\s+select: (-v?E) '(.*)'$", ln))]
+    assert len(selects) == 3
+    parts = [m[1] for ln in block if (m := re.match(r"^\s+- part: (.*)$", ln))]
+    vet = [m[1] for ln in block if (m := re.search(r"matrix\.part == '(.*?)'", ln))]
+    assert len(vet) == 1 and vet[0] in parts, "the step of go vet names no part, so it runs nowhere"
+    files = subprocess.run(["git", "ls-files", "*.go"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    folders = {"/" + str(Path(name).parent) for name in files.splitlines()}
+    assert len(folders) > 50
+    for folder in folders:
+        held = [bool(re.search(pattern, folder)) == (flag == "-E") for flag, pattern in selects]
+        assert held.count(True) == 1, folder
 
 
 def test_setup_scripts_job_runs_on_three_host_families():
@@ -252,10 +270,13 @@ def test_a_run_by_hand_can_ask_for_the_windows_jobs_only():
     assert re.search(r"^        type: choice$", m[1], re.M)
     assert re.search(r"^        default: all$", m[1], re.M)
     assert re.search(r"^        options: \[all, windows\]$", m[1], re.M)
-    release = (ROOT / "core/process/public-release.md").read_text(encoding="utf-8")
-    script = (ROOT / "scripts/public-release").read_text(encoding="utf-8")
-    for where in (release, script):
-        assert "gh workflow run ci.yml -f only=windows --ref" in where
+
+
+def test_a_release_branch_starts_the_ci():
+    """scripts/public-release waits for a green run on `release/v<VERSION>` of the public repo before it tags."""
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert re.search(r'^  push:\n    branches: \[main, "release/\*\*"\]$', text, re.M)
+    assert 'ci_branch="release/$tag"' in (ROOT / "scripts/public-release").read_text(encoding="utf-8")
 
 
 # the steps a check needs; they come first and stop the job when they fail

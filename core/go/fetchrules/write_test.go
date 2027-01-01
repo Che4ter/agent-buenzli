@@ -11,8 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -115,14 +116,14 @@ func TestSplitFrontmatter(t *testing.T) {
 	}
 }
 
-func TestGlobTableBytesAreThoseOfZeroFour(t *testing.T) {
+func TestGlobTableBytes(t *testing.T) {
 	foreign, _ := parseJSON([]byte(`{"other.md": ["lib/**", 1, 1.5, 1e22, {"b": null, "a": [true, "é "]}, []], "z.md": [], "skip": "x"}`))
 	obj := foreign.(*jsonObject)
 	// indent 2, no ASCII escaping, a trailing newline, own entries first, foreign ones after
 	got := tableJSON([]tableEntry{{"core-time.md", []string{"a/**", "b/é"}}}, &jsonObject{
 		keys: []string{"other.md", "z.md"}, vals: map[string]any{"other.md": obj.vals["other.md"], "z.md": obj.vals["z.md"]},
 	})
-	want := "{\n  \"core-time.md\": [\n    \"a/**\",\n    \"b/é\"\n  ],\n  \"other.md\": [\n    \"lib/**\",\n    1,\n    1.5,\n    1e+22,\n    {\n      \"b\": null,\n      \"a\": [\n        true,\n        \"é \"\n      ]\n    },\n    []\n  ],\n  \"z.md\": []\n}\n"
+	want := "{\n  \"core-time.md\": [\n    \"a/**\",\n    \"b/é\"\n  ],\n  \"other.md\": [\n    \"lib/**\",\n    1,\n    1.5,\n    1e22,\n    {\n      \"b\": null,\n      \"a\": [\n        true,\n        \"é \"\n      ]\n    },\n    []\n  ],\n  \"z.md\": []\n}\n"
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
@@ -248,23 +249,51 @@ func playbook(t *testing.T) (string, string) {
 // playbookOf is playbook for the given files.
 func playbookOf(t *testing.T, files map[string]string) (string, string) {
 	t.Helper()
+	return committed(t, files, "v1")
+}
+
+// committed is a repository of one commit with files and, unless it is "", the tag, and its HEAD sha.
+func committed(t *testing.T, files map[string]string, tag string) (string, string) {
+	t.Helper()
 	gitEnvForTest(t)
 	repo := filepath.Join(t.TempDir(), "pb")
-	for rel, text := range files {
-		p := filepath.Join(repo, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	key := fmt.Sprint(tag, files) // a map prints sorted by key
+	made := madePlaybooks[key]
+	if made == nil {
+		made = &madePlaybook{}
+		made.copyTo = gitruntest.Copies(func(tb testing.TB, dir string) {
+			tb.Helper()
+			for rel, text := range files {
+				p := filepath.Join(dir, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					tb.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+					tb.Fatal(err)
+				}
+			}
+			mustGit(tb, dir, "init", "-q", "-b", "main")
+			mustGit(tb, dir, "add", "-A")
+			mustGit(tb, dir, "commit", "-q", "-m", "fixture")
+			if tag != "" {
+				mustGit(tb, dir, "tag", tag)
+			}
+			made.sha = mustGit(tb, dir, "rev-parse", "HEAD")
+		})
+		madePlaybooks[key] = made
 	}
-	mustGit(t, repo, "init", "-q", "-b", "main")
-	mustGit(t, repo, "add", "-A")
-	mustGit(t, repo, "commit", "-q", "-m", "fixture")
-	mustGit(t, repo, "tag", "v1")
-	return repo, mustGit(t, repo, "rev-parse", "HEAD")
+	made.copyTo(t, repo)
+	return repo, made.sha
 }
+
+// madePlaybook is a repository that committed made once: starting Git is what costs time on Windows.
+type madePlaybook struct {
+	copyTo func(tb testing.TB, dst string)
+	sha    string
+}
+
+// madePlaybooks are those of this test run, by their tag and files. No test of this package is parallel.
+var madePlaybooks = map[string]*madePlaybook{}
 
 // runMain runs fetch-rules on root.
 func runMain(t *testing.T, root string, args ...string) (int, string, string) {
@@ -285,7 +314,7 @@ func TestRunWritesChecksAndPrunes(t *testing.T) {
 	cacheEnv(t)
 	t.Setenv("BUENZLI_CHECKOUT", "")
 	root := t.TempDir()
-	writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \"v1\"\nstacks = [\"android\"]\n[modules]\nandroid = [\"room\"]\n")
+	writeCfg(t, root, "repo = "+jsonStr(repo)+"\nref = \"v1\"\nstacks = [\"android\"]\n[modules]\nandroid = [\"room\"]\n")
 	code, out, errs := runMain(t, root)
 	if code != 0 || out != "rules: wrote 6 files\n" || errs != "" {
 		t.Fatalf("write: %d %q %q", code, out, errs)
@@ -375,12 +404,11 @@ func TestRefAndRepoReachGitAfterDoubleDash(t *testing.T) {
 	}
 }
 
-func TestAMissingGitIsFileNotFound(t *testing.T) {
+func TestAMissingGitIsNamed(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	_, err := git(context.Background(), "", "--version")
-	var py *uncaughtError
-	if err == nil || !asUncaught(err, &py) || py.Name != "FileNotFoundError" || py.Text != "[Errno 2] No such file or directory: 'git'" {
-		t.Errorf("got %v", err)
+	if err == nil || err.Error() != "git not found: install Git or put it on PATH" || errkind.Of(err) != errkind.NotFound {
+		t.Errorf("git without a git on PATH: %v (kind %s), want the message that names PATH and kind not_found", err, errkind.Of(err))
 	}
 }
 
@@ -388,14 +416,14 @@ func TestBranchRefWarnsAndTagDoesNot(t *testing.T) {
 	repo, sha := playbook(t)
 	var stderr bytes.Buffer
 	got, err := resolveRef(context.Background(), repo, "main", &stderr)
-	if err != nil || got != sha || !strings.HasPrefix(stderr.String(), "fetch-rules: warning: ref 'main' is a branch; the result moves with it.") {
+	if err != nil || got != sha || !strings.HasPrefix(stderr.String(), "fetch-rules: warning: ref \"main\" is a branch; the result moves with it.") {
 		t.Errorf("branch: %q %v %q", got, err, stderr.String())
 	}
 	stderr.Reset()
 	if got, err := resolveRef(context.Background(), repo, "v1", &stderr); err != nil || got != sha || stderr.Len() != 0 {
 		t.Errorf("tag: %q %v %q", got, err, stderr.String())
 	}
-	if _, err := resolveRef(context.Background(), repo, sha[:9], &stderr); err == nil || err.Error() != "ref '"+sha[:9]+"' is an abbreviated sha: use the full 40-character sha or a tag" {
+	if _, err := resolveRef(context.Background(), repo, sha[:9], &stderr); err == nil || err.Error() != "ref \""+sha[:9]+"\" is an abbreviated sha: use the full 40-character sha or a tag" {
 		t.Errorf("abbrev: %v", err)
 	}
 }
@@ -422,8 +450,8 @@ func TestCoreGlobsUnionAndErrors(t *testing.T) {
 	for text, want := range map[string]string{
 		"# nothing\n": "has no 'Globs per stack' table",
 		"## Globs per stack\n| Stack | `core-a.md` |\n|---|---|\n| Android | none |\n": "no globs for core-a.md in the android row",
-		"## Globs per stack\n| Stack | `core-a.md` |\n|---|---|\n| Rust | `x` |\n":     "has no globs row for stack 'android'",
-		"## Globs per stack\nno table\n":                                               "list index out of range",
+		"## Globs per stack\n| Stack | `core-a.md` |\n|---|---|\n| Rust | `x` |\n":     "has no globs row for stack \"android\"",
+		"## Globs per stack\nno table\n":                                               "the table under 'Globs per stack' has no rows",
 	} {
 		t.Run(text, func(t *testing.T) {
 			write(text)
@@ -510,7 +538,7 @@ func TestMissingGlobsRowNamesTheWayOut(t *testing.T) {
 	if err := os.WriteFile(put, []byte("## Globs per stack\n| Stack | `core-a.md` |\n|---|---|\n| Elixir | `x` |\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const start = "core/rules/README.md has no globs row for stack 'rust': the pinned playbook has no such stack; "
+	const start = "core/rules/README.md has no globs row for stack \"rust\": the pinned playbook has no such stack; "
 	const end = ", set `core = false` in buenzli.toml or add the row to the playbook"
 	for name, tt := range map[string]struct {
 		stacks []string
@@ -694,7 +722,7 @@ func codeRun(t *testing.T, repo, sha, extra string, args ...string) (string, int
 	cacheEnv(t)
 	t.Setenv("BUENZLI_CHECKOUT", "")
 	root := t.TempDir()
-	writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n"+extra)
+	writeCfg(t, root, "repo = "+jsonStr(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n"+extra)
 	code, out, errs := runMain(t, root, args...)
 	return root, code, out, errs
 }
@@ -827,7 +855,7 @@ func TestCodeTwoStacksOnACoreFile(t *testing.T) {
 		cacheEnv(t)
 		t.Setenv("BUENZLI_CHECKOUT", "")
 		root := t.TempDir()
-		writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\", \"android\"]\n[code]\nandroid = [\"app/**\", \"shared/**\"]\ngo = [\"auth/**/*.go\", \"shared/**\"]\n"+extra)
+		writeCfg(t, root, "repo = "+jsonStr(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\", \"android\"]\n[code]\nandroid = [\"app/**\", \"shared/**\"]\ngo = [\"auth/**/*.go\", \"shared/**\"]\n"+extra)
 		code, _, errs := runMain(t, root)
 		return root, code, errs
 	}

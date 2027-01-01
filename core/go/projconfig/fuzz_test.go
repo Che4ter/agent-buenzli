@@ -3,6 +3,8 @@ package projconfig
 import (
 	"errors"
 	"testing"
+
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 )
 
 // FuzzParse: Parse and the validators never panic. A text either parses or is one
@@ -25,7 +27,7 @@ func FuzzParse(f *testing.F) {
 		pc, err := Parse(data)
 		if err != nil {
 			var refusal *Error
-			if pc != nil || (!errors.As(err, &refusal) && !IsReadFailure(err)) {
+			if pc != nil || (!errors.As(err, &refusal) && errkind.Of(err) != errkind.Decode) {
 				t.Fatalf("Parse(%q) = %v, %v: want nil and one refusal", data, pc, err)
 			}
 			return

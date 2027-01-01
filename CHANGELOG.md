@@ -4,6 +4,33 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release says 
 and lists its changes in one subsection per area (core, elixir, android, go, rust, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.16.0 (2027-01-01)
+
+### Upgrading from 0.15.0
+
+- Supported range: 0.15 to 0.16 (package pins and generated-header version 1); outside it the setup check names the fix.
+- **Elixir: IndexFromParams can report new sites**, each a `List.delete_at` with a position from the browser whose range is checked. Give the rows a key, send that key and find the row by it. Where the event also brings the version of the list and the server compares it, as a drag written with `delete_at` and `insert_at` may do, mark the line with `# index-ok: <reason>`. `mix buenzli.credo_baseline --write --allow-rise` records the sites you leave for later.
+
+### core
+
+- **`buenzli refresh` and `buenzli fetch-rules` start fewer Git processes**, which are slow to start on Windows. A refresh asks for the hooks in Git's configuration once per folder, and again after the project's tools ran, not before each call. It finds its place in the repository in one call instead of four, and the checksum of a rule folder takes three instead of six.
+- **The messages of `buenzli fetch-rules` are its own.** They carried the wording of the Python script that 0.4.0 was: `unexpected IsADirectoryError: [Errno 21] Is a directory: '<path>/buenzli.toml'` is now `buenzli.toml is a folder`, a value in a message is written as in TOML (`"x"`), and a missing Git is named with what to do. `buenzli docs check`, `docs inventory` and `rules compare` say the same about a `buenzli.toml` they cannot read. The start `fetch-rules: `, the exit codes, the header and the bytes of the generated files stay. The `detail` of a hook log line about an edited file that cannot be read is an error kind (`not_found`, `decode`) like the `error` field, not a Python name. A session that runs during the update gets the rules once more.
+- **`buenzli refresh` starts no hook of yours in a partial clone either** (fix): the plan of a refresh read `buenzli.toml` and the files of a pin with a plain Git, which fetches a missing file, and Git then ran the hook `reference-transaction`. These reads now switch hooks off like the rest of the command. The look-up of the refresh branch and the check of `BUENZLI_CHECKOUT` fetch nothing at all (Git 2.45 or later).
+
+### elixir
+
+- **IndexFromParams reports a row removed by its position, with a range check too** (WEB-20). Two quick clicks on "remove" in two rows removed a wrong row: LiveView holds back only the clicked button, so the second click still carried the position from before the first removal, and that position was in range. Seen in Chromium with LiveView 1.2.18. Baseline effect: 5 new sites in project A and 2 in project B, all true, none on three public apps. A list that the same event brings still needs the range check only, and so do the other index functions.
+- **WEB-20** asks for the row's key instead of its position, and says when a position is fine.
+- **LV-48 (new):** what a click picks for an open form is in an input before the server answers, or the save takes it from the socket. It says how to set a hidden input (not with `JS.set_attribute`, which puts the value back after a reset) and how a pick on the socket survives a reconnect. Seen in Chromium with LiveView 1.2.18: pick, then save within the round trip, and the old value was stored without an error.
+- **JS-16 (new):** client code uses LiveView's documented names; an internal one stands in one module with a browser test. A public app on LiveView 1.1 still selects `data-phx-ref`, which 1.0 split up, so that selector no longer matches.
+
+### rust
+
+- **RSASYNC-10** also covers a call that may never return, such as one to a dead network drive: tokio's shutdown waits for a started `spawn_blocking` without a limit, and `tokio::fs` and `tokio::io::stdin` use the same pool. It gets a thread of its own, or the program ends the runtime with `Runtime::shutdown_timeout`.
+- **A spec says two things more:** how a reader tells a whole set of files from a mixed one (RSDESIGN-01), and for each kind of work whether quitting may cut it off (RSDESIGN-14).
+- The README says how a test keeps an unbounded channel that the ban of the module `async` reports.
+- An edit of a source file with no module loaded 24,007 characters since 0.13.0, 7 over the stack's own limit. RSERR-01 is shorter by a word, and a test holds the limit.
+
 ## v0.15.0 (2026-12-31)
 
 ### Upgrading from 0.14.0

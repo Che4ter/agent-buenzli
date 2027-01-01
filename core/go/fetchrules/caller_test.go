@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,14 +13,14 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 )
 
 // androidProject is a project that takes the android rules of repo at the tag v1.
 func androidProject(t *testing.T, repo string) string {
 	t.Helper()
 	root := t.TempDir()
-	writeCfg(t, root, "repo = "+pycompat.JSONString(repo)+"\nref = \"v1\"\nstacks = [\"android\"]\n[modules]\nandroid = [\"room\"]\n")
+	writeCfg(t, root, "repo = "+jsonStr(repo)+"\nref = \"v1\"\nstacks = [\"android\"]\n[modules]\nandroid = [\"room\"]\n")
 	return root
 }
 
@@ -275,6 +276,47 @@ func TestChangelogFromCheckout(t *testing.T) {
 	mustGit(t, repo, "commit", "-q", "-a", "-m", "next")
 	if got, err := Changelog(t.Context(), req, &stderr); err == nil || got != nil {
 		t.Errorf("Changelog(%+v) with HEAD past the ref = %q, %v, want an error", req, got, err)
+	}
+}
+
+// In a partial clone a read fetches the file, and Git starts the user's hooks for that fetch.
+func TestChangelogFromAPartialCloneRunsNoHook(t *testing.T) {
+	repo, req := changelogRepo(t, "committed\n")
+	gitruntest.NeedConfigHooks(t, repo)
+	mustGit(t, repo, "config", "uploadpack.allowFilter", "true")
+	mustGit(t, repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+	marker := filepath.Join(t.TempDir(), "ran")
+	clone := func(t *testing.T) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "clone")
+		url := "file://" + filepath.ToSlash(repo)
+		if runtime.GOOS == "windows" {
+			url = "file:///" + filepath.ToSlash(repo)
+		}
+		mustGit(t, repo, "clone", "-q", "--no-checkout", "--filter=blob:none", url, dir)
+		mustGit(t, dir, "config", "hook.mark.command", "echo ran >> '"+filepath.ToSlash(marker)+"'; true")
+		mustGit(t, dir, "config", "hook.mark.event", "reference-transaction")
+		return dir
+	}
+	mustGit(t, clone(t), "cat-file", "-s", "HEAD:CHANGELOG.md")
+	if err := os.Remove(marker); err != nil {
+		t.Fatalf("the control: no hook ran for a read that fetches: %v", err)
+	}
+	t.Setenv("BUENZLI_CHECKOUT", clone(t))
+	var stderr bytes.Buffer
+	if got, err := Changelog(t.Context(), req, &stderr); err != nil || string(got) != "committed\n" {
+		t.Errorf("Changelog = %q, %v, want the committed file", got, err)
+	}
+	req.Ref = strings.Repeat("1", 40) // Git would ask the remote for a commit that is nowhere
+	trace := traceGit(t)
+	if got, err := Changelog(t.Context(), req, &stderr); err == nil {
+		t.Errorf("Changelog(another ref) = %q, want an error", got)
+	}
+	if lines := trace(); strings.Contains(lines, "fetch") {
+		t.Errorf("a look-up of a ref fetched:\n%s", lines)
+	}
+	if got, err := os.ReadFile(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("hooks ran: %q (%v)", got, err)
 	}
 }
 

@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/sentstate"
 	"github.com/google/go-cmp/cmp"
 )
@@ -200,7 +199,7 @@ func TestStateFileIsPrivateAndAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent, _ := doc["sent"].(map[string]any)
-	if _, ok := sent["a.md"]; doc["root"] != pycompat.Path(root) || doc["session_id"] != "s1" || len(sent) != 1 || !ok {
+	if _, ok := sent["a.md"]; doc["root"] != filepath.ToSlash(root) || doc["session_id"] != "s1" || len(sent) != 1 || !ok {
 		t.Errorf("state %v, want sent exactly {a.md}", doc)
 	}
 }
@@ -308,27 +307,13 @@ func TestExactlyMaxRuleBytesIsRead(t *testing.T) {
 	}
 }
 
+// TestInvalidUTF8RuleIsReplaced: a rule with bytes that are not UTF-8 is still sent, each run of
+// them as one U+FFFD.
 func TestInvalidUTF8RuleIsReplaced(t *testing.T) {
-	// expected texts: each invalid subpart becomes one U+FFFD
-	for _, c := range []struct {
-		in   string
-		want string
-	}{
-		{"a\xe2\x82b", "a�b"},
-		{"\xff", "�"},
-		{"\xed\xa0\x80", "���"},
-		{"\xf0\x9f\x98", "�"},
-		{"\xc0\x80", "��"},
-		{"\xe2(\xa1", "�(�"},
-		{"\xf4\x90\x80\x80", "����"},
-		{"ok\xe2\x82", "ok�"},
-		{"fine ä😀", "fine ä😀"},
-	} {
-		t.Run(fmt.Sprintf("%q", c.in), func(t *testing.T) {
-			if got := pycompat.DecodeReplace([]byte(c.in)); got != c.want {
-				t.Errorf("pycompat.DecodeReplace(%q) = %q, want %q", c.in, got, c.want)
-			}
-		})
+	root, _ := newProject(t, map[string]any{"a.md": []string{"**"}}, map[string]string{"a.md": "RULE a\xe2\x82b \xff fine ä"})
+	got := strings.Join(handle(t, event(root, "", "lib/a.ex"), env("", nil)), "\n")
+	if want := "RULE a\ufffdb \ufffd fine ä"; !strings.Contains(got, want) {
+		t.Errorf("sent %q, want it to contain %q", got, want)
 	}
 }
 
@@ -374,16 +359,6 @@ func TestSymlinkOutOfRulesDirSkipped(t *testing.T) {
 		}
 	}
 	t.Error("the linked rule is not logged")
-}
-
-func TestPyPathAndRelative(t *testing.T) {
-	for in, want := range map[string]string{"/a//b/": "/a/b", "/a/./b": "/a/b", "": ".", ".": ".", "a/../b": "a/../b", "/": "/"} {
-		t.Run(in, func(t *testing.T) {
-			if got := pycompat.Path(in); got != want {
-				t.Errorf("pycompat.Path(%q) = %q, want %q", in, got, want)
-			}
-		})
-	}
 }
 
 func TestRoomHonoursTheHarnessUnitAlongsideBudgetChars(t *testing.T) {

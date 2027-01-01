@@ -53,7 +53,7 @@ func TestReportNamesOwnRulesThatReplace(t *testing.T) {
 	}
 	tag("v0.7.0", map[string]string{"a.md": "# A\n\n- **KT-01** one\n- **KT-02** two\n- **KT-03** three\n- **KT-04** four\n"})
 	tag("v0.8.0", map[string]string{"a.md": "# A\n\n- **KT-01** other\n- **KT-02** two\n- **KT-03** Retired: no use.\n"})
-	p.setConfig(t, config(p.playbook, "v0.7.0"))
+	p.setConfig(t, config(p.repo, "v0.7.0"))
 	t.Setenv("XDG_CACHE_HOME", t.TempDir()) // the tags moved
 	if _, err := (fetchrules.Options{}).Write(t.Context(), fetchrules.WriteRequest{Root: p.root, RepoBase: p.root}, io.Discard); err != nil {
 		t.Fatal(err)

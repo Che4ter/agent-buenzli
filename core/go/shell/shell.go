@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -38,7 +39,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
 const (
@@ -57,13 +57,9 @@ func (s skip) Error() string { return string(s) }
 
 func logRecord(ctx context.Context, record map[string]any) { hooklog.Event(ctx, record, "shell") }
 
-// StateName is the file name of the snapshot of one (root, session, call): the SHA-256 of the JSON array
-// [root, session_id, tool_use_id] as pycompat.JSONString writes each element (ASCII escapes, surrogates), joined with ", ".
-// The bytes are kept byte-identical with 0.4.0 so the snapshot carries over, and tests pin them: do not
-// replace this with json.Marshal.
+// StateName is the file name of the snapshot of one (root, session, call): a hash of the three.
 func StateName(root, sessionID, toolUseID string) string {
-	text := "[" + pycompat.JSONString(pycompat.Path(root)) + ", " + pycompat.JSONString(sessionID) + ", " + pycompat.JSONString(toolUseID) + "]"
-	sum := sha256.Sum256([]byte(text))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []string{filepath.ToSlash(filepath.Clean(root)), sessionID, toolUseID}))
 	return hex.EncodeToString(sum[:])
 }
 

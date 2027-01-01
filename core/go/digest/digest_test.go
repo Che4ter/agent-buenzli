@@ -6,13 +6,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Che4ter/agent-buenzli/core/go/model"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/Che4ter/agent-buenzli/core/go/model"
 )
 
 // sandbox clears the digest variables, points the instruction log at a file of its own and keeps
@@ -135,7 +136,7 @@ func TestOverrideWinsAndMissingOverrideIsEmpty(t *testing.T) {
 	explicit := write(t, filepath.Join(base, "explicit.md"), "EXPLICIT\n")
 	t.Setenv("BUENZLI_DIGEST", explicit)
 	got := Select(t.Context(), filepath.Join(base, "proj"), "")
-	if diff := cmp.Diff([]string{pycompat.Path(explicit)}, got); diff != "" {
+	if diff := cmp.Diff([]string{filepath.ToSlash(explicit)}, got); diff != "" {
 		t.Errorf("Select(t.Context(), proj, explicit folder) mismatch (-want +got):\n%s", diff)
 	}
 	// a start folder that no longer exists still gets the explicit digest
@@ -151,7 +152,7 @@ func TestOverrideWinsAndMissingOverrideIsEmpty(t *testing.T) {
 	t.Setenv("HOME", base)
 	t.Setenv("BUENZLI_DIGEST", "~/explicit.md")
 	got = Select(t.Context(), filepath.Join(base, "proj"), "")
-	if diff := cmp.Diff([]string{pycompat.Path(explicit)}, got); diff != "" {
+	if diff := cmp.Diff([]string{filepath.ToSlash(explicit)}, got); diff != "" {
 		t.Errorf("Select(t.Context(), proj, tilde folder) mismatch (-want +got):\n%s", diff)
 	}
 }
@@ -297,7 +298,7 @@ func TestBundledNestedMixAppBelowGitRoot(t *testing.T) {
 		ev := event(filepath.Join(nested, "lib"), repo)
 		ev.Harness = harness
 		out := text(t, handled(t)(HandleBundled(context.Background(), ev, env)))
-		want := preamble + "\n\nProject rule digest (" + pycompat.Path(filepath.Join(env.PluginRoot, "elixir-digest.md")) + "), binding:\nBUNDLED ELIXIR DIGEST"
+		want := preamble + "\n\nProject rule digest (" + filepath.ToSlash(filepath.Join(env.PluginRoot, "elixir-digest.md")) + "), binding:\nBUNDLED ELIXIR DIGEST"
 		if out != want {
 			t.Errorf("%s: %q", harness, out)
 		}
@@ -421,14 +422,14 @@ func TestOnePreamblePerDelivery(t *testing.T) {
 	}
 }
 
-// TestDigestTextIsDecodedLeniently: a digest is decoded as UTF-8 with invalid bytes replaced and read with
-// universal newlines, and the block drops trailing newlines only.
-func TestDigestTextLikePython(t *testing.T) {
+// TestDigestTextIsDecodedLeniently: each run of bytes that are not UTF-8 becomes one U+FFFD, every
+// line end "\n", and the block drops trailing newlines only.
+func TestDigestTextIsDecodedLeniently(t *testing.T) {
 	base := sandbox(t)
 	file := filepath.Join(base, "proj", ".claude", "rules", "digest.md")
 	write(t, file, "a\r\nb\rc\xe2\x82 d\xf0\x9f\x98\x80 \xed\xa0\x80 \xc0\x80 \xff\n\n\n")
 	out := text(t, handled(t)(Handle(context.Background(), event(filepath.Join(base, "proj"), ""), coreEnv("mix.exs"))))
-	want := preamble + "\n\nProject rule digest (" + file + "), binding:\na\nb\nc� d\U0001F600 ��� �� �"
+	want := preamble + "\n\nProject rule digest (" + file + "), binding:\na\nb\nc� d\U0001F600 � � �"
 	if out != want {
 		t.Errorf("got %q\nwant %q", out, want)
 	}
@@ -549,7 +550,7 @@ func TestHandleBundledTrustsTheDispatchWhenStacksAreDeclared(t *testing.T) {
 }
 
 // jsonString is s as the record writes it (on Windows the backslashes of a path are escaped).
-func jsonString(s string) string { return pycompat.JSONString(s) }
+func jsonString(s string) string { return strconv.Quote(s) }
 
 // TestDigestOverTheCapIsSkippedAndLogged: a digest over MaxDigestBytes is not read, and the
 // skip is one hook log line.

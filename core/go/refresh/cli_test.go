@@ -64,7 +64,7 @@ func TestExitCodes(t *testing.T) {
 // Without --root the current folder is the project.
 func TestRootIsTheWorkingFolder(t *testing.T) {
 	p := newProject(t, ".")
-	p.setConfig(t, config(p.playbook, "v0.8.0"))
+	p.setConfig(t, config(p.repo, "v0.8.0"))
 	p.commit(t, projconfig.Name)
 	t.Chdir(p.root)
 	code, stdout, stderr := command(t, p.options())
@@ -80,7 +80,7 @@ func TestRootIsTheWorkingFolder(t *testing.T) {
 
 func TestRefusedPrintsSteps(t *testing.T) {
 	p := newProject(t, ".")
-	p.setConfig(t, config(p.playbook, "main"))
+	p.setConfig(t, config(p.repo, "main"))
 	p.commit(t, projconfig.Name)
 	code, stdout, stderr := command(t, p.options(), "--root", p.root)
 	want := "buenzli refresh: refused: buenzli.toml pins the commit or branch \"main\", not a release\n" +
@@ -221,7 +221,7 @@ func TestChangelogFailureIsANote(t *testing.T) {
 // What the report says about the rules, the workflows and [refresh] comes from the commit.
 func TestReportOfARefresh(t *testing.T) {
 	p := newProject(t, ".")
-	p.setConfig(t, config(p.playbook, "v0.7.0")+"[refresh]\nauto = true\n")
+	p.setConfig(t, config(p.repo, "v0.7.0")+"[refresh]\nauto = true\n")
 	workflow := filepath.Join(p.top, ".github", "workflows", "ci.yml")
 	writeFile(t, workflow, "  run: sh setup/install.sh --version 0.7.0\n")
 	p.commit(t, projconfig.Name, ".github")

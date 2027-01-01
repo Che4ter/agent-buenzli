@@ -25,11 +25,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 )
@@ -113,6 +115,19 @@ func isNotExist(err error) bool {
 
 // New returns an error with text msg and kind k (for a sentinel that errors.New would make).
 func New(k Kind, msg string) error { return &kindError{k, msg} }
+
+// NotUTF8 is the Decode error of data, the bytes of name, which are not UTF-8.
+func NotUTF8(name string, data []byte) error {
+	at := 0
+	for at < len(data) {
+		r, size := utf8.DecodeRune(data[at:])
+		if r == utf8.RuneError && size == 1 {
+			break
+		}
+		at += size
+	}
+	return New(Decode, fmt.Sprintf("%s is not UTF-8 text (byte %d)", name, at+1))
+}
 
 type kindError struct {
 	kind Kind

@@ -33,15 +33,15 @@
     },
     {
       "write": "@PROJECT@/mix.exs",
-      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.13.0\"}]\nend\n"
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.14.0\"}]\nend\n"
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.13.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.14.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.13.0\", depth: 1]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.14.0\", depth: 1]},\n}\n"
     },
     {
       "git": [
@@ -104,8 +104,8 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.13.0; this plugin supports 0.14 to 0.15. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again.",
-            "buenzli_elixir is pinned to v0.13.0; this plugin supports 0.14 to 0.15. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again. Decline: "
+            "buenzli.toml pins v0.14.0; this plugin supports 0.15 to 0.16. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again.",
+            "buenzli_elixir is pinned to v0.14.0; this plugin supports 0.15 to 0.16. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again. Decline: "
           ],
           "not_contains": [
             " refresh --root",
@@ -167,8 +167,8 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.13.0; this plugin supports 0.14 to 0.15. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ is merged into main already; this branch gets it by taking main in\". Do not run the refresh again.",
-            "buenzli_elixir is pinned to v0.13.0; this plugin supports 0.14 to 0.15. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ is merged into main already; this branch gets it by taking main in\". Do not run the refresh again. Decline: "
+            "buenzli.toml pins v0.14.0; this plugin supports 0.15 to 0.16. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ is merged into main already; this branch gets it by taking main in\". Do not run the refresh again.",
+            "buenzli_elixir is pinned to v0.14.0; this plugin supports 0.15 to 0.16. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ is merged into main already; this branch gets it by taking main in\". Do not run the refresh again. Decline: "
           ],
           "not_contains": [
             " refresh --root",

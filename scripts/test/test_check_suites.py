@@ -57,7 +57,7 @@ def test_skip_lines_of_a_passing_suite_are_printed(tmp_path):
     )
     r = run_check(tmp_path, f"one: noisy|{noisy}", "two: quiet|echo fine", "three: silent|true")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert r.stdout.splitlines()[:-1] == [
+    assert [re.sub(r" \(\d+s\)$", "", ln) for ln in r.stdout.splitlines()[:-1]] == [
         "ok   one: noisy",
         "     SKIP: no pwsh",
         "     EXEMPT a 1 (x)",

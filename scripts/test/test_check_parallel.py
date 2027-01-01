@@ -66,6 +66,17 @@ def alive(pid):
     return stat.rpartition(")")[2].split()[0] != "Z"
 
 
+def untimed(line):
+    """The line of a passed suite without its time."""
+    return re.sub(r"^(ok   .+) \(\d+s\)$", r"\1", line)
+
+
+def test_a_suite_says_how_long_it_took(tmp_path):
+    r = run(tmp_path, ["slow|sleep 1.2", "quick|true"], ["slow|a", "quick|b"])
+    took = dict(re.findall(r"^ok   (\w+) \((\d+)s\)$", r.stdout, re.M))
+    assert int(took["slow"]) >= 1 and int(took["quick"]) <= int(took["slow"])
+
+
 def test_groups_run_at_the_same_time(tmp_path):
     r = run(tmp_path, [f"a|{meet('a', 'b')}", f"b|{meet('b', 'a')}"], ["a|one", "b|two"])
     assert r.returncode == 0, r.stdout + r.stderr
@@ -76,8 +87,8 @@ def test_failing_suite_among_parallel_ones(tmp_path):
     r = run(tmp_path, suites, ["quick|a", "red|b", "slow|c"])
     assert r.returncode == 1
     lines = r.stdout.splitlines()
-    assert [ln for ln in lines if ln.startswith("ok   ")] == ["ok   quick", "ok   slow", "ok   last"]
-    assert re.search(r"^FAIL red \(log: .+\)\n     broken$", r.stdout, re.M)
+    assert [untimed(ln) for ln in lines if ln.startswith("ok   ")] == ["ok   quick", "ok   slow", "ok   last"]
+    assert re.search(r"^FAIL red \(\d+s, log: .+\)\n     broken$", r.stdout, re.M)
     assert lines[-3].startswith("CHECK logs kept in ")
     assert lines[-2] == "CHECK: 3 passed, 1 failed"
     assert re.fullmatch(r"CHECK finished in \d+s", lines[-1])
@@ -86,7 +97,7 @@ def test_failing_suite_among_parallel_ones(tmp_path):
 def test_killed_suite_counts_as_failed(tmp_path):
     r = run(tmp_path, ["killed|kill -KILL $$", "fine|sleep 0.3"], ["killed|a", "fine|b"])
     assert r.returncode == 1
-    assert "FAIL killed (log: " in r.stdout
+    assert re.search(r"^FAIL killed \(\d+s, log: ", r.stdout, re.M)
     assert "CHECK: 1 passed, 1 failed" in r.stdout.splitlines()
 
 
@@ -113,7 +124,7 @@ def test_a_failed_build_is_one_failed_suite(tmp_path):
     check = gate_copy(tmp_path, ["a|true"], build="#!/bin/sh\necho no compiler; exit 1\n")
     r = subprocess.run([str(check)], env={**os.environ, "TMPDIR": str(tmp_path)}, capture_output=True, text=True)
     assert r.returncode == 1
-    assert re.search(r"^FAIL go: build \(log: .+\)\n     no compiler$", r.stdout, re.M)
+    assert re.search(r"^FAIL go: build \(\d+s, log: .+\)\n     no compiler$", r.stdout, re.M)
     assert "CHECK: 1 passed, 1 failed" in r.stdout.splitlines()
 
 
@@ -247,7 +258,7 @@ def test_jobs_bounds_running_suites(tmp_path, args, want):
 def test_one_job_keeps_the_order_of_the_table(tmp_path):
     names = ["a", "alone", "b", "c"]
     r = run(tmp_path, [f"{n}|true" for n in names], ["c|x", "b|y", "a|x"], "--jobs", "1")
-    assert r.stdout.splitlines()[:4] == [f"ok   {n}" for n in names]
+    assert [untimed(ln) for ln in r.stdout.splitlines()[:4]] == [f"ok   {n}" for n in names]
 
 
 def test_group_runs_in_order(tmp_path):
@@ -273,7 +284,7 @@ def test_output_of_a_suite_is_one_block(tmp_path):
         return f"for i in 1 2 3; do echo NOTE {n} $i; sleep 0.1; done"
 
     r = run(tmp_path, [f"{n}|{talk(n)}" for n in "abc"], [f"{n}|{n}" for n in "abc"])
-    lines = r.stdout.splitlines()[:-2]
+    lines = [untimed(ln) for ln in r.stdout.splitlines()[:-2]]
     blocks = [lines[i : i + 4] for i in range(0, len(lines), 4)]
     assert sorted(blocks) == [[f"ok   {n}", *(f"     NOTE {n} {i}" for i in (1, 2, 3))] for n in "abc"]
 

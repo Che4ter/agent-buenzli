@@ -20,7 +20,7 @@ paths:
 - **RSASYNC-07** Every future in a looping `tokio::select!` branch is documented as cancellation-safe (tokio's `select!` list or the method's own "Cancel safety" section), or a comment says why dropping it loses nothing.
 - **RSASYNC-08** Bound the number of tasks or operations in flight that an unbounded input starts (a `Semaphore`, a capped `JoinSet`, a buffered stream).
 - **RSASYNC-09** Never call `block_on` inside async code: it panics within a task. A plain thread or a `spawn_blocking` closure may call `Handle::block_on`.
-- **RSASYNC-10** `spawn_blocking` is for blocking work that ends; a loop that lives as long as the program runs on its own `std::thread`, since such a task cannot be aborted and holds up shutdown.
+- **RSASYNC-10** `spawn_blocking` (also under `tokio::fs` and `tokio::io::stdin`) is for blocking work that ends: a started call cannot be aborted, and shutdown waits for it without a limit. A loop that lives as long as the program, or a call that may never return (a dead network drive, an open prompt), runs on its own `std::thread`, or the program ends with `Runtime::shutdown_timeout`.
 - **RSASYNC-11** Guard plain data with `std::sync::Mutex` and short sections; take `tokio::sync::Mutex` only when the guard must live across an `.await`.
 - **RSASYNC-12** A thread sends to async code over a tokio channel (`send` on an unbounded one, `blocking_send` on a bounded one); async code never polls a std channel with `try_recv` and a sleep.
 - **RSASYNC-13** A library enables only the tokio features it uses; `features = ["full"]` stands only in a binary crate.

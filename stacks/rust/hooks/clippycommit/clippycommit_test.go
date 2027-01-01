@@ -19,6 +19,7 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/explain"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
 	"github.com/Che4ter/agent-buenzli/core/go/toolrun"
@@ -224,6 +225,26 @@ func failing(stderr string) func(toolrun.Call) printed {
 
 const old = "fn old() {}\n"
 
+var repositories = map[string]func(testing.TB, string){}
+
+// committed returns the function that puts a Git repository with the files committed into an empty
+// folder. Each set of files is committed once.
+func committed(files map[string]string) func(testing.TB, string) {
+	key := fmt.Sprintf("%q", files) // fmt sorts a map by its keys
+	if repositories[key] == nil {
+		repositories[key] = gitruntest.Copies(func(tb testing.TB, root string) {
+			tb.Helper()
+			for name, content := range files {
+				write(tb, root, name, content)
+			}
+			rusttest.Git(tb, root, "init", "-q")
+			rusttest.Git(tb, root, "add", ".")
+			rusttest.Git(tb, root, "commit", "-qm", "c")
+		})
+	}
+	return repositories[key]
+}
+
 // repo is a Git repository with the files committed; every .rs file of them then gets a second
 // line, which is its one changed line.
 func repo(t *testing.T, files map[string]string) string {
@@ -232,12 +253,7 @@ func repo(t *testing.T, files map[string]string) string {
 	if r, err := filepath.EvalSymlinks(root); err == nil {
 		root = r
 	}
-	for name, content := range files {
-		write(t, root, name, content)
-	}
-	rusttest.Git(t, root, "init", "-q")
-	rusttest.Git(t, root, "add", ".")
-	rusttest.Git(t, root, "commit", "-qm", "c")
+	committed(files)(t, root)
 	for name, content := range files {
 		if strings.HasSuffix(name, ".rs") {
 			write(t, root, name, content+"fn new() {}\n")

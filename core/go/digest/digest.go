@@ -20,9 +20,9 @@
 //     options["marker"] from the start up to the root), the stack's bundled digest (options["file"], relative to the hooks folder); when that
 //     file is unreadable, the "did not load" guidance instead.
 //
-// Both log one delivery record through instlog. A digest is decoded as UTF-8 with every invalid
-// subpart replaced by U+FFFD (rule INPUT-01: the replacement is not logged, as before; kept
-// byte-identical with 0.4.0 output), and read with universal newlines.
+// Both log one delivery record through instlog. A digest is read as UTF-8, each run of
+// invalid bytes replaced by U+FFFD (rule INPUT-01: the replacement is not logged) and every line end
+// as "\n".
 package digest
 
 import (
@@ -39,11 +39,10 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/instlog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/userdirs"
 )
 
-// The texts sent to the agent; kept byte-identical with 0.4.0 output, tests pin them.
+// The texts sent to the agent.
 const (
 	preamble = "Read the project's CLAUDE.md or AGENTS.md and matching path-scoped rules before " +
 		"editing. Project-specific rules take precedence over the upstream Bünzli guidance."
@@ -187,7 +186,7 @@ func newestFirst(ctx context.Context, folders []string) []string {
 // Select is the digest files for start (root "" = no Git root).
 func Select(ctx context.Context, start, root string) []string {
 	if override := os.Getenv("BUENZLI_DIGEST"); override != "" {
-		path := pycompat.Path(userdirs.Expand(override))
+		path := filepath.ToSlash(filepath.Clean(userdirs.Expand(override)))
 		if fileio.IsFile(path) {
 			return []string{path}
 		}
@@ -263,7 +262,7 @@ func load(ctx context.Context, paths []string) []loadedDigest {
 			logSkipped(ctx, p, err)
 			continue
 		}
-		out = append(out, loadedDigest{p, pycompat.UniversalNewlines(pycompat.DecodeReplace(data))})
+		out = append(out, loadedDigest{p, fileio.Newlines(strings.ToValidUTF8(string(data), "\ufffd"))})
 	}
 	return out
 }
@@ -409,10 +408,10 @@ func HandleBundled(ctx context.Context, ev model.Event, env model.HookEnv) (mode
 	if env.Stacks != nil {
 		// dispatch ran this hook because its stack is present: no second marker walk
 		if noProjectDigest(ctx, ev.Start, ev.Root) {
-			selected = []string{pycompat.Path(joinPath(env.PluginRoot, file))}
+			selected = []string{filepath.ToSlash(joinPath(env.PluginRoot, file))}
 		}
 	} else {
-		selected = Bundled(ctx, ev.Start, ev.Root, marker, pycompat.Path(joinPath(env.PluginRoot, file)))
+		selected = Bundled(ctx, ev.Start, ev.Root, marker, filepath.ToSlash(joinPath(env.PluginRoot, file)))
 	}
 	if len(selected) == 0 {
 		if env.Explain.Enabled() {

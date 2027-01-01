@@ -97,6 +97,95 @@ defmodule Buenzli.Credo.IndexFromParamsTest do
     assert lines("if length(items) > 0, do: Enum.at(items, index)") == [3]
   end
 
+  test "a row removed by its position reports with a range check too" do
+    for body <- [
+          "if index >= 0 and index < length(items), do: List.delete_at(items, index)",
+          "case Integer.parse(index) do {i, \"\"} when i >= 0 and i < length(items) -> List.delete_at(items, i); _ -> items end",
+          "with {i, \"\"} <- Integer.parse(index), true <- i in 0..(length(items) - 1)//1, do: List.delete_at(items, i)",
+          "if valid_index?(index, items), do: List.delete_at(items, index)",
+          "if Enum.any?(rows, &(&1.level == index)), do: List.delete_at(items, index)"
+        ] do
+      assert lines(body) == [3], body
+    end
+
+    guarded = ~s|"drop", %{"index" => index}, socket) when index in 0..9 and is_map(socket|
+    assert lines("List.delete_at(items, index)", guarded) == [3]
+  end
+
+  test "a removal is followed through the functions of the module, checked or not" do
+    parser =
+      "defp int(s), do: (case Integer.parse(s) do {i, \"\"} when i >= 0 -> i; _ -> nil end)"
+
+    assert [3] = with_helper("List.delete_at(items, int(index))", parser)
+    assert [] = with_helper("Enum.at(items, int(index))", parser)
+
+    drop = "defp drop(items, i) when i >= 0 and i < length(items), do: List.delete_at(items, i)"
+    assert [6] = with_helper("drop(items, index)", drop)
+    assert [6] = with_helper("if index >= 0, do: drop(items, index)", drop)
+
+    # The row is found by what names it: the position is the server's own.
+    find = "defp place(items, key), do: Enum.find_index(items, &(&1.key == key))"
+    assert [] = with_helper("List.delete_at(items, place(items, index))", find)
+  end
+
+  test "a removal stays one when the position is clamped or asked about on the way" do
+    for body <- [
+          "i = index |> String.to_integer() |> max(0) |> min(length(items) - 1); List.delete_at(items, i)",
+          "List.delete_at(items, max(0, String.to_integer(index)))"
+        ] do
+      assert lines(body) == [3], body
+    end
+
+    for helper <- [
+          "defp int(s, _l), do: s |> String.to_integer() |> max(0)",
+          "defp int(s, l) do\n i = String.to_integer(s)\n min(i, length(l) - 1)\n end",
+          "defp int(s, l) do\n i = String.to_integer(s)\n if i in 0..(length(l) - 1), do: i\n end",
+          "defp int(s, l) do\n i = String.to_integer(s)\n if in_range?(i, l), do: i, else: nil\n end",
+          "defp int(s, l) do\n with {i, \"\"} <- Integer.parse(s), true <- i >= 0 and i < length(l), do: i\n end"
+        ] do
+      assert [3] = with_helper("List.delete_at(items, int(index, items))", helper), helper
+      assert [] = with_helper("Enum.at(items, int(index, items))", helper), helper
+    end
+  end
+
+  test "a position in a list that the same event brings needs the range check only" do
+    head = ~s|"drop", %{"rows" => rows, "index" => index} = params, socket|
+
+    for list <- ["rows", ~s|params["rows"]|, ~s|Map.get(params, "rows")|] do
+      assert lines("List.delete_at(#{list}, index)", head) == [3], list
+      assert lines("if index in 0..9, do: List.delete_at(#{list}, index)", head) == [], list
+    end
+
+    checked = "if index in 0..9, do: List.delete_at(socket.assigns.rows, index)"
+    assert lines(checked, head) == [3]
+  end
+
+  test "the message of a removal asks for the row's key, not for a range check" do
+    [issue] =
+      """
+      defmodule MyAppWeb.PickLive do
+        def handle_event("drop", %{"index" => index}, socket) do
+          {:noreply, update(socket, :items, &List.delete_at(&1, index))}
+        end
+      end
+      """
+      |> to_source_file()
+      |> run_check(IndexFromParams)
+
+    assert issue.trigger == "List.delete_at"
+    assert issue.message =~ "WEB-20"
+    assert issue.message =~ "key"
+    assert issue.message =~ "version"
+    refute issue.message =~ "length(list)"
+  end
+
+  test "a marker exempts a removal" do
+    body =
+      "List.delete_at(items, index) # index-ok: the event brings the list's version, checked above"
+
+    assert lines(body) == []
+  end
+
   test "an index that is not the browser's does not report" do
     for body <- [
           "Enum.at(items, 0)",
@@ -251,7 +340,7 @@ defmodule Buenzli.Credo.IndexFromParamsTest do
           {"drop(socket, index)",
            "defp drop(s, i) when i < 0, do: s\n  defp drop(s, i), do: Enum.at(s.items, i)"},
           {"drop(socket, index)",
-           "defp drop(s, i) do\n if Enum.any?(s.items, &(&1.no == i)), do: List.delete_at(s.items, i)\n end"},
+           "defp drop(s, i) do\n if Enum.any?(s.items, &(&1.no == i)), do: List.replace_at(s.items, i, 1)\n end"},
           {"drop(socket, index)", "defp drop(s, i), do: drop(s, i)"},
           {"drop(socket, index)",
            "defp drop(s, i), do: Enum.at(s.items, i) # index-ok: the visitor's own draft"}
@@ -313,10 +402,16 @@ defmodule Buenzli.Credo.IndexFromParamsTest do
 
       assert [issue] = across(body, facade <> rows(@int), head: head), call
       assert issue.line_no == 5
-      assert issue.message =~ "WEB-20: List.delete_at takes"
+      assert issue.message =~ "WEB-20: List.delete_at removes"
 
       checked = String.replace(body, "is_integer(i)", "is_integer(i) and i >= 0")
-      assert across(checked, facade <> rows(@int), head: head) == [], call
+      assert [_] = across(checked, facade <> rows(@int), head: head), call
+
+      [read, checked_read] =
+        for code <- [body, checked], do: String.replace(code, "List.delete_at", "Enum.at")
+
+      assert [_] = across(read, facade <> rows(@int), head: head), call
+      assert across(checked_read, facade <> rows(@int), head: head) == [], call
     end
   end
 
@@ -345,16 +440,23 @@ defmodule Buenzli.Credo.IndexFromParamsTest do
       assert [issue] = across(body, rows(code)), body
       assert issue.line_no == 5
       assert issue.trigger == "List.delete_at"
-      assert issue.message =~ "List.delete_at in MyAppWeb.RowsLive.Rows.drop/2 takes an index"
+      assert issue.message =~ "List.delete_at in MyAppWeb.RowsLive.Rows.drop/2 removes a row"
     end
   end
 
+  test "a read in another module names its function too" do
+    code = rows("  def pick(s, i), do: Enum.at(s.items, i)")
+    assert [issue] = across("Rows.pick(socket, index)", code)
+    assert issue.trigger == "Enum.at"
+    assert issue.message =~ "Enum.at in MyAppWeb.RowsLive.Rows.pick/2 takes an index"
+  end
+
   test "an index the other module checks, or the call marks, is none" do
-    use = "  def drop(s, i), do: List.delete_at(s.items, i)"
+    use = "  def drop(s, i), do: List.replace_at(s.items, i, 1)"
 
     for {body, code} <- [
           {"Rows.drop(socket, index)",
-           "  def drop(s, i), do: if(i in 0..(length(s.items) - 1)//1, do: List.delete_at(s.items, i))"},
+           "  def drop(s, i), do: if(i in 0..(length(s.items) - 1)//1, do: List.replace_at(s.items, i, 1))"},
           {"if index >= 0, do: Rows.drop(socket, index)", use},
           {"Rows.drop(socket, index) # index-ok: the visitor's own draft", use},
           {"Rows.drop(socket, socket.assigns.at)", use},
@@ -364,6 +466,20 @@ defmodule Buenzli.Credo.IndexFromParamsTest do
         ] do
       assert across(body, rows(code)) == [], body
     end
+  end
+
+  test "a removal in another module reports whoever checks the range, unless the call marks it" do
+    drop = "  def drop(s, i), do: List.delete_at(s.items, i)"
+    checks = "  def drop(s, i) when i >= 0, do: List.delete_at(s.items, i)"
+
+    assert [_] = across("Rows.drop(socket, index)", rows(checks))
+    assert [_] = across("if index >= 0, do: Rows.drop(socket, index)", rows(drop))
+
+    assert [] =
+             across(
+               "Rows.drop(socket, index) # index-ok: the list's version is checked",
+               rows(drop)
+             )
   end
 
   test "a handle_event of another module is read in its own file" do

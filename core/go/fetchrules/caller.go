@@ -95,7 +95,7 @@ func Changelog(ctx context.Context, req SourceRequest, stderr io.Writer) ([]byte
 	}
 	tmp, err := os.MkdirTemp("", "fetch-rules-changelog-")
 	if err != nil {
-		return nil, osCallFailed(os.TempDir(), "", err)
+		return nil, callFailed(os.TempDir(), err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }() // best-effort removal of our own temp folder; the result is already decided
 	bare := filepath.Join(tmp, "repo.git")
@@ -108,7 +108,14 @@ func Changelog(ctx context.Context, req SourceRequest, stderr io.Writer) ([]byte
 // committedChangelog reads CHANGELOG.md of commit sha in the repository at dir; its size is
 // asked first, so a larger file is never read.
 func committedChangelog(ctx context.Context, dir, sha string) ([]byte, error) {
-	listed, err := git(ctx, dir, "ls-tree", sha, "--", changelogName)
+	// dir can be a checkout of the user, and a partial clone: there a read fetches what is missing,
+	// which starts the hook reference-transaction.
+	list := []string{"ls-tree", sha, "--", changelogName}
+	hooksOff, env, err := hooksOffFor(ctx, gitTimeout, dir, list)
+	if err != nil {
+		return nil, err
+	}
+	listed, err := gitWith(ctx, gitTimeout, dir, hooksOff, env, list...)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +123,7 @@ func committedChangelog(ctx context.Context, dir, sha string) ([]byte, error) {
 		return nil, errNoChangelog
 	}
 	object := sha + ":" + changelogName
-	out, err := git(ctx, dir, "cat-file", "-s", object)
+	out, err := gitWith(ctx, gitTimeout, dir, hooksOff, env, "cat-file", "-s", object)
 	if err != nil {
 		return nil, err
 	}
@@ -129,12 +136,12 @@ func committedChangelog(ctx context.Context, dir, sha string) ([]byte, error) {
 	}
 	// Not git(), which trims: `git show` of a blob prints its plain contents (git-show(1),
 	// DESCRIPTION; Git 2.56.1, read 2026-12-24).
-	text, errOut, code, err := runGit(ctx, dir, gitEnv(), "show", object)
+	text, errOut, code, err := runGit(ctx, dir, env, append(hooksOff, "show", object)...)
 	if err != nil {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, errf("git show %s failed: %s", object, pyStrip(errOut))
+		return nil, errf("git show %s failed: %s", object, strings.TrimSpace(errOut))
 	}
 	return []byte(text), nil
 }

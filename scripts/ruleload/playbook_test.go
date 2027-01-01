@@ -157,3 +157,28 @@ func checkSets(t *testing.T, got, want []string) {
 		}
 	}
 }
+
+// TestRustRuleBudget holds the budget of stacks/rust/README.md on the rule files of this tree: an
+// edit of a source file with no module loads at most 24,000 characters, the digest included.
+func TestRustRuleBudget(t *testing.T) {
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const budget = 24000
+	for _, path := range []string{"src/lib.rs", "src/main.rs", "crates/app/src/main.rs"} {
+		t.Run(path, func(t *testing.T) {
+			for line := range strings.Lines(playbookOutput(t, "rust", root, path)) {
+				f := strings.Fields(line) // path, bytes, UTF-16 units, characters, files
+				if len(f) < 4 || f[0] != path+"#rules" {
+					continue
+				}
+				if chars, err := strconv.Atoi(f[3]); err != nil || chars > budget {
+					t.Errorf("an edit of %s loads %s characters (%v), want at most %d: shorten a rule it loads", path, f[3], err, budget)
+				}
+				return
+			}
+			t.Errorf("ruleload -playbook rust printed no line for %s#rules", path)
+		})
+	}
+}

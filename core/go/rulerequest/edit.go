@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 )
 
 // Action is what an Edit does with its match.
@@ -84,5 +84,5 @@ func drop(before, rest string) string {
 
 // trimEnd is text with line feeds as line ends and without the white space at its end.
 func trimEnd(text string) string {
-	return strings.TrimRightFunc(pycompat.UniversalNewlines(text), unicode.IsSpace)
+	return strings.TrimRightFunc(fileio.Newlines(text), unicode.IsSpace)
 }

@@ -292,7 +292,7 @@ class Errors(Base):
         self.config(f'repo = "{self.repo}"\nref = "{sha}"\nstacks = ["android"]\n')
         r = self.fr(env={"BUENZLI_CHECKOUT": copy})
         self.assertEqual(r.returncode, 2)
-        self.assertIn("no globs row for stack 'android': the pinned playbook has no such stack; "
+        self.assertIn('no globs row for stack "android": the pinned playbook has no such stack; '
                       "raise `ref` in buenzli.toml", r.stderr)
 
     def test_a_listed_stack_the_pinned_commit_lacks(self):
@@ -489,13 +489,12 @@ class Robustness(Base):
         self.assertIn("android-testing.md is changed", r.stdout)
         self.assertNotIn("Traceback", r.stderr)
 
-    def test_unexpected_exceptions_exit_2_with_a_message(self):
+    def test_a_config_that_is_not_utf8_exits_2(self):
         cfg = os.path.join(self.proj, "buenzli.toml")
         with open(cfg, "wb") as f:
             f.write(b'repo = "\xff"\n')
         r = self.fr()
-        self.assertEqual(r.returncode, 2)
-        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual((r.returncode, r.stderr), (2, "fetch-rules: buenzli.toml is not UTF-8 text (byte 9)\n"))
 
     def test_unknown_header_version_fails_the_run(self):
         self.write_rule("android-future.md", b"<!-- GENERATED v2 by core/scripts/fetch-rules; x\n-->\n\nbody\n")
@@ -923,7 +922,7 @@ class GoTree(Base):
         local = {"BUENZLI_CHECKOUT": self.repo}  # stands in for the public repo at that ref
         r = self.fr(env=local)
         self.assertEqual(r.returncode, 2, r.stdout)  # a checkout not at the binary's tag is refused
-        self.assertIn(f"ref 'v{version}' does not match HEAD", r.stderr)
+        self.assertIn(f'ref "v{version}" does not match HEAD', r.stderr)
         run(["git", "tag", "-f", f"v{version}"], self.repo)  # the release tags the commit that holds the Go rules
         r = self.fr(env=local)
         self.assertEqual(r.returncode, 0, r.stderr)

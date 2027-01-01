@@ -173,11 +173,11 @@ func TestRulesRef(t *testing.T) {
 		missing bool
 		problem string
 	}{
-		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.14 to 0.15"},
-		{"v0.15.0-rc.2", false, ""},
-		{"v0.14.0", false, ""},
-		{"v0.13.0", true, "pins v0.13.0; this plugin supports 0.14 to 0.15"},
-		{"v0.16.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.15 to 0.16"},
+		{"v0.16.0-rc.2", false, ""},
+		{"v0.15.0", false, ""},
+		{"v0.14.0", true, "pins v0.14.0; this plugin supports 0.15 to 0.16"},
+		{"v0.17.0", true, "newer than this plugin supports"},
 		{"0123456789abcdef0123456789abcdef01234567", false, ""},
 		{"main", false, ""},
 	}
@@ -195,7 +195,7 @@ func TestRulesRef(t *testing.T) {
 
 func TestRulesRefNewerNeedsUpdateOption(t *testing.T) {
 	root := t.TempDir()
-	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"v0.16.0\"\n")
+	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"v0.17.0\"\n")
 	if _, err := detectRulesRef(context.Background(), probe(root, nil)); err == nil {
 		t.Fatal("no update text in options: error, not a guess")
 	}
@@ -2153,16 +2153,16 @@ func TestSpecGateSubfolderOtherSpelling(t *testing.T) {
 
 func TestDetectStacks(t *testing.T) {
 	const (
-		base     = "repo = \"r\"\nref = \"v0.15.0\"\n"
+		base     = "repo = \"r\"\nref = \"v0.16.0\"\n"
 		at07rust = "repo = \"r\"\nref = \"v0.7.0\"\n"
-		at07     = "repo = \"r\"\nref = \"v0.14.0\"\n"
+		at07     = "repo = \"r\"\nref = \"v0.15.0\"\n"
 		ex       = "stacks = [\"elixir\"]\notp_app = \"demo\"\n"
 		plain    = "{buenzli} fetch-rules --root {root}"
 		mix      = "mix buenzli.rules_sync in {root}"
 
 		edit    = "Ask the user; on a yes edit the buenzli.toml at {root}, "
-		setRef  = "set `ref` to \"v0.15.0\""
-		setTag  = "Set the tag of `buenzli_elixir` in mix.exs to \"v0.15.0\" and run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form)"
+		setRef  = "set `ref` to \"v0.16.0\""
+		setTag  = "Set the tag of `buenzli_elixir` in mix.exs to \"v0.16.0\" and run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form)"
 		ifNoRef = " If `fetch-rules` answers that `stacks/<name>/ does not exist`, set `ref` to "
 		ifNoTag = " If the Mix task answers `stacks/<name>/ not found in the dependency checkout`, set the tag of `buenzli_elixir` in mix.exs to "
 		again   = ", run `mix deps.update buenzli_elixir`, run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form) and the Mix task again."
@@ -2183,7 +2183,7 @@ func TestDetectStacks(t *testing.T) {
 		config  string // "" = no buenzli.toml
 		stacks  []string
 		nested  []string // stacks whose root is a folder below the Git root
-		binary  string   // "" = 0.15.0
+		binary  string   // "" = 0.16.0
 		lock    string   // the version the lock of elixir pins
 		lockErr error
 		want    finding  // zero: nothing to say
@@ -2214,14 +2214,14 @@ func TestDetectStacks(t *testing.T) {
 		{name: "a pin before one of two stacks", config: at07rust + "stacks = []\n", stacks: []string{"go", "rust"}, want: missing(`"go", "rust"`, ""),
 			first: moves("v0.7.0", `"rust"`), has: []string{"refresh --root", later}},
 		{name: "a pin before the stack, a config that is not valid", config: at07rust, stacks: []string{"rust"}, want: missing(`"rust"`, plain), has: []string{setRef}},
-		{name: "a pin before the stack, a pre-release binary", config: at07rust + "stacks = []\n", stacks: []string{"rust"}, binary: "0.15.0-rc.1", want: missing(`"rust"`, plain),
+		{name: "a pin before the stack, a pre-release binary", config: at07rust + "stacks = []\n", stacks: []string{"rust"}, binary: "0.16.0-rc.1", want: missing(`"rust"`, plain),
 			has: []string{"set `ref` to " + anyTag}},
 		{name: "a commit", config: "repo = \"r\"\nref = \"0123456789abcdef0123456789abcdef01234567\"\nstacks = []\n", stacks: []string{"go"}, want: goPlain,
-			has: []string{"does not exist", ifNoRef + "\"v0.15.0\" and run it again."}},
-		{name: "a commit, a pre-release binary", config: "repo = \"r\"\nref = \"main\"\nstacks = []\n", stacks: []string{"go"}, binary: "0.15.0-rc.1", want: goPlain,
+			has: []string{"does not exist", ifNoRef + "\"v0.16.0\" and run it again."}},
+		{name: "a commit, a pre-release binary", config: "repo = \"r\"\nref = \"main\"\nstacks = []\n", stacks: []string{"go"}, binary: "0.16.0-rc.1", want: goPlain,
 			has: []string{"does not exist", ifNoRef + anyTag + " and run it again."}},
 		{name: "no ref", config: "stacks = []\n", stacks: []string{"go"}, want: goPlain},
-		{name: "elixir, an older lock that has the stack", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.14.0", want: goMix},
+		{name: "elixir, an older lock that has the stack", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.15.0", want: goMix},
 		{name: "elixir, a lock before the stack", config: ex, stacks: []string{"elixir", "rust"}, lock: "v0.7.0", want: missing(`"rust"`, ""),
 			first: moves("v0.7.0", `"rust"`), has: []string{"refresh --root", "20 minutes", later}},
 		{name: "elixir, the lock's version counts, not ref", config: at07rust, stacks: []string{"elixir", "rust"}, lock: "v0.7.0", want: missing(`"elixir", "rust"`, mix),
@@ -2229,7 +2229,7 @@ func TestDetectStacks(t *testing.T) {
 		{name: "elixir itself, a lock that knows only the list", config: "stacks = []\n", stacks: []string{"elixir"}, lock: "v0.14.0", want: missing(`"elixir"`, mix),
 			has: []string{"mix deps.update", setTag}},
 		{name: "elixir, a lock version that is none", config: ex, stacks: []string{"elixir", "go"}, lock: "main", want: goMix,
-			has: []string{"not found in", "mix deps.update", ifNoTag + "\"v0.15.0\"" + again}},
+			has: []string{"not found in", "mix deps.update", ifNoTag + "\"v0.16.0\"" + again}},
 		{name: "elixir, a lock that cannot be read", config: ex, stacks: []string{"elixir", "go"}, lockErr: errors.New("unreadable"), want: goMix, logged: true},
 	}
 	for _, tt := range tests {
@@ -2243,7 +2243,7 @@ func TestDetectStacks(t *testing.T) {
 				commitFile(t, root, "pin.txt", tt.lock)
 			}
 			p := probe(root, nil)
-			p.binary = cmp.Or(tt.binary, "0.15.0")
+			p.binary = cmp.Or(tt.binary, "0.16.0")
 			p.pinners = map[string]Pinner{"elixir": fakePinner{func(string) (string, error) { return tt.lock, tt.lockErr }}}
 			p.since = map[string]string{"go": "0.5.0", "rust": "0.8.0"}
 			p.Stacks = tt.stacks
@@ -2343,10 +2343,10 @@ func TestStacksRefreshFollowsThePinItem(t *testing.T) {
 		item             Detector
 		onNo, stacksNo   string
 	}{
-		{"auto", "v0.14.0", autoOn, detectRulesRefresh, "", ""},
-		{"asking", "v0.14.0", "", detectRulesRefresh, " On a no run this item's decline command: a no holds for v0.15.", " On a no change nothing for this item."},
-		{"outside the range", "v0.13.1", "", detectRulesRef, "", ""},
-		{"outside the range, auto", "v0.13.1", autoOn, detectRulesRef, "", ""},
+		{"auto", "v0.15.0", autoOn, detectRulesRefresh, "", ""},
+		{"asking", "v0.15.0", "", detectRulesRefresh, " On a no run this item's decline command: a no holds for v0.16.", " On a no change nothing for this item."},
+		{"outside the range", "v0.14.1", "", detectRulesRef, "", ""},
+		{"outside the range, auto", "v0.14.1", autoOn, detectRulesRef, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

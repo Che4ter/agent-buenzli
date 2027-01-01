@@ -137,11 +137,7 @@ func TestMake(t *testing.T) {
 		}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			root := refreshtest.Fixture(t)
-			for name, text := range tt.head {
-				put(t, filepath.Join(root, name), text)
-				commit(t, root, name)
-			}
+			root := refreshtest.FixtureWith(t, tt.head)
 			for name, text := range tt.tree {
 				put(t, filepath.Join(root, name), text)
 			}

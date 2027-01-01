@@ -22,9 +22,7 @@
 // files (a file named like a playbook Elixir rule or module that also holds a playbook rule id)
 // and no generated Elixir file. The core items still apply there.
 //
-// Other text (rule files) is read with invalid UTF-8 as U+FFFD and universal newlines, and split with
-// pycompat.SplitLines; "whitespace" is mixscan.PySpace, which the patterns below spell out
-// because RE2's \s is ASCII only.
+// Other text (rule files) is read with invalid UTF-8 as U+FFFD and every line end as "\n".
 package setupcheck
 
 import (
@@ -42,7 +40,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixscan"
 )
@@ -102,16 +99,15 @@ func ruleHeader(ctx context.Context, path string) string {
 		mixscan.LogSkipped(ctx, path, err)
 		return ""
 	}
-	text := pycompat.UniversalNewlines(pycompat.DecodeReplace(data))
+	text := fileio.Newlines(strings.ToValidUTF8(string(data), "\ufffd"))
 	if _, body, ok := mdscan.FrontMatter(text); ok {
 		text = strings.Join(strings.Split(text, "\n")[body:], "\n") // the lines after the closer
 	} else if mdscan.IsDelimiter(strings.SplitN(text, "\n", 2)[0]) {
 		return ""
 	}
-	lines := pycompat.SplitLines(text)
-	index := 0
-	if index < len(lines) && generatedAnyRe.MatchString(lines[index]) {
-		return lines[index]
+	first, _, _ := strings.Cut(text, "\n")
+	if generatedAnyRe.MatchString(first) {
+		return first
 	}
 	return ""
 }

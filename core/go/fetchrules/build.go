@@ -7,10 +7,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 )
 
@@ -50,7 +50,7 @@ func coreGlobsRow(playbook string, stacks []string) (map[string][]string, map[st
 			if slices.Contains(stacks, "elixir") {
 				way = raiseMixTag
 			}
-			return nil, nil, errf("core/rules/README.md has no globs row for stack %s: %s; %s, set `core = false` in %s or add the row to the playbook", pycompat.ReprString(stack), noSuchStack, way, projconfig.Name)
+			return nil, nil, errf("core/rules/README.md has no globs row for stack %q: %s; %s, set `core = false` in %s or add the row to the playbook", stack, noSuchStack, way, projconfig.Name)
 		}
 		for i, name := range files {
 			if i+1 >= len(row) {
@@ -85,18 +85,18 @@ func readGlobsTable(playbook string) (files []string, rows [][]string, err error
 	if len(section) < 2 {
 		return nil, nil, errf("core/rules/README.md has no 'Globs per stack' table")
 	}
-	for _, line := range pycompat.SplitLines(strings.SplitN(section[1], "\n## ", 2)[0]) {
+	for line := range strings.Lines(strings.SplitN(section[1], "\n## ", 2)[0]) {
 		if !strings.HasPrefix(line, "|") {
 			continue
 		}
-		cells := strings.Split(strings.Trim(pyStrip(line), "|"), "|")
+		cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), "|")
 		for i := range cells {
-			cells[i] = pyStrip(cells[i])
+			cells[i] = strings.TrimSpace(cells[i])
 		}
 		rows = append(rows, cells)
 	}
 	if len(rows) == 0 {
-		return nil, nil, &uncaughtError{Name: "IndexError", Text: "list index out of range"}
+		return nil, nil, errf("core/rules/README.md: the table under 'Globs per stack' has no rows")
 	}
 	for _, c := range rows[0][1:] {
 		files = append(files, strings.Trim(c, "`"))
@@ -154,7 +154,7 @@ type (
 func readDirNames(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, osCallFailed(dir, "", err)
+		return nil, callFailed(dir, err)
 	}
 	names := make([]string, len(entries))
 	for i, e := range entries {
@@ -268,7 +268,7 @@ func coreOutputs(cfg *projconfig.Config, playbook string) ([]output, error) {
 		if !strings.HasPrefix(fname, "core-") || !strings.HasSuffix(fname, ".md") || skipped[fname] {
 			continue
 		}
-		if strings.ContainsFunc(fname, pycompat.IsPySpace) {
+		if strings.ContainsFunc(fname, unicode.IsSpace) {
 			return nil, errf("core/rules/%s: whitespace in a file name cannot go in the generated header", fname)
 		}
 		name, _ := OutputName("core/rules/" + fname)
@@ -291,7 +291,7 @@ func (j job) stackOutputs() ([]output, error) {
 				if name == "README" {
 					continue
 				}
-				if strings.ContainsFunc(name, pycompat.IsPySpace) {
+				if strings.ContainsFunc(name, unicode.IsSpace) {
 					return nil, errf("stacks/%s/%s/%s.md: whitespace in a file name cannot go in the generated header", stack, sub, name)
 				}
 				rel := "stacks/" + stack + "/" + sub + "/" + name + ".md"

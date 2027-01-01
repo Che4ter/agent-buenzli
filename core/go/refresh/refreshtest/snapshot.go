@@ -3,24 +3,27 @@
 package refreshtest
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 )
 
 const (
 	gitTimeout = time.Minute
-	maxFile    = 1 << 20 // bytes; the fixtures are small
+	maxFile    = 8 << 20 // bytes; the largest fixture is a CHANGELOG just over the cap of 4 MiB
 )
 
 // Git runs `git <args>` in dir, whatever a hook's variables say, and returns its stdout; a failure
@@ -51,70 +54,108 @@ func CommitOn(tb testing.TB, repo, from, to string) {
 	Git(tb, repo, "update-ref", to, strings.TrimSpace(commit))
 }
 
-// Copies returns a function that puts a copy of the folder build makes at dst, which must not
-// exist or be empty. build runs once, for the first copy: starting Git is what costs time on
-// Windows. The files of the copy are writable. Not for parallel tests.
-func Copies(build func(tb testing.TB, dir string)) func(tb testing.TB, dst string) {
-	var made fstest.MapFS
-	return func(tb testing.TB, dst string) {
-		tb.Helper()
-		if made == nil {
-			dir := filepath.Join(tb.TempDir(), "made")
-			build(tb, dir)
-			made = load(tb, dir)
-		}
-		if err := os.CopyFS(dst, made); err != nil {
-			tb.Fatal(err)
-		}
-	}
-}
-
-// load reads the files and folders below dir.
-func load(tb testing.TB, dir string) fstest.MapFS {
-	tb.Helper()
-	files := fstest.MapFS{}
-	err := fs.WalkDir(os.DirFS(dir), ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || name == "." {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		f := &fstest.MapFile{Mode: info.Mode()}
-		if !d.IsDir() {
-			f.Data, err = fileio.Read(filepath.Join(dir, filepath.FromSlash(name)), maxFile)
-		}
-		files[name] = f
-		return err
-	})
-	if err != nil {
-		tb.Fatal(err)
-	}
-	return files
-}
-
 // Fixture is the top of a new repository with its own identity, on branch main with two commits and
 // a second branch "other": one staged change, one unstaged, an untracked file, an ignored file, two
 // stash entries and a second worktree, the folder "linked" beside it. For the rest of the test Git
 // reads an empty global config and no system config.
 func Fixture(tb testing.TB) string {
 	tb.Helper()
-	base := tb.TempDir()
-	config := filepath.Join(base, "gitconfig")
-	repo := filepath.Join(base, "repo")
-	if err := os.WriteFile(config, nil, 0o600); err != nil {
-		tb.Fatal(err)
-	}
-	tb.Setenv("GIT_CONFIG_GLOBAL", config)
-	tb.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	copyFixture(tb, repo)
-	// not in the copy: Git writes absolute paths for it
-	Git(tb, repo, "worktree", "add", "-q", "-b", "linked", filepath.Join(base, "linked"))
-	return repo
+	return plain(tb)
 }
 
-var copyFixture = Copies(func(tb testing.TB, repo string) {
+var plain = fixtures(copyFixture, "HEAD")
+
+// FixtureOf returns a function that makes a Fixture with one commit more on main: change puts it on
+// a repository like that of Fixture, once, for the first call. What change puts beside the
+// repository is beside each copy too. The folder "linked" stays without the commit.
+func FixtureOf(change func(tb testing.TB, repo string)) func(tb testing.TB) string {
+	return fixtures(func(tb testing.TB, repo string) {
+		tb.Helper()
+		copyFixture(tb, repo)
+		change(tb, repo)
+	}, "HEAD~1")
+}
+
+var withFiles = map[string]func(tb testing.TB) string{}
+
+// FixtureWith is a Fixture with one commit more on main that holds files, by their paths from the
+// top; without files it is Fixture. Each set of files is committed once. Not for parallel tests.
+func FixtureWith(tb testing.TB, files map[string]string) string {
+	tb.Helper()
+	if len(files) == 0 {
+		return Fixture(tb)
+	}
+	key := fmt.Sprintf("%q", files) // fmt sorts a map by its keys
+	if withFiles[key] == nil {
+		withFiles[key] = FixtureOf(func(tb testing.TB, repo string) {
+			tb.Helper()
+			names := slices.Sorted(maps.Keys(files))
+			for _, name := range names {
+				path := filepath.Join(repo, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					tb.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(files[name]), 0o600); err != nil {
+					tb.Fatal(err)
+				}
+			}
+			Git(tb, repo, append([]string{"add", "-f", "--"}, names...)...)
+			Git(tb, repo, append([]string{"commit", "-q", "-m", "project", "--"}, names...)...)
+		})
+	}
+	return withFiles[key](tb)
+}
+
+// fixtures returns a function that makes a copy of the repository that fill makes, with the
+// worktree "linked" at the commit linked.
+func fixtures(fill func(tb testing.TB, repo string), linked string) func(tb testing.TB) string {
+	copyBoth := gitruntest.Copies(func(tb testing.TB, base string) {
+		tb.Helper()
+		if err := os.Mkdir(base, 0o700); err != nil {
+			tb.Fatal(err)
+		}
+		repo := filepath.Join(base, "repo")
+		fill(tb, repo)
+		Git(tb, repo, "worktree", "add", "-q", "-b", "linked", filepath.Join(base, "linked"), linked)
+	})
+	return func(tb testing.TB) string {
+		tb.Helper()
+		base := tb.TempDir()
+		config := filepath.Join(base, "gitconfig")
+		if err := os.WriteFile(config, nil, 0o600); err != nil {
+			tb.Fatal(err)
+		}
+		tb.Setenv("GIT_CONFIG_GLOBAL", config)
+		tb.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		copyBoth(tb, base)
+		link(tb, base)
+		return filepath.Join(base, "repo")
+	}
+}
+
+// link makes the copied folders "repo" and "linked" in base worktrees of each other: the two files
+// that say so hold absolute paths (gitrepository-layout(5), worktrees/<id>/gitdir), as Git writes
+// them, with links resolved and slashes.
+func link(tb testing.TB, base string) {
+	tb.Helper()
+	real, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	entry := filepath.Join(real, "repo", ".git", "worktrees", "linked")
+	dotGit := filepath.Join(real, "linked", ".git")
+	for path, text := range map[string]string{
+		dotGit:                         "gitdir: " + filepath.ToSlash(entry) + "\n",
+		filepath.Join(entry, "gitdir"): filepath.ToSlash(dotGit) + "\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			tb.Fatal(err)
+		}
+	}
+}
+
+// copyFixture makes the repository of Fixture at repo, without the second worktree.
+var copyFixture = gitruntest.Copies(func(tb testing.TB, repo string) {
 	tb.Helper()
 	write := func(name, text string) {
 		tb.Helper()
@@ -151,15 +192,12 @@ var copyFixture = Copies(func(tb testing.TB, repo string) {
 // too, and temp is empty.
 func Watch(tb testing.TB, repo, temp string) func(branch string) {
 	tb.Helper()
-	config := func() string {
-		tb.Helper()
-		return Git(tb, repo, "worktree", "list", "--porcelain") + Git(tb, repo, "config", "--list", "--local")
-	}
-	before, configBefore := Snapshot(tb, repo), config()
+	before, registeredBefore := snapshot(tb, repo)
 	return func(branch string) {
 		tb.Helper()
-		Unchanged(tb, repo, before, branch)
-		if diff := cmp.Diff(configBefore, config()); diff != "" {
+		after, registered := snapshot(tb, repo)
+		unchanged(tb, before, after, branch)
+		if diff := cmp.Diff(registeredBefore, registered); diff != "" {
 			tb.Errorf("worktrees and config changed (-before +after):\n%s", diff)
 		}
 		if entries, err := os.ReadDir(temp); err != nil || len(entries) != 0 {
@@ -171,7 +209,11 @@ func Watch(tb testing.TB, repo, temp string) func(branch string) {
 // Unchanged compares the Snapshot of repo with before, but for the new branch ("" for none).
 func Unchanged(tb testing.TB, repo string, before map[string]string, branch string) {
 	tb.Helper()
-	after := Snapshot(tb, repo)
+	unchanged(tb, before, Snapshot(tb, repo), branch)
+}
+
+func unchanged(tb testing.TB, before, after map[string]string, branch string) {
+	tb.Helper()
 	if branch != "" {
 		ref := "ref refs/heads/" + branch
 		if after[ref] == "" || before[ref] != "" {
@@ -187,7 +229,18 @@ func Unchanged(tb testing.TB, repo string, before map[string]string, branch stri
 // Snapshot is what a refresh must leave as it is in the work tree at repo, by name: every ref,
 // "head", the current "branch", the bytes of the "index", the "stash" list, the "reflog" of HEAD,
 // the "status", and per "file <path>" outside .git its mode and bytes (a link: its target).
+//
+// What Git keeps in a file is read there: starting Git is what costs time on Windows.
 func Snapshot(tb testing.TB, repo string) map[string]string {
+	tb.Helper()
+	state, _ := snapshot(tb, repo)
+	return state
+}
+
+// snapshot is Snapshot, and beside it what a refresh changes while it runs and a killed one leaves
+// changed: the "config" of the repository and, per "worktree <name>", its entry and whether its folder
+// is there.
+func snapshot(tb testing.TB, repo string) (state, registered map[string]string) {
 	tb.Helper()
 	read := func(args ...string) string {
 		tb.Helper()
@@ -201,16 +254,45 @@ func Snapshot(tb testing.TB, repo string) map[string]string {
 		}
 		return string(data)
 	}
-	index := strings.TrimSuffix(read("rev-parse", "--git-path", "index"), "\n")
-	if !filepath.IsAbs(index) {
-		index = filepath.Join(repo, index)
+	kept := func(path string) string { // "" for none, as for a repository without a stash
+		tb.Helper()
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			return ""
+		}
+		return contents(path)
+	}
+	var args []string
+	files := []string{"index", "logs/HEAD", "logs/refs/stash", "config", "worktrees"}
+	for _, name := range files {
+		args = append(args, "--git-path", name)
+	}
+	parsed := strings.Split(read(append(append([]string{"rev-parse"}, args...), "HEAD", "--symbolic-full-name", "HEAD")...), "\n")
+	if len(parsed) != len(files)+3 { // the commit and the branch, each line with its end
+		tb.Fatalf("git rev-parse = %q, want the paths of %q, the commit and the branch", parsed, files)
+	}
+	paths := map[string]string{}
+	for i, name := range files {
+		paths[name] = parsed[i]
+		if !filepath.IsAbs(parsed[i]) {
+			paths[name] = filepath.Join(repo, parsed[i])
+		}
+	}
+	registered = map[string]string{"config": kept(paths["config"])}
+	entries, err := os.ReadDir(paths["worktrees"])
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		tb.Fatal(err)
+	}
+	for _, e := range entries {
+		entry := func(name string) string { tb.Helper(); return kept(filepath.Join(paths["worktrees"], e.Name(), name)) }
+		_, err := os.Stat(strings.TrimSuffix(entry("gitdir"), "\n"))
+		registered["worktree "+e.Name()] = fmt.Sprintf("%q %q %q, there: %t", entry("gitdir"), entry("HEAD"), entry("locked"), err == nil)
 	}
 	out := map[string]string{
-		"index":  contents(index), // before any call that could write it
-		"head":   read("rev-parse", "HEAD"),
-		"branch": read("rev-parse", "--symbolic-full-name", "HEAD"),
-		"stash":  read("stash", "list", "--format=%H %gs"),
-		"reflog": read("log", "-g", "--format=%H %gs", "HEAD"),
+		"index":  contents(paths["index"]), // before any call that could write it
+		"head":   parsed[len(files)],
+		"branch": parsed[len(files)+1],
+		"stash":  kept(paths["logs/refs/stash"]),
+		"reflog": kept(paths["logs/HEAD"]),
 		"status": read("status", "--porcelain=v2", "--untracked-files=all"),
 	}
 	refs := read("for-each-ref", "--format=%(refname) %(objectname) %(symref)")
@@ -218,7 +300,7 @@ func Snapshot(tb testing.TB, repo string) map[string]string {
 		name, value, _ := strings.Cut(line, " ")
 		out["ref "+name] = value
 	}
-	err := fs.WalkDir(os.DirFS(repo), ".", func(rel string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(os.DirFS(repo), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -247,5 +329,5 @@ func Snapshot(tb testing.TB, repo string) map[string]string {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	return out
+	return out, registered
 }

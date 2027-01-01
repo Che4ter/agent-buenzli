@@ -6,7 +6,7 @@
 #
 # Usage:
 #   scripts/public-release [--dry-run] [--no-fetch] [--confirm-exemption NAME]...
-#                          [--windows-green REV] [--commit REV] [--message TEXT]
+#                          [--ci-green SHA] [--commit REV] [--message TEXT]
 #                          PUBLIC_CLONE
 #
 # Steps, each checked; the first failure names its step and stops:
@@ -28,18 +28,12 @@
 #      writes it and exits 1 ("commit the stamp, then rerun"); --dry-run reports
 #      the difference and writes nothing; untracked Go files (*.go anywhere,
 #      go.mod, go.sum) are refused first, since the build would read them (a
-#      go.work is not read: scripts/build-binary sets GOWORK=off). Then the
-#      Windows run: a push to the private repo starts no job on Windows or
-#      macOS, so a real run needs --windows-green REV, the commit whose run
-#      `gh workflow run ci.yml -f only=windows` was green: HEAD, or an
-#      ancestor since which only files changed that no such job reads (else
-#      exit 1). It takes the maintainer's word; a dry run without the option
-#      prints the command and goes on. While .claude-plugin/marketplace.json
-#      carries the all-zero placeholder pin, step 2 keeps the public clone's own
-#      catalogue (HEAD) and the local plugin folders it names in the export instead
-#      (exit 2 when the clone has none), and the exported README says agent-buenzli
-#      is not installable yet:
-#      the new catalogue goes public with the pin export after publish. The public clone is a
+#      go.work is not read: scripts/build-binary sets GOWORK=off).
+#      While .claude-plugin/marketplace.json carries the all-zero placeholder pin,
+#      step 2 keeps the public clone's own catalogue (HEAD) and the local plugin
+#      folders it names in the export instead (exit 2 when the clone has none), and
+#      the exported README says agent-buenzli is not installable yet: the new
+#      catalogue goes public with the pin export after publish. The public clone is a
 #      repository top level whose .git is its own folder (not a worktree,
 #      submodule or separate git dir), on a branch, with no change, untracked
 #      or ignored file. Then `git fetch --prune --no-tags <remote>` (only
@@ -67,7 +61,17 @@
 #   4. scripts/denylist-scan --public-repo on the clone
 #   5. scripts/check-plugin-version --release on the clone (every version
 #      source equals VERSION, no "(unreleased)" heading)
-#   6. one release tag v<VERSION> (VERSION read from the clone): when the clone
+#   6. the CI of the public repo, asked for before the release tag and before
+#      anything but a pin file reaches the public main branch: a private push starts no job on
+#      Windows or macOS, a push to a branch release/** of the public repo starts
+#      them all. A run without --ci-green stops here with the commit made: it
+#      prints the push to release/v<VERSION> and the next command, and makes no
+#      tag. --ci-green SHA is the maintainer's word that ci.yml was green on that
+#      commit, by its full id: it must be HEAD of the clone after the export
+#      (else exit 1, the export changed) and on the remote's release/v<VERSION>.
+#      A release tag that only the clone has, on another commit than this export,
+#      is refused (exit 2): it would publish a commit that this export repairs.
+#      Then one release tag v<VERSION> (VERSION read from the clone): when the clone
 #      has none yet, an annotated tag on HEAD under the public identity (the
 #      remote having it while the clone does not is refused); an existing one
 #      is reported: on the remote, the remote lacks it, or not checked (a tag
@@ -78,8 +82,10 @@
 #      checkout, annotated, unsigned, without hooks, on the exported commit (not
 #      on the export-log commit); one already there is kept. It is never pushed.
 #   8. print the upstream it compared against, the review command and the push
-#      commands (branch when ahead, the release tag when the remote lacks it),
-#      and stop. It never pushes.
+#      commands: of release/v<VERSION> while the tag waits for its CI, else of the
+#      branch when ahead, of the release tag when the remote lacks it, and of the
+#      deletion of release/v<VERSION>, joined so that a rejected push stops the
+#      rest. Then stop. It never pushes.
 #
 # A failure after the fetch puts the clone back where it started (reset to its
 # old HEAD, unpushed commits kept; tags of this run deleted, the source tag too); the export log
@@ -109,19 +115,19 @@ GIT_TERMINAL_PROMPT=0
 export GIT_TERMINAL_PROMPT
 
 prog=public-release
-usage() { echo "usage: scripts/public-release [--dry-run] [--no-fetch] [--confirm-exemption NAME]... [--windows-green REV] [--commit REV] [--message TEXT] PUBLIC_CLONE" >&2; exit 2; }
+usage() { echo "usage: scripts/public-release [--dry-run] [--no-fetch] [--confirm-exemption NAME]... [--ci-green SHA] [--commit REV] [--message TEXT] PUBLIC_CLONE" >&2; exit 2; }
 
 # q WORD: WORD quoted for a shell command line
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 confirm="" # the options for check-freshness, quoted
-dry=0 fetch=1 want_rev="" win_rev="" msg="export $(date -u +%F)" pub_arg=""
+dry=0 fetch=1 want_rev="" ci_green="" msg="export $(date -u +%F)" pub_arg=""
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run) dry=1 ;;
     --no-fetch) fetch=0 ;;
     --confirm-exemption) [ $# -ge 2 ] || usage; confirm="$confirm $(q "--confirm-exemption=$2")"; shift ;;
-    --windows-green) [ $# -ge 2 ] || usage; win_rev=$2; shift ;;
+    --ci-green) [ $# -ge 2 ] || usage; [ -n "$2" ] || usage; ci_green=$2; shift ;;
     --commit) [ $# -ge 2 ] || usage; want_rev=$2; shift ;;
     --message) [ $# -ge 2 ] || usage; msg=$2; shift ;;
     --*) usage ;;
@@ -255,20 +261,6 @@ if [ ! -f "$root/SHA256SUMS" ] || ! cmp -s "$work/binaries/SHA256SUMS" "$root/SH
 fi
 # an untracked file is not exported (the allow-list selects tracked files): it must be committed
 git -C "$root" ls-files --error-unmatch -- SHA256SUMS >/dev/null 2>&1 || fail 1 "SHA256SUMS" "SHA256SUMS is not committed; commit it, then rerun"
-
-# The Windows run of this commit, asked for before every export (public-release.md section 4).
-win_cmd="gh workflow run ci.yml -f only=windows --ref <branch on the private remote that holds $src_sha>"
-if [ -z "$win_rev" ]; then
-  [ "$dry" = 1 ] || fail 1 "windows run" "start it and wait for green: $win_cmd; then rerun with --windows-green $src_sha"
-  echo "$prog: dry run: a real run needs --windows-green $src_sha, after a green: $win_cmd"
-else
-  win_sha=$(git -C "$root" rev-parse -q --verify "$win_rev^{commit}") || fail 2 "windows run" "--windows-green $win_rev is not a commit here"
-  git -C "$root" merge-base --is-ancestor "$win_sha" "$src_sha" || fail 1 "windows run" "--windows-green $win_rev is not in the history of HEAD; start it for HEAD: $win_cmd"
-  # the files the last steps of a release write, and the private notes: no job of that run reads them
-  changed=$(git -C "$root" diff --name-only --no-renames "$win_sha" "$src_sha" -- . ':(exclude)evidence' ':(exclude)export' ':(exclude)SHA256SUMS' \
-    ':(exclude)harnesses/install-source.json' ':(exclude)harnesses/toolchain-exemptions.txt' ':(exclude).claude-plugin/marketplace.json') || fail 2 "windows run" "git diff failed"
-  [ -z "$changed" ] || fail 1 "windows run" "changed since the green run of $win_rev: $(printf '%s' "$changed" | tr '\n' ' '); start it for HEAD: $win_cmd"
-fi
 
 [ -d "$pub_arg" ] || fail 2 clone "$pub_arg is not a folder"
 real_pub=$(cd "$pub_arg" && pwd -P) || fail 2 clone "cannot enter $pub_arg"
@@ -483,10 +475,44 @@ valid_version "$version" || fail 2 tags "VERSION in the clone is not X.Y.Z[-pre]
 tag="v$version"
 tag_report="" push_tags=""
 remote_sha=$(remote_tag "$tag")
+ci_branch="release/$tag"
+# only_pins BASE: between BASE and HEAD only the files the last step of a release writes changed; no job outside
+# Linux reads them
+only_pins() {
+  pin_diff=$(git -C "$pub" diff --name-only --no-renames "$1" HEAD -- . ':(exclude)harnesses/install-source.json' \
+    ':(exclude)harnesses/toolchain-exemptions.txt' ':(exclude).claude-plugin/marketplace.json') || fail 2 "public CI" "git diff failed"
+  [ -z "$pin_diff" ]
+}
+head=$(git -C "$pub" rev-parse HEAD) || fail 2 "public CI" "git rev-parse failed"
+wait_ci=0
+if git -C "$pub" rev-parse -q --verify "refs/tags/$tag" >/dev/null \
+    && { only_pins "refs/tags/$tag" || { [ -n "$upstream" ] && only_pins "$upstream"; }; }; then
+  [ -z "$ci_green" ] || echo "$prog: --ci-green is not needed: only pin files changed since a commit whose CI was green"
+  ci_green=""
+elif [ -z "$ci_green" ]; then
+  wait_ci=1
+else
+  # a name such as HEAD would always be the export of this run, whatever the CI saw
+  printf '%s\n' "$ci_green" | grep -Eqx '[0-9a-f]{40}|[0-9a-f]{64}' || fail 2 "public CI" "--ci-green takes the full id of the commit, not $ci_green"
+  green=$(git -C "$pub" rev-parse -q --verify "$ci_green^{commit}") || fail 2 "public CI" "--ci-green $ci_green is not a commit of the clone"
+  if [ "$green" != "$head" ]; then
+    changed=$(git -C "$pub" diff --name-only "$green" HEAD | tr '\n' ' ')
+    [ -n "$changed" ] || fail 1 "public CI" "the export is the commit $head, with the same files as $ci_green; run without --ci-green first"
+    fail 1 "public CI" "the export changed since $ci_green: ${changed% }; run without --ci-green first"
+  fi
+  [ -z "$remote" ] || [ "$(git -C "$pub" rev-parse -q --verify "refs/remotes/$remote/$ci_branch")" = "$green" ] \
+    || fail 1 "public CI" "$remote/$ci_branch is not at $green, so no CI ran on it: git -C $(q "$real_pub") push $remote $green:refs/heads/$ci_branch"
+fi
 if local_sha=$(git -C "$pub" rev-parse -q --verify "refs/tags/$tag"); then
   if [ "$tags_known" = 0 ]; then
     tag_report="release tag $tag has a local tag; on the remote: not checked"
   elif [ -z "$remote_sha" ]; then
+    tag_at=$(git -C "$pub" rev-parse -q --verify "refs/tags/$tag^{commit}") || fail 2 tags "release tag $tag is not on a commit"
+    if [ "$tag_at" != "$head" ] && ! only_pins "$tag_at"; then
+      undo="git -C $(q "$real_pub") tag -d $tag"
+      ! git -C "$root" rev-parse -q --verify "refs/tags/$tag" >/dev/null || undo="$undo && git -C $(q "$root") tag -d $tag"
+      fail 2 tags "release tag $tag is on $tag_at, not on this export, and the remote lacks it. If it was never pushed, delete it and rerun: $undo. If the version was withdrawn, raise VERSION"
+    fi
     tag_report="release tag $tag: the remote lacks it (never pushed, or deleted there; a withdrawn version needs a version bump, not a re-push)"
     push_tags=$tag
   elif [ "$remote_sha" = "$local_sha" ]; then
@@ -494,8 +520,11 @@ if local_sha=$(git -C "$pub" rev-parse -q --verify "refs/tags/$tag"); then
   else
     fail 2 tags "release tag $tag differs between the clone and the remote; fetch the remote's tag and check"
   fi
+elif [ -n "$remote_sha" ]; then
+  fail 2 tags "the remote has release tag $tag but the clone does not: git fetch --tags $remote first"
+elif [ "$wait_ci" = 1 ]; then
+  tag_report="release tag $tag: not made, it waits for a green CI on $ci_branch"
 else
-  [ -z "$remote_sha" ] || fail 2 tags "the remote has release tag $tag but the clone does not: git fetch --tags $remote first"
   created_tags=$tag  # before the tag exists: a signal while git runs must remove it
   run "tag $tag" pubgit tag -a $nosign "$tag" -m "release $tag"
   push_tags=$tag
@@ -522,7 +551,6 @@ fi
 
 # --- 8. report -----------------------------------------------------------------
 touched=0
-head=$(git -C "$pub" rev-parse -q --verify HEAD) || head=""
 ahead=0
 [ "$head" = "$upstream" ] || ahead=1
 qp=$(q "$real_pub")
@@ -541,16 +569,27 @@ echo "$prog: $tag_report"
 
 review="git -C $qp show --stat HEAD"
 [ -z "$upstream" ] || review="git -C $qp diff --stat $remote/$branch HEAD"
-push_lines=""
-if [ -n "$remote" ]; then
+push_lines="" ci_at=""
+[ -z "$remote" ] || ci_at=$(git -C "$pub" rev-parse -q --verify "refs/remotes/$remote/$ci_branch") || ci_at=""
+if [ -n "$remote" ] && [ "$wait_ci" = 1 ]; then
+  ci_src=$head
+  [ "$dry" = 0 ] || [ "$committed" = 0 ] || ci_src=HEAD # the commit of the copy goes with it
+  if [ -z "$ci_at" ] || git -C "$pub" merge-base --is-ancestor "$ci_at" HEAD; then
+    [ "$ci_at" = "$head" ] || push_lines="  git -C $qp push $remote $ci_src:refs/heads/$ci_branch"
+  else # the clone lost that try (a reset, a fresh clone); nothing but the CI reads the branch
+    echo "$prog: $remote/$ci_branch holds an earlier try that this clone does not have; the push replaces it"
+    push_lines="  git -C $qp push --force-with-lease=refs/heads/$ci_branch:$ci_at $remote $ci_src:refs/heads/$ci_branch"
+  fi
+elif [ -n "$remote" ]; then
   [ "$ahead" = 0 ] || push_lines="  git -C $qp push $remote $branch"
   if [ -n "$push_tags" ]; then
     refs=""
     for t in $push_tags; do refs="$refs refs/tags/$t"; done
-    push_lines="$push_lines${push_lines:+
-}  # push the tag only after public CI on main, go-windows included, is green
-  git -C $qp push $remote$refs"
+    push_lines="$push_lines${push_lines:+ &&
+}  git -C $qp push $remote$refs"
   fi
+  [ -z "$ci_at" ] || push_lines="$push_lines${push_lines:+ &&
+}  git -C $qp push $remote --delete $ci_branch"
 fi
 
 if [ "$dry" = 1 ]; then
@@ -562,13 +601,14 @@ if [ "$dry" = 1 ]; then
   fi
   [ "$repo_log" = 0 ] || echo "$prog: dry run: would commit export/exports.log (1 new row)"
   echo "$prog: dry run: would tag: ${created_tags:-nothing}"
+  [ "$wait_ci" = 0 ] || echo "$prog: dry run: a real run stops for the CI of $ci_branch; $tag and $branch follow with --ci-green"
   [ -z "$push_lines" ] || printf '%s\n%s\n' "$prog: dry run: the push commands would be:" "$push_lines"
   [ "$push_unknown" = 0 ] || echo "$prog: dry run: push state unknown: $unknown_at"
   echo "$prog: dry run: every check passed; the public clone and the export log are unchanged"
   exit 0
 fi
 
-if [ "$committed" = 0 ] && [ -z "$created_tags" ] && [ -z "$push_lines" ]; then
+if [ "$committed" = 0 ] && [ -z "$created_tags" ] && [ -z "$push_lines" ] && [ "$wait_ci" = 0 ]; then
   if [ "$push_unknown" = 1 ]; then
     echo "$prog: nothing to release: the clone already holds this export and its release tag; push state unknown: $unknown_at"
   else
@@ -577,7 +617,7 @@ if [ "$committed" = 0 ] && [ -z "$created_tags" ] && [ -z "$push_lines" ]; then
   exit 0
 fi
 [ "$push_unknown" = 0 ] || echo "$prog: push state unknown: $unknown_at"
-echo "$prog: ready; nothing has been pushed"
+echo "$prog: ready; this run has pushed nothing"
 [ "$committed" = 0 ] || echo "  committed: $(git -C "$pub" log -1 --format='%h %s')"
 [ -z "$created_tags" ] || echo "  tagged:    $created_tags"
 echo "review (owner):"
@@ -585,5 +625,16 @@ echo "  $review"
 if [ -n "$push_lines" ]; then
   echo "push (owner, after the review):"
   printf '%s\n' "$push_lines"
+fi
+if [ "$wait_ci" = 1 ]; then
+  if [ -n "$remote" ]; then
+    # OWNER/REPO are the last two parts of the address, also behind an ssh alias
+    slug=$(git -C "$pub" remote get-url "$remote" | sed -E 's#/*$##; s#\.git$##; s#.*[:/]([^:/]+/[^:/]+)$#\1#') || slug="OWNER/REPO"
+    echo "then look at the CI of that commit, Windows and macOS included:"
+    echo "  gh run list --repo $(q "$slug") --workflow ci.yml --commit $head"
+  fi
+  echo "red: repair it in this checkout, commit, and run this script again without --ci-green"
+  echo "green:"
+  echo "  scripts/public-release$(printf '%s' "$confirm") --ci-green $head $qp"
 fi
 exit 0

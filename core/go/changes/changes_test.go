@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -355,13 +353,13 @@ func TestUserDiffConfigCannotChangeHunks(t *testing.T) {
 	wantLines(t, got, all, err, set(2))
 }
 
-func TestHunkHeaderAfterABareCarriageReturnCounts(t *testing.T) {
-	// a lone "\r" ends a line when the diff is split, so a content line holding
-	// hunk-header shaped text after one is read as a header (kept byte-identical with 0.4.0 output)
+// TestHunkHeaderInsideALineDoesNotCount: only "\n" ends a line of the diff, so text shaped like a
+// hunk header after a lone "\r" is content.
+func TestHunkHeaderInsideALineDoesNotCount(t *testing.T) {
 	root := repo(t, map[string]string{"lib/a.ex": "one\n"})
 	write(t, filepath.Join(root, "lib/a.ex"), "one\nx\r@@ -1 +9,2 @@\n")
 	got, all, err := LinesSinceHead(context.Background(), root, filepath.Join(root, "lib/a.ex"), 5*time.Second)
-	wantLines(t, got, all, err, set(2, 9, 10))
+	wantLines(t, got, all, err, set(2))
 }
 
 // changed_lines: one call for both kinds of edit
@@ -395,24 +393,24 @@ func TestChangedLinesUnreadableFileRaisesLookupError(t *testing.T) {
 	root := repo(t, nil)
 	_, _, err := new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "missing.ex"), NewTexts: []string{"x"}}, 5*time.Second)
 	var lookup *LookupError
-	if !errors.As(err, &lookup) || lookup.Detail != "FileNotFoundError" {
+	if !errors.As(err, &lookup) || lookup.Detail != "not_found" {
 		t.Errorf("missing file: %v", err)
 	}
 	if err := os.Mkdir(filepath.Join(root, "dir.ex"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "dir.ex"), NewTexts: []string{"x"}}, 5*time.Second)
-	if !errors.As(err, &lookup) || lookup.Detail != "IsADirectoryError" {
+	if !errors.As(err, &lookup) || lookup.Detail != "not_regular" {
 		t.Errorf("a folder: %v", err)
 	}
 	write(t, filepath.Join(root, "big.ex"), strings.Repeat("x", MaxTextBytes+1))
 	_, _, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "big.ex"), NewTexts: []string{"x"}}, 5*time.Second)
-	if !errors.As(err, &lookup) || lookup.Detail != "FileTooLarge" {
+	if !errors.As(err, &lookup) || lookup.Detail != "too_large" {
 		t.Errorf("a file over the cap: %v", err)
 	}
 	write(t, filepath.Join(root, "bad.ex"), "\xff\xfe\n")
 	_, _, err = new(Lookup).ChangedLines(context.Background(), root, model.EditedFile{Path: filepath.Join(root, "bad.ex"), NewTexts: []string{"x"}}, 5*time.Second)
-	if !errors.As(err, &lookup) || lookup.Detail != "UnicodeDecodeError" {
+	if !errors.As(err, &lookup) || lookup.Detail != "decode" {
 		t.Errorf("non-UTF-8 file: %v", err)
 	}
 	if errors.Is(err, ErrTimeout) {
@@ -421,7 +419,6 @@ func TestChangedLinesUnreadableFileRaisesLookupError(t *testing.T) {
 }
 
 func TestLookupErrorKinds(t *testing.T) {
-	// the kind is set where Detail is built; each read failure keeps its Detail bytes
 	root := repo(t, nil)
 	if err := os.Mkdir(filepath.Join(root, "dir.ex"), 0o755); err != nil {
 		t.Fatal(err)
@@ -438,20 +435,7 @@ func TestLookupErrorKinds(t *testing.T) {
 			}
 		})
 	}
-	for err, want := range map[error]struct {
-		name string
-		kind errkind.Kind
-	}{
-		fs.ErrNotExist: {"FileNotFoundError", errkind.NotFound}, fs.ErrPermission: {"PermissionError", errkind.Permission},
-		syscall.EIO: {"OSError", errkind.IO},
-	} {
-		t.Run(fmt.Sprint(err), func(t *testing.T) {
-			if name, kind := pythonErrorName(&os.PathError{Op: "read", Path: "x", Err: err}, "x"); name != want.name || kind != want.kind {
-				t.Errorf("%v: %s %s, want %s %s", err, name, kind, want.name, want.kind)
-			}
-		})
-	}
-	if got := errkind.Of(&LookupError{Detail: "OSError"}); got != errkind.IO {
+	if got := errkind.Of(&LookupError{Detail: "x"}); got != errkind.IO {
 		t.Errorf("no kind set: %s", got)
 	}
 	if got := errkind.Of(ErrTimeout); got != errkind.Timeout {
@@ -514,17 +498,17 @@ func TestGitWithoutADeadlineRuns(t *testing.T) {
 	}
 }
 
-// TestAnEditedPathBelowAFileIsOSError runs on every OS: an edited path below a file is OSError of
-// kind io, as Linux answers (ENOTDIR), never FileNotFoundError (Windows says
-// ERROR_PATH_NOT_FOUND, which Go counts as not-exist).
-func TestAnEditedPathBelowAFileIsOSError(t *testing.T) {
+// TestAnEditedPathBelowAFileIsIO runs on every OS: an edited path below a file is of kind io, as
+// Linux answers (ENOTDIR), never not_found (Windows says ERROR_PATH_NOT_FOUND, which Go counts as
+// not-exist).
+func TestAnEditedPathBelowAFileIsIO(t *testing.T) {
 	root := repo(t, nil)
 	write(t, filepath.Join(root, "f.ex"), "x\n")
 	path := filepath.Join(root, "f.ex", "x.ex")
 	_, _, err := new(Lookup).ChangedLines(t.Context(), root, model.EditedFile{Path: path, NewTexts: []string{"x"}}, 5*time.Second)
 	var lookup *LookupError
-	if !errors.As(err, &lookup) || lookup.Detail != "OSError" || errkind.Of(err) != errkind.IO {
-		t.Errorf("ChangedLines(%q) = %v (kind %q), want LookupError OSError of kind io", path, err, errkind.Of(err))
+	if !errors.As(err, &lookup) || lookup.Detail != "io" || errkind.Of(err) != errkind.IO {
+		t.Errorf("ChangedLines(%q) = %v (kind %q), want a LookupError of kind io", path, err, errkind.Of(err))
 	}
 }
 

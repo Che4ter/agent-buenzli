@@ -2,9 +2,6 @@
 // hooks, the setup check and the commands. Load validates the whole file; Read parses it once and
 // leaves it to the caller which table to validate (Validate, Spec, Choices, RefreshAuto) or to take
 // the values as they are written (Written).
-//
-// The refusals are the messages of fetch-rules 0.4.0, byte for byte, down to the Python form of a
-// quoted value (core/go/pycompat); consumers' scripts pin them.
 package projconfig
 
 import (
@@ -14,14 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 )
 
@@ -172,11 +167,11 @@ func Read(root string) (*Parsed, error) {
 // that Written still tells what stands in the file.
 func Parse(data []byte) (*Parsed, error) {
 	if !utf8.Valid(data) {
-		return nil, &pycompat.DecodeError{Data: data}
+		return nil, errkind.NotUTF8(Name, data)
 	}
 	if strings.HasPrefix(string(data), "\ufeff") {
-		// a leading BOM is refused although the TOML parser would strip it; kept byte-identical with 0.4.0 output, tests pin it
-		return nil, errf("%s: Invalid statement (at line 1, column 1)", Name)
+		// other readers of the file do not strip it as our TOML parser does
+		return nil, errf("%s starts with a byte order mark: save it as UTF-8 without one", Name)
 	}
 	var raw map[string]any
 	md, err := tomlfile.Decode(string(data), &raw)
@@ -298,7 +293,7 @@ func (pc *Parsed) Choices() (Choices, error) {
 }
 
 // readConfigFile reads <root>/buenzli.toml: a missing, oversized or irregular file is an *Error; a
-// folder and any other read failure is an *pycompat.OSError.
+// folder and any other read failure is an error for which IsReadFailure is true.
 func readConfigFile(root string) ([]byte, error) {
 	path := filepath.Join(root, Name)
 	data, err := fileio.Read(path, MaxBytes)
@@ -312,11 +307,11 @@ func readConfigFile(root string) ([]byte, error) {
 		return nil, errf("%s is larger than %d bytes", Name, MaxBytes)
 	case errors.Is(err, fileio.ErrNotRegular):
 		if info, serr := os.Stat(path); serr == nil && info.IsDir() {
-			return nil, &pycompat.OSError{Path: path, Err: syscall.EISDIR} // a folder answers like a failed open (kept byte-identical with 0.4.0 output; tests pin it)
+			return nil, errkind.New(errkind.NotRegular, Name+" is a folder")
 		}
 		return nil, errf("%s is not a regular file", Name)
 	}
-	return nil, &pycompat.OSError{Path: path, Err: err}
+	return nil, err
 }
 
 // MaxBytes caps the read of a buenzli.toml (rule INPUT-03). A FIFO or a device is never opened for a
@@ -327,9 +322,8 @@ const MaxBytes = 1024 * 1024
 // decoded (a config that is a folder or unreadable, a text that is not UTF-8), as opposed to a
 // refusal of its content (an *Error).
 func IsReadFailure(err error) bool {
-	var call *pycompat.OSError
-	var decode *pycompat.DecodeError
-	return errors.As(err, &call) || errors.As(err, &decode)
+	var refusal *Error
+	return err != nil && !errors.As(err, &refusal)
 }
 
 // norm rewrites BurntSushi's []map[string]any (array of tables) to []any, in place.

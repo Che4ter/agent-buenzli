@@ -465,7 +465,7 @@ func TestOneLinkAndRowReader(t *testing.T) {
 	got := hits(t, root, goFiles(t, root, false, shipped...), regexp.MustCompile(`\\\]\\\(|strings\.(Split|Cut)\(.*"\|"|\] == '\|'`))
 	only(t, "a link pattern or a table row splitter", got, map[string]string{
 		"core/go/mdscan/table.go":     "the reader itself",
-		"core/go/fetchrules/build.go": "a generated table, split as 0.4.0 did: no escaped pipes, bytes kept equal",
+		"core/go/fetchrules/build.go": "a generated table, a table of our own with no escaped pipes",
 	})
 }
 

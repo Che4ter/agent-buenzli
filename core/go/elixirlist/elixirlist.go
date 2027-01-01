@@ -13,7 +13,7 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 )
 
@@ -167,7 +167,7 @@ func checkFiles(value any, cfg *projconfig.Config) ([]File, error) {
 			return nil, err
 		}
 		if seen[f.Name] {
-			return nil, errf("[[elixir.files]] %s: duplicate name", pycompat.Repr(f.Name))
+			return nil, errf("[[elixir.files]] %s: duplicate name", tomlfile.Text(f.Name))
 		}
 		seen[f.Name] = true
 		files = append(files, f)
@@ -189,10 +189,10 @@ func checkFiles(value any, cfg *projconfig.Config) ([]File, error) {
 func checkFile(i int, table map[string]any, others []string) (File, error) {
 	name, isString := table["name"].(string)
 	if !isString || !fileName.MatchString(name) {
-		return File{}, errf("[[elixir.files]] #%d: `name` must be a file name such as liveview.md (a-z, 0-9, then also _ . -, ending .md), got %s", i+1, pycompat.Repr(table["name"]))
+		return File{}, errf("[[elixir.files]] #%d: `name` must be a file name such as liveview.md (a-z, 0-9, then also _ . -, ending .md), got %s", i+1, tomlfile.Text(table["name"]))
 	}
 	refused := func(format string, a ...any) (File, error) {
-		return File{}, errf("[[elixir.files]] %s: %s", pycompat.Repr(name), fmt.Sprintf(format, a...))
+		return File{}, errf("[[elixir.files]] %s: %s", tomlfile.Text(name), fmt.Sprintf(format, a...))
 	}
 	for _, prefix := range append([]string{"core"}, others...) {
 		if strings.HasPrefix(name, prefix+"-") {
@@ -201,7 +201,7 @@ func checkFile(i int, table map[string]any, others []string) (File, error) {
 	}
 	for _, k := range slices.Sorted(maps.Keys(table)) {
 		if !slices.Contains(fileKeys, k) {
-			return refused("unknown key %s; allowed: %s", pycompat.Repr(k), strings.Join(fileKeys, ", "))
+			return refused("unknown key %s; allowed: %s", tomlfile.Text(k), strings.Join(fileKeys, ", "))
 		}
 	}
 	f := File{Name: name}
@@ -216,7 +216,7 @@ func checkFile(i int, table map[string]any, others []string) (File, error) {
 	}
 	for _, p := range f.Paths {
 		if strings.HasPrefix(p, ":") && p != projconfig.ObanWorkers {
-			return refused("unknown `paths` shorthand %s; the only shorthand is %s", pycompat.Repr(p), projconfig.ObanWorkers)
+			return refused("unknown `paths` shorthand %s; the only shorthand is %s", tomlfile.Text(p), projconfig.ObanWorkers)
 		}
 	}
 	if v, set := table["house"]; set {

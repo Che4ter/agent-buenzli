@@ -31,14 +31,14 @@ func convert(ctx context.Context, root, request string, stdout, stderr io.Writer
 	file := filepath.Join(root, projconfig.Name)
 	info, err := os.Lstat(file)
 	if err != nil {
-		return osCallFailed(file, "", err)
+		return callFailed(file, err)
 	}
 	if !info.Mode().IsRegular() {
 		return errf("%s is not a regular file; convert the file it stands for", projconfig.Name)
 	}
 	before, err := fileio.Read(file, projconfig.MaxBytes)
 	if err != nil {
-		return osCallFailed(file, "", err)
+		return callFailed(file, err)
 	}
 	playbook, sha, err := locate(ctx, root, cfg.Config, req, stderr)
 	if err != nil {

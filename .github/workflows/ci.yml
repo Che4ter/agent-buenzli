@@ -1,6 +1,7 @@
 # CI for the public repo: runs on pushes to main (the export) and release/** branches, and by hand.
 # In a private repo the jobs on macOS and Windows runners (setup-scripts, go-windows) start only by hand: their minutes
 # are billed at a multiple of Linux minutes. By hand, only these two: gh workflow run ci.yml -f only=windows --ref <branch>.
+# A release waits for this workflow on a branch release/v<version> of the public repo (scripts/public-release).
 # Every check step has `if: !cancelled()`: one run reports all failures, so they are fixed together with one push.
 # No pull_request_target, no secrets, read-only token. Runner pinned (not ubuntu-latest):
 # setup-beam maps the image to prebuilt OTP builds, and a new image can lack them. The repo accepts issues, not pull requests.
@@ -368,11 +369,23 @@ jobs:
   # Windows only: the code behind build tags (*_windows.go) and the Windows path rules run here and
   # nowhere else. No -race (needs cgo). TestGolden skips itself on Windows (harnesses/golden), so this job
   # runs the unit tests only; the golden cases run in go-checks. Same Go and action pins as go-checks.
+  # Three jobs side by side, since the packages that start Git many hundred times take most of the time;
+  # a new package is in "the rest" by itself (test_windows_parts_hold_each_package_once).
   go-windows:
-    name: Go on Windows (vet, test)
+    name: Go on Windows (${{ matrix.part }})
     if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
     runs-on: windows-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: refresh
+            select: -E '/core/go/refresh(/|$)'
+          - part: fetchrules, setup
+            select: -E '/core/go/(fetchrules|setup)(/|$)'
+          - part: vet, the rest
+            select: -vE '/core/go/(refresh|fetchrules|setup)(/|$)'
     permissions:
       contents: read
     steps:
@@ -383,8 +396,9 @@ jobs:
         with:
           go-version: "1.27.5"
           cache: false
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && matrix.part == 'vet, the rest' }}
         run: go vet ./...
       - if: ${{ !cancelled() }}
-        # core/go/refresh starts Git many hundred times, which takes over 10 minutes (the default) there
-        run: go test -timeout 30m ./...
+        shell: bash
+        # core/go/refresh starts Git many hundred times, which took over 10 minutes (the default) there
+        run: go list ./... | grep ${{ matrix.select }} | xargs go test -timeout 30m

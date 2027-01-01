@@ -62,7 +62,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/sentstate"
 )
 
@@ -79,8 +78,7 @@ func logEvent(ctx context.Context, record map[string]any) {
 	hooklog.Event(ctx, record, "path_rules")
 }
 
-// valueError is a failure whose message is logged as is (kept byte-identical with 0.4.0 output; tests pin it); any other error
-// is logged by its kind.
+// valueError is a failure whose message is logged as is; any other error is logged by its kind.
 type valueError string
 
 func (e valueError) Error() string { return string(e) }
@@ -124,7 +122,7 @@ type entry struct {
 // its last value, as a map keeps it); false, logged, when there is no usable table.
 func readTable(ctx context.Context, root string) ([]entry, bool) {
 	fail := func(err string) ([]entry, bool) {
-		logEvent(ctx, map[string]any{"outcome": "no_table", "root": pycompat.Path(root), "error": err})
+		logEvent(ctx, map[string]any{"outcome": "no_table", "root": filepath.ToSlash(root), "error": err})
 		return nil, false
 	}
 	data, err := readRegular(filepath.Join(rulesDir(root), Table))
@@ -229,7 +227,7 @@ func matchRules(ctx context.Context, root string, relpaths []string) matches {
 		}
 	}
 	if len(skipped) > 0 {
-		logEvent(ctx, map[string]any{"outcome": "skipped_keys", "root": pycompat.Path(root), "keys": skipped})
+		logEvent(ctx, map[string]any{"outcome": "skipped_keys", "root": filepath.ToSlash(root), "keys": skipped})
 	}
 	rank := map[string]int{}
 	for _, name := range found {
@@ -308,7 +306,7 @@ func readRule(ctx context.Context, rules, name string) (string, bool) {
 		if err != nil {
 			return "", err
 		}
-		return pycompat.DecodeReplace(data), nil
+		return strings.ToValidUTF8(string(data), "\ufffd"), nil
 	}()
 	if err != nil {
 		logEvent(ctx, map[string]any{"outcome": "unreadable_rule", "rule": name, "error": errorName(err)})
@@ -430,7 +428,7 @@ func Handle(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decis
 			sentNames = append(sentNames, name)
 		}
 		slices.Sort(sentNames)
-		logEvent(ctx, map[string]any{"outcome": "sent", "root": pycompat.Path(base), "sent": sentNames, "named": sel.rest})
+		logEvent(ctx, map[string]any{"outcome": "sent", "root": filepath.ToSlash(base), "sent": sentNames, "named": sel.rest})
 	}
 	return model.Decision{Context: blocks}, nil
 }

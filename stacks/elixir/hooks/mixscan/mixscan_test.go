@@ -30,18 +30,8 @@ func codeOf(text string) string {
 	return strings.Join(out, "\n")
 }
 
-// The pattern is Unicode-aware; the Go pattern spells the class out.
-func TestAppsPathPatternMatchesUnicodeSpace(t *testing.T) {
-	if m := appsPathRe.FindStringSubmatch("apps_path:\u3000\x1c\"svc\""); m == nil || m[1] != "svc" {
-		t.Errorf("appsPathRe with Unicode spaces: %v", m)
-	}
-	if appsPathRe.MatchString("apps_path:\u200b\"svc\"") {
-		t.Error("U+200B is not whitespace")
-	}
-}
-
-func TestAppsPathWithFileSeparatorChar(t *testing.T) {
-	path := mixFile(t, "defmodule U do\n  def project, do: [apps_path:\x1c\"services\"]\nend\n")
+func TestAppsPath(t *testing.T) {
+	path := mixFile(t, "defmodule U do\n  def project, do: [apps_path: \"services\"]\nend\n")
 	lines := Lines(context.Background(), path)
 	if len(lines) != 3 || !lines[1].IsUmbrella() || AppsDir(lines) != "services" {
 		t.Errorf("lines %+v", lines)
@@ -201,16 +191,15 @@ func TestJoinAndDependencies(t *testing.T) {
 	}
 }
 
-// The pattern is Unicode-aware; the Go pattern spells the class out.
-func TestDependenciesMatchUnicodeSpace(t *testing.T) {
-	for _, s := range []string{"{:buenzli_elixir", "{ :buenzli_elixir, 1", "{\u3000:buenzli_elixir}", "{\u00a0\u2003:buenzli_elixir}", "{\x1c:buenzli_elixir}", "{\u0085:buenzli_elixir}", "{\v\f:buenzli_elixir}", "{:buenzli_elixir\u00e4}"} {
+func TestDependenciesMatchTheWholeAtom(t *testing.T) {
+	for _, s := range []string{"{:buenzli_elixir", "{ :buenzli_elixir, 1", "{\n\t:buenzli_elixir}", "{:buenzli_elixir\u00e4}"} {
 		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
 			if len(Dependencies(s)) != 1 {
 				t.Errorf("Dependencies should match %q", s)
 			}
 		})
 	}
-	for _, s := range []string{"{:buenzli_elixir_x}", "{:buenzli_elixir9", "{:buenzli_elixir?x", "{:buenzli_elixir!", "[:buenzli_elixir]", "{\u200b:buenzli_elixir}"} {
+	for _, s := range []string{"{:buenzli_elixir_x}", "{:buenzli_elixir9", "{:buenzli_elixir?x", "{:buenzli_elixir!", "[:buenzli_elixir]"} {
 		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
 			if len(Dependencies(s)) != 0 {
 				t.Errorf("Dependencies should not match %q", s)

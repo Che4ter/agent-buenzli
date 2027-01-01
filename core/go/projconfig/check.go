@@ -6,11 +6,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
+	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 )
 
 // ObanWorkers is the one glob list entry that is no glob: it stands for the worker files the Mix task
@@ -39,7 +40,7 @@ func topKeysErr(cfg map[string]any) error {
 		return errf("%s: `core_stack` was removed in 0.4.0: list \"elixir\" in `stacks` and run `mix buenzli.rules_sync`, which writes the core rules too (%s describes the conversion)", Name, migrate)
 	}
 	if unknown := unknownKeys(cfg, topKeys); len(unknown) > 0 {
-		return errf("%s: unknown key(s) %s; allowed: %s", Name, reprList(unknown), sortedAllowed(topKeys))
+		return errf("%s: unknown key(s) %s; allowed: %s", Name, textList(unknown), sortedAllowed(topKeys))
 	}
 	return nil
 }
@@ -77,17 +78,6 @@ func order(keys []toml.Key, prefix []string, table map[string]any) []string {
 	return append(out, rest...)
 }
 
-// names are the last names of keys, in their order.
-func names(keys []toml.Key) []string {
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
-		if len(k) > 0 {
-			out = append(out, k[len(k)-1])
-		}
-	}
-	return out
-}
-
 // ValidStack reports whether name can stand in `stacks`: lowercase letters, digits, - and _.
 func ValidStack(name string) bool { return nameRe.MatchString(name) }
 
@@ -103,10 +93,10 @@ func unknownKeys(table map[string]any, allowed []string) []string {
 	return out
 }
 
-func reprList(items []string) string {
+func textList(items []string) string {
 	parts := make([]string, len(items))
 	for i, s := range items {
-		parts[i] = pycompat.Repr(s)
+		parts[i] = tomlfile.Text(s)
 	}
 	return strings.Join(parts, ", ")
 }
@@ -199,7 +189,7 @@ func checkStacks(cfg map[string]any) ([]string, error) {
 	}
 	for _, s := range stacks {
 		if !nameRe.MatchString(s) {
-			return nil, errf("%s: invalid stack name %s", Name, pycompat.Repr(s))
+			return nil, errf("%s: invalid stack name %s", Name, tomlfile.Text(s))
 		}
 	}
 	return stacks, nil
@@ -271,7 +261,7 @@ func checkModules(cfg map[string]any, keys []toml.Key, stacks []string) error {
 	for _, stack := range order(keys, []string{"modules"}, modules) {
 		for _, m := range modules[stack].([]any) {
 			if s, isStr := m.(string); !isStr || !nameRe.MatchString(s) {
-				return errf("%s: invalid module name %s for stack %s (a-z, 0-9, _ and -)", Name, pycompat.Repr(m, names(keys)...), pycompat.Repr(stack))
+				return errf("%s: invalid module name %s for stack %s (a-z, 0-9, _ and -)", Name, tomlfile.Text(m), tomlfile.Text(stack))
 			}
 		}
 	}
@@ -297,7 +287,7 @@ func checkOverrides(cfg map[string]any, keys []toml.Key, stacks []string) error 
 	}
 	for _, name := range order(keys, []string{"overrides"}, overrides) {
 		if !outNameRe.MatchString(name) {
-			return errf("%s: invalid override name %s (an output name such as android-testing.md)", Name, pycompat.Repr(name))
+			return errf("%s: invalid override name %s (an output name such as android-testing.md)", Name, tomlfile.Text(name))
 		}
 		if err := checkOverride(name, overrides[name], stacks); err != nil {
 			return err
@@ -339,7 +329,7 @@ func checkOverride(name string, raw any, stacks []string) error {
 			globs, _ := stringList(table[key])
 			for _, g := range globs {
 				if strings.HasPrefix(g, ":") && g != ObanWorkers {
-					return errf("%s unknown `%s` shorthand %s; the only shorthand is %s", where, key, pycompat.Repr(g), ObanWorkers)
+					return errf("%s unknown `%s` shorthand %s; the only shorthand is %s", where, key, tomlfile.Text(g), ObanWorkers)
 				}
 			}
 		}
@@ -347,7 +337,7 @@ func checkOverride(name string, raw any, stacks []string) error {
 	upstream, _ := stringList(table["upstream"])
 	for _, source := range upstream {
 		if !upstreamRe.MatchString(source) {
-			return errf("%s upstream %s must be \"<package>:<name>\", the file usage-rules/<name>.md of that package", where, pycompat.Repr(source))
+			return errf("%s upstream %s must be \"<package>:<name>\", the file usage-rules/<name>.md of that package", where, tomlfile.Text(source))
 		}
 	}
 	if v, ok := table["house"]; ok {
@@ -390,7 +380,7 @@ func checkCode(cfg map[string]any, keys []toml.Key, stacks []string) error {
 			return errf("%s: [code] elixir is not supported: set `add_paths` in [overrides.\"<file>\"]", Name)
 		}
 		if !nameRe.MatchString(stack) {
-			return errf("%s: invalid [code] key %s (a stack name: a-z, 0-9, _ and -)", Name, pycompat.Repr(stack))
+			return errf("%s: invalid [code] key %s (a stack name: a-z, 0-9, _ and -)", Name, tomlfile.Text(stack))
 		}
 		if !slices.Contains(stacks, stack) {
 			return errf("%s: [code] names a stack not in stacks: %s", Name, stack)
@@ -410,7 +400,7 @@ func checkSpec(raw any) error {
 		return errf("%s: `spec` must be the [spec] table", Name)
 	}
 	if unknown := unknownKeys(table, specKeys); len(unknown) > 0 {
-		return errf("%s: [spec]: unknown key(s) %s; allowed: %s", Name, reprList(unknown), sortedAllowed(specKeys))
+		return errf("%s: [spec]: unknown key(s) %s; allowed: %s", Name, textList(unknown), sortedAllowed(specKeys))
 	}
 	for _, key := range []string{"specs", "plans", "gate_allow"} {
 		v, ok := table[key]
@@ -437,7 +427,7 @@ func checkDocs(raw any) error {
 		return errf("%s: `docs` must be the [docs] table", Name)
 	}
 	if unknown := unknownKeys(table, docsKeys); len(unknown) > 0 {
-		return errf("%s: [docs]: unknown key(s) %s; allowed: %s", Name, reprList(unknown), sortedAllowed(docsKeys))
+		return errf("%s: [docs]: unknown key(s) %s; allowed: %s", Name, textList(unknown), sortedAllowed(docsKeys))
 	}
 	return checkChoice("docs", table)
 }
@@ -449,7 +439,7 @@ func checkRefresh(raw any) error {
 		return errf("%s: `refresh` must be the [refresh] table", Name)
 	}
 	if unknown := unknownKeys(table, refreshKeys); len(unknown) > 0 {
-		return errf("%s: [refresh]: unknown key(s) %s; allowed: %s", Name, reprList(unknown), sortedAllowed(refreshKeys))
+		return errf("%s: [refresh]: unknown key(s) %s; allowed: %s", Name, textList(unknown), sortedAllowed(refreshKeys))
 	}
 	if v, ok := table["auto"]; ok {
 		if _, isBool := v.(bool); !isBool {
@@ -466,12 +456,12 @@ func checkChoice(name string, table map[string]any) error {
 	v, hasChoice := table["choice"]
 	if hasChoice {
 		if s, isStr := v.(string); !isStr || (s != "own" && s != "playbook") {
-			return errf("%s: [%s] `choice` must be \"own\" or \"playbook\", got %s", Name, name, pycompat.Repr(v))
+			return errf("%s: [%s] `choice` must be \"own\" or \"playbook\", got %s", Name, name, tomlfile.Text(v))
 		}
 	}
 	if v, ok := table["format"]; ok {
 		if n, isInt := v.(int64); !isInt || n < 1 || n > math.MaxInt32 {
-			return errf("%s: [%s] `format` must be a positive integer, got %s", Name, name, pycompat.Repr(v))
+			return errf("%s: [%s] `format` must be a positive integer, got %s", Name, name, tomlfile.Text(v))
 		}
 		if !hasChoice {
 			return errf("%s: [%s] `format` is set without `choice`: add [%s] choice = \"own\" or \"playbook\", or remove `format`", Name, name, name)
@@ -492,7 +482,7 @@ func checkElixirTable(cfg map[string]any) error {
 		table = m
 	}
 	if unknown := unknownKeys(table, elixirKeys); len(unknown) > 0 {
-		return errf("%s: [elixir]: unknown key(s) %s; allowed: %s", Name, reprList(unknown), sortedAllowed(elixirKeys))
+		return errf("%s: [elixir]: unknown key(s) %s; allowed: %s", Name, textList(unknown), sortedAllowed(elixirKeys))
 	}
 	return checkElixirFolders(table)
 }
@@ -514,7 +504,7 @@ func checkElixirFolders(table map[string]any) error {
 		house = elixirDefaults["house_dir"]
 	}
 	if !insideFolder(house) {
-		return errf("%s: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got %s; the header names it)", Name, pycompat.Repr(house))
+		return errf("%s: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got %s; the header names it)", Name, tomlfile.Text(house))
 	}
 	return nil
 }
@@ -522,7 +512,7 @@ func checkElixirFolders(table map[string]any) error {
 // insideFolder reports whether the relative path p stays below the folder it starts from and can
 // stand in the header of a generated file, which takes no whitespace.
 func insideFolder(p string) bool {
-	return !strings.ContainsFunc(p, pycompat.IsPySpace) && !fileio.IsRooted(p) && !firstSegmentIsParent(p)
+	return !strings.ContainsFunc(p, unicode.IsSpace) && !fileio.IsRooted(p) && !firstSegmentIsParent(p)
 }
 
 // firstSegmentIsParent reports whether the first segment of the cleaned path p is "..".

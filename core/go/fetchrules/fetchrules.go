@@ -20,7 +20,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/internal/argparse"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/version"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 )
 
@@ -61,8 +60,7 @@ options:
   --stack NAME          with --init: also list this stack (repeatable)
 `
 
-// cliConfig is the argument grammar of fetch-rules: argparse with allow_abbrev=False (kept
-// byte-identical with the 0.4.0 argument parser; tests pin it): "--name=value" for every option, a
+// cliConfig is the argument grammar of fetch-rules: "--name=value" for every option, a
 // following argument that starts with "-" is no value, every unknown argument is reported at
 // the end, help stops the parse where it stands.
 var cliConfig = argparse.Config{
@@ -81,8 +79,7 @@ var cliConfig = argparse.Config{
 	DashIsNoValue: true,
 }
 
-// parse reads the options; the error is the text printed after "error: " (kept byte-identical
-// with the 0.4.0 argument parser; tests pin it).
+// parse reads the options; the error is the text printed after "error: ".
 func parse(args []string) (options, string) {
 	r, err := argparse.Parse(cliConfig, args)
 	if err != nil {
@@ -100,13 +97,13 @@ func parse(args []string) (options, string) {
 	return opts, ""
 }
 
-// usageMessage words a usage error as argparse does.
+// usageMessage is the text of a usage error.
 func usageMessage(err *argparse.Error) string {
 	switch err.Kind {
 	case argparse.MissingValue:
 		return fmt.Sprintf("argument %s: expected one argument", err.OptionNames)
 	case argparse.ExplicitValue:
-		return fmt.Sprintf("argument %s: ignored explicit argument %s", err.OptionNames, pycompat.ReprString(err.Value))
+		return fmt.Sprintf("argument %s: ignored explicit argument %q", err.OptionNames, err.Value)
 	case argparse.Unknown:
 		return "unrecognized arguments: " + strings.Join(err.Args, " ")
 	default:
@@ -194,12 +191,7 @@ func (o Options) run(ctx context.Context, load func(root string) (*projconfig.Co
 			code = fail(fmt.Sprintf("unexpected %s: %v", errkind.Panic, r))
 		}
 	}()
-	failErr := func(err error) int { // an uncaught failure is "unexpected <Name>: <text>"
-		if text, ok := unexpectedText(err); ok {
-			return fail(text)
-		}
-		return fail(err.Error())
-	}
+	failErr := func(err error) int { return fail(err.Error()) }
 	root, err := filepath.Abs(opts.root)
 	if err != nil {
 		return fail(fmt.Sprintf("unexpected %s: %v", errkind.Of(err), err))

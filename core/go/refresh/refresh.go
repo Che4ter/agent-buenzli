@@ -136,7 +136,11 @@ func (o Options) Run(ctx context.Context, root string, stderr io.Writer) (Result
 	if err := o.passed(ctx, StepLooked); err != nil {
 		return Result{}, err
 	}
-	plan, err := o.plan(ctx, at, target)
+	top, err := openRepository(ctx, at.top)
+	if err != nil {
+		return Result{}, err
+	}
+	plan, err := o.plan(ctx, top, at, target)
 	if err != nil {
 		return Result{}, err
 	}
@@ -148,7 +152,7 @@ func (o Options) Run(ctx context.Context, root string, stderr io.Writer) (Result
 	if err := o.passed(ctx, StepPlanned); err != nil {
 		return Result{}, err
 	}
-	commit, err := o.commit(ctx, at, plan, &res, stderr)
+	commit, err := o.commit(ctx, top, at, plan, &res, stderr)
 	if err != nil {
 		return Result{}, err
 	}
@@ -196,10 +200,24 @@ func look(ctx context.Context, root string) (place, error) {
 		return place{}, fmt.Errorf("find the project's folder: %w", err)
 	}
 	line := func(args ...string) (string, error) {
-		out, err := git(ctx, root, args...)
+		out, err := gitWhere(ctx, root, args...)
 		return strings.TrimSuffix(out, "\n"), err
 	}
 	at := place{root: root}
+	// One call for all four; where it fails, the calls one by one say what is missing.
+	if out, err := line("rev-parse", "--show-toplevel", "--show-prefix", "HEAD", "--symbolic-full-name", "HEAD"); err == nil {
+		// A folder's name can hold a line end: then these are more lines.
+		if l := strings.Split(out, "\n"); len(l) == 4 {
+			on, onBranch := strings.CutPrefix(l[3], "refs/heads/")
+			if onBranch || l[3] == "HEAD" { // HEAD: detached
+				at.top, at.rel, at.head = l[0], strings.TrimSuffix(l[1], "/"), l[2]
+				if onBranch {
+					at.on = on
+				}
+				return at, nil
+			}
+		}
+	}
 	if at.top, err = line("rev-parse", "--show-toplevel"); err != nil {
 		return place{}, fmt.Errorf("find the Git repository of %s: %w", root, err)
 	}
@@ -218,11 +236,11 @@ func look(ctx context.Context, root string) (place, error) {
 
 // requireFolder refuses a project whose folder is not in HEAD. Git's own tree is asked, not the disk,
 // so a committed link never leads out of the worktree.
-func (at place) requireFolder(ctx context.Context) error {
+func (at place) requireFolder(ctx context.Context, top repository) error {
 	if at.rel == "" {
 		return nil
 	}
-	out, err := git(ctx, at.top, "ls-tree", "--full-tree", at.head, "--", at.rel)
+	out, err := top.git(ctx, "ls-tree", "--full-tree", at.head, "--", at.rel)
 	if err != nil {
 		return fmt.Errorf("find the project's folder in HEAD: %w", err)
 	}
@@ -238,8 +256,8 @@ func (at place) requireFolder(ctx context.Context) error {
 const again = "run `buenzli refresh` again"
 
 // plan is what to do about the pin of the project at, Ready or Current; every other state is a *Refused.
-func (o Options) plan(ctx context.Context, at place, to string) (refreshplan.Plan, error) {
-	if err := at.requireFolder(ctx); err != nil {
+func (o Options) plan(ctx context.Context, top repository, at place, to string) (refreshplan.Plan, error) {
+	if err := at.requireFolder(ctx, top); err != nil {
 		return refreshplan.Plan{}, err
 	}
 	sources := map[string]refreshplan.Source{}
@@ -247,7 +265,7 @@ func (o Options) plan(ctx context.Context, at place, to string) (refreshplan.Pla
 		sources[stack] = m
 	}
 	// It starts from HEAD whatever the working tree holds; the report names what is not committed.
-	plan := refreshplan.Make(ctx, refreshplan.Request{Top: at.top, Rel: at.rel, Commit: at.head, To: to, Sources: sources})
+	plan := refreshplan.Make(ctx, refreshplan.Request{Top: at.top, Rel: at.rel, Commit: at.head, To: to, Git: top.git, Sources: sources})
 	return plan, refusal(plan)
 }
 
@@ -304,8 +322,8 @@ func refusal(plan refreshplan.Plan) error {
 
 // commit does everything that needs the temporary worktree and removes it on every way out. It
 // carries out plan and fills res; the commit is on no branch yet.
-func (o Options) commit(ctx context.Context, at place, plan refreshplan.Plan, res *Result, stderr io.Writer) (commit string, err error) {
-	wt, err := addWorktree(ctx, at.top, at.head, o.TempDir)
+func (o Options) commit(ctx context.Context, top repository, at place, plan refreshplan.Plan, res *Result, stderr io.Writer) (commit string, err error) {
+	wt, err := addWorktree(ctx, top, at.head, o.TempDir)
 	if err != nil {
 		return "", err
 	}
@@ -317,6 +335,9 @@ func (o Options) commit(ctx context.Context, at place, plan refreshplan.Plan, re
 			commit, err = "", rerr
 		}
 	}()
+	if err := wt.open(ctx); err != nil {
+		return "", err
+	}
 	if err := wt.checkOut(ctx); err != nil {
 		return "", err
 	}
@@ -358,6 +379,9 @@ func (o Options) commit(ctx context.Context, at place, plan refreshplan.Plan, re
 	if err := o.passed(ctx, StepMoved); err != nil {
 		return "", err
 	}
+	if err := wt.open(ctx); err != nil {
+		return "", err
+	}
 	commit, err = wt.commit(ctx, root, moved.Paths, commitMessage(res.Old, res.New, moved.Notes))
 	if err != nil {
 		return "", err
@@ -365,13 +389,13 @@ func (o Options) commit(ctx context.Context, at place, plan refreshplan.Plan, re
 	if res.Files, err = wt.changed(ctx, commit); err != nil {
 		return "", err
 	}
-	if res.Dirty, err = uncommitted(ctx, at.top, res.Files); err != nil {
+	if res.Dirty, err = uncommitted(ctx, top, res.Files); err != nil {
 		return "", err
 	}
 	// A pin outside buenzli.toml leaves that file out of the commit, and it still says which rules
 	// are written.
 	if config := path.Join(at.rel, projconfig.Name); !slices.Contains(res.Files, config) {
-		dirty, err := uncommitted(ctx, at.top, []string{config})
+		dirty, err := uncommitted(ctx, top, []string{config})
 		if err != nil {
 			return "", err
 		}
@@ -398,9 +422,9 @@ func autoSet(root string) bool {
 
 // uncommitted returns those of files (from the Git top) that differ from HEAD in the user's index
 // or working tree, untracked ones included. It writes nothing, the index's times included.
-func uncommitted(ctx context.Context, top string, files []string) ([]string, error) {
+func uncommitted(ctx context.Context, top repository, files []string) ([]string, error) {
 	args := append([]string{"status", "-z", "--no-renames", "--untracked-files=all", "--"}, files...)
-	out, err := git(ctx, top, gitrun.ReadOnly(args...)...)
+	out, err := top.git(ctx, gitrun.ReadOnly(args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("look for uncommitted changes: %w", err)
 	}
@@ -419,7 +443,11 @@ func uncommitted(ctx context.Context, top string, files []string) ([]string, err
 // or not, and the answer says which.
 func makeBranch(ctx context.Context, at place, plan refreshplan.Plan, commit string) error {
 	ctx = context.WithoutCancel(ctx)
-	_, err := git(ctx, at.top, "update-ref", "refs/heads/"+plan.Branch, commit, "")
+	top, err := openRepository(ctx, at.top) // again: the project's tools ran meanwhile
+	if err != nil {
+		return fmt.Errorf("make the branch %s: %w", plan.Branch, err)
+	}
+	_, err = top.git(ctx, "update-ref", "refs/heads/"+plan.Branch, commit, "")
 	if err == nil {
 		return nil
 	}

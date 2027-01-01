@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fetchrules"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun/gitruntest"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
@@ -33,6 +35,7 @@ type project struct {
 	top      string // the Git top
 	root     string // the folder of buenzli.toml
 	playbook string
+	repo     string // the playbook as buenzli.toml names it, from root
 	temp     string // the temp folder of the refreshes
 }
 
@@ -46,16 +49,9 @@ func writeFile(t testing.TB, path, text string) {
 	}
 }
 
-// newPlaybook is a playbook of the stack android with the tags v0.7.0 and v0.8.0: in v0.8.0 rule a
+// copyPlaybook makes a playbook of the stack android with the tags v0.7.0 and v0.8.0: in v0.8.0 rule a
 // has another text, b is gone and c is new.
-func newPlaybook(t *testing.T) string {
-	t.Helper()
-	repo := filepath.Join(t.TempDir(), "playbook")
-	copyPlaybook(t, repo)
-	return repo
-}
-
-var copyPlaybook = refreshtest.Copies(func(t testing.TB, repo string) {
+var copyPlaybook = gitruntest.Copies(func(t testing.TB, repo string) {
 	t.Helper()
 	rules := filepath.Join(repo, "stacks", "android", "rules")
 	refreshtest.Git(t, filepath.Dir(repo), "init", "-q", "-b", "main", repo)
@@ -89,25 +85,73 @@ func config(playbook, ref string) string {
 // its rules committed.
 func newProject(t *testing.T, rel string) project {
 	t.Helper()
-	top := refreshtest.Fixture(t)
-	p := project{top: top, root: filepath.Join(top, filepath.FromSlash(rel)), playbook: newPlaybook(t), temp: t.TempDir()}
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("BUENZLI_CHECKOUT", "")
-	p.setConfig(t, config(p.playbook, "v0.7.0"))
-	if _, err := (fetchrules.Options{}).Write(t.Context(), fetchrules.WriteRequest{Root: p.root, RepoBase: p.root}, io.Discard); err != nil {
-		t.Fatal(err)
+	cache := t.TempDir()
+	copyCache(t, cache)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	var p project
+	if rel == "." {
+		p = projectAt(topProject(t), rel)
+	} else {
+		p = projectAt(refreshtest.Fixture(t), rel)
+		copyPlaybook(t, p.playbook)
+		p.pin(t)
 	}
-	p.commit(t, projconfig.Name, ".claude")
+	p.temp = t.TempDir()
 	return p
 }
 
-func (p project) setConfig(t *testing.T, text string) {
+// projectAt is the project in the folder rel of the repository top, its playbook beside top.
+func projectAt(top, rel string) project {
+	return project{top: top, root: filepath.Join(top, filepath.FromSlash(rel)), playbook: filepath.Join(filepath.Dir(top), "playbook"),
+		repo: strings.Repeat("../", strings.Count(path.Join("x", rel), "/")+1) + "playbook"}
+}
+
+// pin commits the pin v0.7.0 and its rules.
+func (p project) pin(t testing.TB) {
+	t.Helper()
+	p.setConfig(t, config(p.repo, "v0.7.0"))
+	p.write(t)
+	p.commit(t, projconfig.Name, ".claude")
+}
+
+// write writes the rules of the pin.
+func (p project) write(t testing.TB) {
+	t.Helper()
+	if _, err := (fetchrules.Options{}).Write(t.Context(), fetchrules.WriteRequest{Root: p.root, RepoBase: p.root}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// topProject is the fixture with a project in its top folder and the playbook beside it.
+var topProject = refreshtest.FixtureOf(func(t testing.TB, repo string) {
+	t.Helper()
+	p := projectAt(repo, ".")
+	copyPlaybook(t, p.playbook)
+	p.pin(t)
+})
+
+// copyCache is a cache that holds both releases of copyPlaybook, whose commits are the same in every
+// copy: a refresh then checks them and fetches nothing. The tests that change the playbook fetch.
+var copyCache = gitruntest.Copies(func(t testing.TB, dir string) {
+	t.Helper()
+	base := t.TempDir()
+	p := projectAt(filepath.Join(base, "repo"), ".")
+	copyPlaybook(t, p.playbook)
+	t.Setenv("XDG_CACHE_HOME", dir)
+	for _, ref := range []string{"v0.7.0", "v0.8.0"} {
+		p.setConfig(t, config(p.repo, ref))
+		p.write(t)
+	}
+})
+
+func (p project) setConfig(t testing.TB, text string) {
 	t.Helper()
 	writeFile(t, filepath.Join(p.root, projconfig.Name), text)
 }
 
 // commit commits paths of the project and nothing else.
-func (p project) commit(t *testing.T, paths ...string) {
+func (p project) commit(t testing.TB, paths ...string) {
 	t.Helper()
 	refreshtest.Git(t, p.root, append([]string{"add", "-f", "--"}, paths...)...)
 	refreshtest.Git(t, p.root, append([]string{"commit", "-q", "-m", "project", "--"}, paths...)...)
@@ -196,7 +240,7 @@ func TestRunMakesTheBranch(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" || err != nil {
 		t.Fatalf("Run error %v, result (-want +got):\n%s", err, diff)
 	}
-	if diff := cmp.Diff(config(p.playbook, "v0.8.0"), p.show(t, branch080, "buenzli.toml")); diff != "" {
+	if diff := cmp.Diff(config(p.repo, "v0.8.0"), p.show(t, branch080, "buenzli.toml")); diff != "" {
 		t.Errorf("buenzli.toml of the branch (-want +got):\n%s", diff)
 	}
 	if text := p.show(t, branch080, rulesFolder+"android-a.md"); !strings.HasSuffix(text, "# A\n\ntwo\n") {
@@ -216,7 +260,7 @@ func TestRefusals(t *testing.T) {
 	const commitID = "0123456789abcdef0123456789abcdef01234567"
 	pinned := func(ref string) func(*testing.T, *project, *Options) {
 		return func(t *testing.T, p *project, _ *Options) {
-			p.setConfig(t, config(p.playbook, ref))
+			p.setConfig(t, config(p.repo, ref))
 			p.commit(t, projconfig.Name)
 		}
 	}
@@ -264,14 +308,14 @@ func TestRefusals(t *testing.T) {
 		}, "HEAD holds no agent-buenzli pin", nil},
 		{"TestRootNotInHead", func(t *testing.T, p *project, _ *Options) {
 			p.root = filepath.Join(p.top, "new")
-			p.setConfig(t, config(p.playbook, "v0.7.0"))
+			p.setConfig(t, config(p.repo, "v0.7.0"))
 		}, "the folder \"new\" is not in HEAD", nil},
 		{"a root that is a file in HEAD", func(t *testing.T, p *project, _ *Options) {
 			p.root = filepath.Join(p.top, "committed.txt")
 			if err := os.Remove(p.root); err != nil {
 				t.Fatal(err)
 			}
-			p.setConfig(t, config(p.playbook, "v0.7.0"))
+			p.setConfig(t, config(p.repo, "v0.7.0"))
 		}, "the folder \"committed.txt\" is not in HEAD", nil},
 		{"a config that is a link in HEAD", func(t *testing.T, p *project, _ *Options) {
 			writeFile(t, filepath.Join(p.top, "link-text"), filepath.ToSlash(filepath.Join(p.top, projconfig.Name)))
@@ -281,7 +325,7 @@ func TestRefusals(t *testing.T) {
 			refreshtest.Git(t, p.top, "commit", "-q", "-m", "link")
 		}, "buenzli.toml is not a regular file in HEAD", refreshplan.RefSteps("v0.8.0")},
 		{"a ref that is no line of its own", func(t *testing.T, p *project, _ *Options) {
-			p.setConfig(t, strings.Replace(config(p.playbook, "v0.7.0"), "ref =", "\"ref\" =", 1))
+			p.setConfig(t, strings.Replace(config(p.repo, "v0.7.0"), "ref =", "\"ref\" =", 1))
 			p.commit(t, projconfig.Name)
 		}, "is not written as one line", refreshplan.RefSteps("v0.8.0")},
 		{"two pins", func(_ *testing.T, _ *project, o *Options) {
@@ -431,7 +475,7 @@ func TestPinIsCurrent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newProject(t, ".")
-			p.setConfig(t, config(p.playbook, tc.pin))
+			p.setConfig(t, config(p.repo, tc.pin))
 			p.commit(t, projconfig.Name)
 			if tc.branch != "" {
 				refreshtest.Git(t, p.top, "branch", tc.branch)
@@ -533,7 +577,7 @@ func TestDirtyTreeIsNamedNotTouched(t *testing.T) {
 		t.Run("status.showUntrackedFiles="+untracked, func(t *testing.T) {
 			p := newProject(t, ".")
 			refreshtest.Git(t, p.top, "config", "status.showUntrackedFiles", untracked)
-			p.setConfig(t, config(p.playbook, "v0.7.0")+"# mine\n")
+			p.setConfig(t, config(p.repo, "v0.7.0")+"# mine\n")
 			writeFile(t, filepath.Join(p.root, rulesFolder, "android-a.md"), "staged\n")
 			refreshtest.Git(t, p.top, "add", rulesFolder+"android-a.md")
 			writeFile(t, filepath.Join(p.root, rulesFolder, "android-c.md"), "untracked\n")
@@ -543,7 +587,7 @@ func TestDirtyTreeIsNamedNotTouched(t *testing.T) {
 			if diff := cmp.Diff(want, got.Dirty); diff != "" || err != nil {
 				t.Errorf("Run error %v, Dirty (-want +got):\n%s", err, diff)
 			}
-			if text := p.show(t, branch080, "buenzli.toml"); text != config(p.playbook, "v0.8.0") {
+			if text := p.show(t, branch080, "buenzli.toml"); text != config(p.repo, "v0.8.0") {
 				t.Errorf("buenzli.toml of the branch = %q, want the committed text with the new pin", text)
 			}
 		})
@@ -583,7 +627,7 @@ func TestDirtyRename(t *testing.T) {
 
 func TestPinOnlyInWorkingTree(t *testing.T) {
 	p := newProject(t, ".")
-	p.setConfig(t, config(p.playbook, "v0.8.0"))
+	p.setConfig(t, config(p.repo, "v0.8.0"))
 	got, err := p.run(t, t.Context(), p.options())
 	if err != nil || got.Old != "v0.7.0" || got.Branch != branch080 {
 		t.Errorf("Run = %+v, %v, want a refresh from the committed v0.7.0", got, err)
@@ -637,14 +681,8 @@ func TestRunsInsideALinkedWorktree(t *testing.T) {
 
 func TestSubfolderRoot(t *testing.T) {
 	p := newProject(t, "apps/shop")
-	// A relative repo means the user's folder, not the temporary one.
-	rel, err := filepath.Rel(p.root, p.playbook)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.setConfig(t, config(filepath.ToSlash(rel), "v0.7.0"))
-	p.commit(t, projconfig.Name)
-	p.setConfig(t, config(filepath.ToSlash(rel), "v0.7.0")+"# mine\n")
+	// The relative repo of the pin means the user's folder, not the temporary one.
+	p.setConfig(t, config(p.repo, "v0.7.0")+"# mine\n")
 	got, err := p.run(t, t.Context(), p.options())
 	if err != nil || got.Branch == branch080 || !strings.HasPrefix(got.Branch, branch080+"-apps-shop-") || got.Notes != nil {
 		t.Fatalf("Run = %+v, %v, want a branch of its own and no note", got, err)

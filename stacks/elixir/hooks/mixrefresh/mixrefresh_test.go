@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -118,7 +118,17 @@ func newRepo(t *testing.T, rel string, files map[string]string) repo {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake mix and mise are sh scripts")
 	}
-	top := refreshtest.Fixture(t)
+	committed := map[string]string{}
+	for name, text := range map[string]string{
+		".gitignore": ignores, mixExs: deps(pinned), mixLock: lockText(lockOwn, lockJason),
+		".claude/rules/a.md": "one\n", ".claude/rules/b.md": "gone in v0.8.0\n", ".claude/rules/own.md": "mine\n",
+	} {
+		committed[path.Join(rel, name)] = text
+	}
+	for name, text := range files {
+		committed[path.Join(rel, name)] = text
+	}
+	top := refreshtest.FixtureWith(t, committed)
 	r := repo{top: top, root: filepath.Join(top, rel), temp: t.TempDir(), bin: t.TempDir()}
 	r.log = filepath.Join(r.bin, "log")
 	for _, tool := range []string{"sh", "git", "cat", "sed", "mkdir", "rm", "sleep", "head", "tr"} {
@@ -137,12 +147,6 @@ func newRepo(t *testing.T, rel string, files map[string]string) repo {
 	for _, name := range slices.Concat(placeVars, modeVars, []string{miseTrustVar, binaryVar, "BUENZLI_BIN_UNVERIFIED", "MISE_QUIET", "MISE_EXEC_AUTO_INSTALL", "ERL_CRASH_DUMP_BYTES"}) {
 		t.Setenv(name, "")
 	}
-	all := map[string]string{
-		".gitignore": ignores, mixExs: deps(pinned), mixLock: lockText(lockOwn, lockJason),
-		".claude/rules/a.md": "one\n", ".claude/rules/b.md": "gone in v0.8.0\n", ".claude/rules/own.md": "mine\n",
-	}
-	maps.Copy(all, files)
-	r.commit(t, all)
 	put(t, filepath.Join(r.root, "deps", mixscan.Dependency, "CHANGELOG.md"), "the user's\n", 0o600)
 	put(t, filepath.Join(r.root, "_build", "old"), "the user's\n", 0o600)
 	return r
@@ -151,17 +155,6 @@ func newRepo(t *testing.T, rel string, files map[string]string) repo {
 func (r repo) mise(t *testing.T) {
 	t.Helper()
 	put(t, filepath.Join(r.bin, "mise"), strings.Replace(call, "$TOOL", "mise", 1)+fakeMise, 0o700)
-}
-
-// commit writes files below the project and commits them and nothing else.
-func (r repo) commit(t *testing.T, files map[string]string) {
-	t.Helper()
-	names := slices.Sorted(maps.Keys(files))
-	for _, name := range names {
-		put(t, filepath.Join(r.root, filepath.FromSlash(name)), files[name], 0o600)
-	}
-	refreshtest.Git(t, r.root, append([]string{"add", "--"}, names...)...)
-	refreshtest.Git(t, r.root, append([]string{"commit", "-q", "-m", "project", "--"}, names...)...)
 }
 
 func (r repo) options() refresh.Options {

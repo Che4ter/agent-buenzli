@@ -289,7 +289,9 @@ func remoteFolders(ctx context.Context, top string) ([]string, error) {
 	return folders, nil
 }
 
-// git returns the stdout of `git <args>` in top, whatever a git hook's variables say.
+// git returns the stdout of `git <args>` in top, whatever a git hook's variables say. It reads refs and
+// commits, which a partial clone holds, so Git is told to fetch nothing (git(1), GIT_NO_LAZY_FETCH):
+// a fetch would start the user's hooks.
 func git(ctx context.Context, top string, args ...string) (string, error) {
-	return gitrun.Output(ctx, top, gitrun.ForeignEnv(os.Environ()), args, timeout)
+	return gitrun.Output(ctx, top, append(gitrun.ForeignEnv(os.Environ()), "GIT_NO_LAZY_FETCH=1"), args, timeout)
 }

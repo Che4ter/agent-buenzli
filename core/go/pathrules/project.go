@@ -14,7 +14,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 	"github.com/Che4ter/agent-buenzli/core/go/project"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
 // MaxProjectFiles is how many .md files the walk of the project's own rule files looks at, the
@@ -56,7 +55,7 @@ type projectScan struct {
 }
 
 func skipProjectRule(ctx context.Context, root, name, reason string) {
-	logEvent(ctx, map[string]any{"outcome": "skipped_project_rule", "root": pycompat.Path(root), "rule": name, "error": reason})
+	logEvent(ctx, map[string]any{"outcome": "skipped_project_rule", "root": filepath.ToSlash(root), "rule": name, "error": reason})
 }
 
 // badSegment is why a name segment is not read ("" when it is fine): a leading ".", "..", a
@@ -106,7 +105,7 @@ func scanProject(ctx context.Context, root string, keys map[string]bool, relpath
 			return true
 		}
 		if more {
-			logEvent(ctx, map[string]any{"outcome": "too_many_project_entries", "root": pycompat.Path(root), "max": MaxProjectEntries})
+			logEvent(ctx, map[string]any{"outcome": "too_many_project_entries", "root": filepath.ToSlash(root), "max": MaxProjectEntries})
 			return false
 		}
 		listed += len(entries)
@@ -128,7 +127,7 @@ func scanProject(ctx context.Context, root string, keys map[string]bool, relpath
 			}
 			if !isDir {
 				if seen++; seen > MaxProjectFiles {
-					logEvent(ctx, map[string]any{"outcome": "too_many_project_rules", "root": pycompat.Path(root), "max": MaxProjectFiles})
+					logEvent(ctx, map[string]any{"outcome": "too_many_project_rules", "root": filepath.ToSlash(root), "max": MaxProjectFiles})
 					return false
 				}
 			}
@@ -232,7 +231,7 @@ func readInside(folder, path string) (ruleText, error) {
 	if err != nil {
 		return ruleText{}, err
 	}
-	rule := ruleText{text: pycompat.DecodeReplace(data[:min(len(data), headBytes)]), whole: len(data) <= headBytes}
+	rule := ruleText{text: strings.ToValidUTF8(string(data[:min(len(data), headBytes)]), "\ufffd"), whole: len(data) <= headBytes}
 	if generated(rule.text) {
 		return rule, nil
 	}

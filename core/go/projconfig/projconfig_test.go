@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/tomlfile"
 	"github.com/google/go-cmp/cmp"
 )
@@ -132,7 +131,7 @@ func TestElixirTableShape(t *testing.T) {
 			refused(t, elixirCfg+"elixir = "+v+"\n", "must be the [elixir] table")
 		})
 	}
-	refused(t, elixirCfg+"[[elixir.files]]\nname = \"liveview.md\"\n", "[elixir]: unknown key(s) 'files'") // package elixirlist reads it
+	refused(t, elixirCfg+"[[elixir.files]]\nname = \"liveview.md\"\n", "[elixir]: unknown key(s) \"files\"") // package elixirlist reads it
 }
 
 func TestElixirFieldTypes(t *testing.T) {
@@ -143,28 +142,21 @@ func TestElixirFieldTypes(t *testing.T) {
 	}
 }
 
-// An `edits_file` the project wrote is marked, also when it names the default: the Mix task then
-// wants the file to exist.
-// A `house_dir` the project wrote is marked, also when it names the default: the Mix task then
-// wants the folder to exist.
-// The expected line is the JSON form of 0.4.0 (no ASCII escaping):
-// non-ASCII kept, quote, backslash and tab escaped, ", " and ": " separators.
-// The repr quoting in the messages and sorted unknown keys (the 0.4.0 answers).
-func TestUnknownKeysSortedWithPythonRepr(t *testing.T) {
+func TestUnknownKeysAreSortedAndQuoted(t *testing.T) {
 	got := refused(t, "stacks = [\"a\"]\nrepo = \"x\"\nref = \"v\"\nzz = 1\nAa = 2\n\"ü\" = 3\n\"a\\u00a0b\" = 1\n")
-	want := "buenzli.toml: unknown key(s) 'Aa', 'a\\xa0b', 'zz', 'ü'; allowed: code, core, docs, elixir, modules, otp_app, overrides, ref, refresh, repo, spec, stacks"
+	want := "buenzli.toml: unknown key(s) \"Aa\", \"a\\u00a0b\", \"zz\", \"ü\"; allowed: code, core, docs, elixir, modules, otp_app, overrides, ref, refresh, repo, spec, stacks"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
-func TestMessagesByteEqualToZeroFour(t *testing.T) {
+func TestMessagesShowTheValue(t *testing.T) {
 	cases := []struct{ text, want string }{
 		{"stacks = [\"it's\"]\n", `buenzli.toml: invalid stack name "it's"`},
-		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[modules]\na=[\"ok\", 1, \"B\"]\n", "buenzli.toml: invalid module name 1 for stack 'a' (a-z, 0-9, _ and -)"},
-		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[modules]\na=[\"ok\", 1.5e-7, \"B\"]\n", "buenzli.toml: invalid module name 1.5e-07 for stack 'a' (a-z, 0-9, _ and -)"},
+		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[modules]\na=[\"ok\", 1, \"B\"]\n", "buenzli.toml: invalid module name 1 for stack \"a\" (a-z, 0-9, _ and -)"},
+		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[modules]\na=[\"ok\", 1.5e-7, \"B\"]\n", "buenzli.toml: invalid module name 1.5e-07 for stack \"a\" (a-z, 0-9, _ and -)"},
 		{"stacks = [\"a\"]\nrepo=\"x\"\nref=\"v\"\n[overrides.\"zz.md\"]\npaths=[\"a\"]\n[overrides.\"aa.md\"]\nbad=1\n", "buenzli.toml: [overrides.\"aa.md\"] allows only `paths`, `add_paths` and `skip`"},
-		{elixirCfg + "[elixir]\nhouse_dir = \"a b\"\n", "buenzli.toml: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got 'a b'; the header names it)"},
+		{elixirCfg + "[elixir]\nhouse_dir = \"a b\"\n", "buenzli.toml: [elixir] `house_dir` must be a relative path inside the project, without whitespace (got \"a b\"; the header names it)"},
 	}
 	for _, c := range cases {
 		t.Run(c.text, func(t *testing.T) {
@@ -213,7 +205,7 @@ func TestOldLocationAndMissing(t *testing.T) {
 }
 
 // The printed value of a refusal is bounded in time and length, however large the config is.
-func TestReprOfALargeValueIsCut(t *testing.T) {
+func TestALargeValueInAMessageIsCut(t *testing.T) {
 	var tables strings.Builder
 	for i := range 8000 {
 		fmt.Fprintf(&tables, "{k%d=1},", i)
@@ -223,37 +215,22 @@ func TestReprOfALargeValueIsCut(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("the refusal took %v, want under 2s", took)
 	}
-	if !strings.Contains(got, "name [{'k0': 1}, {'k1': 1}") || !strings.Contains(got, " ... for stack") || len(got) > 2300 {
+	if !strings.Contains(got, "name [{k0 = 1}, {k1 = 1}") || !strings.Contains(got, " ... for stack") || len(got) > 2300 {
 		t.Errorf("refusal = %d bytes, %.200q ... %q; want the start of the value, then \" ...\"", len(got), got, got[max(0, len(got)-20):])
 	}
 }
 
-func TestLeadingBomIsRefusedLikeTomllib(t *testing.T) {
-	// a BOM is refused, not stripped.
+func TestLeadingBOMIsRefused(t *testing.T) {
 	got := refused(t, "\ufeff"+androidCfg)
-	if got != "buenzli.toml: Invalid statement (at line 1, column 1)" {
+	if got != "buenzli.toml starts with a byte order mark: save it as UTF-8 without one" {
 		t.Errorf("got %q", got)
 	}
 }
 
-func TestReprOfDatesAndTablesFollowsPython(t *testing.T) {
-	for value, want := range map[string]string{
-		"2020-01-01":                  "datetime.date(2020, 1, 1)",
-		"2020-01-01T10:20:30":         "datetime.datetime(2020, 1, 1, 10, 20, 30)",
-		"2020-01-01T10:20:00":         "datetime.datetime(2020, 1, 1, 10, 20)",
-		"2020-01-01T10:20:30.5":       "datetime.datetime(2020, 1, 1, 10, 20, 30, 500000)",
-		"2020-01-01T10:20:30Z":        "datetime.datetime(2020, 1, 1, 10, 20, 30, tzinfo=datetime.timezone.utc)",
-		"2020-01-01T10:20:30+01:00":   "datetime.datetime(2020, 1, 1, 10, 20, 30, tzinfo=datetime.timezone(datetime.timedelta(seconds=3600)))",
-		"2020-01-01T10:20:30-01:00":   "datetime.datetime(2020, 1, 1, 10, 20, 30, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=82800)))",
-		"10:20:30.000001":             "datetime.time(10, 20, 30, 1)",
-		"10:20":                       "datetime.time(10, 20)",
-		"{ b = 1, a = [2020-01-01] }": "{'b': 1, 'a': [datetime.date(2020, 1, 1)]}",
-	} {
-		t.Run(value, func(t *testing.T) {
-			got := refused(t, "repo = \"r\"\nref = \"v\"\nstacks = [\"android\"]\n[modules]\nandroid = ["+value+"]\n", "invalid module name "+want+" for stack 'android'")
-			_ = got
-		})
-	}
+// The forms of a value are tested with tomlfile.Text; this is that a message uses it.
+func TestAValueInAMessageReadsLikeTOML(t *testing.T) {
+	refused(t, "repo = \"r\"\nref = \"v\"\nstacks = [\"android\"]\n[modules]\nandroid = [{ b = 1, a = [2020-01-01] }]\n",
+		`invalid module name {a = [2020-01-01], b = 1} for stack "android"`)
 }
 
 func TestConfigSpecTable(t *testing.T) {
@@ -276,7 +253,7 @@ func TestConfigSpecTable(t *testing.T) {
 	if cfg := accepted(t, androidCfg); cfg.Spec != nil {
 		t.Fatalf("absent table: %+v", cfg.Spec)
 	}
-	refused(t, androidCfg+"[spec]\nspecz = [\"a\"]\n", "[spec]: unknown key(s) 'specz'", "allowed: choice, format, gate_allow, plans, specs, ui")
+	refused(t, androidCfg+"[spec]\nspecz = [\"a\"]\n", "[spec]: unknown key(s) \"specz\"", "allowed: choice, format, gate_allow, plans, specs, ui")
 	refused(t, androidCfg+"[spec]\nspecs = []\n", "[spec] `specs` must be a non-empty list of strings")
 	refused(t, androidCfg+"[spec]\nplans = \"docs/*.md\"\n", "[spec] `plans` must be a non-empty list of strings")
 	refused(t, androidCfg+"[spec]\ngate_allow = [1]\n", "[spec] `gate_allow` must be a non-empty list of strings")
@@ -483,7 +460,7 @@ func TestParseOnBytes(t *testing.T) {
 }
 
 // TestConfigOverTheCapIsRefused: buenzli.toml is read with a cap (rule INPUT-03) and only as a
-// regular file; a folder still answers "Is a directory" (TestUnexpectedReadFailuresAnswerLikeZeroFour).
+// regular file; a folder has an answer of its own (TestConfigReadFailuresAreErrors).
 func TestConfigOverTheCapIsRefused(t *testing.T) {
 	root := t.TempDir()
 	writeCfg(t, root, "# "+strings.Repeat("x", MaxBytes)+"\n")
@@ -502,30 +479,21 @@ func choicesOf(root string) (Choices, error) {
 	return pc.Choices()
 }
 
-// The folder answer carries the EISDIR number 21 on every OS: on Windows Go's syscall.EISDIR
-// is an invented number (it leaked as "[Errno 536870954]" when the read went through fileio).
-// TestFolderReadAnswerOnEveryOS: the error of reading a real folder as a file (EISDIR on POSIX,
-// ERROR_INVALID_FUNCTION on Windows) answers as IsADirectoryError with errno 21 and kind
-// not_regular on every OS.
-// TestOSCallAnswerIsLinuxOnEveryOS: real failed calls answer with the exception name, errno and
-// message Linux gives (Windows codes go through CPython's winerror_to_errno, PC/errmap.h).
-// TestWindowsCodesMapAsCPython: the Windows error codes and the errno CPython's winerror_to_errno
-// (PC/errmap.h) gives them, answered as Linux names that errno; a pure table, run on every OS.
 // TestConfigReadFailuresAreErrors: a folder named buenzli.toml and a text that is not UTF-8 come
-// back as errors from Load, Read and Parse (never a panic), each carrying the exception name and text that Main prints after "unexpected ", and their kinds.
+// back as errors from Load, Read and Parse (never a panic), with their kinds.
 func TestConfigReadFailuresAreErrors(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, Name), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dirMsg := "IsADirectoryError: [Errno 21] Is a directory: " + pycompat.ReprString(filepath.Join(root, Name))
+	const dirMsg = "buenzli.toml is a folder"
 	if _, err := Load(root); err == nil || err.Error() != dirMsg || !IsReadFailure(err) || errkind.Of(err) != errkind.NotRegular {
 		t.Errorf("Load: %v", err)
 	}
 	if _, err := Read(root); err == nil || err.Error() != dirMsg || !IsReadFailure(err) {
 		t.Errorf("Read: %v", err)
 	}
-	decMsg := "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+	const decMsg = "buenzli.toml is not UTF-8 text (byte 1)"
 	if _, err := Parse([]byte("\xff")); err == nil || err.Error() != decMsg || !IsReadFailure(err) || errkind.Of(err) != errkind.Decode {
 		t.Errorf("Parse: %v", err)
 	}
@@ -540,9 +508,6 @@ func TestConfigReadFailuresAreErrors(t *testing.T) {
 	}
 }
 
-// TestOSCallFailedKeepsTheCauseKind: the uncaughtError of a failed operating-system call keeps the
-// kind of its cause, its text unchanged; one without a cause is errkind.Other.
-// writeFileT writes text to path, its folders made first.
 // TestDecodeAfterTheChecksReportsADisagreement settles the open question on the post-check decode
 // error: no buenzli.toml that the checks accept reaches it (a probe of wrong-typed,
 // wrong-cased and out-of-range values for every key found none), but the branch stays, because the
@@ -600,7 +565,7 @@ func TestCodeRefusals(t *testing.T) {
 		{"non-string item", goCfg + "[code]\ngo = [1]\n", "buenzli.toml: [code] go must be a non-empty list of non-empty glob strings"},
 		{"empty string", goCfg + "[code]\ngo = [\"\"]\n", "buenzli.toml: [code] go must be a non-empty list of non-empty glob strings"},
 		{"non-table", goCfg + "code = 1\n", "buenzli.toml: [code] maps a listed stack to a list of package-folder globs"},
-		{"bad key name", goCfg + "[code]\n\"Go\" = [\"a/*.go\"]\n", "buenzli.toml: invalid [code] key 'Go' (a stack name: a-z, 0-9, _ and -)"},
+		{"bad key name", goCfg + "[code]\n\"Go\" = [\"a/*.go\"]\n", "buenzli.toml: invalid [code] key \"Go\" (a stack name: a-z, 0-9, _ and -)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -644,9 +609,9 @@ func TestRefreshTable(t *testing.T) {
 		{name: "true", text: "[refresh]\nauto = true\n", auto: true},
 		{name: "false", text: "[refresh]\nauto = false\n"},
 		{name: "a string", text: "[refresh]\nauto = \"true\"\n", refusal: "buenzli.toml: [refresh]: auto must be true or false"},
-		{name: "unknown key", text: "[refresh]\nauto = true\nx = 1\n", refusal: "buenzli.toml: [refresh]: unknown key(s) 'x'; allowed: auto"},
+		{name: "unknown key", text: "[refresh]\nauto = true\nx = 1\n", refusal: "buenzli.toml: [refresh]: unknown key(s) \"x\"; allowed: auto"},
 		{name: "not a table", text: "refresh = true\n", refusal: "buenzli.toml: `refresh` must be the [refresh] table"},
-		{name: "unknown top key", text: "zz = 1\n[refresh]\nauto = true\n", refusal: "buenzli.toml: unknown key(s) 'zz'"},
+		{name: "unknown top key", text: "zz = 1\n[refresh]\nauto = true\n", refusal: "buenzli.toml: unknown key(s) \"zz\""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -742,7 +707,7 @@ func TestWithoutElixirKey(t *testing.T) {
 	if cfg.Elixir.HouseDir != "h" {
 		t.Errorf("rest has house_dir %q, want %q", cfg.Elixir.HouseDir, "h")
 	}
-	if _, err := pc.Validate(); err == nil || !strings.Contains(err.Error(), "unknown key(s) 'old'") {
+	if _, err := pc.Validate(); err == nil || !strings.Contains(err.Error(), "unknown key(s) \"old\"") {
 		t.Errorf("Validate() after WithoutElixirKey = %v, want the refusal of the key", err)
 	}
 	if _, rest, found := pc.WithoutElixirKey("other"); found || rest != pc {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
@@ -214,8 +215,8 @@ func TestCLIResetMissingRecordIsNoop(t *testing.T) {
 }
 
 func TestCLIResetInPluginSessionClearsTheProjectFallback(t *testing.T) {
-	proj := t.TempDir()
-	t.Chdir(t.TempDir()) // outside any Git worktree, where BUENZLI_PROJECT_ROOT applies
+	proj := fileio.Real(t.TempDir()) // the message names the resolved folder
+	t.Chdir(t.TempDir())             // outside any Git worktree, where BUENZLI_PROJECT_ROOT applies
 	t.Setenv("BUENZLI_PROJECT_ROOT", proj)
 	t.Setenv("CLAUDE_PLUGIN_DATA", "")
 	t.Setenv("PLUGIN_DATA", "")

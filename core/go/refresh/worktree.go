@@ -18,15 +18,16 @@ const removeWait = 2 * time.Second
 
 // worktree is the temporary worktree of one refresh.
 type worktree struct {
-	top string // the Git top of the user's worktree
-	tmp string // the folder this refresh made for itself
-	dir string // the worktree, in tmp
+	top repository // the user's worktree
+	tmp string     // the folder this refresh made for itself
+	dir string     // the worktree, in tmp
+	in  repository // the worktree; the zero value before open
 }
 
 // addWorktree registers a worktree at commit, detached and still empty, in a new folder below
 // tempDir ("": the system's). A cancel does not interrupt Git here, since a killed one leaves a
 // half-made entry behind; the call copies no file, so it is short.
-func addWorktree(ctx context.Context, top, commit, tempDir string) (worktree, error) {
+func addWorktree(ctx context.Context, top repository, commit, tempDir string) (worktree, error) {
 	if tempDir == "" {
 		tempDir = os.TempDir()
 	}
@@ -39,15 +40,26 @@ func addWorktree(ctx context.Context, top, commit, tempDir string) (worktree, er
 		return worktree{}, fmt.Errorf("make a temp folder: %w", err)
 	}
 	w := worktree{top: top, tmp: tmp, dir: filepath.Join(tmp, "wt")}
-	if _, err := git(context.WithoutCancel(ctx), top, "worktree", "add", "--detach", "--no-checkout", w.dir, commit); err != nil {
+	if _, err := top.git(context.WithoutCancel(ctx), "worktree", "add", "--detach", "--no-checkout", w.dir, commit); err != nil {
 		return worktree{}, errors.Join(fmt.Errorf("add a temporary worktree: %w", err), removeAll(tmp))
 	}
 	return w, nil
 }
 
+// open asks the worktree for its hooks: before the first call in it, and again once the project's
+// tools ran there.
+func (w *worktree) open(ctx context.Context) error {
+	in, err := openRepository(ctx, w.dir)
+	if err != nil {
+		return err
+	}
+	w.in = in
+	return nil
+}
+
 // checkOut fills the worktree with its commit.
 func (w worktree) checkOut(ctx context.Context) error {
-	if _, err := git(ctx, w.dir, "reset", "--quiet", "--hard"); err != nil {
+	if _, err := w.in.git(ctx, "reset", "--quiet", "--hard"); err != nil {
 		return fmt.Errorf("fill the temporary worktree: %w", err)
 	}
 	return nil
@@ -58,7 +70,7 @@ func (w worktree) checkOut(ctx context.Context) error {
 // the parent folder must still be there.
 func (w worktree) remove(ctx context.Context) error {
 	dirErr := removeAll(w.dir)
-	_, gitErr := git(context.WithoutCancel(ctx), w.top, "worktree", "remove", w.dir)
+	_, gitErr := w.top.git(context.WithoutCancel(ctx), "worktree", "remove", w.dir)
 	if err := errors.Join(dirErr, gitErr, removeAll(w.tmp)); err != nil {
 		return fmt.Errorf("remove the temporary worktree %s: %w", w.dir, err)
 	}
@@ -81,7 +93,8 @@ func (w worktree) commit(ctx context.Context, root string, paths []string, messa
 	if len(paths) == 0 {
 		return "", errors.New("commit the new rules: the move wrote no file") // `git add` without a path takes all
 	}
-	ignored, err := git(ctx, root, append([]string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"}, paths...)...)
+	in := w.in.at(root)
+	ignored, err := in.git(ctx, append([]string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"}, paths...)...)
 	if err != nil {
 		return "", fmt.Errorf("look for ignored files: %w", err)
 	}
@@ -90,13 +103,13 @@ func (w worktree) commit(ctx context.Context, root string, paths []string, messa
 			fetchrules.UnignoreAdvice, "commit .gitignore", "run `buenzli refresh` again",
 		}}
 	}
-	if _, err := git(ctx, root, append([]string{"add", "--all", "--"}, paths...)...); err != nil {
+	if _, err := in.git(ctx, append([]string{"add", "--all", "--"}, paths...)...); err != nil {
 		return "", fmt.Errorf("commit the new rules: %w", err)
 	}
-	if _, err := git(ctx, root, "commit", "--quiet", "-m", message); err != nil {
+	if _, err := in.git(ctx, "commit", "--quiet", "-m", message); err != nil {
 		return "", fmt.Errorf("commit the new rules: %w", err)
 	}
-	out, err := git(ctx, root, "rev-parse", "HEAD")
+	out, err := gitWhere(ctx, root, "rev-parse", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("commit the new rules: %w", err)
 	}
@@ -105,7 +118,7 @@ func (w worktree) commit(ctx context.Context, root string, paths []string, messa
 
 // changed returns the files that commit changes, from the Git top.
 func (w worktree) changed(ctx context.Context, commit string) ([]string, error) {
-	out, err := git(ctx, w.dir, "diff-tree", "-r", "-z", "--no-commit-id", "--name-only", commit)
+	out, err := w.in.git(ctx, "diff-tree", "-r", "-z", "--no-commit-id", "--name-only", commit)
 	if err != nil {
 		return nil, fmt.Errorf("list the changed files: %w", err)
 	}

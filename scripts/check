@@ -98,7 +98,9 @@ SUITES=(
   # sources and would answer for the old ones.
   # includes the golden cases (harnesses/golden/); the second run is the goldentest-tagged tests (the hook seams
   # of core/go/testhooks and the binary they are built into), which the untagged run skips
-  "go: test|CGO_ENABLED=1 go test -race -count=1 ./... && CGO_ENABLED=1 go test -race -count=1 -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/"
+  # The temp folder of the tests is reached through a link, as on macOS (/var) and with a short name on Windows: a test
+  # that compares a path as given with a resolved one fails here. The staged copy (export: public tests) runs without it.
+  "go: test|t=\$(mktemp -d) && mkdir \$t/real && ln -s real \$t/link && export TMPDIR=\$t/link CGO_ENABLED=1 && go test -race -count=1 ./... && go test -race -count=1 -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/; rc=\$?; rm -rf \$t; [ \$rc -eq 0 ]"
   # The Rust hooks, setup items and README blocks on the real cargo, Clippy and rustfmt: the toolchain of the rust row
   # of harnesses/toolchains.txt, first on PATH. A missing tool or another version fails, never skips (build tag rusttools).
   # scripts/pinned-cargo-deny downloads the pinned cargo-deny once (needs the network then).
@@ -270,16 +272,16 @@ fi
 
 log_of() { echo "$log/$(echo "$1" | tr -c 'a-zA-Z0-9' '_').log"; }
 
-# report NAME CODE: counts an ended suite and prints its lines in one piece
+# report NAME CODE SECONDS: counts an ended suite and prints its lines in one piece
 report() {
   local name=$1 f
   f=$(log_of "$name")
   if [ "$2" -eq 0 ]; then
-    pass=$((pass+1)); echo "ok   $name"
+    pass=$((pass+1)); echo "ok   $name (${3}s)"
     # what a passing suite left out or lets through is said, since its log is removed
     grep -aE '^(SKIP|EXEMPT|NOTE)[: ]' "$f" | sed 's/^/     /'
   else
-    fail=$((fail+1)); echo "FAIL $name (log: $f)"; tail -n 15 "$f" | sed 's/^/     /'
+    fail=$((fail+1)); echo "FAIL $name (${3}s, log: $f)"; tail -n 15 "$f" | sed 's/^/     /'
   fi
 }
 
@@ -287,16 +289,16 @@ report() {
 # beside each other, at most LIMIT at a time.
 run_lanes() {
   local limit=$1 lane index pid code; shift
-  local -A index_of=() rest_of=() # by the pid of a running suite
+  local -A index_of=() rest_of=() began=() # by the pid of a running suite
   while :; do
     while [ $# -gt 0 ] && [ "${#index_of[@]}" -lt "$limit" ]; do
       read -r index lane <<<"$1"; shift
       launch "$(log_of "${SUITES[index]%%|*}")" bash -c "${SUITES[index]#*|}"
-      index_of[$!]=$index; rest_of[$!]=$lane
+      index_of[$!]=$index; rest_of[$!]=$lane; began[$!]=$SECONDS
     done
     [ "${#index_of[@]}" -gt 0 ] || return 0
     wait -n -p pid "${!index_of[@]}" 2>/dev/null; code=$?
-    report "${SUITES[index_of[$pid]]%%|*}" "$code"
+    report "${SUITES[index_of[$pid]]%%|*}" "$code" $((SECONDS - began[$pid]))
     [ -z "${rest_of[$pid]}" ] || set -- "${rest_of[$pid]}" "$@"
     unset "index_of[$pid]" "rest_of[$pid]"
   done

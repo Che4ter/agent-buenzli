@@ -4,8 +4,7 @@
 // the :buenzli_elixir dependency and its tag through it. The setup check and fetch-rules read apps_path:
 // through it too; the pin edit reads apps_path: itself, more strictly, since it refuses what it
 // cannot read for certain. Lines end at "\n", "\r\n" and a lone "\r"
-// only. Unlike pycompat.SplitLines, these are not line ends here: \v, \f, U+001C to U+001E, U+0085,
-// U+2028 and U+2029.
+// only.
 package mixscan
 
 import (
@@ -18,27 +17,20 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
-// PySpace is the class of Unicode white space (the characters Python's str.isspace counts; kept
-// byte-identical with 0.4.0 output): ASCII whitespace, the information separators U+001C to
-// U+001F, U+0085 and every Unicode space (category Z). RE2's \s is ASCII only, so the Elixir
-// patterns spell the class out with this.
-const PySpace = `[\t\n\v\f\r \x{1c}-\x{1f}\x{85}\p{Z}]`
-
 // appsPathRe is the apps_path: keyword with its string value.
-var appsPathRe = regexp.MustCompile(`apps_path:` + PySpace + `*"([^"]*)"`)
+var appsPathRe = regexp.MustCompile(`apps_path:\s*"([^"]*)"`)
 
 // Dependency is the name of the Mix dependency that holds the pin.
 const Dependency = "buenzli_elixir"
 
 // dependencyRe is the start of a {:buenzli_elixir, ...} tuple; the atom ends there.
-var dependencyRe = regexp.MustCompile(`\{` + PySpace + `*:` + Dependency + `([^A-Za-z0-9_?!]|$)`)
+var dependencyRe = regexp.MustCompile(`\{\s*:` + Dependency + `([^A-Za-z0-9_?!]|$)`)
 
 // credoRe is the start of a {:credo, ...} tuple.
-var credoRe = regexp.MustCompile(`\{` + PySpace + `*:credo([^A-Za-z0-9_?!]|$)`)
+var credoRe = regexp.MustCompile(`\{\s*:credo([^A-Za-z0-9_?!]|$)`)
 
 // Line is one line of a mix.exs: Raw as written (without its line end), Code the same line with
 // every comment, string, charlist, sigil and heredoc span blanked to spaces (same byte length), so
@@ -72,7 +64,7 @@ func Lines(ctx context.Context, path string) []Line {
 }
 
 // Decode is the one way file bytes reach the scanner (invalid UTF-8 becomes U+FFFD).
-func Decode(data []byte) []Line { return scan(pycompat.DecodeReplace(data)) }
+func Decode(data []byte) []Line { return scan(strings.ToValidUTF8(string(data), "\ufffd")) }
 
 // Join returns the Raw and the Code of lines as one text each, with "\n" between the lines; an
 // offset means the same place in both.

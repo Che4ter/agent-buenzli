@@ -56,7 +56,7 @@ func UnsetMachineSettings(t *testing.T) {
 // Git runs git in dir with a fixed identity and without commit signing, and fails the test if it
 // does not succeed. The repository is one of the test: under a git hook, GIT_DIR and GIT_INDEX_FILE
 // would lead it to the user's.
-func Git(t *testing.T, dir string, args ...string) {
+func Git(t testing.TB, dir string, args ...string) {
 	t.Helper()
 	fixed := []string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}
 	out, errOut, code, err := gitrun.RunEnv(t.Context(), dir, gitrun.ForeignEnv(os.Environ()), append(fixed, args...), 0)

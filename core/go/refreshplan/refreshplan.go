@@ -81,7 +81,10 @@ type Request struct {
 	// committed; "" to leave it out, as for a start from Commit whatever the user changed since.
 	WorkTree string
 	// Local keeps Git from fetching what a partial clone lacks; the look-up fails then.
-	Local   bool
+	Local bool
+	// Git reads the files of Commit unless Local is set; nil for a plain git in Top. In a partial
+	// clone such a read can fetch, and a fetch starts the user's hooks unless Git switches them off.
+	Git     Git
 	Sources map[string]Source // by stack
 }
 
@@ -137,7 +140,11 @@ func Make(ctx context.Context, r Request) Plan {
 			return p.failed("find the commit to start from", err)
 		}
 	}
-	files := commitFiles(r.Top, commit, r.Rel, r.Local)
+	read := r.Git
+	if r.Local || read == nil {
+		read = func(ctx context.Context, args ...string) (string, error) { return git(ctx, r.Top, r.Local, args...) }
+	}
+	files := commitFiles(commit, r.Rel, read)
 	var pins []sourced
 	if commit != "" {
 		pins, err = r.pins(ctx, files)

@@ -17,7 +17,7 @@ import (
 )
 
 // write creates the file rel below dir.
-func write(t *testing.T, dir, rel, content string) string {
+func write(t testing.TB, dir, rel, content string) string {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

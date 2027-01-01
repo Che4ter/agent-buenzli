@@ -16,13 +16,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/Che4ter/agent-buenzli/core/go/errkind"
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
 	"github.com/Che4ter/agent-buenzli/core/go/mdscan"
 	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 	"github.com/Che4ter/agent-buenzli/core/go/rulerequest"
 )
 
@@ -102,24 +103,24 @@ func splitFrontmatter(text string) (paths []string, code bool, body string, err 
 		return nil, false, text, nil
 	}
 	inPaths := false
-	for _, line := range pycompat.SplitLines(inner) {
-		stripped := pyStrip(line)
-		if stripped == "" || strings.HasPrefix(strings.TrimLeftFunc(line, pycompat.IsPySpace), "#") {
+	for line := range strings.Lines(inner) {
+		stripped := strings.TrimSpace(line)
+		if stripped == "" || strings.HasPrefix(strings.TrimLeftFunc(line, unicode.IsSpace), "#") {
 			continue
 		}
-		if first, _ := utf8.DecodeRuneInString(line); !pycompat.IsPySpace(first) { // a top-level key
+		if first, _ := utf8.DecodeRuneInString(line); !unicode.IsSpace(first) { // a top-level key
 			value, isPaths := strings.CutPrefix(line, "paths:")
 			inPaths = isPaths
 			if v, isCode := strings.CutPrefix(line, "code:"); isCode {
-				code = pyStrip(v) == "true"
+				code = strings.TrimSpace(v) == "true"
 			}
-			if isPaths && pyStrip(value) != "" && pyStrip(value) != "[]" {
+			if isPaths && strings.TrimSpace(value) != "" && strings.TrimSpace(value) != "[]" {
 				return nil, false, "", errf("frontmatter `paths:` must be a block list (or []) in the playbook rule")
 			}
 			continue
 		}
-		if item, isItem := strings.CutPrefix(strings.TrimLeftFunc(line, pycompat.IsPySpace), "-"); inPaths && isItem {
-			paths = append(paths, unquote(pyStrip(item)))
+		if item, isItem := strings.CutPrefix(strings.TrimLeftFunc(line, unicode.IsSpace), "-"); inPaths && isItem {
+			paths = append(paths, unquote(strings.TrimSpace(item)))
 		}
 	}
 	return paths, code, text[end:], nil
@@ -138,16 +139,16 @@ func unquote(value string) string {
 	return value
 }
 
-// readText reads a file as UTF-8 with universal newlines; a bad byte is an error.
+// readText reads a file as UTF-8, every line end as "\n"; a bad byte is an error.
 func readText(path string) (string, error) {
 	data, err := fileio.Read(path, MaxReadBytes)
 	if err != nil {
-		return "", osCallFailed(path, "", err)
+		return "", callFailed(path, err)
 	}
 	if !utf8.Valid(data) {
-		return "", &pycompat.DecodeError{Data: data}
+		return "", errkind.NotUTF8(path, data)
 	}
-	return pycompat.UniversalNewlines(string(data)), nil
+	return fileio.Newlines(string(data)), nil
 }
 
 // owns reports whether a run for req writes and removes the files with this name in their header;
@@ -159,14 +160,11 @@ func owns(req *rulerequest.Request, gen string) bool {
 // generatorOf is the generator named by the file's header; "" for a hand-written, unreadable or
 // non-UTF-8 file.
 func generatorOf(path string) (string, error) {
-	if strings.ContainsRune(path, 0) {
-		return "", &uncaughtError{Name: "ValueError", Text: "embedded null byte"}
-	}
 	data, err := fileio.Read(path, MaxReadBytes) // over the cap or not a regular file: unreadable
 	if err != nil || !utf8.Valid(data) {
 		return "", nil
 	}
-	gen, _, err := parseHeader(pycompat.UniversalNewlines(string(data)))
+	gen, _, err := parseHeader(fileio.Newlines(string(data)))
 	if err != nil {
 		return "", errf("%s: %s; this script knows v%d", path, err, headerVersion)
 	}
@@ -177,7 +175,7 @@ func generatorOf(path string) (string, error) {
 // header (mdscan.OlderGeneratorHeader); false when it cannot be read.
 func olderGenerator(path string) bool {
 	data, err := fileio.Head(path, MaxReadBytes)
-	return err == nil && mdscan.OlderGeneratorHeader(pycompat.UniversalNewlines(strings.ToValidUTF8(string(data), "\ufffd")))
+	return err == nil && mdscan.OlderGeneratorHeader(fileio.Newlines(strings.ToValidUTF8(string(data), "\ufffd")))
 }
 
 // lossyHeaderOf is the generator named by the header of a non-UTF-8 file, read from a lossy copy;
@@ -188,15 +186,15 @@ func lossyHeaderOf(path string) (string, error) {
 	if err != nil || utf8.Valid(data) {
 		return "", nil
 	}
-	gen, _, err := parseHeader(pycompat.UniversalNewlines(strings.ToValidUTF8(string(data), "\ufffd")))
+	gen, _, err := parseHeader(fileio.Newlines(strings.ToValidUTF8(string(data), "\ufffd")))
 	if err != nil {
 		return "", errf("%s: %s; this script knows v%d", path, err, headerVersion)
 	}
 	return gen, nil
 }
 
-// pyJoin joins base and rel: an absolute rel replaces base.
-func pyJoin(base, rel string) string {
+// joinRooted joins base and rel: an absolute rel replaces base.
+func joinRooted(base, rel string) string {
 	if fileio.IsRooted(rel) {
 		return rel
 	}
@@ -292,12 +290,12 @@ func differences(root string, files []outFile, stale []string, read func(string)
 			found = append(found, difference{f.rel, "changed"}) // never what fetch-rules writes
 			continue
 		case err != nil:
-			return nil, osCallFailed(path, "", err)
+			return nil, callFailed(path, err)
 		case !utf8.Valid(data):
 			found = append(found, difference{f.rel, "changed"})
 			continue
 		}
-		if !same(f.rel, read(pycompat.UniversalNewlines(string(data))), read(f.text)) {
+		if !same(f.rel, read(fileio.Newlines(string(data))), read(f.text)) {
 			found = append(found, difference{f.rel, "changed"})
 		}
 	}
@@ -330,7 +328,7 @@ func check(root string, files []outFile, stale []string, regenerate string, stdo
 func writeFile(path, text string) error {
 	d := filepath.Dir(path)
 	if err := os.MkdirAll(d, 0o777); err != nil {
-		return osCallFailed(d, "", err)
+		return callFailed(d, err)
 	}
 	var f *os.File
 	var tmp string
@@ -342,7 +340,7 @@ func writeFile(path, text string) error {
 			break
 		}
 		if !errors.Is(err, fs.ErrExist) {
-			return osCallFailed(tmp, "", err)
+			return callFailed(tmp, err)
 		}
 	}
 	_, err := f.WriteString(text)
@@ -354,7 +352,7 @@ func writeFile(path, text string) error {
 	}
 	if err != nil {
 		_ = os.Remove(tmp) // best-effort removal of our own temp file; the write error is the one returned
-		return osCallFailed(path, "", err)
+		return fmt.Errorf("cannot write %s: %w", path, err)
 	}
 	return nil
 }
@@ -429,7 +427,7 @@ func writeAll(root string, files []outFile, stale []string, stderr io.Writer) er
 	}
 	for _, rel := range stale {
 		if err := os.Remove(filepath.Join(root, rel)); err != nil {
-			return osCallFailed(filepath.Join(root, rel), "", err)
+			return callFailed(filepath.Join(root, rel), err)
 		}
 		fmt.Fprintf(stderr, "fetch-rules: deleted %s (generated by this script, no longer configured)\n", rel)
 	}

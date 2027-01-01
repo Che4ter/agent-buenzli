@@ -174,6 +174,9 @@ func Install(t *testing.T, rules ...Rule) {
 		t.Fatal(err)
 	}
 	t.Setenv(env, string(raw))
+	// Under `go test -race` the shim is a race build too, and such a program sleeps a second before it
+	// ends (atexit_sleep_ms, https://go.dev/doc/articles/race_detector): a second for each Git call.
+	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+filepath.Dir(real)+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 

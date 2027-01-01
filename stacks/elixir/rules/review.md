@@ -48,7 +48,7 @@ Templates
 
 Events and writes
 - [ ] One write call per user action, in one transaction (LV-31, FP-10). *(check: OneWritePerEvent)*
-- [ ] Forms follow LV-20 (new ones from the generator, LV-34); changeset errors go back to the form (LV-21).
+- [ ] Forms follow LV-20 (new ones from the generator, LV-34); changeset errors go back to the form (LV-21); a pick is in an input before the server answers (LV-48).
 - [ ] Every context call and `subscribe_*` passes `current_scope` first; no variant without the scope exists beside it (SEC-01, SEC-02, PUB-03).
 - [ ] `with` covers the happy path only; each step returns a named reason; no catch-all `else` on a write (FP-03). *(checks: NoCatchAllWithElse (advisory), CatchAllElse)*
 - [ ] Expected failures (invalid, not allowed, stale, outage: FP-19, timeout) get a message, never a crash, and the input stays (FP-08).

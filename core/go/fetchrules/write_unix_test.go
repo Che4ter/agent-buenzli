@@ -64,7 +64,7 @@ func TestRemoveStaleNamesTheFolder(t *testing.T) {
 	}
 	defer os.Chmod(locked, 0o755)
 	err := removeStale(target)
-	if err == nil || !strings.Contains(err.Error(), "Permission denied") {
+	if err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("err = %v", err)
 	}
 	if err := os.Chmod(locked, 0o755); err != nil {
@@ -110,7 +110,7 @@ func TestPlaceFolderNamesAStaleTargetItCannotRemove(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 	err = fetcher{}.placeFolder(context.Background(), dest, out, p, "0123456789abcdef0123456789abcdef01234567", want)
 	// the old code went on to the rename, whose error names the extracted folder and the target
-	if err == nil || !strings.Contains(err.Error(), "Permission denied") || !strings.Contains(err.Error(), target) || strings.Contains(err.Error(), out) {
+	if err == nil || !strings.Contains(err.Error(), "permission denied") || !strings.Contains(err.Error(), target) || strings.Contains(err.Error(), out) {
 		t.Fatalf("err = %v, want the removal error naming only %s", err, target)
 	}
 }

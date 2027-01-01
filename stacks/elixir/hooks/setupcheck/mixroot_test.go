@@ -237,7 +237,7 @@ func TestWalkNeverProbesFSRoot(t *testing.T) {
 }
 
 func TestMixRootAppsPathSpellings(t *testing.T) {
-	for _, value := range []string{"apps", "apps/", "./apps"} {
+	for _, value := range []string{"apps", "apps/", "./apps", ""} {
 		t.Run(value, func(t *testing.T) {
 			base := t.TempDir()
 			writeFile(t, filepath.Join(base, "mix.exs"), "defmodule U.MixProject do\n  def project, do: [apps_path: \""+value+"\"]\nend\n")

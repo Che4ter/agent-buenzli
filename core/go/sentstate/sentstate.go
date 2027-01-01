@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,7 +23,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/hooklog"
 	"github.com/Che4ter/agent-buenzli/core/go/internal/replace"
-	"github.com/Che4ter/agent-buenzli/core/go/pycompat"
 )
 
 // Kind is one sort of sent state: the name of its folder under the data dir.
@@ -44,15 +44,14 @@ const maxAge = 7 * 24 * time.Hour
 // maxStateBytes is the largest state file that is read (a count of bytes).
 const maxStateBytes = 1024 * 1024
 
-// StateName is the state file name of a (root, session): the SHA-256 of the JSON array
-// [root, session_id] as pycompat.JSONString writes each element (ASCII escapes, surrogates), joined with ", ".
-// The bytes are kept byte-identical with 0.4.0 so the sent-rule state carries over, and tests pin them: do not
-// replace this with json.Marshal.
+// StateName is the state file name of a (root, session): a hash of both.
 func StateName(root, sessionID string) string {
-	text := "[" + pycompat.JSONString(pycompat.Path(root)) + ", " + pycompat.JSONString(sessionID) + "]"
-	sum := sha256.Sum256([]byte(text))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []string{cleanRoot(root), sessionID}))
 	return hex.EncodeToString(sum[:]) + ".json"
 }
+
+// cleanRoot is root as the state file writes it: cleaned, with forward slashes.
+func cleanRoot(root string) string { return filepath.ToSlash(filepath.Clean(root)) }
 
 // State is the texts already sent in one (root, session): name -> sha256 of the text.
 type State struct {
@@ -110,7 +109,7 @@ func (s *State) write(added map[string]string) error {
 	for k, v := range added {
 		merged[k] = v
 	}
-	doc, err := json.Marshal(map[string]any{"root": pycompat.Path(s.root), "session_id": s.sessionID, "sent": merged})
+	doc, err := json.Marshal(map[string]any{"root": cleanRoot(s.root), "session_id": s.sessionID, "sent": merged})
 	if err != nil {
 		return err
 	}
