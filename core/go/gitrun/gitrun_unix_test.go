@@ -32,12 +32,15 @@ func readChildPID(t *testing.T, pidFile string) int {
 	return pid
 }
 
+// startTime is a timeout that leaves the fake git time to start its child on a busy machine.
+const startTime = 2 * time.Second
+
 // git runs in the caller's process group, so a harness that kills the hook's group reaches git and
 // every process git started.
 func TestRunRunsInCallerGroup(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	fakegit.Install(t, fakegit.Rule{Sub: "*", Sleep: 30 * time.Second, ChildPID: pidFile})
-	_, _, _, err := Run(t.Context(), t.TempDir(), []string{"status"}, 300*time.Millisecond, false)
+	_, _, _, err := Run(t.Context(), t.TempDir(), []string{"status"}, startTime, false)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Run(status) err = %v, want DeadlineExceeded", err)
 	}
@@ -55,7 +58,7 @@ func TestRunRunsInCallerGroup(t *testing.T) {
 func TestRunTimeoutReturnsWithLeftoverChild(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	fakegit.Install(t, fakegit.Rule{Sub: "*", Sleep: 30 * time.Second, ChildPID: pidFile, ChildKeepsStdout: true})
-	const timeout = 300 * time.Millisecond
+	const timeout = startTime
 	started := time.Now()
 	_, _, code, err := Run(t.Context(), t.TempDir(), []string{"status"}, timeout, false)
 	elapsed := time.Since(started)

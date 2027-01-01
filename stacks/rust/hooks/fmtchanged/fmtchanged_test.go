@@ -941,7 +941,7 @@ func TestFmtRoomForEveryPart(t *testing.T) {
 // of the session that holds the state's lock.
 func TestFmtRecordedAfterTheBudget(t *testing.T) {
 	root := tree(t, map[string]string{"Cargo.toml": manifest, "src/a.rs": source, "src/b.rs": source, "src/c.rs": source})
-	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": json.Number("1000")})}
+	env := model.HookEnv{DataDir: t.TempDir(), Options: model.NewOptions(map[string]any{"budget_ms": json.Number("2000")})} // Git is asked first
 	handle(t, answering(0, hunkAt(3), ""), edit(root, "let c=2;", "src/a.rs"), env)
 	// by the state file: a released lock leaves no file on Windows
 	states, err := filepath.Glob(filepath.Join(env.DataDir, "reported", "*.json"))

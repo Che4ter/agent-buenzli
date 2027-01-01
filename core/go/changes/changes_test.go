@@ -610,7 +610,8 @@ func TestLookupWithoutTimeForWhatMoved(t *testing.T) {
 	gitIn(t, other, "mv", "c.ex", "d.ex")
 	calls := filepath.Join(t.TempDir(), "calls")
 	fakegit.Install(t, fakegit.Rule{Sub: "--raw", Sleep: 30 * time.Second, Log: calls})
-	lookup := Lookup{limit: 200 * time.Millisecond}
+	// The limit must leave the fake git time to log its call, which takes long on a busy Windows.
+	lookup := Lookup{limit: 2 * time.Second}
 	start := time.Now() // TIME-01: test measures how long the lookups took on the wall clock
 	for _, file := range [][2]string{{root, "a.ex"}, {root, "b.ex"}, {other, "d.ex"}} {
 		got, all, err := lookup.LinesSinceHead(t.Context(), file[0], filepath.Join(file[0], file[1]), time.Minute)

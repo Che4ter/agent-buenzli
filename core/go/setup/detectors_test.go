@@ -1089,15 +1089,25 @@ func TestAnySpecTrackedTimeoutKeepsArrivedMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const short = 500 * time.Millisecond
-	fakegit.Install(t, fakegit.Rule{Sub: "ls-files", Print: specPath + "\x00docs/other", Sleep: 30 * time.Second})
-	found, err := anySpecTracked(context.Background(), root, g, ".", short)
-	if err != nil || !found {
+	// timedOut is anySpecTracked with a git that prints listing and hangs. A timeout that struck before
+	// the git had printed says nothing about what arrived, so the next one is longer.
+	timedOut := func(listing string) (bool, error) {
+		t.Helper()
+		printed := filepath.Join(t.TempDir(), "printed")
+		fakegit.Install(t, fakegit.Rule{Sub: "ls-files", Print: listing, Printed: printed, Sleep: time.Minute})
+		for timeout := 500 * time.Millisecond; timeout < 30*time.Second; timeout *= 2 {
+			found, err := anySpecTracked(t.Context(), root, g, ".", timeout)
+			if fileio.IsFile(printed) {
+				return found, err
+			}
+		}
+		t.Fatal("the fake git printed nothing")
+		return false, nil
+	}
+	if found, err := timedOut(specPath + "\x00docs/other"); err != nil || !found {
 		t.Fatalf("a spec path arrived before the timeout: found %v, err %v", found, err)
 	}
-	fakegit.Install(t, fakegit.Rule{Sub: "ls-files", Print: "README.md\x00docs/superpowers/sp", Sleep: 30 * time.Second})
-	found, err = anySpecTracked(context.Background(), root, g, ".", short)
-	if found || !errors.Is(err, context.DeadlineExceeded) {
+	if found, err := timedOut("README.md\x00docs/superpowers/sp"); found || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("no match, the cut path is not read: found %v, err %v", found, err)
 	}
 }
@@ -1110,11 +1120,22 @@ func TestAnySpecTrackedCancelTakesTheTimeoutBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fakegit.Install(t, fakegit.Rule{Sub: "ls-files", Print: specPath + "\x00docs/other", Sleep: 30 * time.Second})
-	ctx, cancel := context.WithCancel(context.Background())
-	timer := time.AfterFunc(500*time.Millisecond, cancel)
-	defer timer.Stop()
-	found, err := anySpecTracked(ctx, root, g, ".", specGateTimeout)
+	printed := filepath.Join(t.TempDir(), "printed")
+	fakegit.Install(t, fakegit.Rule{Sub: "ls-files", Print: specPath + "\x00docs/other", Printed: printed, Sleep: time.Minute})
+	ctx, cancel := context.WithCancel(t.Context())
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		for !fileio.IsFile(printed) && ctx.Err() == nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+	}()
+	defer func() {
+		cancel()
+		<-watched
+	}()
+	found, err := anySpecTracked(ctx, root, g, ".", time.Minute)
 	if err != nil || !found {
 		t.Fatalf("a spec path arrived before the cancel: found %v, err %v", found, err)
 	}

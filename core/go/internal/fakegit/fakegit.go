@@ -23,10 +23,13 @@ import (
 
 // Rule acts when Sub is one of the git arguments ("*" matches every call).
 type Rule struct {
-	Sub   string        // git subcommand to match, or "*"
-	Exit  int           // when not 0: exit with this code, without running git
-	Print string        // when set: write this to stdout first (output of a git that then hangs)
-	Sleep time.Duration // sleep this long first (a hanging git), then continue
+	Sub   string // git subcommand to match, or "*"
+	Exit  int    // when not 0: exit with this code, without running git
+	Print string // when set: write this to stdout first (output of a git that then hangs)
+	// Printed, when set: make this empty file once Print is written. A test that ends the git must wait for
+	// it: how long a program takes to start says nothing, least of all on Windows.
+	Printed string
+	Sleep   time.Duration // sleep this long first (a hanging git), then continue
 	// SleepAfter: sleep this long after the real git is done (a git killed when its work is done)
 	SleepAfter time.Duration
 	Log        string // when set: append the arguments, one line per call, to this file
@@ -89,6 +92,9 @@ func run(raw string, args []string) int {
 		}
 		if r.Print != "" {
 			_, _ = os.Stdout.WriteString(r.Print) // a closed stdout fails the test that compares the output
+		}
+		if r.Printed != "" {
+			_ = os.WriteFile(r.Printed, nil, 0o600) // a missing file fails the test that waits for it
 		}
 		if r.Sleep > 0 {
 			sleepAway(r.Sleep)
