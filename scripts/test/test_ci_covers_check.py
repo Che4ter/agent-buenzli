@@ -59,6 +59,7 @@ IN_CI = {
 }
 # suite name -> reason it cannot run in the public CI
 NOT_IN_CI = {
+    "go: slow Git": "it stands in for CI's Windows jobs, where a program starts slowly by itself",
     "tree: denylist scan": "needs the maintainers' private lists",
     "export: stage scan": "needs the maintainers' private lists",
     "export: public tests": "runs the public CI's tests on the staged export; needs the maintainers' private lists",

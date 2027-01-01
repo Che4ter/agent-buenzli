@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/mix.exs",
@@ -41,7 +41,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.3.1; this plugin supports 0.15 to 0.16.",
+            "buenzli.toml pins v0.3.1; this plugin supports 0.16 to 0.17.",
             "Fix: Remove `ref` from buenzli.toml, keeping every other line: mix.lock pins the playbook where `stacks` lists elixir. Then run mix buenzli.rules_sync in @PROJECT_Q@."
           ],
           "not_contains": [

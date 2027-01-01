@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/Cargo.toml",

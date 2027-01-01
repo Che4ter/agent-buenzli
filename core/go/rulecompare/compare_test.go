@@ -308,6 +308,9 @@ func TestCompareSourcePrecedence(t *testing.T) {
 	if r := report(t, root); r.Ref != "v2" || r.Repo != "https://example.invalid/pb.git" || r.Checkout != checkout {
 		t.Errorf("buenzli.toml: ref %q repo %q checkout %q", r.Ref, r.Repo, r.Checkout)
 	}
+	if r := report(t, root, "--repo", "https://me:secret@example.invalid/pb.git"); r.Repo != "https://example.invalid/pb.git" {
+		t.Errorf("repo %q, want it without the login", r.Repo)
+	}
 	if r := report(t, root, "--ref", "v3", "--repo", repo); r.Ref != "v3" || r.Repo != repo || r.Checkout != checkout {
 		t.Errorf("flags: ref %q repo %q checkout %q", r.Ref, r.Repo, r.Checkout)
 	}

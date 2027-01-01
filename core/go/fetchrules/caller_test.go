@@ -66,7 +66,7 @@ func TestWriteResolvesRelativeRepoAgainstRepoBase(t *testing.T) {
 }
 
 func TestWriteReturnsEveryPath(t *testing.T) {
-	repo, _ := playbook(t)
+	repo, sha := playbook(t)
 	cacheEnv(t)
 	t.Setenv("BUENZLI_CHECKOUT", "")
 	root := androidProject(t, repo)
@@ -77,10 +77,13 @@ func TestWriteReturnsEveryPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Write(%+v) = %v", req, err)
 	}
-	slices.Sort(got)
-	want := slices.Sorted(slices.Values(append([]string{".claude/rules/android-old.md"}, writtenFiles...)))
+	slices.Sort(got.Paths)
+	want := Written{
+		Paths:  slices.Sorted(slices.Values(append([]string{".claude/rules/android-old.md"}, writtenFiles...))),
+		Commit: sha,
+	}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("Write(%+v) paths mismatch (-want +got):\n%s", req, diff)
+		t.Errorf("Write(%+v) mismatch (-want +got):\n%s", req, diff)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".claude", "rules", "android-old.md")); !os.IsNotExist(err) {
 		t.Errorf("Stat(android-old.md) = %v, want removed", err)
@@ -131,7 +134,7 @@ func TestWriteRefusesAFileWithoutHeader(t *testing.T) {
 	var stderr bytes.Buffer
 	got, err := Options{}.Write(t.Context(), req, &stderr)
 	var refusal *Error
-	if !errors.As(err, &refusal) || got != nil {
+	if !errors.As(err, &refusal) || got.Paths != nil {
 		t.Errorf("Write(%+v) = %v, %v, want no path and an *Error", req, got, err)
 	}
 	if entries, err := os.ReadDir(rules); err != nil || len(entries) != 1 {
@@ -145,7 +148,10 @@ func TestWriteAndDriftRefuseAnElixirProject(t *testing.T) {
 	req := WriteRequest{Root: root, RepoBase: root}
 	var stderr bytes.Buffer
 	for name, call := range map[string]func() ([]string, error){
-		"Write": func() ([]string, error) { return Options{}.Write(t.Context(), req, &stderr) },
+		"Write": func() ([]string, error) {
+			got, err := Options{}.Write(t.Context(), req, &stderr)
+			return got.Paths, err
+		},
 		"Drift": func() ([]string, error) { return Options{}.Drift(t.Context(), req, &stderr) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -360,7 +366,7 @@ func TestWriteReturnsNoPathOnAnError(t *testing.T) {
 			}
 			req := WriteRequest{Root: root, RepoBase: root}
 			var stderr bytes.Buffer
-			if got, err := o.Write(t.Context(), req, &stderr); err == nil || got != nil {
+			if got, err := o.Write(t.Context(), req, &stderr); err == nil || got.Paths != nil {
 				t.Errorf("Write(%+v) = %v, %v, want an error and no path", req, got, err)
 			}
 		})

@@ -114,3 +114,26 @@ func TestPlaceFolderNamesAStaleTargetItCannotRemove(t *testing.T) {
 		t.Fatalf("err = %v, want the removal error naming only %s", err, target)
 	}
 }
+
+// A generated file that cannot be read is not called hand-written: its header is not known.
+func TestUnreadableGeneratedFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	repo, _ := playbook(t)
+	cacheEnv(t)
+	t.Setenv("BUENZLI_CHECKOUT", "")
+	root := androidProject(t, repo)
+	if code, _, errs := runMain(t, root); code != 0 {
+		t.Fatalf("write = %d %q", code, errs)
+	}
+	if err := os.Chmod(filepath.Join(root, ".claude", "rules", "android-b.md"), 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{nil, {"--check"}} {
+		code, _, errs := runMain(t, root, args...)
+		if code != 2 || strings.Contains(errs, "hand-written") || !strings.Contains(errs, "fetch-rules: open ") || !strings.Contains(errs, "android-b.md: permission denied") {
+			t.Errorf("fetch-rules %v = %d %q, want 2 and why the file cannot be read", args, code, errs)
+		}
+	}
+}

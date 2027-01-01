@@ -71,13 +71,13 @@ func specText(t *testing.T, stacks []string, ui *bool) (string, []string) {
 	if ui != nil {
 		cfg.Spec = &projconfig.SpecTable{UI: ui}
 	}
-	files, _, notes, err := job{root: t.TempDir(), cfg: cfg, playbook: realPlaybook, sha: strings.Repeat("a", 40)}.build()
+	b, err := job{root: t.TempDir(), cfg: cfg, playbook: realPlaybook, sha: strings.Repeat("a", 40)}.build()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range files {
+	for _, f := range b.files {
 		if filepath.Base(f.rel) == "core-spec.md" {
-			return f.text, notes
+			return f.text, b.notes
 		}
 	}
 	t.Fatalf("build(%v) wrote no core-spec.md", stacks)

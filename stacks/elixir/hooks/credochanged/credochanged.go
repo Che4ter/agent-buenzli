@@ -14,9 +14,11 @@
 package credochanged
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"math"
 	"os"
@@ -28,7 +30,9 @@ import (
 
 	"github.com/Che4ter/agent-buenzli/core/go/checkrun"
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/project"
 	"github.com/Che4ter/agent-buenzli/core/go/versions"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/mixrun"
 	"github.com/Che4ter/agent-buenzli/stacks/elixir/hooks/setupcheck"
@@ -66,7 +70,7 @@ func check(credo credoRunner, list credoLister) checkrun.Check {
 		Language:    "Elixir",
 		Kind:        "Elixir file or template",
 		Tool:        "Credo",
-		Header:      "Credo on the lines you just changed (advisory; `mix credo --strict` is the gate, see .claude/rules/digest.md):",
+		Header:      "Credo on the lines you just changed (advisory; `mix credo --strict` is the gate):",
 		BlockHeader: "Credo (blocking checks) on the lines you just changed; fix before continuing:",
 		Place:       "Mix project",
 		Suffixes:    []string{".ex", ".exs", template},
@@ -119,6 +123,9 @@ const (
 	whyBudget = budgetVariable + " is no number of seconds"
 )
 
+// mixFileCap bounds the read of a mix.exs or mix.lock (unit: bytes).
+const mixFileCap = 1 << 20
+
 // A run is the state of the check of one Mix project.
 type run struct {
 	credo credoRunner
@@ -136,6 +143,23 @@ type run struct {
 func (r *run) miss(reason string, files ...string) {
 	for _, f := range files {
 		r.out.Gaps = append(r.out.Gaps, r.job.Once(r.unit.Root, reason, r.job.Name(f)))
+	}
+}
+
+// namesCredo reports whether a mix.exs or mix.lock from the folder root up to top names Credo.
+// The top of an umbrella holds the mix.lock of its apps. A file that cannot be read names it: then the
+// agent is told rather than not.
+func namesCredo(top, root string) bool {
+	for dir := root; ; dir = filepath.Dir(dir) {
+		for _, name := range []string{"mix.exs", "mix.lock"} {
+			text, err := fileio.Read(filepath.Join(dir, name), mixFileCap)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) || bytes.Contains(text, []byte("credo")) {
+				return true
+			}
+		}
+		if dir == top || dir == filepath.Dir(dir) || !project.Inside(top, dir) {
+			return false
+		}
 	}
 }
 
@@ -181,15 +205,20 @@ func (r *run) check(ctx context.Context) {
 			r.out.Late = append(r.out.Late, files[i:]...)
 			return
 		}
-		if !r.file(ctx, f, budget) {
-			r.unable(whyDeps, files[i:])
+		switch stop := r.file(ctx, f, budget); {
+		case stop == whyNoCredo && !namesCredo(r.unit.Top, r.unit.Root):
+			r.out.Silent = "the project does not use Credo"
+			return
+		case stop != "":
+			r.unable(stop, files[i:])
 			return
 		}
 	}
 }
 
-// file runs Credo on the file, at most budget; false when it cannot run in the project at all.
-func (r *run) file(ctx context.Context, file string, budget time.Duration) bool {
+// file runs Credo on the file, at most budget; stop is the reason when it cannot run in the project at
+// all.
+func (r *run) file(ctx context.Context, file string, budget time.Duration) (stop string) {
 	t0 := r.job.Now()
 	issues, err := r.credo(ctx, r.unit.Root, relTo(r.unit.Root, file), budget, r.mix)
 	seconds := math.Round(r.job.Now().Sub(t0).Seconds()*100) / 100
@@ -200,22 +229,22 @@ func (r *run) file(ctx context.Context, file string, budget time.Duration) bool 
 		r.job.Log(ctx, r.record(file, "timeout", map[string]any{"seconds": seconds}))
 		// Told, also for a file from the queue: it had its run, and would take the next one's time too.
 		r.out.Gaps = append(r.out.Gaps, r.job.Late(r.job.Name(file))...)
-		return true
+		return ""
 	case errors.As(err, &left):
 		r.job.Log(ctx, r.record(file, "unread", map[string]any{"seconds": seconds, "reason": left.reason}))
 		r.out.Gaps = append(r.out.Gaps, checkrun.Gap{Head: r.job.NotChecked(left.reason), Text: r.job.Name(file)})
-		return true
+		return ""
 	case errors.As(err, &failed):
 		r.job.Log(ctx, r.record(file, "error", failed.record()))
-		if failed.reason == whyDeps {
-			return false
+		if failed.reason == whyDeps || failed.reason == whyNoCredo {
+			return failed.reason
 		}
 		r.miss(failed.reason, file)
-		return true
+		return ""
 	case err != nil:
 		r.job.Log(ctx, r.record(file, "error", map[string]any{"detail": err.Error(), "error": string(errkind.Of(err))}))
 		r.miss(whyFailed, file)
-		return true
+		return ""
 	}
 	rec := r.record(file, "checked", map[string]any{"seconds": seconds})
 	if strings.HasSuffix(file, template) {
@@ -230,7 +259,7 @@ func (r *run) file(ctx context.Context, file string, budget time.Duration) bool 
 			const why = "the package before 0.9.0 reads no .heex file"
 			r.job.Log(ctx, r.record(file, "unread", map[string]any{"seconds": seconds, "reason": why}))
 			r.out.Silent = "the setup check tells the user: " + why
-			return true
+			return ""
 		}
 	}
 	if !strings.HasSuffix(file, template) && len(issues) > 0 && !r.inGate(ctx, file, budget, rec) { // no run reads a template by itself
@@ -243,7 +272,7 @@ func (r *run) file(ctx context.Context, file string, budget time.Duration) bool 
 	}
 	r.out.Checked = true
 	r.out.Scopes = append(r.out.Scopes, checkrun.Scope{Path: file, Answered: true, Log: rec})
-	return true
+	return ""
 }
 
 // inGate reports whether the project's own Credo run reads the file: what the config leaves out of

@@ -489,6 +489,31 @@ func TestPinIsCurrent(t *testing.T) {
 	}
 }
 
+// Each release is asked for once: the CHANGELOG is read from the commit the rules were written from.
+func TestAsksTheNetworkOncePerRelease(t *testing.T) {
+	p := newProject(t, ".")
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("GIT_TRACE", log)
+	if got, err := p.run(t, t.Context(), p.options()); err != nil || len(got.Changelog) == 0 {
+		t.Fatalf("Run = %+v, %v, want a branch and a CHANGELOG", got, err)
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"v0.7.0", "v0.8.0"} {
+		n := 0
+		for line := range strings.Lines(string(calls)) {
+			if strings.Contains(line, "built-in: git ls-remote ") && strings.Contains(line, "refs/tags/"+tag+"^{}") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("ls-remote of %s ran %d times, want once", tag, n)
+		}
+	}
+}
+
 // Failures that are no refusal; the user reads the step and the message.
 func TestFailures(t *testing.T) {
 	for _, tc := range []struct {
@@ -698,13 +723,6 @@ func TestTwoRunsMakeOneBranch(t *testing.T) {
 	before := refreshtest.Snapshot(t, p.top)
 	var ready sync.WaitGroup
 	ready.Add(2)
-	o := p.options()
-	o.After = func(s Step) {
-		if s == StepWorktreeRemoved {
-			ready.Done()
-			ready.Wait()
-		}
-	}
 	var results [2]Result
 	var errs [2]error
 	var both sync.WaitGroup
@@ -712,6 +730,15 @@ func TestTwoRunsMakeOneBranch(t *testing.T) {
 		both.Add(1)
 		go func() {
 			defer both.Done()
+			arrived := sync.OnceFunc(ready.Done)
+			defer arrived() // a run that fails on its way must not leave the other one waiting
+			o := p.options()
+			o.After = func(s Step) {
+				if s == StepWorktreeRemoved {
+					arrived()
+					ready.Wait()
+				}
+			}
 			results[i], errs[i] = o.Run(t.Context(), p.root, io.Discard)
 			if errs[i] != nil && !errors.As(errs[i], new(*Refused)) {
 				t.Errorf("Run = %v, want a success or a *Refused", errs[i])

@@ -79,7 +79,8 @@ const (
 	RestOwn      = "own"
 )
 
-// Report is the whole comparison: the source (Repo the configured or default repository, what
+// Report is the whole comparison: the source (Repo the configured or default repository, without the
+// user and password of a URL, what
 // buenzli.toml may carry; Checkout "BUENZLI_CHECKOUT=<dir>" when that folder was read instead,
 // else empty), the stacks fetched (core always, not listed), the rows in file and line order, one
 // summary per file, and GeneratedIDs: the rule ids of the files under .claude/rules that carry a
@@ -147,7 +148,7 @@ func Compare(ctx context.Context, opts Options, stderr io.Writer) (Report, error
 	if err != nil {
 		return Report{}, err
 	}
-	r := Report{Root: opts.Root, Repo: fetchrules.ResolveRepo(opts.Root, repo), Ref: ref, SHA: sha, Stacks: stacks,
+	r := Report{Root: opts.Root, Repo: fetchrules.ShownRepo(fetchrules.ResolveRepo(opts.Root, repo)), Ref: ref, SHA: sha, Stacks: stacks,
 		Rows: []Row{}, Files: []FileSummary{}, GeneratedIDs: generated}
 	if checkout := os.Getenv("BUENZLI_CHECKOUT"); checkout != "" {
 		r.Checkout = "BUENZLI_CHECKOUT=" + checkout // the playbook read; repo is not used

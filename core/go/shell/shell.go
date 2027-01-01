@@ -3,7 +3,7 @@
 // `dirty_elixir` and `shell_edits` made one implementation for every stack and harness.
 //
 // A snapshot holds (ino, size, mtime_ns, ctime_ns) of every dirty or untracked file with one of the
-// suffixes (`git status`, symlinks and paths outside the root skipped). On Windows ino and ctime_ns are
+// suffixes (`git status`, symlinks and paths outside the root skipped), and the HEAD commit. On Windows ino and ctime_ns are
 // 0 (the standard library has no inode there), so only a size or mtime change shows. It lives in
 // <data_dir>/shell-snapshots/<sha256([root, session_id, tool_use_id])> (folder 0700, file 0600, written
 // by an atomic replace; on Windows the modes carry no permissions and the private promise is the user's
@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -77,31 +78,40 @@ func snapshotPath(ev model.Event, env model.HookEnv) (string, error) {
 	return filepath.Join(env.DataDir, State, StateName(ev.Root, ev.SessionID, ev.ToolUseID)), nil
 }
 
-// dirty returns the fingerprints of the dirty and untracked files with one of suffixes, by
-// root-relative name, git status bounded by timeout. It returns a skip when git fails, times out or
-// ctx is cancelled.
-func dirty(ctx context.Context, root string, suffixes []string, timeout time.Duration) (map[string][4]string, error) {
+// state is what `git status` says of a worktree.
+type state struct {
+	head  string               // the commit, "(initial)" before the first one
+	files map[string][4]string // the fingerprints of the dirty and untracked files, by root-relative name
+}
+
+// dirty returns the state of the worktree root for the files with one of suffixes, git status bounded
+// by timeout. It returns a skip when git fails, times out or ctx is cancelled.
+func dirty(ctx context.Context, root string, suffixes []string, timeout time.Duration) (state, error) {
 	if len(suffixes) == 0 {
-		return nil, skip("shell check without suffixes")
+		return state{}, skip("shell check without suffixes")
 	}
-	args := []string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--"}
+	args := []string{"status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all", "--no-renames", "--"}
 	for _, s := range suffixes {
 		args = append(args, "*"+s)
 	}
 	// glob pathspecs on purpose: "*.ex" names every file with that suffix
 	out, _, code, err := gitrun.Run(ctx, root, args, timeout, false)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return nil, skip("git status timed out")
+		return state{}, skip("git status timed out")
 	}
 	if err != nil || code != 0 {
-		return nil, skip("git status failed")
+		return state{}, skip("git status failed")
 	}
-	files := map[string][4]string{}
+	now := state{files: map[string][4]string{}}
 	for _, entry := range strings.Split(string(out), "\x00") {
-		if len(entry) < 4 { // "XY name": a name needs at least one byte
+		if commit, ok := strings.CutPrefix(entry, "# branch.oid "); ok {
+			now.head = commit
 			continue
 		}
-		name := entry[3:]
+		name := statusName(entry)
+		if name == "" {
+			continue
+		}
 		path := filepath.Join(root, name)
 		linfo, err := os.Lstat(path)
 		if err != nil || linfo.Mode()&fs.ModeSymlink != 0 || !fileio.Within(root, fileio.Lenient(path)) {
@@ -111,9 +121,26 @@ func dirty(ctx context.Context, root string, suffixes []string, timeout time.Dur
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		files[name] = fingerprint(info)
+		now.files[name] = fingerprint(info)
 	}
-	return files, nil
+	return now, nil
+}
+
+// statusName is the path in an entry of `git status --porcelain=v2 -z --no-renames`, "" for a header. It
+// stands after one field of an untracked file, eight of a changed and ten of an unmerged one
+// (https://git-scm.com/docs/git-status, Porcelain Format Version 2).
+func statusName(entry string) string {
+	fields := map[string]int{"?": 1, "1": 8, "u": 10}
+	kind, _, _ := strings.Cut(entry, " ")
+	n, ok := fields[kind]
+	if !ok {
+		return ""
+	}
+	parts := strings.SplitN(entry, " ", n+1)
+	if len(parts) <= n {
+		return ""
+	}
+	return parts[n]
 }
 
 // normName is a name as encoding/json stores it (invalid UTF-8 replaced).
@@ -127,16 +154,26 @@ func normName(name string) string {
 	return out
 }
 
-func write(target string, files map[string][4]string) error {
+// takenAt is the name under which a snapshot holds the time it was taken, in ns, and the HEAD commit; no
+// file has it.
+const takenAt = ""
+
+// clockStep is how far the time of a file may lie behind the clock (unit: time.Duration; the file
+// systems of Linux take the time of the last timer tick, at most 10 ms old).
+const clockStep = 10 * time.Millisecond
+
+// write writes the snapshot of the worktree, taken at the time at.
+func write(target string, now state, at time.Time) error {
 	folder := filepath.Dir(target)
 	// the first snapshot has no folder to prune
 	if err := replace.Prune(folder, StaleAfter, nil); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	doc := make(map[string][]json.Number, len(files))
-	for name, fp := range files {
+	doc := make(map[string]any, len(now.files)+1)
+	for name, fp := range now.files {
 		doc[name] = []json.Number{json.Number(fp[0]), json.Number(fp[1]), json.Number(fp[2]), json.Number(fp[3])}
 	}
+	doc[takenAt] = []any{at.UnixNano(), now.head}
 	data, err := json.Marshal(doc)
 	if err != nil {
 		return err
@@ -147,13 +184,14 @@ func write(target string, files map[string][4]string) error {
 // Snapshot is the pre_shell step: record the dirty files with suffixes for this (root, session, call).
 func Snapshot(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []string) {
 	target, err := snapshotPath(ev, env)
-	var files map[string][4]string
+	var now state
+	at := time.Now() // TIME-01: compared with the times of files
 	if err == nil {
-		files, err = dirty(ctx, ev.Root, suffixes, GitTimeout)
+		now, err = dirty(ctx, ev.Root, suffixes, GitTimeout)
 	}
 	var s skip
 	if err == nil {
-		if err = write(target, files); err != nil {
+		if err = write(target, now, at); err != nil {
 			logRecord(ctx, map[string]any{"outcome": "error", "reason": "shell snapshot not written", "error": string(errkind.Of(err)), "cwd": ev.Root})
 			return
 		}
@@ -214,9 +252,32 @@ func sameFingerprint(prev any, fp [4]string) bool {
 	return true
 }
 
+// movedHead is the time of a snapshot, in ns, when HEAD is another commit now; ok is false when it is the
+// same one or the snapshot does not say.
+func movedHead(at any, head string) (taken int64, ok bool) {
+	list, _ := at.([]any)
+	if len(list) != 2 || list[1] == head {
+		return 0, false
+	}
+	n, ok := list[0].(json.Number)
+	if !ok {
+		return 0, false
+	}
+	taken, err := n.Int64()
+	return taken, err == nil
+}
+
+// olderThan reports whether a file with the fingerprint fp was last touched before the time taken. Where
+// HEAD moved since (`git reset --soft`), Git calls such a file changed though it still has its text. False
+// where the system gives no time of the last change of a file.
+func olderThan(fp [4]string, taken int64) bool {
+	touched, err := strconv.ParseInt(fp[3], 10, 64)
+	return err == nil && touched != 0 && touched < taken-int64(clockStep)
+}
+
 // Changed is the post_shell step: the files with suffixes that appeared or changed since this call's
-// snapshot, sorted by the bytes of their names. nil when the check was skipped (logged); an empty slice
-// when nothing changed.
+// snapshot, sorted by the bytes of their names, without those that Git only lists because HEAD moved. nil
+// when the check was skipped (logged); an empty slice when nothing changed.
 func Changed(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []string) []string {
 	return changed(ctx, ev, env, suffixes, GitTimeout)
 }
@@ -224,7 +285,7 @@ func Changed(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []
 // changed is Changed with git status bounded by timeout (GitTimeout in the binary).
 func changed(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []string, timeout time.Duration) []string {
 	var previous map[string]any
-	var current map[string][4]string
+	var current state
 	target, err := snapshotPath(ev, env)
 	if err == nil {
 		previous, err = take(target)
@@ -237,9 +298,11 @@ func changed(ctx context.Context, ev model.Event, env model.HookEnv, suffixes []
 		logRecord(ctx, map[string]any{"outcome": "skipped", "reason": string(s), "cwd": cmp.Or(ev.Root, ev.Cwd)})
 		return nil
 	}
-	names := make([]string, 0, len(current))
-	for name, fp := range current {
-		if !sameFingerprint(previous[normName(name)], fp) {
+	taken, moved := movedHead(previous[takenAt], current.head)
+	names := make([]string, 0, len(current.files))
+	for name, fp := range current.files {
+		before, listed := previous[normName(name)]
+		if !sameFingerprint(before, fp) && (listed || !moved || !olderThan(fp, taken)) {
 			names = append(names, name)
 		}
 	}

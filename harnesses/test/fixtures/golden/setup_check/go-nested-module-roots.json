@@ -29,11 +29,11 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0-rc.8\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0-rc.8\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
     },
     {
       "write": "@PROJECT@/.claude/rules/go-a.md",
@@ -92,7 +92,7 @@
           "contains": [
             "setup check for @PROJECT@: 2 missing.",
             "setup decline core.rule_header --root '@PROJECT@/svc'",
-            "buenzli.toml pins v0.3.1; this plugin supports 0.15 to 0.16.",
+            "buenzli.toml pins v0.3.1; this plugin supports 0.16 to 0.17.",
             "setup decline core.rules_ref --root '@PROJECT@/svc'"
           ]
         }

@@ -32,9 +32,15 @@ func headerLine(text string) string {
 // HeaderBytes) carries a generated header at byte 0 or right after its frontmatter, any version.
 func HasGeneratedHeader(text string) bool { return headerLine(text) != "" }
 
-// generatedHeaders lists the header versions of the rule files under root/.claude/rules (at most
+// generatedFile is a rule file with a generated header.
+type generatedFile struct {
+	name    string // below .claude/rules
+	version int    // of the header
+}
+
+// generatedFiles lists the rule files with a generated header under root/.claude/rules (at most
 // MaxFiles files, the first HeaderBytes of each); an unreadable file is logged and skipped.
-func generatedHeaders(p Probe, root string) []int {
+func generatedFiles(p Probe, root string) []generatedFile {
 	dir := filepath.Join(root, filepath.FromSlash(rulesDir))
 	files, err := fileio.List(dir, ".md")
 	if err != nil && !fileio.IsNotExist(err, dir) {
@@ -44,7 +50,7 @@ func generatedHeaders(p Probe, root string) []int {
 		skipFile(p, filepath.Join(root, rulesDir), fmt.Errorf("more than %d rule files, the rest is not read", MaxFiles))
 		files = files[:MaxFiles]
 	}
-	var found []int
+	var found []generatedFile
 	for _, path := range files {
 		data, err := fileio.Head(path, HeaderBytes)
 		if err != nil {
@@ -56,7 +62,7 @@ func generatedHeaders(p Probe, root string) []int {
 			if err != nil {
 				n = unknownHeader // a version too large for an int is no version this plugin reads
 			}
-			found = append(found, n)
+			found = append(found, generatedFile{filepath.Base(path), n})
 		}
 	}
 	return found
@@ -68,8 +74,8 @@ func detectRuleHeader(_ context.Context, p Probe) (Result, error) {
 	roots := projectRoots(p)
 	var found []Result
 	for _, root := range roots {
-		for _, n := range generatedHeaders(p, root) {
-			if !versions.ReadsHeader(n) {
+		for _, f := range generatedFiles(p, root) {
+			if !versions.ReadsHeader(f.version) {
 				found = append(found, Result{Missing: true, Root: root})
 				break
 			}
@@ -117,7 +123,7 @@ func managedRoot(p Probe, root string) bool {
 	if info, err := os.Lstat(filepath.Join(root, configName)); err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	return len(generatedHeaders(p, root)) > 0
+	return len(generatedFiles(p, root)) > 0
 }
 
 // HandCopy is one hand-copied rule file found by HandCopies: its path and its bytes, or the error
@@ -432,9 +438,9 @@ func repoAndRef(cfg configState) string {
 // rulesProject reports whether fetch-rules delivers the rules of this config: it parsed and writes
 // `stacks` as a list of strings (empty means the core rules) and does not list elixir (the Mix
 // package delivers an Elixir project's rules and CI line). Without `stacks` the file only records
-// answers or other tables, and fetch-rules refuses it.
+// answers or other tables, and fetch-rules refuses it; an empty list with `core = false` asks for no rules.
 func (c configState) rulesProject() bool {
-	return c.HasStacks && !c.StacksRefused && !c.Lists("elixir")
+	return c.HasStacks && !c.StacksRefused && !c.Lists("elixir") && !(c.NoStacks() && c.CoreOff)
 }
 
 // nonElixirConfig is the gate of core.rules and core.ci: the config at root is a rulesProject.
@@ -456,17 +462,13 @@ const (
 	rulesIgnoredFix = "Ask the user; on a yes " + fetchrules.UnignoreAdvice + ", then propose the commit."
 )
 
-// ignoredRules returns the generated rule files under root that git ignores (paths relative to
-// root); the git call is bounded (fetchrules.IgnoredPaths) and fails open: no answer is none.
-func ignoredRules(ctx context.Context, p Probe, root string) []string {
-	dir := filepath.Join(root, filepath.FromSlash(rulesDir))
-	files, err := fileio.List(dir, ".md")
-	if err != nil && !fileio.IsNotExist(err, dir) {
-		skipFile(p, dir, err)
-	}
+// ignoredRules returns those of the generated files and the glob table under root that git ignores
+// (paths relative to root); the git call is bounded (fetchrules.IgnoredPaths) and fails open: no
+// answer is none.
+func ignoredRules(ctx context.Context, root string, files []generatedFile) []string {
 	rels := []string{rulesDir + "/glob-table.json"}
-	for _, f := range files[:min(len(files), MaxFiles)] {
-		rels = append(rels, rulesDir+"/"+filepath.Base(f))
+	for _, f := range files {
+		rels = append(rels, rulesDir+"/"+f.name)
 	}
 	return fetchrules.IgnoredPaths(ctx, root, rels)
 }
@@ -485,7 +487,8 @@ func detectRules(ctx context.Context, p Probe) (Result, error) {
 		return Result{}, err
 	}
 	missing := Result{Missing: true, Root: root, Vars: map[string]string{"problem": rulesMissingText, "fix": rulesMissingFix}}
-	if len(generatedHeaders(p, root)) == 0 {
+	files := generatedFiles(p, root)
+	if len(files) == 0 {
 		return missing, nil
 	}
 	table := filepath.Join(root, filepath.FromSlash(rulesDir), "glob-table.json")
@@ -494,7 +497,7 @@ func detectRules(ctx context.Context, p Probe) (Result, error) {
 	} else if err != nil {
 		return Result{}, err
 	}
-	if ignored := ignoredRules(ctx, p, root); len(ignored) > 0 {
+	if ignored := ignoredRules(ctx, root, files); len(ignored) > 0 {
 		return Result{Missing: true, Root: root, Vars: map[string]string{
 			"problem": fmt.Sprintf("The generated rules are git-ignored (%s), so colleagues do not get them.", Literal(ignored[0])),
 			"fix":     rulesIgnoredFix,

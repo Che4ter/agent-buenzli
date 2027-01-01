@@ -4,6 +4,76 @@ The repo has one release version (`VERSION`, tag `v<X.Y.Z>`). Each release says 
 and lists its changes in one subsection per area (core, elixir, android, go, rust, harnesses). Newest first. The per-area changelogs
 (`core/CHANGELOG.md`, `stacks/*/CHANGELOG.md`) are frozen at 0.4.0 and keep their history.
 
+## v0.17.0 (2027-01-01)
+
+### Upgrading from 0.16.0
+
+- Supported range: 0.16 to 0.17 (package pins and generated-header version 1); outside it the setup check names the fix.
+- **The rules are the same as in 0.16.0.** `buenzli refresh` moves the pin and the generated headers.
+- **Elixir: run `mix buenzli.credo_baseline`** after the update. Ten checks follow a variable and no longer its name, so a few sites go and a few can come. `--write` lowers the counts, `--write --allow-rise` records the sites you leave for later.
+- **Overnight workflow: copy `plan-chain.js` and `wf-status.mjs` together**, and take the gate patterns for ExUnit, pytest and Go from the table of the process text into `gate_cmds`. Give each plan an id that no earlier plan in the run folder had.
+
+### core
+
+- **`buenzli refresh` asks for each release once** (fix): it looked up the tag of the new release twice, once for the rules and once for the CHANGELOG. Both now come from the same commit, also when the tag moves meanwhile.
+- **`buenzli fetch-rules` says what it did silently or called by the wrong name** (fixes, found by a search of this area):
+  - An overlay in `rules/house/` that no generated file takes (a typo, a core file's name, a module that is not listed) gets a warning, unless an overlay in use names it by its path, as a text to look up; a rule in it replaces none any more, nor does one in a `README.md` there. Before, the generated rules could send the agent to a text that is loaded nowhere.
+  - A rule file or overlay of the project that Git ignores, while the generated files are committed, gets a warning: a fresh clone writes other files and `--check` fails there.
+  - The advice for generated rules that Git ignores now also works where the ignoring line is `*.md` or `.claude/rules/*`, or stands in the user's own ignore file or in `.claude/.gitignore`.
+  - A playbook checkout that Git refuses because another user owns it is no longer called "not a git checkout"; Git's own message with the way out is shown.
+  - `safe.bareRepository = explicit`, `init.defaultObjectFormat = sha256` and line endings in the user's or system's attributes no longer stop the fetch.
+  - With `BUENZLI_CHECKOUT`, a new uncommitted rule file is refused also with `status.showUntrackedFiles = no`.
+  - A generated file that cannot be read is named as that, not as hand-written.
+  - The user and the password of a `repo` URL are left out of messages and of `buenzli rules compare --json`.
+- **The setup check at the start of a session says less that is not so** (fixes, found by a search of this area):
+  - The spec gate (`core.spec_gate`) is not offered for a hooks folder outside the repository, such as a global `core.hooksPath`: a yes stopped commits in every other repository. Nor for a hook that is a link to a file outside. A gate in the config of pre-commit or lefthook is seen, and the offer names that config instead of the hook these tools write.
+  - A refresh that the default branch has already is not offered again on an older feature branch once the refresh branch is deleted, and `[refresh] auto = true` does not run it a second time. Where something is to do, the text says to take the default branch in. `buenzli refresh` itself runs there as before.
+  - Your own rule file that Git ignores is no longer called a generated one.
+  - superpowers and gopls-lsp are no longer called missing in a linked worktree or a second clone whose project settings enable them.
+  - `core.team_settings` speaks only in a project with a `buenzli.toml` or with the Mix package, no longer in every repository with Go, Rust, Elixir or Kotlin code. It now also asks for the marketplace (`extraKnownMarketplaces`), so **it can appear where only `enabledPlugins` was set**.
+  - Workflows and the configs of pre-commit and lefthook are read as YAML, no longer searched line by line. So the rules check and the spec gate are found in each way that YAML has to write them: folded, quoted over lines, behind an anchor, with the arguments in a list. Not followed: `extends` of lefthook, and a job that runs another hook of it. A gate that another hook runs (`pre-push`, `stages`) no longer counts. A file that is no valid YAML is logged, and nothing is offered because of it. The binary grows by 0.5 MB.
+  - The rules check in CI is found in a Mix alias after `"test"`.
+  - `stacks = []` with `core = false` asks for no rules, so none are reported missing.
+  - `buenzli setup decline` by hand does what it confirms: with `--root` the no goes to that project, a no to a machine item for one project holds there, and without a data folder it holds in every worktree. `buenzli setup reset core.stacks` also forgets the no to an empty `stacks`.
+  - A folder name with two blanks in a row is printed as it is.
+
+- **The hooks that check an edit, a shell call or a commit tell the agent only of what it changed** (fixes, found by a search of this area):
+  - While a merge or a cherry-pick is concluded, lines that the other commit brings are no longer told as the agent's. Nor is a fault that neither side has alone; run the tool over the project after a large merge. `git merge --squash` leaves no trace of the other commit, so its lines still count.
+  - A file moved with plain `mv` is compared with what it was, as one moved with `git mv` already was, also in a folder of hundreds; before, all its old findings came back as new.
+  - After `git reset --soft` the files that only Git sees in another light are not checked again (not on Windows).
+  - `diff.interHunkContext`, `GIT_DIFF_OPTS` and a `textconv` of the user no longer shift or widen the changed lines.
+  - When two agents work in one folder, findings in files that only the other edited come last, under a header of their own, and block nobody. The agent whose files wait for a busy check is told so, once for each file.
+  - Advisory findings no longer stand under the header of the blocking ones.
+- **Two refreshes at the same time in one repository no longer disturb each other** (fix): one of them could stop with `git worktree failed`, and a removal that failed left an entry of the temporary worktree behind. Git deletes `.git/worktrees` with the last worktree, which another `git worktree add` may just be about to use. Such a call is now made again, at most three times.
+
+### go
+
+- **The offer to add package folders to `[code]` leaves out what is not the project's code** (fix): folders that Git ignores, a repository or worktree inside the project, and a module with its own `buenzli.toml`. `buenzli fetch-rules --init --stack go` does the same.
+
+- **A staticcheck built with an older Go is recognised in the form that Go 1.26 under 1.27 shows** (fix): it stops in the source of the standard library. Before, the commit hook said that a package perhaps did not load, and the setup item that offers the rebuild (`go.staticcheck_tool`) did not appear.
+
+### elixir
+
+- **The Credo hook is silent in a project that does not use Credo** (fix): it said "Not checked by Credo (it failed)" in each session. Where the project names Credo and Mix does not find it, as in the app of an umbrella, it says that. The header of its findings no longer names a file that the project may not have.
+- **Ten checks follow a variable, not its name** (fix): NoStatePeek, SwallowedChangesetError, StreamResetPlacement, UnboundedIdParse, NoFunctionInAssigns, NoAliveAssert, NoRawErrorInLogger, NoRawErrorNearLogger, NoRawErrorInFlash and the URL and path detectors of UnsafeApi had their own way to find what a name stands for, and most went wrong where the name was bound again, by a pattern, or stood for something else in an `fn`. `result = Projects.update_project(p); result = check(p); case result do …` was reported, and `id = String.to_integer(raw); get(id); id = limit; if id < 10 …` was not. In a log or a flash message, a `reason` that a guard proves to be an atom and the code then binds to something else passed as proven; now it is reported. One place now tells for every use which binding it belongs to. NoStatePeek and SwallowedChangesetError also see the value through a second name (`kept = state`), and NoAliveAssert an assertion some lines after `alive = Process.alive?(pid)`, not only in the next line. Code in a `quote`, such as the functions of a `__using__`, is followed the same way. Baseline: no issue came or went in two projects, three public apps and their dependencies (about 12,700 files).
+
+### harnesses
+
+- **The overnight workflow template keeps what it promises** (fixes, found by a search of this area; copy `plan-chain.js` and `wf-status.mjs` together):
+  - A plan whose id an earlier plan used in the same run folder is stopped and told so. Before, it inherited that plan's finished tasks and could be reported as merged with nothing built.
+  - The documented ExUnit pattern matches Elixir 1.20 (`Result: 120 passed`) and projects with doctests, the pytest one also `-q`. **Copy the new patterns into `gate_cmds`**, and for Go add `-count=1` to the gate command: a second gate was answered from the test cache and refused. The refusal now says so; a cached package beside one that ran is fine.
+  - A checkpoint that cannot pull, commit or push says it (`done: false`), is tried once more and then ends the chain. Before, a `HOLD` or an answer could be missed silently.
+  - The findings that stop a plan, and the recovery commands, reach the result and the owner whole. Only the ledger cuts them, with a mark.
+  - The findings of a failed plan review become numbered owner questions, so they can be answered, and a retry follows the answers. Once the plan passes, those still open are ticked.
+  - A ledger line that an agent copied wrongly is asked for once more, then the plan waits. Before, it counted as an empty ledger, so a parked plan could run again unasked.
+  - An agent that ends without its structured result is called once more; before, it ended the whole chain.
+  - The first checkpoint creates the integration branch and its worktree when they are missing.
+  - A red gate on the integration branch may be repaired: its prompt compared with an empty diff.
+  - A rejected decision goes to a plan that still runs, not to a parked one.
+  - `review_passes` without `review_dir` writes to `<plans_dir>/<slug>-review`, no longer to `undefined/`.
+  - A launch without plans is refused, and `Result<T, E>` in a text is no longer taken for an unfilled placeholder (in a path or a branch it still is).
+  - The process text no longer promises a "Cost of the run": the script records no tokens.
+
 ## v0.16.0 (2027-01-01)
 
 ### Upgrading from 0.15.0

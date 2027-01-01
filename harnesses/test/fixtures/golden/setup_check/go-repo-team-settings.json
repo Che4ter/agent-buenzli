@@ -45,8 +45,10 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "This project uses agent-buenzli but .claude/settings.json does not offer it to the team",
-            "setup decline core.team_settings --root @PROJECT_Q@"
+            "core.config --root"
+          ],
+          "not_contains": [
+            "This project uses agent-buenzli but .claude/settings.json does not offer it to the team"
           ]
         }
       }
@@ -60,7 +62,8 @@
       },
       "steps": [
         {
-          "remove": "@PROJECT@/go.mod"
+          "write": "@PROJECT@/buenzli.toml",
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.17.0\"\nstacks = [\"go\"]\n"
         }
       ],
       "expect": {
@@ -68,10 +71,11 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "core.config --root"
+            "This project uses agent-buenzli but .claude/settings.json does not offer it to the team",
+            "setup decline core.team_settings --root @PROJECT_Q@"
           ],
           "not_contains": [
-            "This project uses agent-buenzli but .claude/settings.json does not offer it to the team"
+            "core.config --root"
           ]
         }
       }

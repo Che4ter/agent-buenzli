@@ -33,6 +33,7 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Bindings
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ErrorReason
   alias Credo.IssueMeta
@@ -44,10 +45,13 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
     issue_meta = IssueMeta.for(source_file, params)
     describe = Params.get(params, :describe, __MODULE__)
     lines = Credo.SourceFile.lines(source_file)
-    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
+
+    {ast, bindings} =
+      source_file |> Credo.SourceFile.ast() |> Calls.unpipe() |> Bindings.resolve()
+
     aliases = Aliases.aliases(ast)
     judged = ErrorReason.judged_inspects(ast, aliases)
-    safe = {aliases, Params.get(params, :describers, __MODULE__), judged}
+    safe = {aliases, Params.get(params, :describers, __MODULE__), judged, bindings}
 
     issues =
       for {_key, clauses} <- Calls.functions(ast),
@@ -108,16 +112,25 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
     acc
   end
 
-  # A rescued or caught name is bound in its own clause only: the same name elsewhere in the function
-  # (an `else error ->`, a `{:error, error}` clause) is another value.
-  defp rescued_in_logger(body, {aliases, _describers, _judged} = safe) do
+  defp rescued_in_logger(body, {aliases, _describers, _judged, bindings} = safe) do
     for {how, {:->, _, [patterns, clause_body]} = clause} <- raise_clauses(body),
         var <- raised_var(patterns),
         not ErrorReason.atom_bound?([clause], var),
+        held = held(bindings, elem(var, 0)),
         args <- logger_calls(clause_body, aliases),
-        line = var_line(args, var, safe),
+        line = var_line(args, held, safe),
         line != nil,
-        do: {"the #{how} `#{var}`", line}
+        do: {"the #{how} `#{elem(var, 0)}`", line}
+  end
+
+  # The bindings of `name` that may hold what was raised: all but those to a value that has nothing
+  # to do with one (`e = :known`). What an `fn` gets is not known, so it counts.
+  defp held(bindings, name) do
+    Bindings.held(bindings, fn binding, held ->
+      binding.name == name and
+        (binding.value == nil or
+           binding.value |> Macro.prewalker() |> Enum.any?(&(Bindings.id(&1) in held)))
+    end)
   end
 
   defp raise_clauses(body) do
@@ -142,9 +155,8 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
   defp raised_var([{:when, _, parts}]), do: parts |> Enum.drop(-1) |> raised_var()
   defp raised_var(patterns), do: patterns |> List.last() |> rescue_var()
 
-  defp rescue_var({:in, _, [{name, _, ctx}, _]}) when is_atom(name) and is_atom(ctx), do: [name]
-  defp rescue_var({name, _, ctx}) when is_atom(name) and is_atom(ctx), do: [name]
-  defp rescue_var(_), do: []
+  defp rescue_var({:in, _, [var, _modules]}), do: rescue_var(var)
+  defp rescue_var(var), do: if(Bindings.id(var), do: [var], else: [])
 
   defp safe_form?({"Exception", :message}, _describers), do: true
   defp safe_form?({mod, fun}, describers), do: Calls.call_matches?(mod, fun, describers)
@@ -152,11 +164,13 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
 
   # `Exception.message(...)` and the `inspect(error)` it judges are NoRawErrorInLogger's; a describer
   # call and `e.__struct__` are the safe forms.
-  defp var_line(args, var, {aliases, describers, judged}) do
+  defp var_line(args, held, {aliases, describers, judged, _bindings}) do
     {_ast, line} =
       Macro.prewalk(args, nil, fn
-        {:inspect, meta, [{^var, _, ctx}]} = node, acc when is_atom(ctx) ->
-          if MapSet.member?(judged, ErrorReason.site(meta)), do: {:skip, acc}, else: {node, acc}
+        {:inspect, meta, [arg]} = node, acc ->
+          if Bindings.id(arg) in held and MapSet.member?(judged, ErrorReason.site(meta)),
+            do: {:skip, acc},
+            else: {node, acc}
 
         {{:., _, [_, fun]}, _, _} = node, acc when fun != :__struct__ ->
           if safe_form?(Calls.target(node, aliases), describers),
@@ -166,8 +180,8 @@ defmodule Buenzli.Credo.NoRawErrorNearLogger do
         {{:., _, [_, :__struct__]}, _, _}, acc ->
           {:skip, acc}
 
-        {^var, meta, ctx} = node, nil when is_atom(ctx) ->
-          {node, meta[:line]}
+        {_, meta, _} = node, nil ->
+          {node, if(Bindings.id(node) in held, do: meta[:line])}
 
         node, acc ->
           {node, acc}

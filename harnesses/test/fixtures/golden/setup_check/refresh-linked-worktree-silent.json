@@ -21,7 +21,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/.claude/rules/go-a.md",
@@ -37,7 +37,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
     },
     {
       "git": [
@@ -89,7 +89,7 @@
       "steps": [
         {
           "write": "@HOME@/linked/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = true\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = true\n"
         }
       ],
       "expect": {
@@ -108,7 +108,7 @@
       "steps": [
         {
           "write": "@HOME@/linked/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.14.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
         },
         {
           "git": [
@@ -127,7 +127,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "pins v0.14.0; this plugin supports 0.15 to 0.16. Fix: Run "
+            "pins v0.15.0; this plugin supports 0.16 to 0.17. Fix: Run "
           ]
         }
       }

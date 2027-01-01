@@ -53,7 +53,7 @@ node --check "$root/harnesses/claude/templates/workflow/wf-status.mjs"
 
 cat > "$tmp/run.mjs" <<'EOF'
 import { readFileSync, writeFileSync } from 'node:fs'
-const [script, file, dir] = process.argv.slice(2)
+const [script, file, dir, processDoc] = process.argv.slice(2)
 const out = file && { file, dir }
 const src = readFileSync(script, 'utf8').replace(/^export const meta/m, 'const meta')
 const body = new Function('args', 'agent', 'log', 'phase', 'budget', `return (async () => {${src}})()`)
@@ -80,7 +80,7 @@ const stub = (beh = {}) => {
   const calls = []
   const agent = async (p, o) => {
     calls.push({ label: o.label, model: o.model, schema: o.schema, prompt: dec(p), raw: p })
-    if (/undefined|NaN|\[object Object\]/.test(p)) throw new Error(`bad prompt in ${o.label}`)
+    if (/undefined|NaN|\[object Object\]/.test(p.replace(/Cannot read properties of undefined/g, ''))) throw new Error(`bad prompt in ${o.label}`)
     const l = o.label
     if (beh[l.split(':')[0]]) { const r = beh[l.split(':')[0]](l, dec(p)); if (r !== undefined) return r }
     if (l.startsWith('checkpoint')) return { hold: false, summary: 'c' }
@@ -366,15 +366,157 @@ ok(x.r[0].status === 'blocked' && /late typo/.test(x.r[0].why), 'a failed park c
   ok(!/merge_to_default/.test(t) && !/night run/i.test(t) && !/0\.4\.0/.test(t), 'no one-night text')
 }
 
+// Faults found in a search of this area (2027-01-01)
+{
+  const two = { plans: [{ id: 'P1', slug: 'p1', title: 't', scope: 's' }, { id: 'P2', slug: 'p2', title: 't', scope: 's' }] }
+  const many = { verdict: 'fail', findings: Array.from({ length: 8 }, (_, i) => ({ severity: 'important', problem: `finding ${i} ${'x'.repeat(380)} end${i}` })) }
+  const all8 = t => many.findings.every((_, i) => t.includes(` end${i}`))
+  const last = x => x.calls.filter(c => c.label.startsWith('checkpoint')).pop().prompt
+  const written = (x, step) => x.calls.filter(c => c.label.startsWith('status:') && c.prompt.includes(`"step":"${step}"`)).map(c => c.prompt).join('\n')
+  // an id of another plan in the same run folder
+  x = await run(filled(two), { setup: l => l === 'setup: P1' ? { status: 'done', summary: 'ok', wt: '/w', head: 'a', merged: false, resume_json: JSON.stringify({ found: true, other_branch: 'feat/old', done: ['1', '2', '3', '4'], steps_done: ['merge'] }) } : undefined })
+  ok(x.r[0].status === 'blocked' && /P1/.test(x.r[0].why) && /feat\/old/.test(x.r[0].why) && /id of its own/.test(x.r[0].why), 'a plan id that the run folder knows from another plan stops that plan')
+  ok(x.r[1].status === 'merged' && !x.calls.some(c => c.label.startsWith('plan: P1') || c.label.startsWith('status:') && /P1-status/.test(c.prompt)), 'nothing is built for it or written into the ledger of the other, and the next plan runs')
+  x = await run(filled())
+  ok(/"step":"setup"[^}]*"branch":"feat\/p1"/.test(written(x, 'setup')), 'the setup record names the branch')
+  ok(x.calls.filter(c => /^(review|implement): /.test(c.label)).every(c => !/--grep/.test(c.prompt) || /git log int\.\. --grep/.test(c.prompt)) && x.calls.some(c => /git log int\.\. --grep/.test(c.prompt)), 'a task is read from the commits that the integration branch does not have')
+  // a checkpoint that fails says so
+  let cps = 0
+  x = await run(filled(), { checkpoint: () => { cps++; return { hold: false, done: false, failed: 'git pull: no route', summary: 's' } } })
+  ok(x.r[0].status === 'blocked' && /git pull: no route/.test(x.r[0].why) && cps === 2 && !x.calls.some(c => c.label.startsWith('setup')), 'a checkpoint that fails twice ends the run')
+  cps = 0
+  x = await run(filled(), { checkpoint: () => cps++ === 0 ? { hold: false, done: false, failed: 'git pull: no route', summary: 's' } : undefined })
+  ok(x.r[0].status === 'merged', 'a checkpoint that fails once is tried again')
+  x = await run(filled(), { checkpoint: l => l.includes('after P1') ? { hold: false, done: false, failed: 'git pull: no route', summary: 's' } : undefined })
+  ok(x.r.some(r => r.status === 'blocked' && /git pull: no route/.test(r.why)), 'also after a merge')
+  // findings are not cut without a mark
+  x = await run(filled(), { 'plan-review': () => many })
+  ok(all8(x.r[0].why) && all8(last(x)), 'every finding of a failed plan review reaches the result and the owner')
+  ok(/\(cut, \d+ more characters\)/.test(written(x, 'parked')) || all8(written(x, 'parked')), 'a cut in the ledger is marked')
+  const asked = x.calls.find(c => c.label === 'status: P1 plan findings as questions')
+  ok(asked && all8(asked.prompt) && /q\.md/.test(asked.prompt) && /OWNER-ONLY/.test(asked.prompt), 'they become numbered owner questions')
+  ok(x.calls.filter(c => c.label === 'plan: P1' || c.label.startsWith('plan-review')).every(c => /answer/.test(c.prompt) && /is the owner's decision/.test(c.prompt)), 'the planner and the plan reviewer follow an answer')
+  x = await run(filled(), { 'final-review': () => many })
+  ok(all8(x.r[0].why) && all8(last(x)), 'every finding of a failed final review too')
+  x = await run(filled(), { 'plan-review': () => null })
+  ok(!x.calls.some(c => c.label === 'status: P1 plan findings as questions'), 'a dead reviewer leaves no questions')
+  // an agent that ends without its result
+  let n = 0
+  const gone = () => { n++; throw new Error('subagent completed without calling StructuredOutput') }
+  x = await run(filled({ null_retries: 1 }), { implement: l => l === 'implement: P1 T1' && n === 0 ? gone() : undefined })
+  ok(x.r[0].status === 'merged' && !x.calls.some(c => c.label.startsWith('wait')), 'an agent that ends without its result is called once more, without a wait')
+  n = 0
+  x = await run(filled({ null_retries: 1 }), { implement: gone })
+  ok(x.r[0].status === 'blocked' && n === 2, 'and only once')
+  // the integration worktree
+  x = await run(filled(two))
+  const cpsOf = x.calls.filter(c => c.label.startsWith('checkpoint'))
+  ok(/git -C \/r worktree add \/r\/\.worktrees\/int/.test(cpsOf[0].prompt) && /-b int main/.test(cpsOf[0].prompt) && !cpsOf.slice(1).some(c => /-b int main/.test(c.prompt)), 'the first checkpoint creates the integration branch and its worktree')
+  ok(/first of P1, P2 that is neither merged nor parked/.test(cpsOf[0].prompt) && /first of P2 that is/.test(cpsOf[1].prompt), 'a rejected decision goes to a plan that still runs')
+  // the gate on the integration branch
+  x = await run(filled(), { merge: () => ({ status: 'done', summary: 'ok', head: 'm', tree_equal: false, branch_head: 'abcdef0' }) })
+  const gates = x.calls.filter(c => c.label.startsWith('gate:'))
+  ok(gates.some(c => c.label === 'gate: P1' && /git diff int\.\.\.HEAD/.test(c.prompt)) && gates.some(c => c.label === 'gate: P1 on int' && !/git diff int\.\.\.HEAD/.test(c.prompt) && /\^1" HEAD/.test(c.prompt)), 'the integration gate compares with the state before the merge')
+  // the recovery commands reach the owner whole
+  const long = { worktree_root: `/${'w'.repeat(900)}`, run_dir: `/${'r'.repeat(900)}` }
+  x = await run(filled(long), { merge: () => ({ status: 'done', summary: 'ok', head: 'm', tree_equal: true, branch_head: '9999999' }) })
+  ok(x.r[0].why.length > 2500 && last(x).includes(x.r[0].why), 'the recovery commands are published whole')
+  // configuration
+  x = await run(filled({ plans: [{ id: 'P1', slug: 'p1', title: 't', scope: 's', review_passes: [{ key: 'k', title: 't', angle: 'a' }] }] }))
+  ok(x.r[0].status === 'merged' && x.calls.some(c => c.label === 'review: P1 pass k' && /plans\/p1-review\/k\.md/.test(c.prompt)), 'review passes without a folder have one')
+  for (const plans of [undefined, [], 'P1']) {
+    x = await run(filled({ plans }))
+    ok(x.r[0].status === 'blocked' && /args\.plans/.test(x.r[0].why) && x.calls.length === 0, `no run without plans (${JSON.stringify(plans)})`)
+  }
+  x = await run(filled({ quality: 'errors are Result<T, E>', toolchain_rule: 'mix test <file>' }))
+  ok(x.r[0].status === 'merged', 'text with angle brackets is no placeholder')
+  x = await run(filled({ build_caches: ['<dependency dir>'], max_lanes: 2, shared_paths: ['<config dir>/'], gate_cmds: [{ cmd: 'make', result_re: '<summary-line regex>', finished_re: 'x' }] }))
+  ok(/GATE_CMDS, SHARED_PATHS, BUILD_CACHES/.test(x.r[0].why), 'a placeholder in a list is found')
+  // a gate that the test cache answered
+  x = await run(filled({ gate_cmds: [{ cmd: 'make gate', result_re: '^ok\\s', finished_re: '\\s\\d+(\\.\\d+)?s$' }] }), { gate: () => ({ status: 'done', summary: 'g', fix_commits: [], head: 'abcdef0', runs: [{ command: 'make gate', exit_code: 0, result_line: 'ok  \tx\t(cached)', finished_line: 'ok  \tx\t(cached)' }] }) })
+  ok(/test cache/.test(x.r[0].why) && /-count=1/.test(x.r[0].why), 'a gate answered from the test cache is named as that')
+  x = await run(filled({ gate_cmds: [{ cmd: 'make gate', result_re: '^ok\\s', finished_re: '\\s\\d+(\\.\\d+)?s$' }] }), { gate: () => ({ status: 'done', summary: 'g', fix_commits: [], head: 'abcdef0', runs: [{ command: 'make gate', exit_code: 0, result_line: 'ok  \ta\t(cached)', finished_line: 'ok  \tb\t0.4s' }] }) })
+  ok(x.r[0].status === 'merged', 'a gate with one cached package beside one that ran is green')
+}
+
+// What the review of those repairs found (2027-01-01)
+{
+  const two = { plans: [{ id: 'P1', slug: 'p1', title: 't', scope: 's' }, { id: 'P2', slug: 'p2', title: 't', scope: 's' }] }
+  const last = x => x.calls.filter(c => c.label.startsWith('checkpoint')).pop().prompt
+  const fail = (...f) => ({ verdict: 'fail', findings: f.map(problem => ({ severity: 'important', problem })) })
+  const setupOf = (resume, more = {}) => ({ setup: l => l === 'setup: P1' ? { status: 'done', summary: 'ok', wt: '/w', head: 'a', merged: false, resume_json: typeof resume === 'string' ? resume : JSON.stringify(resume), ...more } : undefined })
+  // a broken copy of the ledger line is no empty ledger
+  x = await run(filled(two), setupOf('{"found":true,"parked_why":"a "quote""}'))
+  ok(x.r[0].status === 'blocked' && /ledger/.test(x.r[0].why) && x.calls.filter(c => c.label.startsWith('setup: P1')).length === 2 && !x.calls.some(c => c.label === 'plan: P1' || c.label.startsWith('status:') && /P1-status/.test(c.prompt)), 'a ledger line that does not parse is asked for once more, then the plan waits')
+  ok(x.r[1].status === 'merged', 'and the next plan runs')
+  let asks = 0
+  x = await run(filled(), { setup: l => l.startsWith('setup: P1') ? { status: 'done', summary: 'ok', wt: '/w', head: 'a', merged: false, resume_json: asks++ ? '{"found":false}' : '{"found' } : undefined })
+  ok(x.r[0].status === 'merged' && asks === 2, 'a good second copy goes on')
+  // only the boolean says that a checkpoint failed
+  for (const text of ['none', 'no', '-']) {
+    x = await run(filled(), { checkpoint: () => ({ hold: false, done: true, failed: text, summary: 's' }) })
+    ok(x.r[0].status === 'merged', `a checkpoint that is done and says "${text}" goes on`)
+  }
+  const cp = x.calls.find(c => c.label.startsWith('checkpoint'))
+  ok(cp.schema.required.includes('done') && /Return done: false when one of the steps [^.]*could not be done/.test(cp.prompt) && /Metrics[^.]* only[^.]*summary/.test(cp.prompt), 'the prompt says which steps count')
+  x = await run(filled(), { checkpoint: () => ({ hold: true, hold_reason: 'owner', done: false, failed: 'push', summary: 's' }) })
+  ok(x.r[0].status === 'held' && x.calls.length === 1, 'HOLD wins over a failed step')
+  x = await run(filled(two), { 'plan-review': l => l.includes('P2') ? fail('wrong name') : undefined, checkpoint: l => /ended with parked/.test(l) ? { hold: false, done: false, failed: 'push refused', summary: 's' } : undefined })
+  ok(x.r.some(r => r.status === 'info' && /did not publish: push refused/.test(r.why)), 'a last checkpoint that fails is told in the result')
+  // the questions of a failed plan review are settled with it
+  const settled = x => x.calls.filter(c => c.label === 'status: P1 plan questions settled')
+  x = await run(filled({ retry_parked: ['P1'] }), setupOf({ found: true, steps_done: ['parked'], plan_review: { verdict: 'fail', plan_blob: 'b' } }))
+  ok(x.r[0].status === 'merged' && settled(x).length === 1 && /q\.md/.test(settled(x)[0].prompt) && /OWNER-ONLY plan review of P1/.test(settled(x)[0].prompt), 'a passed plan review ticks the questions of the failed one')
+  ok(x.calls.indexOf(settled(x)[0]) < x.calls.findIndex(c => c.label.startsWith('implement: ')), 'before the first task')
+  const blob = (await run(filled())).calls.find(c => c.label.startsWith('status:') && /"step":"plan"/.test(c.prompt)).prompt.match(/"plan_blob":"([^"]*)"/)[1]
+  x = await run(filled({ retry_parked: ['P1'] }), setupOf({ found: true, steps_done: ['parked'], plan_review: { verdict: 'owner', plan_blob: blob } }))
+  ok(x.r[0].status === 'merged' && settled(x).length === 1 && !x.calls.some(c => c.label.startsWith('plan-review')), 'so does the verdict of the owner')
+  x = await run(filled())
+  ok(!settled(x).length, 'a first review has none to settle')
+  x = await run(filled(), { 'plan-review': l => l.endsWith('#1') ? fail('get/1 -> nil') : l.startsWith('plan-review') ? null : undefined })
+  ok(x.calls.filter(c => c.label.startsWith('plan-review')).length > 1 && !x.calls.some(c => c.label === 'status: P1 plan findings as questions'), 'a reviewer that dies after a finding leaves no questions')
+  x = await run(filled(), { 'plan-review': () => fail('get/1 -> nil') })
+  ok(/get\/1 → nil/.test(x.calls.find(c => c.label === 'status: P1 plan findings as questions').prompt), 'a finding does not carry the mark of an answer')
+  // an id that an earlier, merged plan used with the same slug
+  x = await run(filled(two), setupOf({ found: true, merged_before: true, done: ['1', '2', '3', '4'], steps_done: ['merge'] }))
+  ok(x.r[0].status === 'blocked' && /id of its own/.test(x.r[0].why) && x.r[1].status === 'merged', 'an id whose plan is merged and whose branch is new is a used one')
+  x = await run(filled(), setupOf({ found: true, merged_before: true, steps_done: ['merge'] }, { merged: true }))
+  ok(x.r[0].status === 'already merged', 'a plan that is merged stays merged')
+  ok(/ resume '[^']*' 'P1' 'feat\/p1' '\/r' 'p1' 'int'/.test(x.calls.find(c => c.label === 'setup: P1').prompt), 'the ledger tool gets the slug and the integration branch')
+  // paths and branches are filled in whole
+  for (const over of [{ repo: '/home/<you>/shop' }, { integration: 'night/<date>' }]) {
+    x = await run(filled(over))
+    ok(/unfilled placeholders/.test(x.r[0].why) && x.calls.length === 0, `a half-filled ${Object.keys(over)[0]} is refused`)
+  }
+  // a plan retried and parked again is a parked one
+  x = await run(filled({ ...two, retry_parked: ['P1'] }), { 'plan-review': l => l.includes('P1') ? fail('wrong name') : undefined })
+  const cps2 = x.calls.filter(c => c.label.startsWith('checkpoint'))
+  ok(/P1: retried, so not parked/.test(cps2[0].prompt) && !cps2.slice(1).some(c => /retried, so not parked/.test(c.prompt)), 'a retried plan that is parked again is not called retried')
+  // long reasons: marked, bounded, once
+  const huge = fail(...Array.from({ length: 30 }, (_, i) => `finding ${i} ${'x'.repeat(1200)}`))
+  x = await run(filled(two), { 'plan-review': () => huge })
+  ok(last(x).length < 45000 && /\(cut, \d+ more characters\)/.test(last(x)) && last(x).split('finding 3 x').length === 3, 'the last checkpoint holds each reason once and bounded')
+  const nit = { verdict: 'pass', findings: [{ severity: 'minor', problem: `nit ${'y'.repeat(900)}` }] }
+  x = await run(filled(), { fix: l => /^fix: P1 finish/.test(l) ? { status: 'done', summary: 'ok', head: 'abcdef0', code_commits: [l.endsWith('#2') ? 'c0de456' : 'c0de123'] } : undefined, 're-review': l => l.includes('finish-fix') ? nit : undefined })
+  ok(/\(cut, \d+ more characters\)/.test(x.calls.find(c => c.label === 'park minors: P1').prompt), 'a minor that is cut for the owner says so')
+  // a second call finds what the first one left
+  x = await run(filled())
+  ok(/worktree prune/.test(x.calls[0].prompt) && /worktree prune/.test(x.calls.find(c => c.label === 'setup: P1').prompt), 'a worktree folder deleted by hand is no dead end')
+  x = await run(filled({ max_lanes: 2 }))
+  ok(/is gone and .*already on feat\/p1.*step 4/.test(x.calls.find(c => /^merge: P1 lane/.test(c.label)).prompt), 'a lane that an earlier try merged goes on')
+}
+
 // Gate-line patterns documented per stack in core/process/overnight-workflow.md section 5
 const pats = {
-  'ExUnit': ['^\\d+ tests?, 0 failures', '^Finished in ', '120 tests, 0 failures, 3 excluded', 'Finished in 3.1 seconds (1.0s async, 2.1s sync)'],
-  'pytest': ['^=+ \\d+ passed', ' in \\d+(\\.\\d+)?s', '===== 120 passed in 3.10s =====', '===== 120 passed in 3.10s ====='],
-  'Go': ['^ok\\s', '\\s\\d+(\\.\\d+)?s$', 'ok  \texample.com/pkg\t0.312s', 'ok  \texample.com/pkg\t0.312s'],
-  'Gradle': ['^BUILD SUCCESSFUL', '^BUILD SUCCESSFUL in ', 'BUILD SUCCESSFUL in 1m 2s', 'BUILD SUCCESSFUL in 1m 2s'],
-  'cargo': ['^test result: ok\\.', 'finished in \\d', 'test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s', 'test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s'],
+  'ExUnit': [['Result: 120 passed', 'Result: 455 passed (70 tests, 14 properties)', '120 tests, 0 failures, 3 excluded', '1 doctest, 2 tests, 0 failures'], ['Result: 1/2 passed, 1 skipped', 'Result: 0 tests', '2 tests, 1 failure'], 'Finished in 3.1 seconds (1.0s async, 2.1s sync)'],
+  'pytest': [['===== 120 passed in 3.10s =====', '12 passed in 0.03s', '12 passed, 1 skipped in 0.03s'], ['1 failed, 11 passed in 0.03s', 'no tests ran in 0.01s'], '12 passed in 0.03s'],
+  'go test': [['ok  \texample.com/pkg\t0.312s'], ['FAIL\texample.com/pkg\t0.312s'], 'ok  \texample.com/pkg\t0.312s'],
+  'Gradle': [['BUILD SUCCESSFUL in 1m 2s'], ['BUILD FAILED in 1m 2s'], 'BUILD SUCCESSFUL in 1m 2s'],
+  'cargo test': [['test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s'], ['test result: FAILED. 41 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s'], 'test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s'],
 }
-for (const [k, [r, f, rl, fl]] of Object.entries(pats)) ok(new RegExp(r).test(rl) && new RegExp(f).test(fl), `gate patterns: ${k}`)
+const rows = new Map(readFileSync(processDoc, 'utf8').split('\n').map(l => l.match(/^ *\| (.+?) \| `(.+?)` \| `(.+?)` \|$/)).filter(Boolean).map(m => [m[1], [m[2], m[3]].map(p => new RegExp(p.replaceAll('\\|', '|')))]))
+ok([...rows.keys()].join() === Object.keys(pats).join(), 'every documented runner is tested')
+for (const [k, [green, red, time]] of Object.entries(pats)) ok(rows.has(k) && green.every(l => rows.get(k)[0].test(l)) && !red.some(l => rows.get(k)[0].test(l)) && rows.get(k)[1].test(time), `gate patterns: ${k}`)
 
 // merged detection, run folder without a remote, hashed requirements
 x = await run(filled({ plans: [{ id: 'P1', slug: 'p1', title: 't', scope: 's' }] }))
@@ -611,8 +753,6 @@ ok(mergedCmd && prompt('merge: P1 recover').includes(`is the first line of \`${m
   ok(status(x) === 'P1 blocked parked, P3 held', 'HOLD after a parked plan does the same')
   x = await run(plans(['P1'], ['P2'], ['P3']), { checkpoint: () => ({ hold: true, hold_reason: 'owner', summary: 'c', depends_on_unmerged: [dep('P1', 'P2')] }) })
   ok(status(x) === 'P2 held' && x.calls.length === 1, 'HOLD at the first checkpoint reports the plan that would run next after the returned dependency')
-  x = await run(plans(), { checkpoint: () => ({ hold: true, hold_reason: 'owner', summary: 'c' }) })
-  ok(status(x) === '(none) held', 'HOLD in a run without plans names none')
   // the checkpoint
   x = await run(plans(['P1'], ['P2']))
   const cps = x.calls.filter(c => c.label.startsWith('checkpoint'))
@@ -633,7 +773,7 @@ ok(mergedCmd && prompt('merge: P1 recover').includes(`is the first line of \`${m
   ok(status(x) === 'P1 blocked parked, P2 merged' && /planner: builds on P1/.test(x.r[0].why) && !x.calls.some(c => c.label.startsWith('implement: P1')), 'a revision that returns blocked parks the plan')
   ok(x.calls.find(c => c.label === 'plan: P1').schema.properties.blocked, 'the planner can return blocked')
   x = await run(plans(['P1'], ['P2']), { plan: l => l === 'plan: P1' ? { ...refuses, blocked: 'r'.repeat(900) } : undefined })
-  ok(x.r[0].why === `planner: ${'r'.repeat(600)}`, 'the reason of a blocked planner is bounded')
+  ok(x.r[0].why === `planner: ${'r'.repeat(900)}`, 'the reason of a blocked planner is whole')
   x = await run({ ...plans(['P1']), decisions_dir: 'adr' })
   ok(/ls-tree --name-only "\$b" -- adr\/ /.test(x.calls[0].prompt), 'decisions_dir names the folder of the records')
 }
@@ -969,7 +1109,7 @@ await noTimer(filled({ limit_retries: 1, limit_wait_min: 15 }), w.agent, () => {
 ok(/Run `sleep 110` with the Bash tool 9 times, one call each, and nothing else/.test((w.calls.find(c => c.label === 'wait: 15 min') || {}).prompt), 'a wait of 15 minutes is nine sleeps of 110 s')
 process.exit(fails ? 1 : 0)
 EOF
-node "$tmp/run.mjs" "$root/harnesses/claude/templates/workflow/plan-chain.js" "$tmp/merged.sh" "$tmp/int-wt"
+node "$tmp/run.mjs" "$root/harnesses/claude/templates/workflow/plan-chain.js" "$tmp/merged.sh" "$tmp/int-wt" "$root/core/process/overnight-workflow.md"
 # the background form of the gate prompt: the call returns at once, the wait ends with the process, the exit code is the command's
 out=$(TMPDIR="$tmp" bash -c "$(cat "$tmp/merged.sh.gate")"); log=${out% *}
 timeout 110 tail --pid="${out#* }" -f /dev/null
@@ -1026,6 +1166,31 @@ case "$out" in *'"gate_head":"ccccccc"'*) echo "ok   an integration gate keeps t
 node "$tool" append "$st" "$repo" '{"plan":"P1","step":"task","n":"9","state":"done","minors_left":[{"where":"a","problem":"old"}]}' '{"plan":"P1","step":"minors","open":[{"where":"b","problem":"snap"}]}' >/dev/null
 out=$(node "$tool" resume "$st" P1 HEAD "$repo")
 case "$out" in *'"open_minors":[{"where":"b","problem":"snap"}]'*) echo "ok   resume returns the open-minors snapshot" ;; *) echo "FAIL minors snapshot: $out"; exit 1 ;; esac
+for rec in '{"plan":"P5","step":"setup","branch":"feat/old"}' '{"plan":"P5","step":"setup","wt":"/w/old"}' '{"plan":"P5","step":"parked","branch":"feat/old","wt":"/w/old"}'; do
+  rm -f "$tmp"/reuse/*; node "$tool" append "$tmp/reuse/P5-status.json" "$repo" "$rec" >/dev/null
+  case "$(node "$tool" resume "$tmp/reuse/P5-status.json" P5 feat/new "$repo")" in *'"other_branch":"'*old'"'*) ;; *) echo "FAIL the ledger of another plan is not told: $rec"; exit 1 ;; esac
+  case "$(node "$tool" resume "$tmp/reuse/P5-status.json" P5 feat/old "$repo")" in *'"other_branch":""'*) ;; *) echo "FAIL a plan's own ledger counts as another's: $rec"; exit 1 ;; esac
+done
+echo "ok   resume names the branch of another plan with the same id"
+rm -f "$tmp"/reuse/*; node "$tool" append "$tmp/reuse/P5-status.json" "$repo" '{"plan":"P5","step":"setup","wt":"/w/export"}' >/dev/null
+case "$(node "$tool" resume "$tmp/reuse/P5-status.json" P5 feat/csv-export "$repo" csv-export int)" in *'"other_branch":"export"'*) echo "ok   a slug that ends with the old one is another plan" ;; *) echo "FAIL the end of a slug counts as the slug"; exit 1 ;; esac
+case "$(node "$tool" resume "$tmp/reuse/P5-status.json" P5 night-export "$repo" export int)" in *'"other_branch":""'*) echo "ok   a branch prefix without a slash keeps its plan" ;; *) echo "FAIL a prefix without a slash"; exit 1 ;; esac
+# the newest record names the branch
+node "$tool" append "$tmp/reuse/P5-status.json" "$repo" '{"plan":"P5","step":"setup","branch":"feat/a"}' '{"plan":"P5","step":"setup","branch":"feat/b"}' >/dev/null
+case "$(node "$tool" resume "$tmp/reuse/P5-status.json" P5 feat/b "$repo" b int)" in *'"other_branch":""'*) echo "ok   the last setup names the branch" ;; *) echo "FAIL an old setup names the branch"; exit 1 ;; esac
+# merged before: a merge record, and no task commit that the integration branch lacks
+(
+  r="$tmp/merged-before"; g() { git -C "$r" -c user.name=t -c user.email=t@example.invalid "$@"; }
+  git init -q -b int "$r"; g commit -q --allow-empty -m base; g checkout -q -b feat/p6; g commit -q --allow-empty -m "P6 Task 1: a"
+  st6="$tmp/reuse/P6-status.json"; node "$tool" append "$st6" "$r" '{"plan":"P6","step":"setup","branch":"feat/p6"}' '{"plan":"P6","step":"merge","sha":"x"}' >/dev/null
+  case "$(node "$tool" resume "$st6" P6 feat/p6 "$r" p6 int)" in *'"merged_before":false'*) echo "ok   a merge that was taken back is no merge" ;; *) echo "FAIL merge taken back"; exit 1 ;; esac
+  g checkout -q int; g merge -q --no-ff -m m feat/p6; g branch -q -D feat/p6; g checkout -q -b feat/p6
+  out=$(node "$tool" resume "$st6" P6 feat/p6 "$r" p6 int)
+  case "$out" in *'"merged_before":true'*) echo "ok   the ledger of a merged plan with a new branch is told" ;; *) echo "FAIL merged before: $out"; exit 1 ;; esac
+) || exit 1
+long=$(printf 'w%.0s' $(seq 1 900)); node "$tool" append "$tmp/reuse/P7-status.json" "$repo" "{\"plan\":\"P7\",\"step\":\"parked\",\"why\":\"$long\"}" >/dev/null
+out=$(node "$tool" resume "$tmp/reuse/P7-status.json" P7 x "$repo")
+case "$out" in *'more characters)"'*) if [ "${#out}" -lt 1200 ]; then echo "ok   the resume line holds a short reason"; else echo "FAIL resume line of ${#out}"; exit 1; fi ;; *) echo "FAIL a long reason is not cut: $out"; exit 1 ;; esac
 node "$tool" append "$st" "$repo" '{"plan":"P1","step":"setup"}' '{"plan":"P1","step":"parked","why":"needs an answer"}' >/dev/null
 out=$(node "$tool" resume "$st" P1 HEAD "$repo")
 case "$out" in *'"steps_done":['*'"parked"'*'"parked_why":"needs an answer"'*) echo "ok   resume returns the parked state and its reason" ;; *) echo "FAIL parked: $out"; exit 1 ;; esac

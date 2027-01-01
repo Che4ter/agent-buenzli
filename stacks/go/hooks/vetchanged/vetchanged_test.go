@@ -513,8 +513,8 @@ func TestBusyLockQueuesAndTheNextRunDrains(t *testing.T) {
 	}
 	var calls []string
 	h.tools = stubTools{calls: &calls}
-	if d := mustHandle(t, h, edit(root, "b/b.go"), model.HookEnv{DataDir: data}); len(d.Context) != 0 || len(calls) != 0 {
-		t.Errorf("handle with the lock held = %q, calls %v; want silence and no tool run", d.Context, calls)
+	if d := mustHandle(t, h, edit(root, "b/b.go"), model.HookEnv{DataDir: data}); len(d.Context) != 1 || !strings.Contains(d.Context[0], "another check of this project was running") || len(calls) != 0 {
+		t.Errorf("handle with the lock held = %q, calls %v; want that line and no tool run", d.Context, calls)
 	}
 	if _, err := os.Stat(queue); err != nil {
 		t.Errorf("queue %s: %v, want the queued file", queue, err)

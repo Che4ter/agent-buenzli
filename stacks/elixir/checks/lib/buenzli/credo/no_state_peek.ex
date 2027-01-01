@@ -12,8 +12,8 @@ defmodule Buenzli.Credo.NoStatePeek do
 
       Flags `:sys.get_state(x).field`, `%{field: _} = :sys.get_state(x)` and
       `:sys.get_state(x)` piped into `Map.get`/`Map.fetch!`/`get_in`. Also tracks a
-      variable bound to the state (`state = :sys.get_state(x)`, also through `then/2`)
-      within one `def`/`defp`/`test`/`setup` body: `state.field`, `state[:k]`,
+      variable bound to the state (`state = :sys.get_state(x)`, also through `then/2` or
+      another variable) until the name is bound again: `state.field`, `state[:k]`,
       `Map.get(state, ...)`, `get_in(state, ...)` and `%{...} = state` are peeks on the
       use line. Passing the state whole to a helper is not.
       `follow_helpers: true` (the default; `false` turns it off) also counts a call of a
@@ -32,6 +32,7 @@ defmodule Buenzli.Credo.NoStatePeek do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Bindings
   alias Buenzli.Credo.Common.Calls
   alias Credo.IssueMeta
 
@@ -50,10 +51,11 @@ defmodule Buenzli.Credo.NoStatePeek do
         do: follow(ast, lines, {marker_aliases, aliases}),
         else: ast
 
-    direct = for line <- peek_lines(ast, &peek(&1, aliases)), do: line
-    tracked = tracked_peek_lines(ast, lines, {marker_aliases, aliases})
+    {ast, bindings} = Bindings.resolve(ast)
+    states = states(bindings, lines, {marker_aliases, aliases})
 
-    (direct ++ tracked)
+    ast
+    |> peek_lines(&(peek(&1, aliases) || var_peek(&1, states, aliases)))
     |> Enum.reject(&Common.marked?(lines, &1, ["state-peek"], aliases: marker_aliases))
     |> Enum.map(fn line ->
       Common.issue(
@@ -133,78 +135,40 @@ defmodule Buenzli.Credo.NoStatePeek do
     acc
   end
 
-  # Variables bound to the state in one function body, and the lines that read them.
-  # A marked binding line exempts every use of that variable.
-  defp tracked_peek_lines(ast, lines, {marker_aliases, aliases}) do
-    ast
-    |> function_bodies()
-    |> Enum.flat_map(fn body ->
-      body
-      |> bindings(aliases)
-      |> Enum.reject(fn {_name, line} ->
-        Common.marked?(lines, line, ["state-peek"], aliases: marker_aliases)
-      end)
-      |> Enum.flat_map(fn {name, _line} -> peek_lines(body, &var_peek(&1, name, aliases)) end)
+  # The bindings that hold the state, also handed on (`kept = state`). A marked binding line
+  # exempts every use of that variable.
+  defp states(bindings, lines, {marker_aliases, aliases}) do
+    Bindings.held(bindings, fn %{value: value} = binding, states ->
+      binding.whole? and (state_value?(value, aliases) or Bindings.id(value) in states) and
+        not Common.marked?(lines, binding.at[:line], ["state-peek"], aliases: marker_aliases)
     end)
-  end
-
-  @function_forms [:def, :defp, :test, :setup, :setup_all]
-
-  defp function_bodies(ast) do
-    {_ast, acc} =
-      Macro.prewalk(ast, [], fn
-        {form, _, [_ | _] = args} = node, acc when form in @function_forms ->
-          {node, [List.last(args) | acc]}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    acc
-  end
-
-  defp bindings(body, aliases) do
-    {_ast, acc} =
-      Macro.prewalk(body, [], fn
-        {:=, meta, [{name, _, ctx}, rhs]} = node, acc when is_atom(name) and is_atom(ctx) ->
-          if state_value?(rhs, aliases),
-            do: {node, [{name, meta[:line]} | acc]},
-            else: {node, acc}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    acc
   end
 
   defp state_value?({:then, _, [first | _]}, aliases), do: get_state?(first, aliases)
   defp state_value?(node, aliases), do: get_state?(node, aliases)
 
-  defp var?({name, _, ctx}, name) when is_atom(ctx), do: true
-  defp var?(_node, _name), do: false
-
-  defp var_peek({{:., meta, [var, field]}, _, []}, name, _aliases) when is_atom(field) do
-    if var?(var, name), do: meta[:line]
+  defp var_peek({{:., meta, [var, field]}, _, []}, states, _aliases) when is_atom(field) do
+    if Bindings.id(var) in states, do: meta[:line]
   end
 
-  defp var_peek({{:., _, [Access, :get]}, meta, [var, _key]}, name, _aliases) do
-    if var?(var, name), do: meta[:line]
+  defp var_peek({{:., _, [Access, :get]}, meta, [var, _key]}, states, _aliases) do
+    if Bindings.id(var) in states, do: meta[:line]
   end
 
-  defp var_peek({:=, meta, [{pattern, _, _}, var]}, name, _aliases) when pattern in [:%{}, :%] do
-    if var?(var, name), do: meta[:line]
+  defp var_peek({:=, meta, [{pattern, _, _}, var]}, states, _aliases)
+       when pattern in [:%{}, :%] do
+    if Bindings.id(var) in states, do: meta[:line]
   end
 
-  defp var_peek({:get_in, meta, [first | _]}, name, _aliases) do
-    if var?(first, name), do: meta[:line]
+  defp var_peek({:get_in, meta, [first | _]}, states, _aliases) do
+    if Bindings.id(first) in states, do: meta[:line]
   end
 
-  defp var_peek({{:., meta, _}, _, [first | _]} = node, name, aliases) do
-    if var?(first, name) and map_read?(node, aliases), do: meta[:line]
+  defp var_peek({{:., meta, _}, _, [first | _]} = node, states, aliases) do
+    if Bindings.id(first) in states and map_read?(node, aliases), do: meta[:line]
   end
 
-  defp var_peek(_node, _name, _aliases), do: nil
+  defp var_peek(_node, _states, _aliases), do: nil
 
   defp peek({{:., meta, [get_state, field]}, _, []}, aliases) when is_atom(field) do
     if get_state?(get_state, aliases), do: meta[:line]

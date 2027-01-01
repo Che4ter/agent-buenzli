@@ -24,6 +24,7 @@ import (
 // Rule acts when Sub is one of the git arguments ("*" matches every call).
 type Rule struct {
 	Sub   string // git subcommand to match, or "*"
+	Once  string // when set: act on the first matching call only, which makes this file
 	Exit  int    // when not 0: exit with this code, without running git
 	Print string // when set: write this to stdout first (output of a git that then hangs)
 	// Printed, when set: make this empty file once Print is written. A test that ends the git must wait for
@@ -46,6 +47,11 @@ type spec struct {
 }
 
 const env = "FAKEGIT_SPEC"
+
+// slowStart is the variable that makes every shim wait this long (a Go duration) before it does
+// anything: a machine on which a program starts slowly, as a Windows runner in CI. A test that gives
+// the shim a fixed time to start fails then (the suite "go: slow Git" of scripts/check).
+const slowStart = "FAKEGIT_SLOW_START"
 
 func init() {
 	raw := os.Getenv(env)
@@ -70,10 +76,20 @@ func run(raw string, args []string) int {
 		fmt.Fprintln(os.Stderr, "fakegit:", err)
 		return 99
 	}
+	if d, err := time.ParseDuration(os.Getenv(slowStart)); err == nil {
+		sleepAway(d)
+	}
 	var after time.Duration
 	for _, r := range s.Rules {
 		if r.Sub != "*" && !slices.Contains(args, r.Sub) {
 			continue
+		}
+		if r.Once != "" {
+			f, err := os.OpenFile(r.Once, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+			if err != nil {
+				continue
+			}
+			_ = f.Close() // empty: only its name counts
 		}
 		if r.Log != "" {
 			if f, err := os.OpenFile(r.Log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {

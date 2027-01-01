@@ -37,6 +37,7 @@ const (
 	whyOverCap  = "output over the cap"
 	whyNoReport = "it gave no report"
 	whyDeps     = "dependencies missing, run mix deps.get"
+	whyNoCredo  = "Mix finds no Credo in this project"
 )
 
 // A failedRun is a Credo run that ended without an answer.
@@ -58,6 +59,9 @@ func (e *failedRun) record() map[string]any {
 	}
 	return rec
 }
+
+// noCredoText is what Mix prints for a project without the task (elixir 1.20.5, Mix.NoTaskError).
+const noCredoText = `The task "credo" could not be found`
 
 // depsMissing reports whether the stderr of a failed run says that Mix stopped on dependencies
 // that are not fetched (elixir 1.20.5, Mix.Dep.format_status/1 and Mix.Tasks.Deps.Loadpaths:
@@ -184,6 +188,8 @@ func runCredoCapped(ctx context.Context, root, rel string, budget time.Duration,
 	switch {
 	case out.code != 0 && depsMissing(out.stderr):
 		return nil, failed(whyDeps)
+	case out.code != 0 && strings.Contains(out.stderr, noCredoText):
+		return nil, failed(whyNoCredo)
 	case out.code != 0: // its report, if there is one, is not whole
 		return nil, failed(whyFailed)
 	case !found:

@@ -285,11 +285,11 @@ func TestVersionFromLockTag(t *testing.T) {
 		missing bool
 		contain string
 	}{
-		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.15 to 0.16"},
-		{"v0.14.0", true, "buenzli_elixir is pinned to v0.14.0; this plugin supports 0.15 to 0.16"},
-		{"v0.15.0", false, ""},
-		{"v0.16.0-rc.2", false, ""},
-		{"v0.17.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "buenzli_elixir is pinned to v0.3.1; this plugin supports 0.16 to 0.17"},
+		{"v0.15.0", true, "buenzli_elixir is pinned to v0.15.0; this plugin supports 0.16 to 0.17"},
+		{"v0.16.0", false, ""},
+		{"v0.17.0-rc.2", false, ""},
+		{"v0.18.0", true, "newer than this plugin supports"},
 		{"nightly", false, ""},
 	}
 	for _, c := range cases {
@@ -309,7 +309,7 @@ func TestVersionFromLockTag(t *testing.T) {
 	if !strings.Contains(older.Vars["fix"], "adopt skill, step 1") || !strings.Contains(older.Vars["fix"], "mix deps.update") || !strings.Contains(older.Vars["fix"], "rules_sync --convert") || !strings.Contains(older.Vars["fix"], "mix buenzli.rules_sync") {
 		t.Errorf("older fix: %q", older.Vars["fix"])
 	}
-	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.17.0"))
+	write(t, filepath.Join(p, "mix.lock"), lockWithTag("v0.18.0"))
 	if got := detect(t, detectVersion, probeAt(p, versionOptions())).Vars["fix"]; got != "Update the plugin (claude)." {
 		t.Errorf("newer fix: %q", got)
 	}
@@ -329,9 +329,9 @@ func TestVersionShaPinFromCheckout(t *testing.T) {
 	if !res.Missing || res.Root != p || !strings.Contains(res.Vars["problem"], "0.3.2") {
 		t.Fatalf("sha pin with checkout 0.3.2: got %+v, want older", res)
 	}
-	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.15.1\"\nend\n")
+	write(t, checkout, "defmodule B.MixProject do\n  @version \"0.16.1\"\nend\n")
 	if detect(t, detectVersion, probeAt(p, versionOptions())).Missing {
-		t.Fatal("0.15.1 is in range")
+		t.Fatal("0.16.1 is in range")
 	}
 	// MIX_DEPS_PATH moves the deps folder
 	moved := filepath.Join(p, "elsewhere")
@@ -455,14 +455,14 @@ func TestReadPin(t *testing.T) {
 	lock := func(opts string) string {
 		return "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"" + sha + "\", [" + opts + "depth: 1]},\n}\n"
 	}
-	const checkout = "defmodule Buenzli.MixProject do\n  @version \"0.14.1\"\nend\n"
+	const checkout = "defmodule Buenzli.MixProject do\n  @version \"0.15.1\"\nend\n"
 	tests := []struct {
 		name, lock, checkout string
 		want                 pinned
 	}{
-		{"a tag", lock("tag: \"v0.14.0\", "), checkout, pinned{Version: "v0.14.0", FromTag: true}},
-		{"a sha with a checkout", lock(""), checkout, pinned{Version: "0.14.1"}},
-		{"a branch with a checkout", lock("branch: \"main\", "), checkout, pinned{Version: "0.14.1"}},
+		{"a tag", lock("tag: \"v0.15.0\", "), checkout, pinned{Version: "v0.15.0", FromTag: true}},
+		{"a sha with a checkout", lock(""), checkout, pinned{Version: "0.15.1"}},
+		{"a branch with a checkout", lock("branch: \"main\", "), checkout, pinned{Version: "0.15.1"}},
 		{"neither", lock(""), "", pinned{}},
 	}
 	for _, tt := range tests {

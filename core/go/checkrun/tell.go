@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Che4ter/agent-buenzli/core/go/fileio"
 	"github.com/Che4ter/agent-buenzli/core/go/model"
 	"github.com/Che4ter/agent-buenzli/core/go/notchecked"
 	"github.com/Che4ter/agent-buenzli/core/go/reported"
@@ -144,8 +145,8 @@ func (r *room) texts(gaps []Gap) (texts []string, told []reported.Key, untold in
 // message holds. The findings stand first in it, then what was not checked. What ran out of time
 // takes its room first, at most half of it beside a finding and then what the findings leave, since no
 // later run tells it; what else does not fit is told by a later run. The findings told before are only
-// counted, before a commit and in the last line, if there is room for it; not when a new finding found no room, since the count alone would read
-// as no new one.
+// counted, before a commit and in the last line, if there is room for it; not when a new finding found
+// no room, since the count alone would read as no new one.
 func (r *run) tell(ctx context.Context) model.Decision {
 	if len(r.found) == 0 && len(r.gaps) == 0 {
 		return model.Decision{}
@@ -163,6 +164,11 @@ func (r *run) tell(ctx context.Context) model.Decision {
 	unseen := map[reported.Key]bool{}
 	for _, k := range set.Unseen(ctx, keys) {
 		unseen[k] = true
+	}
+	for i, f := range r.found {
+		if f.key.File != "" && r.others[fileio.Real(f.key.File)] != "" {
+			r.found[i].others, r.found[i].block = true, false
+		}
 	}
 	var fresh []found
 	open := 0
@@ -251,12 +257,21 @@ func (r *run) tell(ctx context.Context) model.Decision {
 	return model.Decision{Context: []string{strings.Join(message, "\n")}}
 }
 
-// blockFirst orders the findings that the agent has to repair before the others.
+// blockFirst orders the findings: first what the agent has to repair, last what another agent wrote.
 func blockFirst(f found) int {
-	if f.block {
+	switch {
+	case f.block:
 		return 0
+	case f.others:
+		return 2
 	}
 	return 1
+}
+
+// othersHeader stands over the findings of tool in files that another agent changed. The queue knows
+// files, not lines, so some of them may be this agent's.
+func othersHeader(tool string) string {
+	return tool + " in files that another agent changed too (repair what is yours, report the rest):"
 }
 
 // stillOpen is the line for n findings that the agent was told before.
@@ -275,16 +290,22 @@ func have(n int) string {
 	return count(n, "finding") + " have"
 }
 
-// list is the header with the first shown of the findings, and how many more there are.
+// list is the first shown of the findings, in the order of blockFirst, each kind below its header, and
+// how many more there are.
 func (r *run) list(fresh []found, shown int) string {
+	headers := []string{r.BlockHeader, r.Header, othersHeader(r.Tool)}
 	var b strings.Builder
-	header := r.Header
-	if fresh[0].block {
-		header = r.BlockHeader
-	}
-	b.WriteString(header)
-	for _, f := range fresh[:shown] {
-		b.WriteString("\n" + f.text)
+	for i, f := range fresh[:max(shown, 1)] {
+		kind := blockFirst(f)
+		if i == 0 || kind != blockFirst(fresh[i-1]) {
+			if i > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString(headers[kind])
+		}
+		if i < shown {
+			b.WriteString("\n" + f.text)
+		}
 	}
 	b.WriteString(more("\n", len(fresh)-shown))
 	return b.String()

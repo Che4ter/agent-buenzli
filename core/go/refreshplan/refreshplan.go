@@ -29,6 +29,7 @@ const (
 	Newer                    // the pin is newer than the target
 	Ready                    // the pin can be moved; Earlier
 	Waiting                  // the refresh branch is there and HEAD lacks its commit; Into
+	Merged                   // the default branch Into brings the pin, and there is no refresh branch; only from InDefaultBranch
 	LeftOver                 // the refresh branch is there and HEAD holds its commit, but the pin is older
 	Blocked                  // another ref keeps Git from making the refresh branch; Obstacle
 	Uncommitted              // the working tree pins something else than HEAD, or HEAD has no pin; Change
@@ -105,7 +106,8 @@ type Plan struct {
 	Branch string // the name of the refresh branch
 	// Earlier is the refresh branch of another patch of the same minor version, "" for none.
 	Earlier string
-	// Into is the default branch that a waiting refresh branch is merged into, "" for none.
+	// Into is the default branch that a waiting refresh branch is merged into, or that brings the pin
+	// (Merged), "" for none.
 	Into     string
 	Obstacle refreshbranch.Obstacle
 	Change   Change
@@ -262,6 +264,53 @@ func (p Plan) Look(ctx context.Context, top, rel string) Plan {
 	}
 	if p.State, p.Into = Waiting, merge.Into; merge.Here {
 		p.State = LeftOver
+	}
+	return p
+}
+
+// InDefaultBranch returns p, the plan of r, as Merged where the pin is to be moved and a default branch
+// did that already: it pins r.To or newer, and the commit it shares with HEAD does not. Without the
+// second a merge would not bring the pin, as where HEAD moved it back. The command does not ask this: a
+// user who runs it on a branch that is to stay apart gets the refresh there.
+func (p Plan) InDefaultBranch(ctx context.Context, r Request) Plan {
+	switch p.State {
+	case Ready, ByHand, Blocked: // not Uncommitted: Git would not merge over that change
+	default:
+		return p
+	}
+	to, err := versions.Parse(r.To)
+	if p.Err != nil || err != nil {
+		return p
+	}
+	branches, err := refreshbranch.Defaults(ctx, r.Top)
+	if err != nil {
+		return p.failed("look for the default branch", err)
+	}
+	moved := func(commit string) bool { // a commit without one readable pin has not moved it
+		pins, err := r.pins(ctx, commitFiles(commit, r.Rel, func(ctx context.Context, args ...string) (string, error) {
+			return git(ctx, r.Top, r.Local, args...)
+		}))
+		if err != nil || len(pins) != 1 {
+			return false
+		}
+		v, err := versions.Parse(pins[0].Version)
+		return err == nil && v.Compare(to) >= 0
+	}
+	looked := map[string]bool{} // the commits, since branches often stand on the same one
+	for _, branch := range branches {
+		if looked[branch.Commit] {
+			continue
+		}
+		looked[branch.Commit] = true
+		shared, err := git(ctx, r.Top, true, "merge-base", "HEAD", branch.Commit)
+		shared = strings.TrimSpace(shared)
+		if err == nil && shared != branch.Commit && moved(branch.Commit) && !moved(shared) {
+			p.State, p.Into = Merged, branch.Name
+			return p
+		}
+	}
+	if err := ctx.Err(); err != nil { // the calls above then say nothing
+		return p.failed("look at the default branch", err)
 	}
 	return p
 }

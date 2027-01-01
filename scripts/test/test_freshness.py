@@ -152,7 +152,7 @@ def test_reads_every_pin_of_the_repo():
     assert names["cargo-deny"] == {"cargo-deny"}
     assert {"pytest", "ruff", "pip-audit"} <= names["python"]
     assert names["go-tool"] == {"honnef.co/go/tools", "golang.org/x/vuln"}
-    assert names["go-mod"] == {"github.com/BurntSushi/toml", "github.com/google/go-cmp"}
+    assert names["go-mod"] == {"github.com/BurntSushi/toml", "github.com/google/go-cmp", "go.yaml.in/yaml/v4"}
     assert {"credo", "phoenix", "phoenix_live_view"} <= names["hex-lock"]
     assert {"reqwest", "tokio"} <= names["cargo-lock"] and "bans" not in names["cargo-lock"]
     assert "latest" not in {p.version for p in pins if p.kind == "runner"}

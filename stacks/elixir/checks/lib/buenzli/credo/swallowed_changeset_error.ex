@@ -112,6 +112,7 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Bindings
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ProjectIndex
   alias Buenzli.Credo.Common.Specs
@@ -192,8 +193,10 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
     lines = Credo.SourceFile.lines(source_file)
     ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
     aliases = Aliases.aliases(ast)
+    {ast, bindings} = Bindings.resolve(ast)
 
     ctx = %{
+      bindings: bindings,
       aliases: aliases,
       prefix: Params.get(params, :context_prefix, __MODULE__),
       writes: Params.get(params, :write_prefixes, __MODULE__),
@@ -223,7 +226,7 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
             reached = bodies(clause.body, funs, aliases, depth),
             followed = followed_rollbacks(reached, ctx),
             body <- reached,
-            bctx = Map.merge(ctx, %{bound: bindings(body, ctx), followed: followed}),
+            bctx = Map.merge(ctx, %{followed: followed}),
             {_ast, found} = Macro.prewalk(body, [], &walk(&1, &2, bctx, lines, issue_meta)),
             issue <- found,
             uniq: true,
@@ -286,40 +289,87 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
   defp walk(node, acc, _ctx, _lines, _issue_meta), do: {node, acc}
 
   # `result = case ... do ... -> Context.create_x(...) end` followed by `case result do`:
-  # the variable stands for the write calls inside the expression it was bound to.
-  defp bindings(body, ctx) do
-    {_ast, found} =
-      Macro.prewalk(body, %{}, fn
-        {:=, _, [{name, _, c}, expr]} = node, acc when is_atom(name) and is_atom(c) ->
-          {node, put_bound(acc, name, expr, ctx)}
+  # the variable stands for the write calls inside the expression it was bound to, or for what a
+  # variable it was bound to stands for (`result = tap(result, &log/1)`).
+  defp bound_write(subject, ctx), do: followed_write([Bindings.id(subject)], MapSet.new(), ctx)
 
-        node, acc ->
-          {node, acc}
-      end)
+  # Each binding once: names bound again and again lead to the same ones on many ways.
+  defp followed_write([], _seen, _ctx), do: nil
 
-    found
+  defp followed_write([id | rest], seen, ctx) do
+    expr = if id not in seen, do: bound_to(id, ctx)
+    seen = MapSet.put(seen, id)
+
+    cond do
+      expr == nil -> followed_write(rest, seen, ctx)
+      write = written_in(expr, ctx) -> write
+      true -> followed_write(Enum.map(results(expr, ctx), &Bindings.id/1) ++ rest, seen, ctx)
+    end
   end
 
-  defp put_bound(acc, name, expr, ctx) do
-    {_ast, write} =
-      Macro.prewalk(expr, nil, fn node, w ->
-        {node, w || write_call(node, ctx) || rolled_back(node, ctx)}
-      end)
+  defp written_in(expr, ctx),
+    do: expr |> nodes() |> Enum.find_value(&(write_call(&1, ctx) || rolled_back(&1, ctx)))
 
-    if write, do: Map.put(acc, name, write), else: acc
+  # The expressions whose value `expr` may have as it is.
+  defp results({:tap, _, [value | _]}, ctx), do: results(value, ctx)
+
+  defp results({:__block__, _, [_ | _] = exprs}, ctx),
+    do: exprs |> List.last() |> results(ctx)
+
+  # What the clause for the good result of a variable passes on of it is no error.
+  defp results({:case, _, [subject, [{:do, [{:->, _, _} | _] = clauses}]]}, ctx) do
+    Enum.flat_map(clauses, fn {:->, _, [patterns, body]} ->
+      if good?(patterns),
+        do: Enum.reject(results(body, ctx), &same?(&1, subject, ctx)),
+        else: results(body, ctx)
+    end)
   end
 
-  defp bound_write({name, _, c}, ctx) when is_atom(name) and is_atom(c),
-    do: Map.get(ctx.bound, name)
+  defp results({form, _, [_ | _] = args}, ctx)
+       when form in [:if, :unless, :case, :cond, :with] do
+    case List.last(args) do
+      [{:do, _} | _] = opts -> Enum.flat_map(opts, &option_results(&1, ctx))
+      _no_block -> []
+    end
+  end
 
-  defp bound_write(_subject, _ctx), do: nil
+  defp results(expr, _ctx), do: [expr]
+
+  defp option_results({_key, [{:->, _, _} | _] = clauses}, ctx),
+    do: Enum.flat_map(clauses, fn {:->, _, [_patterns, body]} -> results(body, ctx) end)
+
+  defp option_results({_key, body}, ctx), do: results(body, ctx)
+  defp option_results(_other, _ctx), do: []
+
+  defp good?([{:when, _, [pattern, _guard]}]), do: good?([pattern])
+  defp good?(patterns), do: match?([{:ok, _}], patterns)
+
+  # Two names of one value count as the same.
+  defp same?(one, other, ctx) do
+    first = one |> Bindings.id() |> first_name(ctx)
+    first != nil and first == other |> Bindings.id() |> first_name(ctx)
+  end
+
+  # The binding whose value the binding `id` took over as it is (`kept = result`).
+  defp first_name(id, ctx) do
+    case Bindings.id(bound_to(id, ctx)) do
+      nil -> id
+      earlier -> first_name(earlier, ctx)
+    end
+  end
+
+  # The expression the variable of a binding was bound to, nil for anything else.
+  defp bound_to(id, ctx) do
+    case ctx.bindings[id] do
+      %{whole?: true, value: value} -> value
+      _other -> nil
+    end
+  end
 
   # The write whose changeset a transaction rolls back: its changeset reaches the caller.
   defp rolled_back(expr, ctx) do
     if transaction?(expr, ctx, ctx.depth) do
-      nodes = transaction_nodes(expr, ctx)
-      bound = bound_step_writes(nodes, ctx)
-      Enum.find_value(nodes, &rolled_back_write(&1, bound, ctx))
+      expr |> transaction_nodes(ctx) |> Enum.find_value(&rolled_back_write(&1, ctx))
     end
   end
 
@@ -328,22 +378,22 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
     do: expr |> bodies(ctx.funs, ctx.aliases, ctx.depth) |> Enum.flat_map(&nodes/1)
 
   # A `case` or `with` whose `{:error, var}` clause rolls back the changeset of its write.
-  defp rolled_back_write({:case, _, [subject, [do: clauses]]}, bound, ctx),
-    do: rolls_write_back(step_write(subject, bound, ctx), clauses, ctx)
+  defp rolled_back_write({:case, _, [subject, [do: clauses]]}, ctx),
+    do: rolls_write_back(step_write(subject, ctx), clauses, ctx)
 
-  defp rolled_back_write({:with, _, args}, bound, ctx) when is_list(args) do
+  defp rolled_back_write({:with, _, args}, ctx) when is_list(args) do
     {steps, opts} = Enum.split(args, -1)
 
     write =
       Enum.find_value(steps, fn
-        {:<-, _, [_pattern, call]} -> step_write(call, bound, ctx)
+        {:<-, _, [_pattern, call]} -> step_write(call, ctx)
         _ -> nil
       end)
 
     rolls_write_back(write, else_clauses(opts), ctx)
   end
 
-  defp rolled_back_write(_node, _bound, _ctx), do: nil
+  defp rolled_back_write(_node, _ctx), do: nil
 
   defp rolls_write_back(nil, _clauses, _ctx), do: nil
 
@@ -369,11 +419,8 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
 
   # The write of a step that can return a changeset (a bang write raises instead), directly,
   # through local functions or through a variable bound to one.
-  defp step_write({name, _, c}, bound, _ctx) when is_atom(name) and is_atom(c),
-    do: Map.get(bound, name)
-
-  defp step_write(expr, _bound, ctx) do
-    expr
+  defp step_write(expr, ctx) do
+    (bound_to(Bindings.id(expr), ctx) || expr)
     |> transaction_nodes(ctx)
     |> Enum.find_value(fn node ->
       write = write_call(node, ctx)
@@ -381,20 +428,12 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
     end)
   end
 
-  defp bound_step_writes(nodes, ctx) do
-    for {:=, _, [{name, _, c}, expr]} when is_atom(name) and is_atom(c) <- nodes,
-        write = step_write(expr, %{}, ctx),
-        into: %{},
-        do: {name, write}
-  end
-
   # The rollback calls of the transactions whose result a `case` or `with` of these bodies
   # reads in an `{:error, _}` clause: only there is the caller judged instead.
   defp followed_rollbacks(bodies, ctx) do
     for body <- bodies,
-        nodes = nodes(body),
-        subject <- Enum.flat_map(nodes, &read_results/1),
-        expr <- result_exprs(subject, nodes),
+        subject <- body |> nodes() |> Enum.flat_map(&read_results/1),
+        expr <- result_exprs(subject, ctx),
         transaction?(expr, ctx, ctx.depth),
         node <- transaction_nodes(expr, ctx),
         rollback_arg(node, ctx.aliases) != nil,
@@ -421,11 +460,12 @@ defmodule Buenzli.Credo.SwallowedChangesetError do
   defp reads_error?(_clauses), do: false
 
   # The subject itself, or what its variable was bound to.
-  defp result_exprs({name, _, c}, nodes) when is_atom(name) and is_atom(c) do
-    for {:=, _, [{^name, _, _}, expr]} <- nodes, node <- nodes(expr), do: node
+  defp result_exprs(subject, ctx) do
+    case bound_to(Bindings.id(subject), ctx) do
+      nil -> [subject]
+      expr -> nodes(expr)
+    end
   end
-
-  defp result_exprs(subject, _nodes), do: [subject]
 
   defp position({_, meta, _}), do: meta
 

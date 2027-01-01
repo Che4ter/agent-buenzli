@@ -317,6 +317,7 @@ type run struct {
 	tops   []string                    // the worktrees looked at: several commits in one are one check
 	files  map[string]changed          // the changed files, by their real path
 	edits  map[string]model.EditedFile // the files of an edit, by their real path; nil for a commit
+	others map[string]string           // the files that this agent did not change: who left each in the queue ("" = not known), by its real path
 	units  []Unit
 	lookup changes.Lookup
 	looked map[string]looked // by the real path of the file
@@ -329,10 +330,11 @@ type run struct {
 
 // found is a finding on a changed line.
 type found struct {
-	key   reported.Key
-	text  string
-	block bool
-	scope string
+	key    reported.Key
+	text   string
+	block  bool
+	scope  string
+	others bool // in a file that another agent changed
 }
 
 // changed is a changed file: its path, and the folder that git is asked in about its lines.

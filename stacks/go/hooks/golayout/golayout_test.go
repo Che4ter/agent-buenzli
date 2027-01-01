@@ -84,7 +84,9 @@ func TestWalkSkips(t *testing.T) {
 	files := map[string]string{"ok/a.go": pkg("x")}
 	for _, d := range []string{".git", ".hidden", "_tmp", "testdata", "vendor", "node_modules"} {
 		files[d+"/a.go"] = pkg("x")
-		files["ok/"+d+"/a.go"] = pkg("x")
+		if d != ".git" { // that would make ok a repository of its own
+			files["ok/"+d+"/a.go"] = pkg("x")
+		}
 	}
 	l, err := Walk(context.Background(), build(t, files), MaxEntries)
 	if err != nil {

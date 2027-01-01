@@ -9,9 +9,42 @@ A new key needs its line here (`TestREADMEDocumentsEveryKey` fails on a key with
 
 ## Comparison rules
 
-Hook stdout, log lines, the `test.record` output and JSON files are compared **parsed**, never as bytes (Python's `json.dumps` and Go differ in spacing, escaping and key order). Placeholders in every string of a case (also inside `payload`, `payload_set`, `expect`, `options`, steps and dispatch files) are replaced by the runner: `@PROJECT@` (the project folder, a resolved path), `@DATA@` (plugin data folder), `@HOME@`, `@STATE@` (`XDG_STATE_HOME`), `@BIN@` (fake executables, leads `PATH`), `@LOG@` (`BUENZLI_CREDO_LOG`, always set), `@RECORD@` (the file `test.record` appends to), `@HOOKS@` (the tree's `hooks/` folder, `HookEnv.PluginRoot`), `@PLUGIN@` (the plugin root, the parent of `@HOOKS@`; `@PLUGIN@/bin/buenzli` is a copy of the built binary, so the `{buenzli}` command the setup check prints runs), `@GOROOT@` and `@GOCACHE@` (the `GOROOT` and `GOCACHE` of the `go` that runs the tests, read once with `go env`: a Go hook case links `@GOROOT@/bin/go` into `@BIN@` and shares the build cache), `@VERSION@` (the content of the repo's `VERSION`, the version of the built binary, so that a case does not change with a release), and the POSIX-quoted forms `@PROJECT_Q@`, `@DATA_Q@` and `@LAUNCHER_Q@` (`@PLUGIN@/bin/buenzli`): single quotes around the path, a `'` inside written `'\''`.
+Hook stdout, log lines, the `test.record` output and JSON files are compared **parsed**, never as bytes (Python's `json.dumps` and Go differ in spacing, escaping and key order).
 
-The hook starts from an empty environment holding only `PATH` (`@BIN@:/usr/bin:/bin`, or `@BIN@:<folder of links>` after a `path_only` step), `LC_ALL=C.UTF-8`, `HOME`, `XDG_STATE_HOME`, `BUENZLI_CREDO_LOG`, `CLAUDE_PLUGIN_DATA` (Claude) or `PLUGIN_DATA` (Codex) set to `@DATA@`, the isolated git environment (`GIT_CEILING_DIRECTORIES` = the case folder, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`) and the case's `env`. The working directory is `@PROJECT@`.
+### Placeholders
+
+Placeholders in every string of a case (also inside `payload`, `payload_set`, `expect`, `options`, steps and dispatch files) are replaced by the runner:
+
+| Placeholder | Value |
+|---|---|
+| `@PROJECT@` | the project folder, a resolved path |
+| `@DATA@` | plugin data folder |
+| `@HOME@` | the home folder |
+| `@STATE@` | `XDG_STATE_HOME` |
+| `@BIN@` | fake executables, leads `PATH` |
+| `@LOG@` | `BUENZLI_CREDO_LOG`, always set |
+| `@RECORD@` | the file `test.record` appends to |
+| `@HOOKS@` | the tree's `hooks/` folder, `HookEnv.PluginRoot` |
+| `@PLUGIN@` | the plugin root, the parent of `@HOOKS@` |
+| `@GOROOT@` and `@GOCACHE@` | the `GOROOT` and `GOCACHE` of the `go` that runs the tests, read once with `go env` |
+| `@VERSION@` | the content of the repo's `VERSION`, the version of the built binary |
+| `@PROJECT_Q@`, `@DATA_Q@` and `@LAUNCHER_Q@` (`@PLUGIN@/bin/buenzli`) | the POSIX-quoted forms: single quotes around the path, a `'` inside written `'\''` |
+
+- `@PLUGIN@/bin/buenzli` is a copy of the built binary, so the `{buenzli}` command the setup check prints runs.
+- A Go hook case links `@GOROOT@/bin/go` into `@BIN@` and shares the build cache.
+- `@VERSION@` is there so that a case does not change with a release.
+
+### Environment
+
+The hook starts from an empty environment holding only:
+
+- `PATH` (`@BIN@:/usr/bin:/bin`, or `@BIN@:<folder of links>` after a `path_only` step);
+- `LC_ALL=C.UTF-8`, `HOME`, `XDG_STATE_HOME` and `BUENZLI_CREDO_LOG`;
+- `CLAUDE_PLUGIN_DATA` (Claude) or `PLUGIN_DATA` (Codex) set to `@DATA@`;
+- the isolated git environment (`GIT_CEILING_DIRECTORIES` = the case folder, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`);
+- the case's `env`.
+
+The working directory is `@PROJECT@`.
 
 ## Case keys
 
@@ -45,7 +78,10 @@ One object per step with exactly one verb key. A relative path is relative to `@
 
 ## Calls
 
-- `subcommand`: the `buenzli` subcommand, `hook` (default), `setup` (`buenzli setup <args...>`, see `args`; no stdin, no `harness`/`event`; check `stdout_text`, `exit`, `files`) or `explain` (`buenzli explain <harness> <event>`: the same payload on stdin, plain-text report on stdout; the Codex stdout shape check applies to `hook` only).
+- `subcommand`: the `buenzli` subcommand:
+  - `hook` (default);
+  - `setup` (`buenzli setup <args...>`, see `args`; no stdin, no `harness`/`event`; check `stdout_text`, `exit`, `files`);
+  - `explain` (`buenzli explain <harness> <event>`: the same payload on stdin, plain-text report on stdout; the Codex stdout shape check applies to `hook` only).
 - `args`: for `subcommand: "setup"`, the arguments after `setup` (a list of strings, placeholders expanded).
 - `harness`, `event`: `claude` or `codex`; the neutral event name (`session_start`, `subagent_start`, `instructions_loaded`, `pre_shell`, `post_edit`, `post_shell`) or any other string to test a bad argument.
 - stdin, one of: `payload_file` (a file under `harnesses/test/fixtures/`, for example `claude/post_tool_use_edit.json`; its `/tmp/demo_app` becomes `@PROJECT@`), `payload` (an inline object), `payload_raw` (the exact text), `payload_hex` (the exact bytes as hex, for invalid UTF-8).
@@ -59,12 +95,19 @@ One object per step with exactly one verb key. A relative path is relative to `@
 - `exit`: the exit code (default 0).
 - `stdout`: `""` for empty, otherwise one JSON object compared parsed (the output must be that object followed by one `"\n"`). Without `stdout`, `context` and `stdout_is_response`, stdout must be empty.
 - `stdout_is_response`: true when stdout is empty or exactly one JSON object line, nothing else (the stray-stdout cases).
-- `context`: the parsed `hookSpecificOutput`, which must hold exactly `hookEventName` and `additionalContext`: `event` is the harness event name; `equals`, `contains` (list), `not_contains` (list); `length_max_utf16` and `length_max_bytes` are upper bounds, `length_utf16` and `length_bytes` exact lengths (UTF-16 code units, UTF-8 bytes); `length_min_bytes` a lower bound in UTF-8 bytes; `every_line_matches` a regular expression (Go syntax, `regexp.MatchString` on each line, so anchor it) that every line of the text must match (the cut cases: no line may be a half command).
+- `context`: the parsed `hookSpecificOutput`, which must hold exactly `hookEventName` and `additionalContext`:
+  - `event` is the harness event name;
+  - `equals`, `contains` (list), `not_contains` (list);
+  - `length_max_utf16` and `length_max_bytes` are upper bounds, `length_utf16` and `length_bytes` exact lengths (UTF-16 code units, UTF-8 bytes);
+  - `length_min_bytes` a lower bound in UTF-8 bytes;
+  - `every_line_matches` a regular expression (Go syntax, `regexp.MatchString` on each line, so anchor it) that every line of the text must match (the cut cases: no line may be a half command).
 - `stdout_text`: for an `explain` call, the plain text on stdout: `contains` and `not_contains` (lists of strings) and `in_order` (strings that must appear in that order, each after the one before). Replaces the JSON checks of stdout.
 - `elapsed_max_ms`: an upper bound on the wall time of the call in milliseconds (a hanging tool must be cut off by the hook's own bound; `digest/hanging-git-at-session-start`: a `git` that sleeps 30 s, the digest still arrives after the 3 s root lookup bound). Set it far above the hook's own bound so load cannot flip it.
 - `project_unchanged`: true = no file of `@PROJECT@` outside `.git` was created, removed or changed by the call (name, mode, size and content hash compared before and after).
 - `stderr`: `empty` (true), `equals` (the whole text), `contains` (list).
-- `log`: records that must appear in the log lines this call wrote, in order; each compares only the keys it lists (subset match, nested objects likewise). The `error` key is compared for presence only, never its value (it holds the implementation's error type name). Every record carries the binary's `version`; a case pins the key with any value (`"version": "<any>"`), and the runner only checks that it is a non-empty string. The same holds for `instructions_log` lines.
+- `log`: records that must appear in the log lines this call wrote, in order; each compares only the keys it lists (subset match, nested objects likewise).
+  - The `error` key is compared for presence only, never its value (it holds the implementation's error type name).
+  - Every record carries the binary's `version`; a case pins the key with any value (`"version": "<any>"`), and the runner only checks that it is a non-empty string. The same holds for `instructions_log` lines.
 - `log_absent`: records that must not appear in this call's log lines (a record `{}` matches any line, so `[{}]` means no log line).
 - `record`: what `test.record` appended during this call: an object (exactly one line) or a list (that many lines, in order), each a subset match of the neutral event JSON (the keys below); an empty object inside matches only an empty object (`"record": {}` means no instruction record).
 - `instructions_log`: a list of records; the lines this call appended to the instruction log (`@STATE@/agent-buenzli/instructions.log`, the default with the call environment), exactly that many, in order, each a subset match (nested objects likewise); `[]` means none. A case that sets `BUENZLI_INSTRUCTIONS_LOG` checks that file through `files`.
@@ -72,12 +115,105 @@ One object per step with exactly one verb key. A relative path is relative to `@
 
 ## Test handlers
 
-Only `test.*` handlers are used by `entry/`, `adapter/` and `dispatch/`; `changes/` and `shell/` run `test.lines` (dispatch files `lines.json`, `shell-lines.json`, `shell-lines-md.json`, `shell-hooks.json`, `shell-block.json`; the shell cases take their snapshot from the real `core/go/shell`, the state file name is a hash of the temp project path, so a case sees the state only through its effects and through `files` of names it wrote itself); `reported/` runs the real `core.reported_reset` (`reported-reset.json`), which `path-rules.json`, `spec-phase.json` and `flow-reminder.json` also carry for the cases that send a text again after `clear` or `compact`; `digest/` runs the real `core.digest` and `core.digest_bundled` (dispatch files `digest.json`, `digest-bundled.json`, `digest-both.json`; the bundled digest is the `bundle` file `elixir-digest.md`; the digest cases look at the instruction log through `instructions_log`) and `instlog/` the real `core.instlog` (`instlog.json`); `path_rules/` runs the real `core.path_rules` handler (dispatch file `path-rules.json`; its `options` overrides name the entry `pr`; the state file name is a hash of the temp project path, so a case sees the state only through repeated calls). `setup_check/` runs the real core setup check with the real core and Elixir items (dispatch file `setup-check.json`, the build output, pinned by `test_golden_setup_check_dispatch_matches_build`; every case writes a fake `rtk` so the machine item stays quiet) and, in the cases that name the dispatch file `setup-core.json`, the real `core.setup_check` with the test setup detectors of `testhooks.SetupDetectors` (`test.missing`: missing, `options.root` sets the root and `options.v` the var `v`; `test.present`; `test.error`: fails; `test.slow`: blocks for a minute; the goldentest build reads the shared deadline from `BUENZLI_SETUP_DEADLINE_MS`); the cases set `HOME` to the case folder so the walk without git stops there; the cases that name `setup-core-items.json` (Claude) or `setup-core-items-codex.json` (Codex) run the real core items of `core/stack.toml` with the real detectors (the files are the build output, pinned by `test_golden_setup_dispatch_matches_build`; a Codex case that needs the plugin state to be this session's sets `plugin_dir` to `home/.codex/plugins/cache/m/agent-buenzli/1.0`). The `rust-*` cases of `setup_check/` use `setup-check.json`: a fake `cargo` in `@BIN@` answers `--version` and `metadata` and notes each run under `@HOME@`, so a silent case shows through the notes of the fake, or without a fake through the log, whether the detector asked. `credo/` runs the real `elixir.credo_changed` (dispatch file `credo-changed.json`; the cases write `mix.exs`, a fake `mix` (and `mise`) into `@BIN@`, restrict `PATH` with `path_only` so a host Mise is not found, and let the fake `mix` touch `@HOME@/mix-ran`; `BUENZLI_CREDO_BUDGET` stays small where a case waits for a timeout; `queued-second-edit` runs a second hook through `@PLUGIN@/bin/buenzli` from inside the fake `mix` of the first, which holds the project lock, so the second waits the 10 s lock wait, queues its file, and the first checks it). `budget/`  runs `test.context` with the real digest, setup check and path rules under the output budget (dispatch files `budget-ctx-digest.json`, `budget-real.json`; `budget-codex-limits.json` carries the top-level `context_limits` of a Codex package, tokens per neutral event). `stacks/` runs `test.context` in three dispatch files that declare stacks (`stacks-two.json`: the `elixir` stack with the real detector `elixir.mix_root` and a second stack `other` with the test detector `test.marker_root`, which finds a file `STACK_B` from the start folder up to the Git toplevel; `stacks-digest.json`: the real digest handlers; `stacks-credo.json`: the real `elixir.credo_changed` tagged `elixir`, for the monorepo case with a fake `mix`); the cases set `HOME` to the case folder so the walk without Git stops there. `explain/` runs `buenzli explain` with the real handlers (dispatch file `explain-all.json`: the real core and Elixir hooks with the `elixir` stack; `rust-fmt` and `rust-commit` name `explain-rust.json`, the `rust` stack with its two hooks, and fake a `cargo` and a `rustfmt` that fail the case when they are started). `oldplugins/` runs `test.record` and `test.context` (dispatch file `oldplugins.json`) with a 0.4 plugin written into the state file under `@HOME@/.claude/plugins/` (Codex: `@HOME@/.codex/config.toml`); the cases that must name the old plugins live only there (the names guard excludes this folder). `spec_phase/` runs the real `core.spec_phase` (dispatch file `spec-phase.json`, the bundled rules written by a step to `@HOOKS@/core-spec.md`; its state is `@DATA@/spec-phase/`). `go_vet/` runs the real `go.vet_changed` (dispatch file `go-vet.json`, the `go` stack with the real detector `go.module_root`; the cases build a module and a Git repository by steps, link the runner's `go` into `@BIN@` (`symlink` to `@GOROOT@/bin/go`; `no-go-binary` links none and keeps only `git` with `path_only`), set `BUENZLI_GO_LOG` to `@LOG@` and `GOCACHE` to `@GOCACHE@`; fixture modules import the standard library only (`missing-module-told` imports a module that no `require` names, to pin its `package_not_provided` notice; `modules-missing-told-once` requires a module with a `go.sum` line that no module cache holds (`example.com/dep`), to pin the one `modules_missing` notice; `go-sum-entry-missing` requires it without a `go.sum`), nothing is downloaded; the lock and the per-session set live in `@DATA@`). `go_staticcheck/` runs the real `go.staticcheck_commit` (dispatch file `go-staticcheck.json`; the cases build a module and a Git repository by steps, write a fake `staticcheck` into `@BIN@` (`no-tool` writes none) that prints JSON lines for the module's own `a.go` (in `modules-missing-told-once` a `compile` entry naming the missing module cache, in `go-sum-entry-missing` one naming the missing `go.sum` entry), stderr of an old build, or sleeps past the budget the case sets with `options` `budget_ms`; `BUENZLI_GO_LOG` is `@LOG@`). `flow_reminder/` runs the real `elixir.flow_reminder` (dispatch file `flow-reminder.json`; the cases build a Git repository by steps, on branch `feature` off `main`; its state is `@DATA@/flow-reminder/`). `rust_fmt/` runs the real `rust.fmt_changed` (dispatch file `rust-fmt.json`, the `rust` stack with the real detector `rust.package_root`) and `rust_clippy/` the real `rust.clippy_commit` (`rust-clippy.json`, which also holds `fmt_changed`, so that a case sees one notice told between both hooks). The cases write a fake `cargo` and `rustfmt` into `@BIN@` and set `BUENZLI_RUST_LOG` to `@LOG@`; no case needs a Rust toolchain (`no-rustfmt-told-once` keeps only `git` with `path_only`, so a `rustfmt` of the machine is not found). What the fakes print was recorded with cargo 1.100.1, clippy 0.1.100 and rustfmt 1.11.0 and cut to the fields the hooks read; the texts of a toolchain that is not installed are those of the hooks' own tests. The `cargo metadata` answers of `rust_clippy/nested-workspace` and `rust_clippy/denied-lint-names-the-rest` were written by hand after the recorded form. Other areas add their own folders. They live in `core/go/testhooks/` (build tag `goldentest`; the detector `test.marker_root` is registered by `testhooks.Detectors`).
+They live in `core/go/testhooks/` (build tag `goldentest`; the detector `test.marker_root` is registered by `testhooks.Detectors`). The cases of `entry/`, `adapter/` and `dispatch/` use no other handlers.
 
 - `test.record`: appends the neutral event as one JSON line to `options.record`: `kind`, `harness`, `cwd`, `start`, `root`, `session_id`, `agent_id`, `agent_type`, `tool_use_id`, `source`, `record`, `edits` (`[{path, new_texts}]`), `plugin_root`, `data_dir`; `null` for an empty string or for "scope by the diff" (`new_texts`), `[]` for an empty list. Option `print` (a string) also prints it to stdout; option `print_child` (a string) lets a child process print it, inheriting stdout (the stray-stdout cases).
 - `test.context` and `test.block`: answer `options.text` (repeated `options.repeat` times, default once) as context or block; without a string `text` they answer nothing.
 - `test.raise`: fails (a Go panic), to show a broken hook is logged and skipped.
 - `test.lines`: one context line per edited file with its changed lines (0.4.0 `LINES` of `test_conformance.py`); used by the `changes/` and `shell/` areas. It fails loudly (the dispatch logs the error) when it has no project root, an edit outside it or a lookup error, so a git timeout shows as a logged error of the entry.
+
+## Handlers per area
+
+Other areas than `entry/`, `adapter/` and `dispatch/` run the handlers below. Other areas add their own folders.
+
+| Area | Runs | Dispatch files |
+|---|---|---|
+| `changes/` and `shell/` | `test.lines` | `lines.json`, `shell-lines.json`, `shell-lines-md.json`, `shell-hooks.json`, `shell-block.json` |
+| `reported/` | the real `core.reported_reset` | `reported-reset.json` |
+| `digest/` | the real `core.digest` and `core.digest_bundled` | `digest.json`, `digest-bundled.json`, `digest-both.json` |
+| `instlog/` | the real `core.instlog` | `instlog.json` |
+| `path_rules/` | the real `core.path_rules` handler | `path-rules.json` |
+| `setup_check/` | the real core setup check | see below |
+| `credo/` | the real `elixir.credo_changed` | `credo-changed.json` |
+| `budget/` | `test.context` with the real digest, setup check and path rules under the output budget | `budget-ctx-digest.json`, `budget-real.json`, `budget-codex-limits.json` |
+| `stacks/` | `test.context` in three dispatch files that declare stacks | see below |
+| `explain/` | `buenzli explain` with the real handlers | `explain-all.json`, `explain-rust.json` |
+| `oldplugins/` | `test.record` and `test.context` | `oldplugins.json` |
+| `spec_phase/` | the real `core.spec_phase` | `spec-phase.json` |
+| `go_vet/` | the real `go.vet_changed` | `go-vet.json` |
+| `go_staticcheck/` | the real `go.staticcheck_commit` | `go-staticcheck.json` |
+| `flow_reminder/` | the real `elixir.flow_reminder` | `flow-reminder.json` |
+| `rust_fmt/` | the real `rust.fmt_changed` | `rust-fmt.json` |
+| `rust_clippy/` | the real `rust.clippy_commit` | `rust-clippy.json` |
+| `rust_deny/` | the real `rust.deny_commit` | `rust-deny.json` |
+
+### Shell, reported, digest and path rules
+
+- **`shell/`:** the cases take their snapshot from the real `core/go/shell`. The state file name is a hash of the temp project path, so a case sees the state only through its effects and through `files` of names it wrote itself.
+- **`reported/`:** `path-rules.json`, `spec-phase.json` and `flow-reminder.json` also carry `core.reported_reset` for the cases that send a text again after `clear` or `compact`.
+- **`digest/`:** the bundled digest is the `bundle` file `elixir-digest.md`. The cases look at the instruction log through `instructions_log`.
+- **`path_rules/`:** the `options` overrides of the dispatch file name the entry `pr`. The state file name is a hash of the temp project path, so a case sees the state only through repeated calls.
+
+### `setup_check/`
+
+- **`setup-check.json`** holds the real core and Elixir items. It is the build output, pinned by `test_golden_setup_check_dispatch_matches_build`. Every case writes a fake `rtk` so the machine item stays quiet.
+- **`setup-core.json`** runs, in the cases that name it, the real `core.setup_check` with the test setup detectors of `testhooks.SetupDetectors`. The cases set `HOME` to the case folder so the walk without git stops there. The detectors:
+  - `test.missing`: missing, `options.root` sets the root and `options.v` the var `v`;
+  - `test.present`;
+  - `test.error`: fails;
+  - `test.slow`: blocks for a minute; the goldentest build reads the shared deadline from `BUENZLI_SETUP_DEADLINE_MS`.
+- **`setup-core-items.json`** (Claude) and **`setup-core-items-codex.json`** (Codex) run the real core items of `core/stack.toml` with the real detectors. The files are the build output, pinned by `test_golden_setup_dispatch_matches_build`.
+  - A Codex case that needs the plugin state to be this session's sets `plugin_dir` to `home/.codex/plugins/cache/m/agent-buenzli/1.0`.
+- **The `rust-*` cases** use `setup-check.json`. A fake `cargo` in `@BIN@` answers `--version` and `metadata` and notes each run under `@HOME@`, so a silent case shows through the notes of the fake, or without a fake through the log, whether the detector asked.
+
+### `credo/`
+
+- The cases write `mix.exs`, a fake `mix` (and `mise`) into `@BIN@`, restrict `PATH` with `path_only` so a host Mise is not found, and let the fake `mix` touch `@HOME@/mix-ran`.
+- `BUENZLI_CREDO_BUDGET` stays small where a case waits for a timeout.
+- `queued-second-edit` runs a second hook through `@PLUGIN@/bin/buenzli` from inside the fake `mix` of the first, which holds the project lock. So the second waits the 10 s lock wait, queues its file, and the first checks it.
+
+### `budget/` and `stacks/`
+
+- `budget-codex-limits.json` carries the top-level `context_limits` of a Codex package, tokens per neutral event.
+- The dispatch files of `stacks/`:
+  - `stacks-two.json`: the `elixir` stack with the real detector `elixir.mix_root` and a second stack `other` with the test detector `test.marker_root`, which finds a file `STACK_B` from the start folder up to the Git toplevel;
+  - `stacks-digest.json`: the real digest handlers;
+  - `stacks-credo.json`: the real `elixir.credo_changed` tagged `elixir`, for the monorepo case with a fake `mix`.
+- The cases of `stacks/` set `HOME` to the case folder so the walk without Git stops there.
+
+### `explain/`, `oldplugins/`, `spec_phase/` and `flow_reminder/`
+
+- **`explain/`:** `explain-all.json` holds the real core and Elixir hooks with the `elixir` stack. `rust-fmt` and `rust-commit` name `explain-rust.json`, the `rust` stack with its three hooks, and fake a `cargo` and a `rustfmt` that fail the case when they are started.
+- **`oldplugins/`:** a 0.4 plugin is written into the state file under `@HOME@/.claude/plugins/` (Codex: `@HOME@/.codex/config.toml`). The cases that must name the old plugins live only there (the names guard excludes this folder).
+- **`spec_phase/`:** the bundled rules are written by a step to `@HOOKS@/core-spec.md`; its state is `@DATA@/spec-phase/`.
+- **`flow_reminder/`:** the cases build a Git repository by steps, on branch `feature` off `main`; its state is `@DATA@/flow-reminder/`.
+
+### `go_vet/`
+
+- The dispatch file holds the `go` stack with the real detector `go.module_root`.
+- The cases build a module and a Git repository by steps, link the runner's `go` into `@BIN@` (`symlink` to `@GOROOT@/bin/go`), set `BUENZLI_GO_LOG` to `@LOG@` and `GOCACHE` to `@GOCACHE@`. `no-go-binary` links none and keeps only `git` with `path_only`.
+- The lock and the per-session set live in `@DATA@`.
+- Fixture modules import the standard library only, nothing is downloaded. The exceptions:
+  - `missing-module-told` imports a module that no `require` names, to pin its `package_not_provided` notice;
+  - `modules-missing-told-once` requires a module with a `go.sum` line that no module cache holds (`example.com/dep`), to pin the one `modules_missing` notice;
+  - `go-sum-entry-missing` requires it without a `go.sum`.
+
+### `go_staticcheck/`
+
+- The cases build a module and a Git repository by steps and write a fake `staticcheck` into `@BIN@` (`no-tool` writes none). `BUENZLI_GO_LOG` is `@LOG@`.
+- The fake does one of these:
+  - it prints JSON lines for the module's own `a.go` (in `modules-missing-told-once` a `compile` entry naming the missing module cache, in `go-sum-entry-missing` one naming the missing `go.sum` entry);
+  - it prints stderr of an old build;
+  - it sleeps past the budget the case sets with `options` `budget_ms`.
+
+### `rust_fmt/` and `rust_clippy/`
+
+`rust_deny/` works the same way: a fake `cargo` answers `deny`, or says that there is no such command.
+
+- `rust-fmt.json` holds the `rust` stack with the real detector `rust.package_root`. `rust-clippy.json` also holds `fmt_changed`, so that a case sees one notice told between both hooks.
+- The cases write a fake `cargo` and `rustfmt` into `@BIN@` and set `BUENZLI_RUST_LOG` to `@LOG@`. No case needs a Rust toolchain (`no-rustfmt-told-once` keeps only `git` with `path_only`, so a `rustfmt` of the machine is not found).
+- What the fakes print was recorded with cargo 1.100.1, clippy 0.1.100 and rustfmt 1.11.0 and cut to the fields the hooks read. The texts of a toolchain that is not installed are those of the hooks' own tests.
+- The `cargo metadata` answers of `rust_clippy/nested-workspace` and `rust_clippy/denied-lint-names-the-rest` were written by hand after the recorded form.
 
 ## Dispatch files and fixtures
 

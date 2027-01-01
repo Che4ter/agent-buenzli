@@ -451,6 +451,12 @@ type settler struct {
 	memo     map[string]*evaluated
 }
 
+// declinedItem reports whether the user said no to it, under the name id, at root. A machine item has
+// no root; a no to it that names a folder holds in that project.
+func declinedItem(d Declines, it item, id, root, project string) bool {
+	return d.Has(id, root) || it.Scope != "project" && d.Has(id, project)
+}
+
 // eval settles item i once (memoized).
 func (st *settler) eval(i int) *evaluated {
 	it := st.items[i]
@@ -498,7 +504,7 @@ func (st *settler) eval(i int) *evaluated {
 	switch {
 	case !o.res.Missing:
 		e.status = stPresent
-	case st.declines.Has(cmp.Or(o.res.DeclineAs, it.ID), e.root):
+	case declinedItem(st.declines, it, cmp.Or(o.res.DeclineAs, it.ID), e.root, eventRoot(st.ev)):
 		e.status = stDeclined
 	default:
 		e.status = stMissing
@@ -560,9 +566,13 @@ func (o Options) handle(ctx context.Context, ev model.Event, env model.HookEnv) 
 // harnesses/build_lib.py PLACEHOLDER_RE is the same expression, so the builder and expand read a text alike.
 var placeholderRe = regexp.MustCompile(`\{\{|\}\}|\{([^{}]*)\}`)
 
-// oneLine folds every line break into a space, so an item stays one line (the budget cuts at line breaks).
+// lineBreaks is line breaks with the blanks around them.
+var lineBreaks = regexp.MustCompile(`\s*[\r\n]\s*`)
+
+// oneLine folds every line break into a space, so an item stays one line (the budget cuts at line
+// breaks). Other blanks stay: they can be part of a folder's name.
 func oneLine(s string) string {
-	return strings.Join(strings.Fields(strings.NewReplacer("\r", " ", "\n", " ").Replace(s)), " ")
+	return strings.TrimSpace(lineBreaks.ReplaceAllString(s, " "))
 }
 
 // expand fills {buenzli}, {root} and the item's vars; any other placeholder stays as written and is

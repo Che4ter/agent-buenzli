@@ -19,19 +19,24 @@ type WriteRequest struct {
 	RepoBase string // what a relative `repo` of that buenzli.toml resolves against
 }
 
-// Write generates the rules of the project at r.Root as `fetch-rules` does and returns the paths it
-// wrote and removed, slash-separated and relative to r.Root. A project that lists "elixir" is
-// refused. It does not warn about files that Git ignores. On an error no path is returned; a failure
-// between two writes can leave some files written.
-func (o Options) Write(ctx context.Context, r WriteRequest, stderr io.Writer) ([]string, error) {
-	files, stale, err := o.prepareRequest(ctx, r, stderr)
+// Written is what Write did.
+type Written struct {
+	Paths  []string // the files written and removed, slash-separated and relative to the root
+	Commit string   // the playbook commit they come from, 40 hex digits
+}
+
+// Write generates the rules of the project at r.Root as `fetch-rules` does. A project that lists
+// "elixir" is refused. It does not warn about files that Git ignores. On an error nothing is
+// returned; a failure between two writes can leave some files written.
+func (o Options) Write(ctx context.Context, r WriteRequest, stderr io.Writer) (Written, error) {
+	p, err := o.prepareRequest(ctx, r, stderr)
 	if err != nil {
-		return nil, err
+		return Written{}, err
 	}
-	if err := writeAll(r.Root, files, stale, stderr); err != nil {
-		return nil, err
+	if err := writeAll(r.Root, p.files, p.stale, stderr); err != nil {
+		return Written{}, err
 	}
-	return append(relsOf(files), stale...), nil
+	return Written{Paths: append(relsOf(p.files), p.stale...), Commit: p.sha}, nil
 }
 
 // Drift returns the paths that `fetch-rules --check` would report for the project at r.Root
@@ -39,11 +44,11 @@ func (o Options) Write(ctx context.Context, r WriteRequest, stderr io.Writer) ([
 // rules that the project replaces: nobody edited it. It writes nothing below r.Root. It refuses what
 // Write refuses.
 func (o Options) Drift(ctx context.Context, r WriteRequest, stderr io.Writer) ([]string, error) {
-	files, stale, err := o.prepareRequest(ctx, r, stderr)
+	p, err := o.prepareRequest(ctx, r, stderr)
 	if err != nil {
 		return nil, err
 	}
-	found, err := differences(r.Root, files, stale, ruleids.WithoutNotes)
+	found, err := differences(r.Root, p.files, p.stale, ruleids.WithoutNotes)
 	if err != nil {
 		return nil, err
 	}
@@ -55,13 +60,13 @@ func (o Options) Drift(ctx context.Context, r WriteRequest, stderr io.Writer) ([
 }
 
 // prepareRequest is prepare for the buenzli.toml at r.Root, of a project without Elixir.
-func (o Options) prepareRequest(ctx context.Context, r WriteRequest, stderr io.Writer) ([]outFile, []string, error) {
+func (o Options) prepareRequest(ctx context.Context, r WriteRequest, stderr io.Writer) (prepared, error) {
 	cfg, err := elixirlist.LoadConverted(r.Root)
 	if err != nil {
-		return nil, nil, err
+		return prepared{}, err
 	}
 	if cfg.Elixir != nil {
-		return nil, nil, errElixirConfig()
+		return prepared{}, errElixirConfig()
 	}
 	return prepare(ctx, r, cfg, nil, stderr)
 }
@@ -77,16 +82,15 @@ var errNoChangelog = errors.New("the playbook has no CHANGELOG.md at this ref")
 // Changelog returns the bytes of the root CHANGELOG.md of req.Repo at req.Ref, at most 4 MiB
 // (a larger one is an error); req.Stacks and req.Core are not read. With BUENZLI_CHECKOUT set it
 // reads the committed file of that folder, whose HEAD must be the ref, without the network.
-// Otherwise it fetches the commit into a temporary repository, which it removes: one more
-// `ls-remote` and one more fetch of depth 1 than a run that wrote the rules of that ref, and
-// the fetch cache is not touched.
+// Otherwise it fetches the commit into a temporary repository, which it removes: one fetch of
+// depth 1, after an `ls-remote` unless the ref is a commit. The fetch cache is not touched.
 func Changelog(ctx context.Context, req SourceRequest, stderr io.Writer) ([]byte, error) {
 	if checkout := os.Getenv("BUENZLI_CHECKOUT"); checkout != "" {
 		sha, err := localCheckout(ctx, checkout, req.Ref, nil, "BUENZLI_CHECKOUT", "")
 		if err != nil {
 			return nil, err
 		}
-		return committedChangelog(ctx, checkout, sha)
+		return committedChangelog(ctx, checkout, gitEnv(), sha)
 	}
 	repo := resolveRepo(req.Root, req.Repo)
 	sha, err := resolveRef(ctx, repo, req.Ref, stderr)
@@ -102,16 +106,16 @@ func Changelog(ctx context.Context, req SourceRequest, stderr io.Writer) ([]byte
 	if err := fetchCommit(ctx, bare, repo, sha); err != nil {
 		return nil, err
 	}
-	return committedChangelog(ctx, bare, sha)
+	return committedChangelog(ctx, bare, bareEnv(), sha)
 }
 
-// committedChangelog reads CHANGELOG.md of commit sha in the repository at dir; its size is
-// asked first, so a larger file is never read.
-func committedChangelog(ctx context.Context, dir, sha string) ([]byte, error) {
+// committedChangelog reads CHANGELOG.md of commit sha in the repository at dir, git run with env; its
+// size is asked first, so a larger file is never read.
+func committedChangelog(ctx context.Context, dir string, env []string, sha string) ([]byte, error) {
 	// dir can be a checkout of the user, and a partial clone: there a read fetches what is missing,
 	// which starts the hook reference-transaction.
 	list := []string{"ls-tree", sha, "--", changelogName}
-	hooksOff, env, err := hooksOffFor(ctx, gitTimeout, dir, list)
+	hooksOff, env, err := hooksOffFor(ctx, gitTimeout, dir, env, list)
 	if err != nil {
 		return nil, err
 	}

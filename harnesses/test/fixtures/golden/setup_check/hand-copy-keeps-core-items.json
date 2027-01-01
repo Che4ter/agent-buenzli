@@ -43,9 +43,8 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "2 missing",
-            "This project uses agent-buenzli but .claude/settings.json does not offer it to the team",
-            "setup decline core.team_settings --root @PROJECT_Q@",
+            "1 missing, 1 optional",
+            "setup decline core.agent_file --root @PROJECT_Q@",
             "setup decline core.hand_copy --root @PROJECT_Q@"
           ],
           "not_contains": [
@@ -70,7 +69,7 @@
       "steps": [
         {
           "write": "@PROJECT@/.claude/settings.json",
-          "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+          "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
         }
       ],
       "expect": {

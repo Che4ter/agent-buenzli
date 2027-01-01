@@ -137,7 +137,42 @@ func Merged(ctx context.Context, top, name string) (Merge, error) {
 			return Merge{}, nil
 		}
 	}
-	return Merge{Into: strings.TrimPrefix(strings.TrimPrefix(places[0], localRefs), remoteRefs)}, nil
+	return Merge{Into: shown(places[0])}, nil
+}
+
+// shown is the name of the branch ref as a user writes it: "main", "origin/main".
+func shown(ref string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(ref, localRefs), remoteRefs)
+}
+
+// Default is a default branch of the repository, local or remote-tracking.
+type Default struct {
+	Commit string // the commit it stands on
+	Name   string // as a user writes it: "main", "origin/main"
+}
+
+// Defaults returns the default branches that exist, the likeliest first. It changes nothing.
+func Defaults(ctx context.Context, top string) ([]Default, error) {
+	places, err := defaultBranches(ctx, top)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := git(ctx, top, append([]string{"for-each-ref", "--format=%(refname) %(objectname)"}, places...)...)
+	if err != nil {
+		return nil, err
+	}
+	commits := map[string]string{}
+	for line := range strings.Lines(refs) {
+		ref, commit, _ := strings.Cut(strings.TrimSpace(line), " ")
+		commits[ref] = commit
+	}
+	var out []Default
+	for _, place := range places {
+		if d := (Default{Commit: commits[place], Name: shown(place)}); d.Commit != "" && !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
 }
 
 // defaultBranches is the refs that may be the default branch of the repository, the likeliest first:

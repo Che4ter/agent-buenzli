@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/mix.exs",
@@ -33,7 +33,7 @@
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.15.0\", depth: 1]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.16.0\", depth: 1]},\n}\n"
     }
   ],
   "calls": [

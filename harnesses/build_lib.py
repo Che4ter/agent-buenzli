@@ -852,7 +852,7 @@ def _go_sources(folder: Path) -> list[Path]:
 def source_files(repo: Path) -> dict[str, TreeFile]:
     """relpath (below the tree's `src/`) -> file: `SRC_FIXED` and every package of this module that
     `SRC_ENTRY` imports, transitively (no tests, no fixtures, nothing vendored: the build fetches
-    github.com/BurntSushi/toml through the module proxy, checked by go.sum). A pure function of the
+    the requirements of go.mod through the module proxy, checked by go.sum). A pure function of the
     checkout (sorted, no timestamps), so every tree carries the same bytes."""
     repo = Path(repo)
     gomod = repo / "go.mod"

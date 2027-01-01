@@ -37,7 +37,8 @@ var (
 	// binary on PATH) nor a staticcheck on PATH is there.
 	ErrNoTool = errors.New("no staticcheck: no tool directive in go.mod and none on PATH")
 	// ErrToolTooOld is a run of a staticcheck built with an older Go than the one installed: it
-	// cannot read the export data of the standard library ("export data", "unsupported version").
+	// cannot read the export data of the standard library ("export data", "unsupported version"), or
+	// reads its source and does not know what is new there.
 	ErrToolTooOld = errors.New("staticcheck is built with an older Go than the toolchain")
 
 	errNoGo    = errors.New("no go binary on PATH")
@@ -60,6 +61,27 @@ const noGoText = "go command required, not found"
 
 // tooOld matches what a staticcheck built with an older Go prints when it reads newer export data.
 var tooOld = regexp.MustCompile(`export data|unsupported version`)
+
+// placed is a message that starts with its place: staticcheck gives the entry of a package that does not
+// type-check no location when the error is in a dependency (0.8.2).
+var placed = regexp.MustCompile(`^(.+\.go):\d+(:\d+)?: `)
+
+// inGoroot reports whether the message of a compile entry starts with a place in the source of the
+// standard library: below the folder src of a Go installation, which has the file VERSION and the
+// package runtime.
+func inGoroot(message string) bool {
+	at := placed.FindStringSubmatch(gotool.FirstLine(message))
+	if at == nil || !filepath.IsAbs(at[1]) {
+		return false
+	}
+	for dir := filepath.Dir(at[1]); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if filepath.Base(dir) == "src" && fileio.IsFile(filepath.Join(dir, "runtime", "proc.go")) &&
+			fileio.IsFile(filepath.Join(filepath.Dir(dir), "VERSION")) {
+			return true
+		}
+	}
+	return false
+}
 
 // ResolveTool is the command that runs staticcheck for the module at module, in order: `go tool
 // staticcheck` (source SourceGoTool) when go.mod has a `tool honnef.co/go/tools/cmd/staticcheck`
@@ -171,7 +193,7 @@ func runStaticcheck(ctx context.Context, module string, env, argv, patterns []st
 	}
 	got, n := parse(run.Stdout)
 	for _, d := range got.compile {
-		if tooOld.MatchString(d.Message) {
+		if tooOld.MatchString(d.Message) || inGoroot(d.Message) {
 			return result{}, fmt.Errorf("%w: %s", ErrToolTooOld, gotool.FirstLine(d.Message))
 		}
 	}

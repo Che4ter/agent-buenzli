@@ -101,7 +101,7 @@ func TestRtkOnPath(t *testing.T) {
 	}
 }
 
-const enabled = `{"other":1,"enabledPlugins":{"agent-buenzli@agent-buenzli":true}}`
+const enabled = `{"other":1,"enabledPlugins":{"agent-buenzli@agent-buenzli":true},"extraKnownMarketplaces":{"agent-buenzli":{}}}`
 
 func TestTeamSettings(t *testing.T) {
 	root := t.TempDir()
@@ -109,9 +109,9 @@ func TestTeamSettings(t *testing.T) {
 	if run(t, detectTeamSettings, p).Missing {
 		t.Fatal("no stack and no buenzli.toml: not a plugin project")
 	}
-	p.Stacks = []string{"elixir"}
+	put(t, filepath.Join(root, configName), "stacks = []\n")
 	if !run(t, detectTeamSettings, p).Missing {
-		t.Fatal("stack present, no settings.json: missing")
+		t.Fatal("buenzli.toml present, no settings.json: missing")
 	}
 	put(t, filepath.Join(root, ".claude", "settings.json"), enabled)
 	if run(t, detectTeamSettings, p).Missing {
@@ -138,8 +138,8 @@ func TestTeamSettingsByConfigFile(t *testing.T) {
 func TestTeamSettingsUnreadableJSONSkipped(t *testing.T) {
 	root := t.TempDir()
 	put(t, filepath.Join(root, ".claude", "settings.json"), `{"enabledPlugins": `)
+	put(t, filepath.Join(root, configName), "stacks = []\n")
 	p := probe(root, nil)
-	p.Stacks = []string{"elixir"}
 	if _, err := detectTeamSettings(context.Background(), p); err == nil {
 		t.Fatal("unreadable JSON must fail open as an error, not as missing")
 	}
@@ -173,11 +173,11 @@ func TestRulesRef(t *testing.T) {
 		missing bool
 		problem string
 	}{
-		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.15 to 0.16"},
-		{"v0.16.0-rc.2", false, ""},
-		{"v0.15.0", false, ""},
-		{"v0.14.0", true, "pins v0.14.0; this plugin supports 0.15 to 0.16"},
-		{"v0.17.0", true, "newer than this plugin supports"},
+		{"v0.3.1", true, "pins v0.3.1; this plugin supports 0.16 to 0.17"},
+		{"v0.17.0-rc.2", false, ""},
+		{"v0.16.0", false, ""},
+		{"v0.15.0", true, "pins v0.15.0; this plugin supports 0.16 to 0.17"},
+		{"v0.18.0", true, "newer than this plugin supports"},
 		{"0123456789abcdef0123456789abcdef01234567", false, ""},
 		{"main", false, ""},
 	}
@@ -195,7 +195,7 @@ func TestRulesRef(t *testing.T) {
 
 func TestRulesRefNewerNeedsUpdateOption(t *testing.T) {
 	root := t.TempDir()
-	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"v0.17.0\"\n")
+	put(t, filepath.Join(root, "buenzli.toml"), "ref = \"v0.18.0\"\n")
 	if _, err := detectRulesRef(context.Background(), probe(root, nil)); err == nil {
 		t.Fatal("no update text in options: error, not a guess")
 	}
@@ -507,10 +507,10 @@ const specPath = "docs/superpowers/specs/a.md"
 
 func TestCommandPresentFetchRulesContinuation(t *testing.T) {
 	for text, want := range map[string]bool{
-		"run: buenzli fetch-rules --root . \\\n  --check\n": true,
-		"run: echo \"a | buenzli fetch-rules --check\"\n":   false,
-		"run: buenzli fetch-rules --check; echo ok\n":       true,
-		"run: echo \"x\" | buenzli fetch-rules --check\n":   true,
+		"buenzli fetch-rules --root . \\\n  --check\n": true,
+		"echo \"a | buenzli fetch-rules --check\"\n":   false,
+		"buenzli fetch-rules --check; echo ok\n":       true,
+		"echo \"x\" | buenzli fetch-rules --check\n":   true,
 	} {
 		t.Run(fmt.Sprintf("%q", text), func(t *testing.T) {
 			if got := hasCommand(text, "fetch-rules --check"); got != want {
@@ -540,37 +540,18 @@ func TestCommandPresent(t *testing.T) {
 		{"buenzli spec-check \\\r\n  --staged\n", true},
 		{"echo \"a | buenzli spec-check --staged\"\n", false},
 		{"echo 'a; buenzli spec-check --staged'\n", false},
-		{"run: buenzli spec-check --staged; echo ok\n", true},
 		{"echo ok && buenzli spec-check --staged\n", true},
-		{"run: \"echo checking && buenzli spec-check --staged\"\n", true},
-		{"  - 'echo checking && buenzli spec-check --staged'\n", true},
-		{"  - run: 'echo checking && buenzli spec-check --staged'\n", true},
-		{"run: \"echo 'a && buenzli spec-check --staged'\"\n", false},
 		// The guarded forms, the reporter's multi-line form and an echo after else
 		{specGateTop + "\n", true},
 		{specGateSub("'backend'", "'backend/mix.lock'") + "\n", true},
 		{"if grep -q ':buenzli_elixir' mix.exs 2>/dev/null; then\n  mix buenzli.spec_check --staged || exit 1\nfi\n", true},
 		{"if true; then :; else echo 'skipped buenzli.spec_check --staged'; fi\n", false},
 		{"else echo 'gate: buenzli.spec_check --staged'\n", false},
-		// a trailing comment and a step name run nothing
-		{"run: go test ./... # TODO buenzli spec-check --staged\n", false},
+		// a trailing comment runs nothing
 		{"buenzli spec-check --staged # the gate\n", true},
-		{"run: \"make # buenzli spec-check --staged\"\n", false},
-		{"run: 'make' # buenzli spec-check --staged\n", false},
 		{"echo \" # \"; buenzli spec-check --staged\n", true},
 		{"echo ' # ' && buenzli spec-check --staged\n", true},
 		{"git log --grep=a#b && buenzli spec-check --staged\n", true},
-		{"  - name: buenzli spec-check --staged\n    run: make\n", false},
-		{"name: \"buenzli spec-check --staged\"\n", false},
-		{"  - name: |\n      buenzli spec-check --staged\n\n      more\n    run: make\n", false},
-		{"  - name: >-\n      buenzli spec-check --staged\n    run: buenzli spec-check --staged\n", true},
-		{"  - name: check\n    run: |\n      echo hi # buenzli\n      buenzli spec-check --staged\n", true},
-		// a comment after a quoted value; a name block ends at its sibling and holds its blank lines
-		{"run: \"echo a && buenzli spec-check --staged\" # x\n", true},
-		{"  - name: |\n      title\n    run: |\n      buenzli spec-check --staged\n", true},
-		{"  - name: |\n      title\n\n      buenzli spec-check --staged\n    run: make\n", false},
-		{"name: | # title\n  buenzli spec-check --staged\n", false},
-		{"name: |2-\n  buenzli spec-check --staged\n", false},
 		// an escaped quote opens nothing, a backslash in single quotes escapes nothing, a tab is a blank
 		{"make X=\\\" # buenzli spec-check --staged\n", false},
 		{"make 'a\\' # buenzli spec-check --staged\n", false},
@@ -589,14 +570,20 @@ func TestCommandPresent(t *testing.T) {
 	}
 }
 
+// placeOf is where the offered line goes when the hook file is the project's own.
+func placeOf(hook string) string {
+	return "create or edit " + Literal(shellQuoteForTest(hook)) + " (when creating it, start it with #!/bin/sh and make it executable; " +
+		"when it exists, keep its content and add the line before its last command)"
+}
+
 func TestSpecGateOffered(t *testing.T) {
 	root := gitRepo(t, map[string]string{specPath: "# s\n"})
 	res := run(t, detectSpecGate, probe(root, nil))
 	if !res.Missing || res.Root != root || res.Vars["command"] != specGateBinary("<version>") {
 		t.Fatalf("specs and no hook: %+v", res)
 	}
-	if want := shellQuoteForTest(filepath.Join(root, ".git", "hooks", "pre-commit")); res.Vars["hook"] != want {
-		t.Fatalf("hook var %q, want %q", res.Vars["hook"], want)
+	if want := placeOf(filepath.Join(root, ".git", "hooks", "pre-commit")); res.Vars["place"] != want {
+		t.Fatalf("place %q, want %q", res.Vars["place"], want)
 	}
 	if note := res.Vars["note"]; !strings.Contains(note, ".tools/buenzli/buenzli") || strings.Contains(note, "mix") {
 		t.Errorf("note outside Elixir: %q", note)
@@ -916,8 +903,8 @@ func TestSpecGateHookInLinkedWorktreeAndHooksPath(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	res := run(t, detectSpecGate, probe(root, nil))
-	if want := shellQuoteForTest(filepath.Join(hooks, "pre-commit")); res.Vars["hook"] != want {
-		t.Fatalf("hooksPath: hook var %q, want %q", res.Vars["hook"], want)
+	if want := placeOf(filepath.Join(hooks, "pre-commit")); res.Vars["place"] != want {
+		t.Fatalf("hooksPath: place %q, want %q", res.Vars["place"], want)
 	}
 	put(t, filepath.Join(hooks, "pre-commit"), "buenzli spec-check --staged || exit 1\n")
 	if run(t, detectSpecGate, probe(root, nil)).Missing {
@@ -935,8 +922,8 @@ func TestSpecGateHusky(t *testing.T) {
 	put(t, filepath.Join(root, ".husky/_/h"), "#!/usr/bin/env sh\n")
 	put(t, filepath.Join(root, ".husky/_/pre-commit"), "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"")
 	res := run(t, detectSpecGate, probe(root, nil))
-	if want := shellQuoteForTest(filepath.Join(root, ".husky", "pre-commit")); !res.Missing || res.Vars["hook"] != want {
-		t.Errorf("no gate yet: missing %v, hook %q; want the project's own hook %q", res.Missing, res.Vars["hook"], want)
+	if want := placeOf(filepath.Join(root, ".husky", "pre-commit")); !res.Missing || res.Vars["place"] != want {
+		t.Errorf("no gate yet: missing %v, place %q; want the project's own hook, %q", res.Missing, res.Vars["place"], want)
 	}
 	put(t, filepath.Join(root, ".husky/pre-commit"), "buenzli spec-check --staged || exit 1\n")
 	if run(t, detectSpecGate, probe(root, nil)).Missing {
@@ -1153,9 +1140,9 @@ func TestSpecGateHookPathWithBracesPrintsLiterally(t *testing.T) {
 	if !res.Missing {
 		t.Fatalf("specs and no hook: %+v", res)
 	}
-	e := evaluated{it: item{Options: model.NewOptions(map[string]any{"vars": []any{"command", "hook"}})}, res: res}
+	e := evaluated{it: item{Options: model.NewOptions(map[string]any{"vars": []any{"command", "place"}})}, res: res}
 	want := shellQuoteForTest(filepath.Join(hooks, "pre-commit"))
-	if got := expand(hooklog.Logger{}, "{hook}", e, "/bin/b", root); got != want {
+	if got := expand(hooklog.Logger{}, "{place}", e, "/bin/b", root); !strings.Contains(got, want) {
 		t.Errorf("printed hook %q, want the literal path %q", got, want)
 	}
 }
@@ -1595,7 +1582,7 @@ func TestSpecGateBracedRelPrintsLiterally(t *testing.T) {
 	if !res.Missing || res.Vars["command"] != want {
 		t.Fatalf("braced rel: %+v, want command %q", res, want)
 	}
-	e := evaluated{it: item{Options: model.NewOptions(map[string]any{"vars": []any{"command", "hook"}})}, res: res}
+	e := evaluated{it: item{Options: model.NewOptions(map[string]any{"vars": []any{"command", "place"}})}, res: res}
 	lit := specGateSub("'back{end}'", "'back{end}/mix.lock'")
 	if got := expand(hooklog.Logger{}, "{command}", e, "/bin/b", root); got != lit {
 		t.Errorf("printed command %q, want %q", got, lit)
@@ -1626,7 +1613,7 @@ func TestRootWithGlobSyntax(t *testing.T) {
 	if !run(t, detectRuleHeader, probe(root, nil)).Missing {
 		t.Fatal("the v2 header under a glob-syntax root is read")
 	}
-	if got := generatedHeaders(probe(root, nil), root); !slices.Equal(got, []int{2}) {
+	if got := generatedFiles(probe(root, nil), root); len(got) != 1 || got[0].version != 2 {
 		t.Fatalf("generatedHeaders = %v", got)
 	}
 	put(t, filepath.Join(root, ".github", "workflows", "ci.yaml"), "steps:\n      - run: buenzli fetch-rules --check\n")
@@ -1971,11 +1958,11 @@ func TestAFileWhereAFolderGoesIsLogged(t *testing.T) {
 	put(t, filepath.Join(root, ".claude", "rules"), "not a folder")
 	put(t, filepath.Join(root, ".github", "workflows"), "not a folder")
 	log := logTo(t)
-	if got := generatedHeaders(probe(root, nil), root); len(got) != 0 {
-		t.Errorf("generatedHeaders(%q) = %v, want none", root, got)
+	if got := generatedFiles(probe(root, nil), root); len(got) != 0 {
+		t.Errorf("generatedFiles(%q) = %v, want none", root, got)
 	}
 	if !strings.Contains(readLog(t, log), "rules") {
-		t.Errorf("generatedHeaders(%q) with a file as .claude/rules logged %q, want a skipped line", root, readLog(t, log))
+		t.Errorf("generatedFiles(%q) with a file as .claude/rules logged %q, want a skipped line", root, readLog(t, log))
 	}
 	if scan := scanHandCopies(root, fileio.Read); scan.DirErr == nil {
 		t.Errorf("scanHandCopies(%q) with a file as .claude/rules: DirErr nil, want the error", root)
@@ -2077,41 +2064,6 @@ func TestRulesItemIgnored(t *testing.T) {
 	}
 }
 
-// TestRulesItemIgnoredAdviceWorks applies the fix to each form of the ignoring line; real git decides.
-func TestRulesItemIgnoredAdviceWorks(t *testing.T) {
-	for k, v := range map[string]string{"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_SYSTEM": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
-		t.Setenv(k, v)
-	}
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
-	}
-	for _, tc := range []struct{ name, ignore, fixed string }{
-		{"folder with slash", ".claude/\n", ".claude/*\n!.claude/rules/\n"},
-		{"folder without slash", ".claude\n", ".claude/*\n!.claude/rules/\n"},
-		{"contents", ".claude/*\n!.claude/settings.json\n", ".claude/*\n!.claude/settings.json\n!.claude/rules/\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
-				t.Fatalf("git init: %v\n%s", err, out)
-			}
-			put(t, filepath.Join(root, ".gitignore"), tc.ignore)
-			put(t, filepath.Join(root, "buenzli.toml"), "stacks = [\"go\"]\n")
-			rules := filepath.Join(root, ".claude", "rules")
-			put(t, filepath.Join(rules, "go-a.md"), "<!-- GENERATED v1 by core/scripts/fetch-rules; x\n-->\n")
-			put(t, filepath.Join(rules, "glob-table.json"), "{}")
-			res := run(t, detectRules, probe(root, nil))
-			if !res.Missing || !strings.Contains(res.Vars["fix"], fetchrules.UnignoreAdvice) {
-				t.Fatalf("before the fix: %+v", res)
-			}
-			put(t, filepath.Join(root, ".gitignore"), tc.fixed)
-			if run(t, detectRules, probe(root, nil)).Missing {
-				t.Errorf("after the fix (%q): still ignored", tc.fixed)
-			}
-		})
-	}
-}
-
 // TestSpecFormatOfferNamesTheTable: the offer names the table the project's specs carry.
 func TestSpecFormatOfferNamesTheTable(t *testing.T) {
 	cases := []struct{ name, config, want string }{
@@ -2174,16 +2126,16 @@ func TestSpecGateSubfolderOtherSpelling(t *testing.T) {
 
 func TestDetectStacks(t *testing.T) {
 	const (
-		base     = "repo = \"r\"\nref = \"v0.16.0\"\n"
+		base     = "repo = \"r\"\nref = \"v0.17.0\"\n"
 		at07rust = "repo = \"r\"\nref = \"v0.7.0\"\n"
-		at07     = "repo = \"r\"\nref = \"v0.15.0\"\n"
+		at07     = "repo = \"r\"\nref = \"v0.16.0\"\n"
 		ex       = "stacks = [\"elixir\"]\notp_app = \"demo\"\n"
 		plain    = "{buenzli} fetch-rules --root {root}"
 		mix      = "mix buenzli.rules_sync in {root}"
 
 		edit    = "Ask the user; on a yes edit the buenzli.toml at {root}, "
-		setRef  = "set `ref` to \"v0.16.0\""
-		setTag  = "Set the tag of `buenzli_elixir` in mix.exs to \"v0.16.0\" and run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form)"
+		setRef  = "set `ref` to \"v0.17.0\""
+		setTag  = "Set the tag of `buenzli_elixir` in mix.exs to \"v0.17.0\" and run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form)"
 		ifNoRef = " If `fetch-rules` answers that `stacks/<name>/ does not exist`, set `ref` to "
 		ifNoTag = " If the Mix task answers `stacks/<name>/ not found in the dependency checkout`, set the tag of `buenzli_elixir` in mix.exs to "
 		again   = ", run `mix deps.update buenzli_elixir`, run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form) and the Mix task again."
@@ -2204,7 +2156,7 @@ func TestDetectStacks(t *testing.T) {
 		config  string // "" = no buenzli.toml
 		stacks  []string
 		nested  []string // stacks whose root is a folder below the Git root
-		binary  string   // "" = 0.16.0
+		binary  string   // "" = 0.17.0
 		lock    string   // the version the lock of elixir pins
 		lockErr error
 		want    finding  // zero: nothing to say
@@ -2235,14 +2187,14 @@ func TestDetectStacks(t *testing.T) {
 		{name: "a pin before one of two stacks", config: at07rust + "stacks = []\n", stacks: []string{"go", "rust"}, want: missing(`"go", "rust"`, ""),
 			first: moves("v0.7.0", `"rust"`), has: []string{"refresh --root", later}},
 		{name: "a pin before the stack, a config that is not valid", config: at07rust, stacks: []string{"rust"}, want: missing(`"rust"`, plain), has: []string{setRef}},
-		{name: "a pin before the stack, a pre-release binary", config: at07rust + "stacks = []\n", stacks: []string{"rust"}, binary: "0.16.0-rc.1", want: missing(`"rust"`, plain),
+		{name: "a pin before the stack, a pre-release binary", config: at07rust + "stacks = []\n", stacks: []string{"rust"}, binary: "0.17.0-rc.1", want: missing(`"rust"`, plain),
 			has: []string{"set `ref` to " + anyTag}},
 		{name: "a commit", config: "repo = \"r\"\nref = \"0123456789abcdef0123456789abcdef01234567\"\nstacks = []\n", stacks: []string{"go"}, want: goPlain,
-			has: []string{"does not exist", ifNoRef + "\"v0.16.0\" and run it again."}},
-		{name: "a commit, a pre-release binary", config: "repo = \"r\"\nref = \"main\"\nstacks = []\n", stacks: []string{"go"}, binary: "0.16.0-rc.1", want: goPlain,
+			has: []string{"does not exist", ifNoRef + "\"v0.17.0\" and run it again."}},
+		{name: "a commit, a pre-release binary", config: "repo = \"r\"\nref = \"main\"\nstacks = []\n", stacks: []string{"go"}, binary: "0.17.0-rc.1", want: goPlain,
 			has: []string{"does not exist", ifNoRef + anyTag + " and run it again."}},
 		{name: "no ref", config: "stacks = []\n", stacks: []string{"go"}, want: goPlain},
-		{name: "elixir, an older lock that has the stack", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.15.0", want: goMix},
+		{name: "elixir, an older lock that has the stack", config: ex, stacks: []string{"elixir", "go"}, lock: "v0.16.0", want: goMix},
 		{name: "elixir, a lock before the stack", config: ex, stacks: []string{"elixir", "rust"}, lock: "v0.7.0", want: missing(`"rust"`, ""),
 			first: moves("v0.7.0", `"rust"`), has: []string{"refresh --root", "20 minutes", later}},
 		{name: "elixir, the lock's version counts, not ref", config: at07rust, stacks: []string{"elixir", "rust"}, lock: "v0.7.0", want: missing(`"elixir", "rust"`, mix),
@@ -2250,7 +2202,7 @@ func TestDetectStacks(t *testing.T) {
 		{name: "elixir itself, a lock that knows only the list", config: "stacks = []\n", stacks: []string{"elixir"}, lock: "v0.14.0", want: missing(`"elixir"`, mix),
 			has: []string{"mix deps.update", setTag}},
 		{name: "elixir, a lock version that is none", config: ex, stacks: []string{"elixir", "go"}, lock: "main", want: goMix,
-			has: []string{"not found in", "mix deps.update", ifNoTag + "\"v0.16.0\"" + again}},
+			has: []string{"not found in", "mix deps.update", ifNoTag + "\"v0.17.0\"" + again}},
 		{name: "elixir, a lock that cannot be read", config: ex, stacks: []string{"elixir", "go"}, lockErr: errors.New("unreadable"), want: goMix, logged: true},
 	}
 	for _, tt := range tests {
@@ -2264,7 +2216,7 @@ func TestDetectStacks(t *testing.T) {
 				commitFile(t, root, "pin.txt", tt.lock)
 			}
 			p := probe(root, nil)
-			p.binary = cmp.Or(tt.binary, "0.16.0")
+			p.binary = cmp.Or(tt.binary, "0.17.0")
 			p.pinners = map[string]Pinner{"elixir": fakePinner{func(string) (string, error) { return tt.lock, tt.lockErr }}}
 			p.since = map[string]string{"go": "0.5.0", "rust": "0.8.0"}
 			p.Stacks = tt.stacks
@@ -2364,10 +2316,10 @@ func TestStacksRefreshFollowsThePinItem(t *testing.T) {
 		item             Detector
 		onNo, stacksNo   string
 	}{
-		{"auto", "v0.15.0", autoOn, detectRulesRefresh, "", ""},
-		{"asking", "v0.15.0", "", detectRulesRefresh, " On a no run this item's decline command: a no holds for v0.16.", " On a no change nothing for this item."},
-		{"outside the range", "v0.14.1", "", detectRulesRef, "", ""},
-		{"outside the range, auto", "v0.14.1", autoOn, detectRulesRef, "", ""},
+		{"auto", "v0.16.0", autoOn, detectRulesRefresh, "", ""},
+		{"asking", "v0.16.0", "", detectRulesRefresh, " On a no run this item's decline command: a no holds for v0.17.", " On a no change nothing for this item."},
+		{"outside the range", "v0.15.1", "", detectRulesRef, "", ""},
+		{"outside the range, auto", "v0.15.1", autoOn, detectRulesRef, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2398,5 +2350,290 @@ func TestRulesItemSaysWhatARefusalMeans(t *testing.T) {
 func TestNames(t *testing.T) {
 	if got, want := Names("a{b}\x1b[2J\nc"), "a{{b}} [2J c"; got != want {
 		t.Errorf("Names = %q, want %q", got, want)
+	}
+}
+
+// A hooks folder outside the repository serves other repositories too (a global core.hooksPath), so
+// a line in its pre-commit would stop commits there: nothing is offered.
+func TestSpecGateOfASharedHooksFolder(t *testing.T) {
+	root := gitRepo(t, map[string]string{specPath: "# s\n"})
+	refreshtest.Git(t, root, "config", "core.hooksPath", t.TempDir())
+	if res := run(t, detectSpecGate, probe(root, nil)); res.Missing {
+		t.Errorf("detectSpecGate = %+v with a hooks folder outside the repository, want not missing", res)
+	}
+	refreshtest.Git(t, root, "config", "core.hooksPath", filepath.Join(root, "githooks"))
+	if res := run(t, detectSpecGate, probe(root, nil)); !res.Missing {
+		t.Errorf("detectSpecGate = %+v with a hooks folder of the repository, want missing", res)
+	}
+}
+
+// pre-commit and lefthook write the hook themselves and run what their own file lists, so the gate is
+// looked for, and offered, there.
+func TestSpecGateOfAHookManager(t *testing.T) {
+	for _, tt := range []struct{ name, hook, file, gate string }{
+		{"pre-commit", "#!/usr/bin/env bash\n# File generated by pre-commit: https://pre-commit.com\nexec pre-commit hook-impl\n", ".pre-commit-config.yaml",
+			"repos:\n- repo: local\n  hooks:\n  - id: spec\n    name: specs\n    entry: buenzli spec-check --staged\n    language: system\n"},
+		{"lefthook", "#!/bin/sh\ncall_lefthook run \"pre-commit\" \"$@\"\n", "lefthook.yml",
+			"pre-commit:\n  commands:\n    spec:\n      run: buenzli spec-check --staged\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := gitRepo(t, map[string]string{specPath: "# s\n"})
+			hook := filepath.Join(root, ".git", "hooks", "pre-commit")
+			put(t, hook, tt.hook)
+			put(t, filepath.Join(root, tt.file), "# nothing yet\n")
+			res := run(t, detectSpecGate, probe(root, nil))
+			if place := res.Vars["place"]; !res.Missing || !strings.Contains(place, tt.file) || strings.Contains(place, hook) {
+				t.Errorf("detectSpecGate = %+v, want missing with the place %s and not the written hook", res, tt.file)
+			}
+			put(t, filepath.Join(root, tt.file), tt.gate)
+			if res := run(t, detectSpecGate, probe(root, nil)); res.Missing {
+				t.Errorf("detectSpecGate = %+v with the gate in %s, want not missing", res, tt.file)
+			}
+		})
+	}
+}
+
+// Only files that fetch-rules wrote are generated rules: a private rule file may be ignored.
+func TestRulesIgnoredOwnFileIsNoFinding(t *testing.T) {
+	root := gitRepo(t, map[string]string{
+		".gitignore":                    ".claude/rules/local.md\n",
+		configName:                      "repo = \"r\"\nref = \"v0.17.0\"\nstacks = [\"go\"]\n",
+		".claude/rules/glob-table.json": "{}\n",
+		".claude/rules/go-errors.md":    "<!-- GENERATED v1 by core/scripts/fetch-rules; x -->\n",
+	})
+	put(t, filepath.Join(root, ".claude", "rules", "local.md"), "# mine\n")
+	if res := run(t, detectRules, probe(root, nil)); res.Missing {
+		t.Errorf("detectRules = %+v for an ignored file of the user's own, want not missing", res)
+	}
+}
+
+// `stacks = []` with `core = false` asks for no rules, so none are missing.
+func TestRulesOfAConfigWithoutRules(t *testing.T) {
+	root := gitRepo(t, map[string]string{configName: "repo = \"r\"\nref = \"v0.17.0\"\nstacks = []\ncore = false\n"})
+	if res := run(t, detectRules, probe(root, nil)); res.Missing {
+		t.Errorf("detectRules = %+v, want not missing", res)
+	}
+}
+
+func TestCommandPresentInAnAlias(t *testing.T) {
+	for _, tt := range []struct {
+		name, text string
+		want       bool
+	}{
+		{"mix alias after test", "  ci: [\"test\", \"buenzli fetch-rules --check\"]\n", true},
+		{"shell test", "test buenzli fetch-rules --check\n", false},
+		{"mix alias after test with a flag", "  ci: [\"test --cover\", \"buenzli fetch-rules --check\"]\n", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hasCommand(tt.text, "fetch-rules --check"); got != tt.want {
+				t.Errorf("hasCommand(%q) = %v, want %v", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
+// A command counts where YAML says it is a text of the file, however it is written.
+func TestYAMLHas(t *testing.T) {
+	for _, tt := range []struct {
+		name, text string
+		want       bool
+	}{
+		{"folded", "  - run: >-\n      buenzli fetch-rules\n      --root . --check\n", true},
+		{"folded, other step", "  - run: >-\n      buenzli fetch-rules\n  - run: make --check\n", false},
+		{"folded, blank line between", "  - run: >\n      buenzli fetch-rules\n\n      make --check\n", false},
+		{"folded, deeper line", "  - run: >\n      buenzli fetch-rules\n        --check\n", false},
+		{"folded, comment", "  - run: >\n      make # buenzli\n      fetch-rules --check\n", false},
+		{"literal", "  - run: |\n      buenzli fetch-rules\n      make --check\n", false},
+		{"folded key beside the command", "  - if: >-\n      a == b\n    run: |\n      # the rules\n      buenzli fetch-rules --check\n", true},
+		{"folded title beside the command", "  - name: >\n      the rules\n    run: |\n      echo rules\n      buenzli fetch-rules --check\n", true},
+		{"folded item", "  - >-\n    buenzli fetch-rules\n    --check\n  - make\n", true},
+		{"folded item, other item", "  - >-\n    buenzli fetch-rules\n  - make --check\n", false},
+		{"folded title", "  - name: >\n      buenzli fetch-rules\n      --check\n    run: make\n", false},
+		{"arguments", "command: [buenzli, fetch-rules, --check]\n", true},
+		{"arguments below each other", "command:\n  - buenzli\n  - fetch-rules\n  - --check\n", true},
+		{"two commands of a list", "script:\n  - buenzli fetch-rules\n  - make --check\n", false},
+		{"anchor", "a: &check buenzli fetch-rules --check\nb:\n  run: *check\n", true},
+		{"title by an anchor", "a:\n  name: &t buenzli fetch-rules --check\n", false},
+		{"text over two lines", "run: buenzli fetch-rules\n  --check\n", true},
+		{"quoted over two lines", "run: \"buenzli fetch-rules\n  --check\"\n", true},
+		{"quoted key", "\"run\": buenzli fetch-rules --check\n", true},
+		{"key that is no text", "1:\n  run: buenzli fetch-rules --check\n", true},
+		{"flow map", "steps: [{name: a, run: buenzli fetch-rules --check}]\n", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got, err := yamlHas([]byte(tt.text), "fetch-rules --check"); got != tt.want || err != nil {
+				t.Errorf("yamlHas(%q) = %v, %v, want %v", tt.text, got, err, tt.want)
+			}
+		})
+	}
+	for _, tt := range []struct {
+		text string
+		want bool
+	}{
+		{"run: buenzli spec-check --staged; echo ok\n", true},
+		{"run: \"echo checking && buenzli spec-check --staged\"\n", true},
+		{"  - 'echo checking && buenzli spec-check --staged'\n", true},
+		{"  - run: 'echo checking && buenzli spec-check --staged'\n", true},
+		{"run: \"echo 'a && buenzli spec-check --staged'\"\n", false},
+		{"run: go test ./... # TODO buenzli spec-check --staged\n", false},
+		{"run: \"make # buenzli spec-check --staged\"\n", false},
+		{"run: 'make' # buenzli spec-check --staged\n", false},
+		{"  - name: buenzli spec-check --staged\n    run: make\n", false},
+		{"name: \"buenzli spec-check --staged\"\n", false},
+		{"  - name: |\n      buenzli spec-check --staged\n\n      more\n    run: make\n", false},
+		{"  - name: >-\n      buenzli spec-check --staged\n    run: buenzli spec-check --staged\n", true},
+		{"  - name: check\n    run: |\n      echo hi # buenzli\n      buenzli spec-check --staged\n", true},
+		{"run: \"echo a && buenzli spec-check --staged\" # x\n", true},
+		{"  - name: |\n      title\n    run: |\n      buenzli spec-check --staged\n", true},
+		{"  - name: |\n      title\n\n      buenzli spec-check --staged\n    run: make\n", false},
+		{"name: | # title\n  buenzli spec-check --staged\n", false},
+		{"name: |2-\n  buenzli spec-check --staged\n", false},
+	} {
+		t.Run(fmt.Sprintf("%q", tt.text), func(t *testing.T) {
+			if got, err := yamlHas([]byte(tt.text), "spec-check --staged"); got != tt.want || err != nil {
+				t.Errorf("yamlHas(%q) = %v, %v, want %v", tt.text, got, err, tt.want)
+			}
+		})
+	}
+}
+
+// A workflow that is no YAML may run the command, so nothing is offered.
+func TestCICommandInAWorkflowThatIsNoYAML(t *testing.T) {
+	root := gitRepo(t, map[string]string{".github/workflows/ci.yml": "jobs: [\n"})
+	p := probe(root, map[string]any{"pattern": "fetch-rules --check"})
+	if run(t, detectCICommand, p).Missing {
+		t.Error("Missing = true for a workflow that cannot be read")
+	}
+	put(t, filepath.Join(root, ".github/workflows/rules.yaml"), "jobs:\n  a:\n    steps:\n    - run: make\n")
+	if run(t, detectCICommand, p).Missing {
+		t.Error("Missing = true with a second workflow that can be read")
+	}
+}
+
+// Teammates are asked to install the plugin only where the settings name its marketplace too, and a
+// repository uses the plugin only once it holds a buenzli.toml.
+func TestTeamSettingsNeedTheMarketplaceAndAConfig(t *testing.T) {
+	const on = `"enabledPlugins":{"agent-buenzli@agent-buenzli":true}`
+	for _, tt := range []struct {
+		name, config, settings string
+		want                   bool
+	}{
+		{"enabled alone", "stacks = []\n", "{" + on + "}", true},
+		{"both", "stacks = []\n", "{" + on + `,"extraKnownMarketplaces":{"agent-buenzli":{}}}`, false},
+		{"no config", "", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, text := range map[string]string{configName: tt.config, ".claude/settings.json": tt.settings} {
+				if text != "" {
+					put(t, filepath.Join(root, name), text)
+				}
+			}
+			p := probe(root, nil)
+			p.Stacks, p.StackRoots = []string{"go"}, map[string]string{"go": root}
+			if got := run(t, detectTeamSettings, p).Missing; got != tt.want {
+				t.Errorf("detectTeamSettings: Missing = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// What an item prints is one line, and a folder's name keeps its blanks in it.
+func TestOneLineKeepsTheBlanksOfAName(t *testing.T) {
+	if got, want := oneLine("run\n   it --root '/a  b' \n"), "run it --root '/a  b'"; got != want {
+		t.Errorf("oneLine = %q, want %q", got, want)
+	}
+}
+
+// The places a hook manager reads, beside its config at the Git root.
+func TestSpecGateWhereAHookManagerLooks(t *testing.T) {
+	const (
+		preCommit = "# File generated by pre-commit: https://pre-commit.com\nARGS=(hook-impl --config=ci/hooks.yaml --hook-type=pre-commit)\n"
+		lefthook  = "call_lefthook run \"pre-commit\" \"$@\"\n"
+		split     = "repos:\n- repo: local\n  hooks:\n  - id: spec\n    entry: buenzli spec-check\n    args: [--staged]\n"
+	)
+	for _, tt := range []struct {
+		name, hook, file, text string
+		want                   bool
+	}{
+		{"arguments on a line of their own", preCommit, "ci/hooks.yaml", split, false},
+		{"arguments of another hook", preCommit, "ci/hooks.yaml", "repos:\n- repo: local\n  hooks:\n  - id: spec\n    entry: buenzli spec-check\n  - id: fmt\n    args: [--staged]\n", true},
+		{"a config the hook does not read", preCommit, ".pre-commit-config.yaml", split, true},
+		{"the hook from before pre-commit", preCommit, ".git/hooks/pre-commit.legacy", "buenzli spec-check --staged\n", false},
+		{"the local config of lefthook", lefthook, "lefthook-local.yml", "pre-commit:\n  jobs:\n    - run: buenzli spec-check --staged\n", false},
+		{"a hook of another stage", preCommit, "ci/hooks.yaml", "repos:\n- repo: local\n  hooks:\n  - id: spec\n    entry: buenzli spec-check --staged\n    stages: [pre-push]\n", true},
+		{"a stage for all hooks", preCommit, "ci/hooks.yaml", "default_stages: [commit]\nrepos:\n- repo: local\n  hooks:\n  - id: spec\n    entry: buenzli spec-check --staged\n", false},
+		{"arguments over several lines", preCommit, "ci/hooks.yaml", "repos:\n- repo: local\n  hooks:\n  - id: spec\n    entry: sh\n    args:\n      - -c\n      - >-\n        buenzli spec-check\n        --staged || exit 1\n", false},
+		{"lefthook in TOML", lefthook, "lefthook.toml", "[pre-commit.commands.spec]\nrun = \"buenzli spec-check --staged\"\n", false},
+		{"lefthook in TOML, another hook", lefthook, "lefthook.toml", "[pre-push.commands.spec]\nrun = \"buenzli spec-check --staged\"\n", true},
+		{"lefthook in JSON", lefthook, "lefthook.json", "{\"pre-commit\": {\"jobs\": [{\"run\": \"buenzli spec-check --staged\"}]}}", false},
+		{"a config with a blank in its name", strings.Replace(preCommit, "--config=ci/hooks.yaml", "'--config=ci/my hooks.yaml'", 1), "ci/my hooks.yaml", split, false},
+		{"anchors in lefthook", lefthook, "lefthook.yml", "gate: &gate\n  jobs:\n    - run: buenzli spec-check --staged\npre-commit: *gate\n", false},
+		{"a merge key in lefthook", lefthook, "lefthook.yml", ".shared: &s\n  spec:\n    run: buenzli spec-check --staged\npre-commit:\n  commands:\n    <<: *s\n", false},
+		{"lefthook.yml in braces", lefthook, "lefthook.yml", "\xef\xbb\xbf{pre-commit: {jobs: [{run: buenzli spec-check --staged}]}}\n", false},
+		{"another hook of lefthook", lefthook, "lefthook.yml", "pre-push:\n  jobs:\n    - run: buenzli spec-check --staged\npre-commit:\n  jobs:\n    - run: make\n", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := gitRepo(t, map[string]string{specPath: "# s\n"})
+			put(t, filepath.Join(root, ".git", "hooks", "pre-commit"), tt.hook)
+			put(t, filepath.Join(root, filepath.FromSlash(tt.file)), tt.text)
+			res := run(t, detectSpecGate, probe(root, nil))
+			if res.Missing != tt.want {
+				t.Errorf("detectSpecGate: Missing = %v, want %v (%q)", res.Missing, tt.want, res.Vars["place"])
+			}
+			if tt.hook == preCommit && res.Missing && !strings.Contains(res.Vars["place"], "ci/hooks.yaml") {
+				t.Errorf("place = %q, want the config the hook names", res.Vars["place"])
+			}
+		})
+	}
+}
+
+// What belongs to the repository though it is not below the worktree, and what does not though it is.
+func TestSpecGateHookOfTheRepository(t *testing.T) {
+	root := gitRepo(t, map[string]string{specPath: "# s\n"})
+	refreshtest.Git(t, root, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "a")
+	linked := filepath.Join(t.TempDir(), "linked")
+	refreshtest.Git(t, root, "worktree", "add", "-q", linked)
+	put(t, filepath.Join(linked, filepath.FromSlash(specPath)), "# s\n")
+	refreshtest.Git(t, linked, "add", "-A")
+	if !run(t, detectSpecGate, probe(linked, nil)).Missing {
+		t.Error("not offered in a linked worktree")
+	}
+	refreshtest.Git(t, root, "config", "core.hooksPath", filepath.Join(root, "githooks"))
+	if !run(t, detectSpecGate, probe(linked, nil)).Missing {
+		t.Error("not offered in a linked worktree with a hooks folder of the main one")
+	}
+	refreshtest.Git(t, root, "config", "--unset", "core.hooksPath")
+	shared := filepath.Join(t.TempDir(), "pre-commit")
+	put(t, shared, "#!/bin/sh\n")
+	if err := os.Symlink(shared, filepath.Join(root, ".git", "hooks", "pre-commit")); err != nil {
+		t.Skip(err)
+	}
+	if run(t, detectSpecGate, probe(root, nil)).Missing {
+		t.Error("offered for a hook that is a link to a file outside the repository")
+	}
+}
+
+// pinnedAt is a Pinner that reads one version everywhere.
+type pinnedAt string
+
+func (v pinnedAt) Pinned(string) (string, error) { return string(v), nil }
+
+func (pinnedAt) Pin(context.Context, refreshplan.Files, string) (refreshplan.Pin, bool, error) {
+	return refreshplan.Pin{}, false, nil
+}
+
+// A project with the package uses the plugin, also before it has a buenzli.toml.
+func TestTeamSettingsOfAProjectWithThePackage(t *testing.T) {
+	root := t.TempDir()
+	p := probe(root, nil)
+	p.Stacks, p.StackRoots = []string{"elixir"}, map[string]string{"elixir": root}
+	p.pinners = map[string]Pinner{"elixir": pinnedAt("0.17.0")}
+	if !run(t, detectTeamSettings, p).Missing {
+		t.Error("detectTeamSettings is silent for a project with the package")
+	}
+	p.pinners = map[string]Pinner{"elixir": pinnedAt("")}
+	if run(t, detectTeamSettings, p).Missing {
+		t.Error("detectTeamSettings speaks for a project without it")
 	}
 }

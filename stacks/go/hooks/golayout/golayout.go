@@ -11,11 +11,15 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/gitrun"
 	"github.com/Che4ter/agent-buenzli/core/go/globs"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 )
 
 // Code is the default code-layer row; stacks/go/rules/errors.md carries the same paths.
@@ -141,9 +145,51 @@ func buildIgnored(line string) bool {
 	return true
 }
 
+// ownProject reports whether dir, a folder below the root of a walk, is a project of its own: a
+// repository or worktree, or a folder with its own buenzli.toml, whose globs are its own.
+func ownProject(dir string) bool {
+	for _, name := range []string{".git", projconfig.Name} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ignoredTimeout bounds the Git call of withoutIgnored.
+const ignoredTimeout = 2 * time.Second
+
+// withoutIgnored drops the files that Git ignores and returns what is left. Without an answer, as
+// outside a repository, nothing is dropped.
+func (l *Layout) withoutIgnored(ctx context.Context, root string) map[string][]string {
+	out, _, code, err := gitrun.Run(ctx, root, []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"}, ignoredTimeout, true)
+	if err != nil || code != 0 {
+		return l.files
+	}
+	ignored := map[string]bool{} // files, and folders with a "/" at the end
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		ignored[name] = true
+	}
+	for dir, files := range l.files {
+		files = slices.DeleteFunc(files, func(file string) bool {
+			for i, r := range file {
+				if r == '/' && ignored[file[:i+1]] {
+					return true
+				}
+			}
+			return ignored[file]
+		})
+		if l.files[dir] = files; len(files) == 0 {
+			delete(l.files, dir)
+		}
+	}
+	return l.files
+}
+
 // Walk lists the package folders under root. A folder is a package folder when one of its .go
 // files is not a test, not generated and not build-ignored. It never enters hidden or "_" folders,
-// testdata, vendor or node_modules. After maxEntries entries it stops with Truncated set.
+// testdata, vendor or node_modules, nor a project of its own (ownProject), and it leaves out the files
+// Git ignores. After maxEntries entries it stops with Truncated set.
 func Walk(ctx context.Context, root string, maxEntries int) (Layout, error) {
 	l := Layout{files: map[string][]string{}, modules: map[string]bool{}}
 	// WalkDir does not enter a root that is itself a symlink, while Lstat(root/go.mod) resolves it.
@@ -155,7 +201,6 @@ func Walk(ctx context.Context, root string, maxEntries int) (Layout, error) {
 		l.modules["."] = true
 	}
 	count := 0
-	mains := map[string]bool{}
 	hasMain := map[string]bool{}
 	notMain := map[string]bool{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -178,7 +223,7 @@ func Walk(ctx context.Context, root string, maxEntries int) (Layout, error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || skipped[name] {
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || skipped[name] || ownProject(p) {
 				return fs.SkipDir
 			}
 			return nil
@@ -200,7 +245,6 @@ func Walk(ctx context.Context, root string, maxEntries int) (Layout, error) {
 		rel = filepath.ToSlash(rel)
 		dir := path.Dir(rel)
 		l.files[dir] = append(l.files[dir], rel)
-		mains[dir] = true
 		if fi.pkg == "main" {
 			if name == "main.go" {
 				hasMain[dir] = true
@@ -213,7 +257,7 @@ func Walk(ctx context.Context, root string, maxEntries int) (Layout, error) {
 	if err != nil {
 		return Layout{}, err
 	}
-	for dir := range mains {
+	for dir := range l.withoutIgnored(ctx, root) {
 		l.Folders = append(l.Folders, dir)
 		if hasMain[dir] && !notMain[dir] {
 			l.MainOnly = append(l.MainOnly, dir)

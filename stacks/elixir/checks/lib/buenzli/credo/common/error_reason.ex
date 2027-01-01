@@ -3,8 +3,9 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   # Whether an error variable is proven to hold an atom (`:enoent`, `:timeout`), where printing it
   # leaks no row data. Shared by NoRawErrorInLogger and the flash check.
   #
-  # The innermost enclosing clause that binds the variable decides (a rebinding shadows an outer
-  # proof); no binding clause means not proven. A clause proves it by:
+  # The code is one that `Bindings.resolve/1` read: a variable is asked for by its node, and what
+  # is meant is its binding, never another one of the same name. The clause that binds it decides;
+  # one bound in a body (`v = expr`) is not proven. A clause proves it by:
   #
   # - a guard `is_atom(v)`, `is_nil(v)`, `is_boolean(v)`, `v in [:a, :b]` or `v in ~w(a b)a`,
   #   `v == :a` (`and` needs one side, `or` both sides),
@@ -13,21 +14,19 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   #   pattern variable the guard proves (`other when is_atom(other) ->`).
   #
   # A `<-` clause of `with` and `for` binds for the clauses after it and the body (read as a
-  # nested clause, so a `<-` rebinding shadows a proof).
-  #
-  # Limit: a rebinding in a body (`v = expr`) is not seen.
+  # nested clause).
   #
   # `safe_bound?/4` is the second proof: the variable's innermost binding clause binds it as
   # `{:error, v}` and every call the clause matches against is a remote call to a module of the
   # check's `safe_reason_calls:` (such as `File`, whose reasons are posix atoms). The calls a
   # clause matches against: the subject of `case <call> do` (a pipe's last call), the right side
   # of a `<-` generator of `with` (not `for`: its elements come from an enumerable), and for an
-  # `else` clause of `with` the right side of every `<-`. A `=` in the clause body that binds the
-  # variable again voids this proof.
+  # `else` clause of `with` the right side of every `<-`.
   #
   # `carries_values?/3` is the opposite question: whether the clause that binds the variable says
   # that it holds an exception, an exit reason or a changeset, which carry values by their nature.
 
+  alias Buenzli.Credo.Common.Bindings
   alias Buenzli.Credo.Common.Calls
 
   @defs [:def, :defp, :defmacro, :defmacrop]
@@ -37,10 +36,12 @@ defmodule Buenzli.Credo.Common.ErrorReason do
 
   @doc """
   True when the innermost one of the `binders` (enclosing clauses, innermost first, as `reduce/3`
-  hands them over) that binds the variable `name`, or is a `case` clause on it, proves it an atom.
+  hands them over) that binds the variable `var`, or is a `case` clause on it, proves it an atom.
   """
-  @spec atom_bound?([Macro.t()], atom()) :: boolean()
-  def atom_bound?(binders, name) when is_list(binders) and is_atom(name) do
+  @spec atom_bound?([Macro.t()], Macro.t()) :: boolean()
+  def atom_bound?(binders, var) when is_list(binders) do
+    name = key(var)
+
     Enum.find_value(binders, false, fn binder ->
       case verdict(binder, name) do
         :skip -> nil
@@ -51,24 +52,26 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   end
 
   @doc """
-  True when the innermost one of the `binders` that binds the variable `name` binds it as
-  `{:error, name}` and every call it matches against (see the module comment) is a remote call to
+  True when the innermost one of the `binders` that binds the variable `var` binds it as
+  `{:error, var}` and every call it matches against (see the module comment) is a remote call to
   one of `modules` (full names; an entry also covers the modules under it, `File` covers
   `File.Stream`, never `FileStore`; a `{module, fun}` entry covers that module's function
   only). `aliases` is the file's table (`Aliases.aliases/1`).
   """
-  @spec safe_bound?([Macro.t()], atom(), [String.t() | {String.t(), atom()}], map()) :: boolean()
-  def safe_bound?(_binders, _name, [], _aliases), do: false
+  @spec safe_bound?([Macro.t()], Macro.t(), [String.t() | {String.t(), atom()}], map()) ::
+          boolean()
+  def safe_bound?(_binders, _var, [], _aliases), do: false
 
-  def safe_bound?(binders, name, modules, aliases) when is_list(binders) and is_atom(name) do
+  def safe_bound?(binders, var, modules, aliases) when is_list(binders) do
+    name = key(var)
+
     case Enum.find(binders, &binds_name?(&1, name)) do
-      {:->, meta, [args, body]} ->
+      {:->, meta, [args, _body]} ->
         {patterns, _guard} = split_guard(args)
         sources = Keyword.get(meta, :error_source, [])
 
         sources != [] and Enum.any?(patterns, &error_pair?(&1, name)) and
-          Enum.all?(sources, &safe_call?(&1, modules, aliases)) and
-          not rebinds?(body, name)
+          Enum.all?(sources, &safe_call?(&1, modules, aliases))
 
       _ ->
         false
@@ -76,7 +79,7 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   end
 
   @doc """
-  True when the code says that the variable `name` holds an exception, an exit reason or a
+  True when the code says that the variable `var` holds an exception, an exit reason or a
   changeset. The innermost one of the `binders` that binds it decides:
 
   - a `rescue` or `catch` clause,
@@ -88,18 +91,17 @@ defmodule Buenzli.Credo.Common.ErrorReason do
 
   `aliases` is the file's table (`Aliases.aliases/1`).
   """
-  @spec carries_values?([Macro.t()], atom(), map()) :: boolean()
-  def carries_values?(binders, name, aliases) when is_list(binders) and is_atom(name),
-    do: holds_value?(binders, name, {aliases, []})
+  @spec carries_values?([Macro.t()], Macro.t(), map()) :: boolean()
+  def carries_values?(binders, var, aliases) when is_list(binders),
+    do: holds_value?(binders, key(var), aliases)
 
-  # `seen` are the names already asked for: `a = b` and `b = a` would ask forever.
-  defp holds_value?([], _name, _ctx), do: false
+  defp holds_value?([], _name, _aliases), do: false
 
-  defp holds_value?([binder | outer] = binders, name, {aliases, seen} = ctx) do
+  defp holds_value?([binder | outer] = binders, name, aliases) do
     cond do
-      assigned_value?(binder, binders, name, {aliases, [name | seen]}) -> true
-      binds_name?(binder, name) -> binds_value?(binder, outer, name, ctx)
-      true -> holds_value?(outer, name, ctx)
+      assigned_value?(binder, binders, name, aliases) -> true
+      binds_name?(binder, name) -> binds_value?(binder, outer, name, aliases)
+      true -> holds_value?(outer, name, aliases)
     end
   end
 
@@ -111,8 +113,9 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   @spec judged_inspects(Macro.t(), map()) :: MapSet.t()
   def judged_inspects(ast, aliases) do
     reduce(ast, MapSet.new(), fn
-      {:inspect, meta, [{name, _, ctx}]}, binders, acc when is_atom(name) and is_atom(ctx) ->
-        if name in names() and judged?(binders, name, aliases),
+      {:inspect, meta, [{name, _, ctx} = var]}, binders, acc
+      when is_atom(name) and is_atom(ctx) ->
+        if name in names() and judged?(binders, var, aliases),
           do: MapSet.put(acc, site(meta)),
           else: acc
 
@@ -124,45 +127,41 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   @doc "Where a node stands, `{line, column}`."
   def site(meta), do: {meta[:line], meta[:column]}
 
-  defp judged?(binders, name, aliases) do
-    name == :changeset or atom_bound?(binders, name) or
-      safe_bound?(binders, name, ["File"], aliases) or carries_values?(binders, name, aliases)
+  defp judged?(binders, {name, _, _} = var, aliases) do
+    name == :changeset or atom_bound?(binders, var) or
+      safe_bound?(binders, var, ["File"], aliases) or carries_values?(binders, var, aliases)
   end
 
-  defp binds_value?({:->, meta, [args, _body]}, outer, name, {aliases, _seen} = ctx) do
+  defp binds_value?({:->, meta, [args, _body]}, outer, name, aliases) do
     {patterns, guard} = split_guard(args)
 
     Keyword.has_key?(meta, :raised) or exception_guard?(guard, name) or
       value_pattern?(patterns, name, aliases) or
       (meta[:case_subject] != nil and Enum.any?(patterns, &whole?(&1, name)) and
-         holds_value?(outer, meta[:case_subject], ctx))
+         holds_value?(outer, meta[:case_subject], aliases))
   end
 
-  defp binds_value?({_def, _, [head, _body]}, _outer, name, {aliases, _seen}) do
+  defp binds_value?({_def, _, [head, _body]}, _outer, name, aliases) do
     {patterns, guard} = split_head(head)
     exception_guard?(guard, name) or value_pattern?(patterns, name, aliases)
   end
 
   # `name = v` in the body of the clause, with a `v` that holds one there.
-  defp assigned_value?({_kind, _, [_head, body]}, binders, name, ctx) do
-    {_ast, found} =
-      Macro.prewalk(body, false, fn
-        {:=, _, [{^name, _, var_ctx}, value]} = node, acc when is_atom(var_ctx) ->
-          {node, acc or value?(value, binders, ctx)}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    found
+  defp assigned_value?({_kind, _, [_head, body]}, binders, name, aliases) do
+    body
+    |> Macro.prewalker()
+    |> Enum.any?(fn
+      {:=, _, [left, value]} -> var?(left, name) and value?(value, binders, aliases)
+      _node -> false
+    end)
   end
 
-  defp value?({other, _, var_ctx}, binders, {_aliases, seen} = ctx)
-       when is_atom(other) and is_atom(var_ctx),
-       do: other not in seen and holds_value?(binders, other, ctx)
-
-  defp value?(call, _binders, {aliases, _seen}),
-    do: Calls.target(call, aliases) == {"Exception", :normalize}
+  defp value?(value, binders, aliases) do
+    case key(value) do
+      nil -> Calls.target(value, aliases) == {"Exception", :normalize}
+      name -> holds_value?(binders, name, aliases)
+    end
+  end
 
   # The pattern binds the whole value: `name`, `%Mod{} = name`.
   defp whole?({:=, _, [left, right]}, name), do: whole?(left, name) or whole?(right, name)
@@ -184,11 +183,11 @@ defmodule Buenzli.Credo.Common.ErrorReason do
     found
   end
 
-  defp value_vars({:exit, reason}, _aliases), do: Calls.pattern_vars(reason)
-  defp value_vars({:{}, _, [:EXIT, _pid, reason]}, _aliases), do: Calls.pattern_vars(reason)
+  defp value_vars({:exit, reason}, _aliases), do: Bindings.bound(reason)
+  defp value_vars({:{}, _, [:EXIT, _pid, reason]}, _aliases), do: Bindings.bound(reason)
 
   defp value_vars({:{}, _, [:DOWN, _ref, _type, _object, reason]}, _aliases),
-    do: Calls.pattern_vars(reason)
+    do: Bindings.bound(reason)
 
   defp value_vars({:=, _, [left, right]}, aliases) do
     cond do
@@ -213,8 +212,7 @@ defmodule Buenzli.Credo.Common.ErrorReason do
 
   defp value_struct?(_pattern, _aliases), do: false
 
-  defp own_name({name, _, ctx}) when is_atom(name) and is_atom(ctx), do: [name]
-  defp own_name(_pattern), do: []
+  defp own_name(pattern), do: List.wrap(key(pattern))
 
   @doc """
   The `safe_reason_calls:` entries as full module names: a module atom (`File`) becomes its name
@@ -241,18 +239,6 @@ defmodule Buenzli.Credo.Common.ErrorReason do
 
   def safe_modules!(other),
     do: raise(ArgumentError, "safe_reason_calls: #{inspect(other)} is no list")
-
-  # A `name = expr` (or a pattern binding `name` on the left of `=`) anywhere in the clause body:
-  # the binding the proof is about may be shadowed, so the proof does not hold.
-  defp rebinds?(body, name) do
-    {_ast, found} =
-      Macro.prewalk(body, false, fn
-        {:=, _, [lhs, _rhs]} = node, acc -> {node, acc or name in Calls.pattern_vars(lhs)}
-        node, acc -> {node, acc}
-      end)
-
-    found
-  end
 
   defp binds_name?({:->, _, [args, _body]}, name) when is_list(args) do
     {patterns, _guard} = split_guard(args)
@@ -316,7 +302,7 @@ defmodule Buenzli.Credo.Common.ErrorReason do
     tagged =
       Enum.map(clauses, fn
         {:->, cmeta, [args, body]} ->
-          {:->, [{:case_subject, name}, {:error_source, [subject]} | cmeta], [args, body]}
+          {:->, [{:case_subject, key(subject)}, {:error_source, [subject]} | cmeta], [args, body]}
 
         other ->
           other
@@ -419,8 +405,8 @@ defmodule Buenzli.Credo.Common.ErrorReason do
       is_atom(pattern) ->
         :yes
 
-      match?({name, _, ctx} when is_atom(name) and is_atom(ctx), pattern) ->
-        var_case(pattern, guard)
+      guard_proves?(guard, key(pattern)) ->
+        :yes
 
       true ->
         :skip
@@ -428,8 +414,6 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   end
 
   defp case_clause(_patterns, _guard), do: :skip
-
-  defp var_case({var, _, _}, guard), do: if(guard_proves?(guard, var), do: :yes, else: :skip)
 
   defp split_guard(args) do
     case List.last(args) do
@@ -450,7 +434,7 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   defp split_head({_fun, _, args}) when is_list(args), do: {args, nil}
   defp split_head(_other), do: {[], nil}
 
-  defp binds?(patterns, name), do: Enum.any?(patterns, &(name in Calls.pattern_vars(&1)))
+  defp binds?(patterns, name), do: Enum.any?(patterns, &(name in Bindings.bound(&1)))
 
   # `v = :a` or `:a = v`, anywhere in the pattern.
   defp pattern_proves?(pattern, name) do
@@ -489,6 +473,10 @@ defmodule Buenzli.Credo.Common.ErrorReason do
   defp atoms?({:sigil_w, _, [{:<<>>, _, _}, [?a]]}), do: true
   defp atoms?(_), do: false
 
-  defp var?({name, _, ctx}, name) when is_atom(ctx), do: true
-  defp var?(_ast, _name), do: false
+  defp var?(node, name), do: name != nil and key(node) == name
+
+  # What tells a variable from every other one: its binding. One that nothing binds (an assign in
+  # a template) goes by its name.
+  defp key({name, _, ctx} = var) when is_atom(name) and is_atom(ctx), do: Bindings.id(var) || name
+  defp key(_node), do: nil
 end

@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/Che4ter/agent-buenzli/core/go/internal/fakegit"
+	"github.com/Che4ter/agent-buenzli/core/go/projconfig"
 	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
 	"github.com/Che4ter/agent-buenzli/core/go/refreshbranch"
 )
@@ -334,5 +335,44 @@ func TestFiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The default branch holds the pin and the refresh branch is gone: taking that branch in is the way,
+// except where this branch has it already and moved the pin back.
+func TestInDefaultBranch(t *testing.T) {
+	root := refreshtest.FixtureWith(t, map[string]string{projconfig.Name: ref("v0.15.0")})
+	refreshtest.Git(t, root, "branch", "-M", "main")
+	refreshtest.Git(t, root, "branch", "work")
+	put(t, filepath.Join(root, projconfig.Name), ref("v0.16.0"))
+	commit(t, root, projconfig.Name)
+	refreshtest.Git(t, root, "checkout", "-q", "work")
+	r := Request{Top: root, To: "v0.16.0", WorkTree: root, Local: true}
+	if p := Make(t.Context(), r); p.State != Ready {
+		t.Errorf("Make = state %v, want Ready: the command runs here", p.State)
+	}
+	older := r
+	older.To = "v0.15.1" // main is past it
+	if p := Make(t.Context(), older).InDefaultBranch(t.Context(), older); p.State != Merged {
+		t.Errorf("InDefaultBranch to an older release = state %v, want Merged", p.State)
+	}
+	put(t, filepath.Join(root, projconfig.Name), ref("v0.15.2"))
+	if p := Make(t.Context(), r).InDefaultBranch(t.Context(), r); p.State != Uncommitted {
+		t.Errorf("InDefaultBranch = state %v with an uncommitted pin, which Git would not merge over; want Uncommitted", p.State)
+	}
+	put(t, filepath.Join(root, projconfig.Name), ref("v0.15.0"))
+	if p := Make(t.Context(), r).InDefaultBranch(t.Context(), r); p.State != Merged || p.Into != "main" || p.Err != nil {
+		t.Errorf("InDefaultBranch = state %v, into %q, %v; want Merged into main", p.State, p.Into, p.Err)
+	}
+	refreshtest.Git(t, root, "branch", "buenzli") // keeps Git from making the branch, which nobody needs
+	if p := Make(t.Context(), r).InDefaultBranch(t.Context(), r); p.State != Merged {
+		t.Errorf("InDefaultBranch = state %v with a branch in the way, want Merged", p.State)
+	}
+	refreshtest.Git(t, root, "branch", "-D", "buenzli")
+	refreshtest.Git(t, root, "merge", "-q", "main")
+	put(t, filepath.Join(root, projconfig.Name), ref("v0.15.0"))
+	commit(t, root, projconfig.Name)
+	if p := Make(t.Context(), r).InDefaultBranch(t.Context(), r); p.State != Ready || p.Err != nil {
+		t.Errorf("InDefaultBranch = state %v, %v after this branch moved the pin back; want Ready", p.State, p.Err)
 	}
 }

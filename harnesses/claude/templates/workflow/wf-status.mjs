@@ -9,10 +9,13 @@
 //     step itself, so the script passes the head an agent returned wherever it has one and uses "@" only as a fallback,
 //     and for "gate_start", which it waits for: the head before a gate must come from git (exit 2 when git cannot tell).
 //     The shas of a field "commits" are written in full, so records compare whatever length an agent returned.
-//   node wf-status.mjs resume <status.json> <plan id> <branch> <repo>
+//   node wf-status.mjs resume <status.json> <plan id> <branch> <repo> [<slug> <integration branch>]
 //     Prints one JSON line: what a fresh launch may skip, verified against git
 //     (task commits whose subject starts "<plan id> Task <n>:" on <branch> or on the task's lane branch,
 //     recorded heads still ancestors). The plan review counts as done only with verdict pass or owner.
+//     "other_branch" names the branch of another plan that used this id before ("" = none): the ledger is then not this
+//     plan's, and nothing in it may be skipped for it. "merged_before": the ledger has a merge, and <branch> has no task
+//     commit that the integration branch lacks; when <branch> is not the merged one, it is a new one under a used id.
 //     "unreviewed" lists the commits to review before the merge: those of an "unreviewed" record without a later
 //     "reviewed" one, and, since an agent that died reported nothing, every commit on <branch> after the last reviewed
 //     head that changes more than Markdown and belongs to no task (a task's own review reads those), and what
@@ -29,7 +32,7 @@
 //   node wf-status.mjs fold <status.json>
 //     Prints the folded status (debugging).
 import { appendFileSync, readFileSync, readdirSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 const [cmd, statusPath, ...rest] = process.argv.slice(2)
@@ -51,6 +54,7 @@ const git = (repo, ...a) => {
     return null
   }
 }
+const cut = (text, max) => (text.length > max ? `${text.slice(0, max)} (cut, ${text.length - max} more characters)` : text)
 const isAncestor = (repo, a, b) => git(repo, 'merge-base', '--is-ancestor', a, b) !== null
 // Anchored subject match, so plan "P1" never matches commits of a plan "XP1" (basic regexp, id escaped).
 const escapeBre = (x) => String(x).replace(/[.[\]*^$\\]/g, '\\$&')
@@ -221,7 +225,7 @@ if (cmd === 'append') {
 } else if (cmd === 'fold') {
   console.log(JSON.stringify(fold(readLog().recs), null, 2))
 } else if (cmd === 'resume') {
-  const [plan, branch, repo] = rest
+  const [plan, branch, repo, own_slug, integration] = rest
   const { recs, invalid } = readLog()
   if (!recs.length) {
     console.log(JSON.stringify({ found: false, invalid }))
@@ -229,6 +233,12 @@ if (cmd === 'append') {
   }
   const s = fold(recs)
   const head = git(repo, 'rev-parse', branch)
+  // A setup or parked record names the branch; one of before 0.17 may hold only the worktree, a folder named by the slug.
+  const named = recs.findLast((r) => (r?.step === 'setup' || r?.step === 'parked') && (r.branch || r.wt))
+  const slug = named && !named.branch ? basename(String(named.wt)) : ''
+  const other_branch = !named || named.branch === branch || (slug && slug === basename(own_slug || branch)) ? '' : named.branch || slug
+  const merged_before = !!(s.steps.merge && integration) &&
+    git(repo, 'log', `${integration}..${branch}`, '--basic-regexp', `--grep=^${escapeBre(plan)} Task `, '--format=%H', '-n', '1') === ''
   const done = []
   const impl_on_branch = []
   const impl_in_lane = []
@@ -263,6 +273,8 @@ if (cmd === 'append') {
       found: true,
       invalid,
       head,
+      other_branch,
+      merged_before,
       chain_valid: !!(head && s.last_head && s.last_head === head && s.post.length),
       gate_head: s.gate_head,
       gate_owed: s.gate_owed,
@@ -270,7 +282,8 @@ if (cmd === 'append') {
       unreviewed: [...new Set([...openCommits(repo, s, branch), ...sinceReviewed(repo, s, plan, branch)])],
       reviewed: s.reviewed,
       steps_done: [...pre, ...s.post],
-      parked_why: s.steps.parked ? s.steps.parked.why || '' : '',
+      // A small agent copies this line; the whole reason is in the ledger, and `parked` prints it.
+      parked_why: s.steps.parked ? cut(s.steps.parked.why || '', 300) : '',
       plan_review: pr ? { verdict: pr.verdict || '', plan_blob: pr.plan_blob || '' } : null,
       done,
       impl_on_branch,

@@ -25,9 +25,9 @@ it, for the whole machine; with --for only while the plugin has that minor versi
 forgets every recorded no (both stores); with an item only that item's records (every root), with an item and
 --root only its record for that root (--root alone is a usage error). Both write one file in the
 plugin data folder (--data-dir, else the folder the harness gives the plugin), creating the
-folder. Without a data folder the no is kept in .claude/buenzli-setup-declines under the project
-folder (--project-dir, else the project root of the working directory), which a later session
-reads too; git-ignore that file (it holds local paths, and a committed machine record would
+folder. Without a data folder the no is kept in .claude/buenzli-setup-declines of the project
+(--project-dir, else the project of --root, else that of the working directory; in its main
+worktree), which a later session reads too; git-ignore that file (it holds local paths, and a committed machine record would
 silence that item for every clone). reset also clears that file always, so a reset leaves no
 recorded no behind. reset with --project-dir and without --data-dir is meant for the project file
 alone and leaves the plugin's store as it is. Otherwise, when no data folder is known (a
@@ -99,7 +99,14 @@ func setupCmd(ctx context.Context, args []string, stacks map[string]setup.Detect
 	}
 	if dataDir == "" || projectDir != "" || verb == "reset" {
 		if projectDir == "" {
-			start, top := project.Resolve(ctx, ".")
+			from := "."
+			if verb == "decline" && root != "" {
+				if info, err := os.Stat(root); filepath.IsAbs(root) && (err != nil || !info.IsDir()) {
+					return setupFail(stderr, "--root: %s is no folder", root)
+				}
+				from = root
+			}
+			start, top := project.Resolve(ctx, from)
 			projectDir = top
 			if projectDir == "" {
 				projectDir = start
@@ -188,13 +195,16 @@ func setupDecline(positional []string, root, minor, dataDir, projectDir string, 
 		return setupFail(stderr, "%s", msg)
 	}
 	var err error
-	where := ""
+	where, scope := "", "on this machine"
 	if minor != "" {
 		where = ", while the plugin is " + minor
 	}
 	if dataDir != "" {
 		_, err = setup.Decline(dataDir, item, root, minor)
 	} else {
+		// The main worktree's file counts in every worktree.
+		folders := setup.FallbackFolders(projectDir)
+		projectDir, scope = folders[len(folders)-1], "in this project"
 		_, err = setup.DeclineFallback(projectDir, item, root, minor)
 		where += " (kept in " + filepath.Join(projectDir, filepath.FromSlash(setup.FallbackFile)) + "; add it to .gitignore)"
 	}
@@ -202,7 +212,7 @@ func setupDecline(positional []string, root, minor, dataDir, projectDir string, 
 		return storeFail(stderr, "decline", err)
 	}
 	if root == "" {
-		fmt.Fprintf(stdout, "declined %s on this machine%s\n", item, where)
+		fmt.Fprintf(stdout, "declined %s %s%s\n", item, scope, where)
 	} else {
 		fmt.Fprintf(stdout, "declined %s for %s%s\n", item, root, where)
 	}

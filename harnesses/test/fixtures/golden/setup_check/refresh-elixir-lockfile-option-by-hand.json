@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/mix.exs",
-      "text": "defmodule MyApp.MixProject do\n  def project, do: [app: :my_app, lockfile: \"../mix.lock\"]\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.15.0\"}]\nend\n"
+      "text": "defmodule MyApp.MixProject do\n  def project, do: [app: :my_app, lockfile: \"../mix.lock\"]\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.16.0\"}]\nend\n"
     },
     {
       "write": "@PROJECT@/buenzli.toml",
@@ -25,7 +25,7 @@
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.15.0\", depth: 1]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.16.0\", depth: 1]},\n}\n"
     },
     {
       "git": [
@@ -57,7 +57,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "- buenzli_elixir is pinned to v0.15.0; this plugin is v@VERSION@. Fix: Ask the user one question: move the rules to v@VERSION@? `buenzli refresh` cannot do it here: mix.exs has the option lockfile:, so Mix may work outside the temporary copy of the project. On a yes, by hand: set tag: \"v@VERSION@\" on the :buenzli_elixir dependency in mix.exs, in place of any ref:, branch: or path:; run `mix deps.update buenzli_elixir` and `mix deps.get`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form); run `mix buenzli.rules_sync`; read the diff of mix.lock: only the entry buenzli_elixir should differ; commit mix.exs, mix.lock, buenzli.toml and .claude/rules/. On a no run this item's decline command: a no holds for v0.16. Decline: @LAUNCHER_Q@ setup decline elixir.rules_refresh --root @PROJECT_Q@ --for v0.16"
+            "- buenzli_elixir is pinned to v0.16.0; this plugin is v@VERSION@. Fix: Ask the user one question: move the rules to v@VERSION@? `buenzli refresh` cannot do it here: mix.exs has the option lockfile:, so Mix may work outside the temporary copy of the project. On a yes, by hand: set tag: \"v@VERSION@\" on the :buenzli_elixir dependency in mix.exs, in place of any ref:, branch: or path:; run `mix deps.update buenzli_elixir` and `mix deps.get`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form); run `mix buenzli.rules_sync`; read the diff of mix.lock: only the entry buenzli_elixir should differ; commit mix.exs, mix.lock, buenzli.toml and .claude/rules/. On a no run this item's decline command: a no holds for v0.17. Decline: @LAUNCHER_Q@ setup decline elixir.rules_refresh --root @PROJECT_Q@ --for v0.17"
           ],
           "not_contains": [
             " refresh --root",

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Che4ter/agent-buenzli/core/go/fileio"
+	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
@@ -111,8 +112,8 @@ func TestCLINoDataDirKeepsTheDeclineInTheProject(t *testing.T) {
 	t.Setenv("PLUGIN_DATA", "")
 	proj := t.TempDir()
 	code, out, errb := runSetup(t, "decline", "core.a", "--project-dir", proj)
-	if code != 0 || errb != "" || !strings.Contains(out, "declined core.a on this machine (kept in ") {
-		t.Fatalf("Main(setup decline core.a --project-dir %s) = %d, %q, %q; want 0, \"declined core.a on this machine (kept in …\", no stderr", proj, code, out, errb)
+	if code != 0 || errb != "" || !strings.Contains(out, "declined core.a in this project (kept in ") {
+		t.Fatalf("Main(setup decline core.a --project-dir %s) = %d, %q, %q; want 0, \"declined core.a in this project (kept in …\", no stderr", proj, code, out, errb)
 	}
 	if _, err := os.Stat(filepath.Join(proj, ".claude", "buenzli-setup-declines")); err != nil {
 		t.Errorf("no fallback file: %v", err)
@@ -258,8 +259,8 @@ func TestCLIResetInALinkedWorktree(t *testing.T) {
 	t.Setenv("CLAUDE_PLUGIN_DATA", "")
 	t.Setenv("PLUGIN_DATA", "")
 	for _, dir := range []string{main, worktree} {
-		if code, _, errb := runSetup(t, "decline", "core.a", "--project-dir", dir); code != 0 {
-			t.Fatalf("decline in %s: %d %q", dir, code, errb)
+		if _, err := setup.DeclineFallback(dir, "core.a", "", ""); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if code, out, errb := runSetup(t, "reset"); code != 0 || !strings.HasPrefix(out, "forgot 2 declined items\n") {
@@ -458,5 +459,54 @@ func TestDeclineRefusesAnUnknownItem(t *testing.T) {
 				t.Errorf("Main(%q) = %d, stderr %q; want %d", args, code, errb.String(), want)
 			}
 		})
+	}
+}
+
+// Without a data folder a no is kept in the project that --root names, in its main worktree, so that
+// it holds in every worktree and nowhere else.
+func TestDeclineWithoutDataFolderGoesToTheProjectOfTheRoot(t *testing.T) {
+	t.Setenv("CLAUDE_PLUGIN_DATA", "")
+	t.Setenv("PLUGIN_DATA", "")
+	kept := filepath.FromSlash(setup.FallbackFile)
+	main := refreshtest.Fixture(t)
+	linked := filepath.Join(t.TempDir(), "second")
+	refreshtest.Git(t, main, "worktree", "add", "-q", linked)
+	for name, args := range map[string][]string{
+		"root":        {"--root", main},
+		"linked root": {"--root", linked},
+		"project dir": {"--project-dir", linked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			here := t.TempDir()
+			t.Chdir(here)
+			code, out, errb := runSetup(t, append([]string{"decline", "core.a"}, args...)...)
+			if code != 0 {
+				t.Fatalf("Main(setup decline core.a %q) = %d, %q", args, code, errb)
+			}
+			if _, err := os.Stat(filepath.Join(main, kept)); err != nil {
+				t.Errorf("the no is not in the main worktree: %v (stdout %q)", err, out)
+			}
+			for _, folder := range []string{here, linked} {
+				if _, err := os.Stat(filepath.Join(folder, kept)); err == nil {
+					t.Errorf("the no is kept in %s", folder)
+				}
+			}
+			if err := os.Remove(filepath.Join(main, kept)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A folder that is not there is a mistake in the command, not a project to make.
+func TestDeclineForAMissingFolder(t *testing.T) {
+	t.Setenv("CLAUDE_PLUGIN_DATA", "")
+	t.Setenv("PLUGIN_DATA", "")
+	missing := filepath.Join(t.TempDir(), "nowhere")
+	if code, out, errb := runSetup(t, "decline", "core.a", "--root", missing); code != 2 || !strings.Contains(errb, "nowhere") {
+		t.Errorf("Main(setup decline core.a --root %s) = %d, %q, %q; want 2 and the folder named", missing, code, out, errb)
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Error("the folder was made")
 	}
 }

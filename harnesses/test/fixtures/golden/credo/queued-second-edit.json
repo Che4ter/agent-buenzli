@@ -65,7 +65,7 @@
           }
         ],
         "files": {
-          "@HOME@/second-out": "",
+          "@HOME@/second-out": "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Not checked by Credo (another check of this project was running; what it finds there is told to its agent): lib/demo_app/b.ex\"}}\n",
           "_build/.credo-hook.pending": ""
         }
       }

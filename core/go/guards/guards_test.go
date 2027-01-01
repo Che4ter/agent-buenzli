@@ -906,11 +906,21 @@ func TestPathsByFolderIdentity(t *testing.T) {
 	only(t, "XDG variable read", hits(t, root, files, regexp.MustCompile(`Getenv\("XDG_`)), nil)
 }
 
-// tomlDecodes are "file:line" of every use of a decoding function of the TOML library in files,
-// under any import name, and of a dot import of it.
-func tomlDecodes(t *testing.T, root string, files []string) []string {
+// The libraries that decode a config file: their import path, package name and decoding functions.
+var (
+	tomlLib = library{"github.com/BurntSushi/toml", "toml", []string{"Decode", "DecodeFile", "DecodeFS", "DecodeReader", "NewDecoder", "Unmarshal"}}
+	yamlLib = library{"go.yaml.in/yaml/v4", "yaml", []string{"Load", "NewDecoder", "NewLoader", "Unmarshal"}}
+)
+
+type library struct {
+	path, name string
+	decoders   []string
+}
+
+// decodes are "file:line" of every use of a decoding function of lib in files, under any import name,
+// and of a dot import of it.
+func decodes(t *testing.T, root string, files []string, lib library) []string {
 	t.Helper()
-	decoders := []string{"Decode", "DecodeFile", "DecodeFS", "DecodeReader", "NewDecoder", "Unmarshal"}
 	var out []string
 	fset := token.NewFileSet()
 	for _, rel := range files {
@@ -921,10 +931,10 @@ func tomlDecodes(t *testing.T, root string, files []string) []string {
 		hit := func(n ast.Node) { out = append(out, rel+":"+strconv.Itoa(fset.Position(n.Pos()).Line)) }
 		name := ""
 		for _, imp := range f.Imports {
-			if imp.Path.Value != `"github.com/BurntSushi/toml"` {
+			if imp.Path.Value != strconv.Quote(lib.path) {
 				continue
 			}
-			name = "toml"
+			name = lib.name
 			if imp.Name != nil {
 				name = imp.Name.Name
 			}
@@ -933,7 +943,7 @@ func tomlDecodes(t *testing.T, root string, files []string) []string {
 			}
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && slices.Contains(decoders, sel.Sel.Name) {
+			if sel, ok := n.(*ast.SelectorExpr); ok && slices.Contains(lib.decoders, sel.Sel.Name) {
 				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == name {
 					hit(sel)
 				}
@@ -944,15 +954,16 @@ func tomlDecodes(t *testing.T, root string, files []string) []string {
 	return out
 }
 
-// TestOnlyTomlfileDecodes: TOML text is decoded through core/go/tomlfile, which refuses a text that
-// costs the library too much memory; a test may decode a file of this repository itself.
-func TestOnlyTomlfileDecodes(t *testing.T) {
+// TestDecodesWithLimits: TOML and YAML text is decoded through core/go/tomlfile and core/go/yamlfile,
+// which refuse a text that costs the library too much; a test may decode a file of this repository itself.
+func TestDecodesWithLimits(t *testing.T) {
 	root := repoRoot(t)
 	files := goFiles(t, root, false, "core", "stacks", "harnesses", "scripts")
-	only(t, "TOML decoded without limits", tomlDecodes(t, root, files), map[string]string{"core/go/tomlfile/tomlfile.go": "the helper itself"})
+	only(t, "TOML decoded without limits", decodes(t, root, files, tomlLib), map[string]string{"core/go/tomlfile/tomlfile.go": "the helper itself"})
+	only(t, "YAML decoded without limits", decodes(t, root, files, yamlLib), map[string]string{"core/go/yamlfile/yamlfile.go": "the helper itself"})
 }
 
-func TestTomlDecodesReadsImports(t *testing.T) {
+func TestDecodesReadsImports(t *testing.T) {
 	const lib = `"github.com/BurntSushi/toml"`
 	for _, tc := range []struct {
 		name, src string
@@ -969,8 +980,8 @@ func TestTomlDecodesReadsImports(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(tc.src), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got := tomlDecodes(t, dir, []string{"x.go"}); !slices.Equal(got, tc.want) {
-				t.Errorf("tomlDecodes(%q) = %q, want %q", tc.src, got, tc.want)
+			if got := decodes(t, dir, []string{"x.go"}, tomlLib); !slices.Equal(got, tc.want) {
+				t.Errorf("decodes(%q) = %q, want %q", tc.src, got, tc.want)
 			}
 		})
 	}

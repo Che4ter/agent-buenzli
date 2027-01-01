@@ -19,161 +19,6 @@ import (
 	"github.com/Che4ter/agent-buenzli/core/go/speccheck"
 )
 
-var (
-	envAssign = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-)
-
-// wrappers are words that may stand before the command word without being it (YAML list dash and
-// `key:` words, env assignments and these runners).
-var wrappers = map[string]bool{"-": true, "exec": true, "sudo": true, "time": true, "env": true, "command": true,
-	"then": true, "do": true, "if": true, "elif": true, "else": true, "!": true}
-
-// notRunning are command words whose arguments are not run: a line that only prints or searches
-// text holding the command does not have the command.
-var notRunning = map[string]bool{"echo": true, "printf": true, "cat": true, "grep": true, "egrep": true,
-	"fgrep": true, "rg": true, "sed": true, "awk": true, "head": true, "tail": true, "less": true, "man": true,
-	"which": true, "type": true, "test": true, "[": true}
-
-// commandPresent is the one matcher of "this file runs that command" (the CI items and the spec
-// gate). A line whose first non-space character is # is skipped, every other line ends at a # that
-// follows a blank outside quotes, and the value of a `name:` key (a step's title, also as a block
-// scalar) is skipped. What is left is cut into command segments at &&, ||, ; and |; in one segment
-// the words (quotes, brackets, parentheses and commas trimmed) must hold tokens as whole words in
-// order, so `--check` is not `--checksum` and `spec-check` is not `spec-checker`; other words may
-// stand between them (flags). The segment's command word, the first word that is not a YAML `-` or `key:`, an env assignment or one of
-// wrappers, must not be one of notRunning (`echo spec-check`). Mix aliases and YAML put the
-// command inside a list or after `run:`, so no stricter command-position rule is used.
-func commandPresent(text string, tokens []string) bool {
-	if len(tokens) == 0 {
-		return false
-	}
-	text = strings.NewReplacer("\\\r\n", " ", "\\\n", " ").Replace(text) // a continued line is one line
-	title := -1                                                          // the column of a `name:` key whose block scalar is being skipped
-	for _, line := range strings.Split(text, "\n") {
-		trimmed := strings.TrimLeft(line, " \t")
-		if title >= 0 && (strings.TrimSpace(line) == "" || len(line)-len(trimmed) > title) {
-			continue
-		}
-		title = -1
-		if strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if m := nameKey.FindStringSubmatch(line); m != nil {
-			if blockHeader.MatchString(m[2]) {
-				title = len(m[1])
-			}
-			continue
-		}
-		// cut twice: a quoted YAML scalar holds a shell line with comments of its own
-		for _, seg := range splitSegments(CutComment(unquoteScalar(CutComment(line)))) {
-			if segmentHas(seg, tokens) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-var (
-	// nameKey is a line `name: value` or `- name: value`: the text before the key, and the value.
-	nameKey = regexp.MustCompile(`^(\s*(?:-\s+)?)name:(?:\s+(.*))?$`)
-	// blockHeader is a value that opens a YAML block scalar (`|`, `>-`, `|2`).
-	blockHeader = regexp.MustCompile(`^[|>][0-9+-]*\s*(?:#.*)?$`)
-)
-
-// CutComment is line up to the first # that follows a blank outside single and double quotes (a
-// backslash escapes the next character outside single quotes).
-func CutComment(line string) string {
-	quote := byte(0)
-	for i := 0; i < len(line); i++ {
-		switch c := line[i]; {
-		case c == '\\' && quote != '\'':
-			i++
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '\'' || c == '"':
-			quote = c
-		case c == '#' && i > 0 && (line[i-1] == ' ' || line[i-1] == '\t'):
-			return line[:i]
-		}
-	}
-	return line
-}
-
-// yamlScalar is a line `key: "value"`, `- 'value'` or `- key: "value"` whose whole value is quoted.
-var yamlScalar = regexp.MustCompile(`^(\s*(?:-\s+)*(?:[A-Za-z0-9_.-]+:\s+)?)(?:"([^"]*)"|'([^']*)')\s*$`)
-
-// unquoteScalar drops the quotes of a YAML value that is the whole value of a key or list item,
-// so `run: "echo a && buenzli fetch-rules --check"` is cut at && like the unquoted form; a quote
-// inside a command line (`echo "a | b"`) stays.
-func unquoteScalar(line string) string {
-	m := yamlScalar.FindStringSubmatch(line)
-	if m == nil || strings.TrimSpace(m[1]) == "" {
-		return line
-	}
-	return m[1] + m[2] + m[3]
-}
-
-// splitSegments cuts a line at &&, ||, ; and | outside single and double quotes (a backslash
-// escapes the next character outside single quotes).
-func splitSegments(line string) []string {
-	var segs []string
-	start, quote := 0, byte(0)
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		switch {
-		case quote != 0:
-			if c == '\\' && quote == '"' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-		case c == '\\':
-			i++
-		case c == '\'' || c == '"':
-			quote = c
-		case c == ';' || c == '|' || (c == '&' && i+1 < len(line) && line[i+1] == '&'):
-			segs = append(segs, line[start:i])
-			if (c == '|' || c == '&') && i+1 < len(line) && line[i+1] == c {
-				i++
-			}
-			start = i + 1
-		}
-	}
-	return append(segs, line[start:])
-}
-
-func segmentHas(seg string, tokens []string) bool {
-	var words []string
-	for _, w := range strings.Fields(seg) {
-		if w = strings.Trim(w, "\"'()[]{},"); w != "" {
-			words = append(words, w)
-		}
-	}
-	i := 0
-	for i < len(words) && (wrappers[words[i]] || envAssign.MatchString(words[i]) || strings.HasSuffix(words[i], ":")) {
-		i++
-	}
-	if i < len(words) && notRunning[filepath.Base(words[i])] {
-		return false
-	}
-	next := 0
-	for _, w := range words {
-		if w == tokens[next] {
-			if next++; next == len(tokens) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// hasCommand: commandPresent for a whitespace-separated pattern
-// (`buenzli fetch-rules --root . --check` has `fetch-rules --check`).
-func hasCommand(text, pattern string) bool { return commandPresent(text, strings.Fields(pattern)) }
-
 // CICommand is the shared logic of the CI items (core.ci_command), for stack detectors that gate it.
 func CICommand(ctx context.Context, p Probe) (Result, error) { return detectCICommand(ctx, p) }
 
@@ -240,7 +85,18 @@ func detectCICommand(_ context.Context, p Probe) (Result, error) {
 			unread = true
 			continue
 		}
-		if hasCommand(string(data), pattern) {
+		found := false
+		if ext := filepath.Ext(path); ext == ".yml" || ext == ".yaml" {
+			found, err = yamlHas(data, pattern)
+		} else {
+			found = hasCommand(string(data), pattern)
+		}
+		if err != nil {
+			skipFile(p, path, err)
+			unread = true
+			continue
+		}
+		if found {
 			return Result{Root: root}, nil
 		}
 	}
@@ -271,7 +127,9 @@ const specGateTimeout = 4 * time.Second
 // worktrees) does not run the spec check. The item root is the Git toplevel: a gate is per
 // repository. The globs ([spec] of buenzli.toml, else the defaults) are read from the root the
 // gate runs on: the Elixir root when there is one, else the toplevel. The hook file is read up to
-// HeaderBytes; an unreadable hook or spec list is an error (skipped), never "missing".
+// HeaderBytes; an unreadable hook or spec list is an error (skipped), never "missing". Nothing is
+// offered for a hooks folder outside the repository, which other repositories use too (a global
+// core.hooksPath), and a hook that a manager wrote is the manager's: its config is looked at and named.
 func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 	top := p.Top
 	if top == "" {
@@ -327,16 +185,65 @@ func detectSpecGate(ctx context.Context, p Probe) (Result, error) {
 		dir = filepath.Dir(dir)
 	}
 	hook := filepath.Join(dir, "pre-commit")
+	own, err := ofRepository(ctx, top, hook)
+	if err != nil {
+		return Result{}, err
+	}
 	data, err := fileio.Read(hook, HeaderBytes)
 	switch {
 	case fileio.IsNotExist(err, hook):
 	case err != nil:
 		return Result{}, err
-	case commandPresent(string(data), []string{"spec-check", "--staged"}) ||
-		commandPresent(string(data), []string{"buenzli.spec_check", "--staged"}):
+	case hasSpecGate(string(data)):
 		return Result{Root: top}, nil
 	}
-	return Result{Missing: true, Root: top, Vars: map[string]string{"command": command, "hook": Literal(sh.quote(hook)), "note": note}}, nil
+	if !own {
+		return Result{Root: top}, nil
+	}
+	place := "create or edit " + Literal(sh.quote(hook)) + " (when creating it, start it with #!/bin/sh and make it executable; " +
+		"when it exists, keep its content and add the line before its last command)"
+	if m := managerOf(data); m != nil {
+		file, commands, err := m.runs(top, hook, data)
+		if err != nil {
+			return Result{}, err
+		}
+		if slices.ContainsFunc(commands, hasSpecGate) {
+			return Result{Root: top}, nil
+		}
+		place = m.name + " writes that hook, so leave the hook as it is and edit " + file + ": " + m.how
+	}
+	return Result{Missing: true, Root: top, Vars: map[string]string{"command": command, "place": place, "note": note}}, nil
+}
+
+// hasSpecGate reports whether script runs the spec check on what is staged, in either form.
+func hasSpecGate(script string) bool {
+	return hasCommand(script, "spec-check --staged") || hasCommand(script, "buenzli.spec_check --staged")
+}
+
+// ofRepository reports whether the hook belongs to the repository at top alone: with links resolved it
+// is in the worktree, in the repository's Git folder or in the main worktree.
+func ofRepository(ctx context.Context, top, hook string) (bool, error) {
+	out, _, code, err := gitrun.Run(ctx, top, []string{"rev-parse", "--git-common-dir"}, specGateTimeout, false)
+	if err != nil {
+		return false, err
+	}
+	common := strings.TrimSpace(string(out))
+	if code != 0 || common == "" {
+		return false, fmt.Errorf("git rev-parse --git-common-dir failed (exit %d)", code)
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(top, filepath.FromSlash(common))
+	}
+	folders := []string{top, common}
+	if filepath.Base(common) == ".git" {
+		folders = append(folders, filepath.Dir(common))
+	}
+	for _, folder := range folders {
+		if _, ok := project.Rel(fileio.Lenient(folder), fileio.Lenient(hook)); ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func isRegular(path string) bool {

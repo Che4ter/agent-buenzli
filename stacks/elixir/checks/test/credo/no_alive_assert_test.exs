@@ -101,8 +101,8 @@ defmodule Buenzli.Credo.NoAliveAssertTest do
           "assert Sample.alive?(pid)",
           "assert alive?(pid)",
           "assert pid == self()",
-          # not the line before
-          "alive = Process.alive?(pid)\nflush()\nassert alive",
+          # bound again in between
+          "alive = Process.alive?(pid)\nalive = ready?(alive)\nassert alive",
           # another variable
           "alive = Process.alive?(pid)\nassert ready",
           # bound to something else

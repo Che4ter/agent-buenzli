@@ -3,6 +3,7 @@ package fetchrules
 import (
 	"cmp"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -163,6 +164,46 @@ func (t *texts) overlay(name string) string {
 		return ""
 	}
 	return house
+}
+
+// takeOverlays returns the files of the project that have a part in planned, its overlays and the own
+// rules that replace one, and a note for each overlay that no file of planned takes. Such a text is
+// loaded nowhere, so its rules replace none. An overlay that is taken can name it by its path: then it
+// is a text to look up and needs no note. A folder below .claude/rules is loaded as it is.
+func (t *texts) takeOverlays(planned []plannedFile) (notes, sources []string) {
+	if t.req != nil && !strings.HasPrefix(t.houseDir, outDir+"/") {
+		taken := map[string]bool{}
+		var loaded strings.Builder // the text of the overlays that are taken
+		for _, f := range planned {
+			if house := t.overlay(f.name); f.isElixir() && house != "" {
+				taken[house] = true
+				sources = append(sources, house)
+				if text, err := readText(filepath.Join(t.root, filepath.FromSlash(house))); err == nil { // else the build tells of it
+					loaded.WriteString(text)
+				}
+			}
+		}
+		unused := map[string]bool{}
+		// a folder that cannot be read is told of by unknown
+		_ = fs.WalkDir(os.DirFS(t.root), t.houseDir, func(file string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() || !strings.HasSuffix(file, ".md") || taken[file] {
+				return nil
+			}
+			unused[file] = true
+			if path.Base(file) != "README.md" && !strings.Contains(loaded.String(), file) { // that one is meant for people
+				notes = append(notes, fmt.Sprintf("warning: no generated file takes %s, so its text is loaded nowhere: give it the name of an Elixir rule file that is generated here, or name it as `house` of one in [overrides] of %s. Rules of your own can stand in a file of their own in %s", file, projconfig.Name, outDir))
+			}
+			return nil
+		})
+		t.own = slices.DeleteFunc(t.own, func(r ownrules.Rule) bool { return unused[r.File] })
+		t.replaced = ownrules.Replaced(t.own)
+	}
+	for _, r := range t.own {
+		if !slices.Contains(sources, r.File) {
+			sources = append(sources, r.File)
+		}
+	}
+	return notes, sources
 }
 
 // withoutComment is the body of a playbook file without the HTML comment it may start with.

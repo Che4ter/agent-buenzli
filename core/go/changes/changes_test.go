@@ -2,6 +2,7 @@ package changes
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -647,4 +648,157 @@ func TestLinesSinceHeadOfAFileWithoutDiff(t *testing.T) {
 		got, all, err := LinesSinceHead(t.Context(), root, filepath.Join(root, file), 5*time.Second)
 		wantLines(t, got, all, err, want)
 	}
+}
+
+// Settings of the user that widen a hunk or change what a line is do not change the lines.
+func TestUserSettingsCannotWidenHunks(t *testing.T) {
+	root := repo(t, map[string]string{"a.ex": numbered(20), ".gitattributes": "*.ex diff=double\n"})
+	gitIn(t, root, "config", "diff.interHunkContext", "20")
+	gitIn(t, root, "config", "diff.double.textconv", "sed p")
+	t.Setenv("GIT_DIFF_OPTS", "-u20")
+	path := filepath.Join(root, "a.ex")
+	write(t, path, strings.NewReplacer("line 3\n", "three\n", "line 9\n", "nine\n").Replace(numbered(20)))
+	lines, all, err := LinesSinceHead(t.Context(), root, path, 10*time.Second)
+	wantLines(t, lines, all, err, set(3, 9))
+}
+
+// While a merge or a cherry-pick is concluded, what the other commit brings is not changed here.
+func TestLinesOfTheOtherCommitAreNotChanged(t *testing.T) {
+	for _, command := range []string{"merge", "cherry-pick"} {
+		t.Run(command, func(t *testing.T) {
+			root := repo(t, map[string]string{"a.ex": numbered(9), "both.ex": numbered(9)})
+			gitIn(t, root, "checkout", "-q", "-b", "other")
+			write(t, filepath.Join(root, "a.ex"), strings.Replace(numbered(9), "line 2\n", "theirs\n", 1))
+			write(t, filepath.Join(root, "new.ex"), numbered(3))
+			write(t, filepath.Join(root, "both.ex"), strings.Replace(numbered(9), "line 5\n", "theirs\n", 1))
+			gitIn(t, root, "add", "-A")
+			gitIn(t, root, "commit", "-qm", "other")
+			gitIn(t, root, "checkout", "-q", "-")
+			write(t, filepath.Join(root, "both.ex"), strings.Replace(numbered(9), "line 5\n", "ours\n", 1))
+			gitIn(t, root, "commit", "-qam", "ours")
+			if err := exec.Command("git", "-C", root, command, "other").Run(); err == nil {
+				t.Fatalf("git %s met no conflict", command)
+			}
+			write(t, filepath.Join(root, "both.ex"), strings.Replace(numbered(9), "line 5\n", "ours\ntheirs\nresolved\n", 1))
+			write(t, filepath.Join(root, "new.ex"), "first\n"+numbered(3))
+			for name, want := range map[string]map[int]bool{"a.ex": set(), "both.ex": set(7), "new.ex": set(1)} {
+				lines, all, err := LinesSinceHead(t.Context(), root, filepath.Join(root, name), 10*time.Second)
+				if err != nil || all || !equalSet(lines, want) {
+					t.Errorf("%s: lines %v, all %v, %v; want %v", name, lines, all, err, want)
+				}
+			}
+			gitIn(t, root, "add", "-A") // the same once the conflict is marked as resolved
+			lines, all, err := LinesSinceHead(t.Context(), root, filepath.Join(root, "both.ex"), 10*time.Second)
+			wantLines(t, lines, all, err, set(7))
+		})
+	}
+}
+
+// A file moved without Git is compared with the one that is gone, before anybody adds it.
+func TestLinesSinceHeadOfAFileMovedWithoutGit(t *testing.T) {
+	root := repo(t, map[string]string{"pkg/a.ex": numbered(9), "pkg/b.ex": "x\ny\n", "pkg/c.exs": numbered(9)})
+	move := func(from, to, text string) string {
+		t.Helper()
+		if err := os.Remove(filepath.Join(root, from)); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(root, to), text)
+		return filepath.Join(root, to)
+	}
+	copied := filepath.Join(root, "pkg/copy.ex")
+	write(t, copied, numbered(9))
+	lines, all, err := LinesSinceHead(t.Context(), root, copied, 10*time.Second)
+	wantAll(t, lines, all, err)               // nothing is gone: a new file
+	if err := os.Remove(copied); err != nil { // else Git takes it for what became of a.ex
+		t.Fatal(err)
+	}
+	other := move("pkg/a.ex", "lib/other.ex", strings.Replace(numbered(9), "line 4\n", "four\nline 1\n", 1))
+	lines, all, err = LinesSinceHead(t.Context(), root, other, 10*time.Second)
+	wantLines(t, lines, all, err, set(4, 5))
+	lines, all, err = LinesSinceHead(t.Context(), root, move("pkg/b.ex", "pkg/else.ex", "one\ntwo\nthree\n"), 10*time.Second)
+	wantAll(t, lines, all, err) // not like the one that is gone
+}
+
+// A line that only changed its place in a file moved without Git is an added one, as in any other file.
+func TestLinesSinceHeadOfALineMovedInAMovedFile(t *testing.T) {
+	root := repo(t, map[string]string{"old.ex": numbered(20)})
+	if err := os.Remove(filepath.Join(root, "old.ex")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "fresh.ex")
+	write(t, path, strings.NewReplacer("line 3\n", "", "line 15\n", "line 15\nline 3\n").Replace(numbered(20)))
+	lines, all, err := LinesSinceHead(t.Context(), root, path, 10*time.Second)
+	wantLines(t, lines, all, err, set(15))
+}
+
+// A folder moved without Git: each file is found at the cost of one question, and nothing of the
+// repository is written.
+func TestLinesSinceHeadOfAMovedFolder(t *testing.T) {
+	files := map[string]string{"keep.ex": "keep\n", "gone.ex": "gone\n"}
+	for i := range 100 {
+		files[fmt.Sprintf("old/f%d.ex", i)] = fmt.Sprintf("file %d\n", i) + numbered(20)
+	}
+	root := repo(t, files)
+	state := func() string {
+		t.Helper()
+		index, err := os.ReadFile(filepath.Join(root, ".git", "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		objects, err := exec.Command("git", "-C", root, "count-objects", "-v").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%x\n%s", sha256.Sum256(index), objects)
+	}
+	before := state()
+	if err := os.Mkdir(filepath.Join(root, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "old"), filepath.Join(root, "lib", "new")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "init", "-q", "lib/nested.ex") // a repository inside is not this one's
+	write(t, filepath.Join(root, "lib/new/f7.ex"), "file 7\n"+numbered(20)+"added\n")
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakegit.Install(t, fakegit.Rule{Sub: "--raw", Log: calls})
+	lookup := Lookup{limit: time.Minute}
+	for i := range 100 {
+		want := set()
+		if i == 7 {
+			want = set(22)
+		}
+		lines, all, err := lookup.LinesSinceHead(t.Context(), root, filepath.Join(root, "lib", "new", fmt.Sprintf("f%d.ex", i)), time.Minute)
+		if err != nil || all || !equalSet(lines, want) {
+			t.Errorf("f%d.ex: lines %v, all %v, %v; want %v", i, lines, all, err, want)
+		}
+	}
+	if n := callsIn(t, calls); n > 2 {
+		t.Errorf("git was asked %d times what moved, want at most twice", n)
+	}
+	if after := state(); after != before {
+		t.Errorf("the repository changed: %s, before: %s", after, before)
+	}
+}
+
+// What the other commit brings into a file that this side renamed is not changed here either.
+func TestLinesOfTheOtherCommitInARenamedFile(t *testing.T) {
+	root := repo(t, map[string]string{"a.ex": numbered(20), "both.ex": numbered(9)})
+	gitIn(t, root, "checkout", "-q", "-b", "other")
+	write(t, filepath.Join(root, "a.ex"), strings.Replace(numbered(20), "line 2\n", "theirs\n", 1))
+	write(t, filepath.Join(root, "both.ex"), strings.Replace(numbered(9), "line 5\n", "theirs\n", 1))
+	gitIn(t, root, "commit", "-qam", "other")
+	gitIn(t, root, "checkout", "-q", "-")
+	gitIn(t, root, "mv", "a.ex", "b.ex")
+	write(t, filepath.Join(root, "both.ex"), strings.Replace(numbered(9), "line 5\n", "ours\n", 1))
+	gitIn(t, root, "commit", "-qam", "ours")
+	if err := exec.Command("git", "-C", root, "merge", "other").Run(); err == nil {
+		t.Fatal("git merge met no conflict")
+	}
+	path := filepath.Join(root, "b.ex")
+	lines, all, err := LinesSinceHead(t.Context(), root, path, 10*time.Second)
+	wantLines(t, lines, all, err, set())
+	write(t, path, strings.NewReplacer("line 2\n", "theirs\n", "line 9\n", "nine\n").Replace(numbered(20)))
+	lines, all, err = LinesSinceHead(t.Context(), root, path, 10*time.Second)
+	wantLines(t, lines, all, err, set(9))
 }

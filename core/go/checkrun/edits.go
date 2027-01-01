@@ -2,9 +2,13 @@ package checkrun
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -28,18 +32,41 @@ const (
 	maxMargin = 5 * time.Second
 )
 
+// whyBusy is the reason of files that the run of the lock's holder checks.
+const whyBusy = "another check of this project was running; what it finds there is told to its agent"
+
+// ownerMark is what owner puts before a path in the queue.
+var ownerMark = regexp.MustCompile(`^[0-9a-f]{16} `)
+
+// owner marks a path in the queue as left by the agent of ev: 16 hex digits and a blank; "" for an
+// event without a session.
+func owner(ev model.Event) string {
+	if ev.SessionID == "" {
+		return ""
+	}
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []string{ev.SessionID, ev.AgentID}))
+	return hex.EncodeToString(sum[:8]) + " "
+}
+
+// owned is the path of an entry of the queue and the mark of who left it, "" for an entry without one.
+func owned(entry string) (path, by string) {
+	by = ownerMark.FindString(entry)
+	return entry[len(by):], by
+}
+
 // Edits is c as the hook of the post_edit and post_shell events: it checks the files that the tool
 // call changed, those below the project root, on the lines it changed.
 //
 // With a Lock, one run at a time checks a unit. A run that finds it busy leaves its files in the
 // unit's queue, and the run that holds it checks those too before it ends, by what differs from HEAD.
+// What it finds in a file that another agent left there is told as such and blocks nobody.
 func (c Check) Edits() model.Handler {
 	return func(ctx context.Context, ev model.Event, env model.HookEnv) (model.Decision, error) {
 		if ev.Kind != model.PostEdit && ev.Kind != model.PostShell {
 			return model.Decision{}, nil
 		}
 		r := c.newRun(ev, env)
-		r.edits = map[string]model.EditedFile{}
+		r.edits, r.others = map[string]model.EditedFile{}, map[string]string{}
 		files := r.edited(ctx)
 		if len(files) == 0 {
 			return model.Decision{}, nil
@@ -174,7 +201,14 @@ func (r *run) take(ctx context.Context, u Unit, lock, queue string, pb *projlock
 	once, cancelOnce := context.WithTimeout(ctx, 0) // one attempt, no wait
 	defer cancelOnce()
 	release, got, err = projlock.Acquire(once, lock)
-	return release, err == nil && got
+	if err != nil || !got {
+		// Each file on its own: silence about the second one would read as clean.
+		for _, f := range u.Files {
+			r.gaps = append(r.gaps, r.job.Once(f, whyBusy, r.job.Name(f)))
+		}
+		return nil, false
+	}
+	return release, true
 }
 
 // enqueue leaves files in the queue of the unit u for the next run, for the reason why in the log;
@@ -187,7 +221,11 @@ func (r *run) enqueue(ctx context.Context, u Unit, queue string, files []string,
 	err := pb.Run(ctx, putBackWait, func(qctx context.Context) error {
 		var errs []error
 		for _, f := range files {
-			if err := projlock.Enqueue(qctx, queue, f); err != nil {
+			by, left := r.others[fileio.Real(f)]
+			if !left {
+				by = owner(r.ev)
+			}
+			if err := projlock.Enqueue(qctx, queue, by+f); err != nil {
 				failed, errs = append(failed, f), append(errs, err)
 			}
 		}
@@ -218,11 +256,23 @@ func (r *run) drain(ctx context.Context, u Unit, queue string, known []string) (
 	if err != nil {
 		r.logError(ctx, "drain", err, map[string]any{"unit": u.Root})
 	}
-	for _, path := range queued {
+	for _, entry := range queued {
+		path, by := owned(entry)
 		if rel, ok := project.Rel(u.Root, path); ok { // left there under another name of the folder
 			path = filepath.Join(u.Root, filepath.FromSlash(rel))
 		}
-		delete(r.edits, fileio.Real(path))
+		real := fileio.Real(path)
+		e, edited := r.edits[real]
+		switch {
+		case by == owner(r.ev) || edited || slices.Contains(known, path):
+			delete(r.others, real)
+		case !slices.Contains(files, path):
+			r.others[real] = by
+		}
+		if edited {
+			e.ByDiff = true
+			r.edits[real] = e
+		}
 		if slices.Contains(known, path) || slices.Contains(files, path) || !r.wants(path) || !fileio.IsFile(path) {
 			continue
 		}
@@ -231,7 +281,7 @@ func (r *run) drain(ctx context.Context, u Unit, queue string, known []string) (
 			continue
 		}
 		files = append(files, path)
-		if real := fileio.Real(path); r.files[real] == (changed{}) {
+		if r.files[real] == (changed{}) {
 			r.files[real] = changed{top: r.gitFolder(u.Root, path), path: path}
 		}
 	}

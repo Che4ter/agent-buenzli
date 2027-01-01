@@ -21,7 +21,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/.claude/rules/go-a.md",
@@ -37,7 +37,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = true\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = true\n"
     },
     {
       "git": [
@@ -69,7 +69,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.15.0; this plugin is v@VERSION@. Fix: [refresh] auto is set: without asking first, run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. Tell the user that it ran.",
+            "buenzli.toml pins v0.16.0; this plugin is v@VERSION@. Fix: [refresh] auto is set: without asking first, run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves the pin to v@VERSION@ and commits it with the rules on a new branch; the merge is the user's decision. If the command refuses or fails, give the user its reason and steps and do not run it again in this session. Tell the user that it ran.",
             "setup decline core.rules_refresh --root"
           ],
           "not_contains": [
@@ -156,7 +156,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = \"yes\"\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = \"yes\"\n"
         },
         {
           "git": [

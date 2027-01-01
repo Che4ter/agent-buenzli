@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/.claude/rules/go-a.md",
@@ -96,7 +96,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.3.1; this plugin supports 0.15 to 0.16. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again.",
+            "buenzli.toml pins v0.3.1; this plugin supports 0.16 to 0.17. Fix: Tell the user: \"the branch buenzli/refresh-v@VERSION@ waits for your merge\". Do not run the refresh again.",
             "setup decline core.rules_ref --root"
           ],
           "not_contains": [
@@ -118,7 +118,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = true\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n\n[refresh]\nauto = true\n"
         },
         {
           "git": [

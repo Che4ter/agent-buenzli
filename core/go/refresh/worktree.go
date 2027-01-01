@@ -16,6 +16,13 @@ import (
 // package does for its temp folders: 2 s, src/testing/testing.go, removeAll).
 const removeWait = 2 * time.Second
 
+// worktreeTries bounds how often a `git worktree` call that failed is made. Two at the same moment in
+// one repository can disturb each other: the removal of the last worktree deletes .git/worktrees, in
+// which an add is about to make its entry, and a removal reads the half-made entry of an add. Two
+// loops of add and remove side by side met it in 11 of 7274 rounds (Git 2.98.0), so a third failure
+// in a row has another reason.
+const worktreeTries = 3
+
 // worktree is the temporary worktree of one refresh.
 type worktree struct {
 	top repository // the user's worktree
@@ -40,10 +47,27 @@ func addWorktree(ctx context.Context, top repository, commit, tempDir string) (w
 		return worktree{}, fmt.Errorf("make a temp folder: %w", err)
 	}
 	w := worktree{top: top, tmp: tmp, dir: filepath.Join(tmp, "wt")}
-	if _, err := top.git(context.WithoutCancel(ctx), "worktree", "add", "--detach", "--no-checkout", w.dir, commit); err != nil {
+	if err := w.register(ctx, "add", "--detach", "--no-checkout", w.dir, commit); err != nil {
 		return worktree{}, errors.Join(fmt.Errorf("add a temporary worktree: %w", err), removeAll(tmp))
 	}
 	return w, nil
+}
+
+// register is `git worktree <args>`, which adds or removes the entry of w, and is made again when it
+// fails (worktreeTries), but not after a timeout. At that moment w.dir holds nothing of use: an add
+// has not finished, or remove has emptied it.
+func (w worktree) register(ctx context.Context, args ...string) error {
+	ctx = context.WithoutCancel(ctx)
+	for try := 1; ; try++ {
+		_, err := w.top.git(ctx, append([]string{"worktree"}, args...)...)
+		if err == nil || try == worktreeTries || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if rerr := removeAll(w.dir); rerr != nil {
+			return errors.Join(err, rerr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // open asks the worktree for its hooks: before the first call in it, and again once the project's
@@ -70,7 +94,7 @@ func (w worktree) checkOut(ctx context.Context) error {
 // the parent folder must still be there.
 func (w worktree) remove(ctx context.Context) error {
 	dirErr := removeAll(w.dir)
-	_, gitErr := w.top.git(context.WithoutCancel(ctx), "worktree", "remove", w.dir)
+	gitErr := w.register(ctx, "remove", w.dir)
 	if err := errors.Join(dirErr, gitErr, removeAll(w.tmp)); err != nil {
 		return fmt.Errorf("remove the temporary worktree %s: %w", w.dir, err)
 	}

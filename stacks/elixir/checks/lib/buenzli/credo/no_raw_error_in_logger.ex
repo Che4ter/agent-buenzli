@@ -45,6 +45,7 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Bindings
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ErrorReason
   alias Credo.IssueMeta
@@ -56,7 +57,10 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
   @impl true
   def run(%Credo.SourceFile{} = source_file, params \\ []) do
     issue_meta = IssueMeta.for(source_file, params)
-    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
+
+    {ast, _bindings} =
+      source_file |> Credo.SourceFile.ast() |> Calls.unpipe() |> Bindings.resolve()
+
     describe = Params.get(params, :describe, __MODULE__)
     modules = params |> Params.get(:safe_reason_calls, __MODULE__) |> ErrorReason.safe_modules!()
     all? = Params.get(params, :error_reasons, __MODULE__)
@@ -96,7 +100,7 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
 
   defp raw_error({:inspect, meta, [{name, _, vctx} = arg]} = ast, acc, ctx)
        when name in @error_names and is_atom(vctx) do
-    if atom_var?(arg, ctx) or not reported?(name, ctx),
+    if atom_var?(arg, ctx) or not reported?(arg, ctx),
       do: {ast, acc},
       else: {ast, [{"inspect(#{name})", meta[:line]} | acc]}
   end
@@ -112,16 +116,16 @@ defmodule Buenzli.Credo.NoRawErrorInLogger do
 
   defp raw_error(ast, acc, _ctx), do: {ast, acc}
 
-  defp reported?(:changeset, _ctx), do: true
+  defp reported?({:changeset, _, _}, _ctx), do: true
 
-  defp reported?(name, {binders, {_modules, aliases, all?}}),
-    do: all? or ErrorReason.carries_values?(binders, name, aliases)
+  defp reported?(var, {binders, {_modules, aliases, all?}}),
+    do: all? or ErrorReason.carries_values?(binders, var, aliases)
 
-  defp atom_var?({name, _, vctx}, {binders, {modules, aliases, _all?}})
+  defp atom_var?({name, _, vctx} = var, {binders, {modules, aliases, _all?}})
        when is_atom(name) and is_atom(vctx),
        do:
-         ErrorReason.atom_bound?(binders, name) or
-           ErrorReason.safe_bound?(binders, name, modules, aliases)
+         ErrorReason.atom_bound?(binders, var) or
+           ErrorReason.safe_bound?(binders, var, modules, aliases)
 
   defp atom_var?(_arg, _ctx), do: false
 end

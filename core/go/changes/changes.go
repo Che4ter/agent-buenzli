@@ -15,8 +15,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,14 +149,18 @@ func git(ctx context.Context, root string, args []string) (out, stderr []byte, c
 // Lookup serves all files of a hook run, and no longer: it does not see a later move, unless Forget comes
 // between. The zero value is ready to use; it is not safe for concurrent use.
 type Lookup struct {
-	moved map[string]map[string]string // by repository: the new path and the object of what it was
-	spent time.Duration                // the time that finding it took
-	limit time.Duration                // of spent; 0 = movedBudget
+	moved map[since]map[string]string // the new path and the object of what it was
+	other map[string][]string         // by repository: the commits whose lines come in (incoming)
+	spent time.Duration               // the time that finding moved took
+	limit time.Duration               // of spent; 0 = movedBudget
 }
+
+// since is a commit of a repository that its files are compared with.
+type since struct{ top, commit string }
 
 // Forget makes the next lookup ask again which files moved. The time for that question stays one limit for
 // all the Lookup's questions together; once it is used up, a moved file counts as new.
-func (l *Lookup) Forget() { l.moved = nil }
+func (l *Lookup) Forget() { l.moved, l.other = nil, nil }
 
 // LinesSinceHead is Lookup.LinesSinceHead for one file.
 func LinesSinceHead(ctx context.Context, root, path string, timeout time.Duration) (map[int]bool, bool, error) {
@@ -161,15 +168,17 @@ func LinesSinceHead(ctx context.Context, root, path string, timeout time.Duratio
 }
 
 // LinesSinceHead returns the added lines of path in `git diff -U0 HEAD` (staged and unstaged edits), at
-// most timeout for all git calls together. A file that moved, as far as git's rename detection tells, is
-// compared with what it was: only the lines that differ count; when git cannot tell in time what moved,
-// each of its lines is an added one. all (the whole file) for an untracked file, no HEAD commit or a root in no
-// repository; ErrTimeout on a timeout or when ctx is cancelled; ErrGit for a git that fails or cannot run.
+// most timeout for all git calls together. A file that moved, as far as git's rename detection tells and
+// also when git does not know it yet, is compared with what it was: only the lines that differ count;
+// when git cannot tell in time what moved, the file counts as new. While a merge or a cherry-pick is not
+// concluded, a line that the other commit has too is not an added one. all (the whole file) for an
+// untracked file that did not move, no HEAD commit or a root in no repository; ErrTimeout on a timeout or
+// when ctx is cancelled; ErrGit for a git that fails or cannot run.
 func (l *Lookup) LinesSinceHead(ctx context.Context, root, path string, timeout time.Duration) (map[int]bool, bool, error) {
 	ctx, cancel := context.WithDeadline(ctx, time.Now().Add(timeout)) // TIME-01: wall-clock deadline of the git calls
 	defer cancel()
-	rel := relativeTo(root, path)
-	tracked, stderr, code, err := git(ctx, root, []string{"ls-files", "--error-unmatch", "--full-name", "-z", "--", rel})
+	f := file{root: root, rel: relativeTo(root, path)}
+	tracked, stderr, code, err := git(ctx, root, []string{"ls-files", "--error-unmatch", "--full-name", "-z", "--", f.rel})
 	if errors.Is(err, ErrTimeout) {
 		return nil, false, ErrTimeout
 	}
@@ -178,49 +187,105 @@ func (l *Lookup) LinesSinceHead(ctx context.Context, root, path string, timeout 
 		return nil, true, nil
 	case err != nil || code > 1:
 		return nil, false, gitFailed(stderr, err)
-	case code == 1: // git does not know the file
-		return nil, true, nil
+	case code == 1:
+		name, ok := project.Rel(project.RepositoryAbove(root), path)
+		if !ok {
+			return nil, true, nil
+		}
+		f.name = name
+	default:
+		f.tracked = true
+		f.name, _, _ = strings.Cut(string(tracked), "\x00")
 	}
-	diff, stderr, code, err := git(ctx, root, linesOf("HEAD", rel))
-	if errors.Is(err, ErrTimeout) {
-		return nil, false, ErrTimeout
+	lines, all, err := l.linesSince(ctx, "HEAD", f)
+	if err != nil || all || len(lines) == 0 {
+		return lines, all, err
 	}
-	if err != nil {
-		return nil, false, gitFailed(nil, err)
+	for _, commit := range l.incoming(ctx, root) {
+		theirs, all, err := l.linesSince(ctx, commit, f)
+		if errors.Is(err, ErrTimeout) {
+			return nil, false, ErrTimeout
+		}
+		if err == nil && !all {
+			maps.DeleteFunc(lines, func(n int, _ bool) bool { return !theirs[n] })
+		}
 	}
-	if code != 0 {
-		// Only without a commit is that the normal answer: rev-parse then exits with 1.
-		_, _, head, err := git(ctx, root, []string{"rev-parse", "-q", "--verify", "HEAD"})
+	return lines, false, nil
+}
+
+// file is a file of the working tree: its path as written to a git that runs in root, and its name from
+// the top of the repository.
+type file struct {
+	root, rel, name string
+	tracked         bool
+}
+
+// linesSince returns the lines of f that the file it was in commit does not have; all when it was none, or
+// there is no such commit.
+func (l *Lookup) linesSince(ctx context.Context, commit string, f file) (lines map[int]bool, all bool, err error) {
+	var diff []byte
+	if f.tracked {
+		out, stderr, code, err := git(ctx, f.root, linesOf(commit, f.rel))
 		switch {
 		case errors.Is(err, ErrTimeout):
 			return nil, false, ErrTimeout
-		case err != nil || head != 1:
-			return nil, false, gitFailed(stderr, err)
-		}
-		return nil, true, nil
-	}
-	if isNew(diff) {
-		name, _, _ := strings.Cut(string(tracked), "\x00")
-		if blob := l.movedFrom(ctx, root, name); blob != "" {
-			since, _, code, err := git(ctx, root, linesOf(blob, rel))
-			if errors.Is(err, ErrTimeout) {
+		case err != nil:
+			return nil, false, gitFailed(nil, err)
+		case code != 0:
+			// Only without a commit is that the normal answer: rev-parse then exits with 1.
+			_, _, head, err := git(ctx, f.root, []string{"rev-parse", "-q", "--verify", commit})
+			switch {
+			case errors.Is(err, ErrTimeout):
 				return nil, false, ErrTimeout
+			case err != nil || head != 1:
+				return nil, false, gitFailed(stderr, err)
 			}
-			if err == nil && code == 0 {
-				diff = since
-			}
+			return nil, true, nil
+		case !isNew(out):
+			return addedLines(out), false, nil
+		}
+		diff = out
+	}
+	if blob := l.movedFrom(ctx, f.root, commit, f.name); blob != "" {
+		out, _, code, err := git(ctx, f.root, linesOf(blob, f.rel))
+		if errors.Is(err, ErrTimeout) {
+			return nil, false, ErrTimeout
+		}
+		if err == nil && code == 0 {
+			return addedLines(out), false, nil
 		}
 	}
-	return addedLines(diff), false, nil
+	return addedLines(diff), !f.tracked, nil
+}
+
+// incoming is the commits that a merge or a cherry-pick in the repository of root brings, until it is
+// concluded; nil when git does not say.
+func (l *Lookup) incoming(ctx context.Context, root string) []string {
+	top := project.RepositoryAbove(root)
+	if commits, asked := l.other[top]; asked {
+		return commits
+	}
+	var commits []string
+	for _, ref := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD"} {
+		// One commit, or for a merge of several the first; the file of the others is not read.
+		if out, _, code, err := git(ctx, root, []string{"rev-parse", "-q", "--verify", ref}); err == nil && code == 0 {
+			commits = append(commits, strings.TrimSpace(string(out)))
+		}
+	}
+	if l.other == nil {
+		l.other = map[string][]string{}
+	}
+	l.other[top] = commits
+	return commits
 }
 
 // linesOf is the git call for the hunks of rel since old. --text: an attribute that keeps the diff of
 // a file from people (-diff) does not keep its lines from the hooks.
 func linesOf(old, rel string) []string {
-	return []string{"diff", "--no-color", "--no-ext-diff", "--text", "-U0", old, "--", rel}
+	return []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "-U0", "--inter-hunk-context=0", old, "--", rel}
 }
 
-// isNew reports whether the diff of one file says that HEAD does not have it.
+// isNew reports whether the diff of one file says that the commit does not have it.
 func isNew(diff []byte) bool {
 	header, _, _ := bytes.Cut(diff, []byte("\n@@ "))
 	return bytes.Contains(header, []byte("\nnew file mode "))
@@ -231,41 +296,113 @@ func isNew(diff []byte) bool {
 // files of 30 KB that replaced 900 others (measured 2026-12-27).
 const movedBudget = 2 * time.Second
 
-// movedFrom is the object name of the HEAD file that became the file name (a path from the top of the
-// repository of root), "" when git finds none, fails or has no time left.
-func (l *Lookup) movedFrom(ctx context.Context, root, name string) string {
-	top := project.RepositoryAbove(root)
-	moved, asked := l.moved[top]
+// movedFrom is the object name of the file of commit that became the file name (a path from the top of
+// the repository of root), "" when git finds none, fails or has no time left.
+func (l *Lookup) movedFrom(ctx context.Context, root, commit, name string) string {
+	key := since{project.RepositoryAbove(root), commit}
+	moved, asked := l.moved[key]
 	if !asked {
-		start := time.Now() // TIME-01: wall-clock time of a git call
-		moved = renames(ctx, root, cmp.Or(l.limit, movedBudget)-l.spent)
+		start := time.Now() // TIME-01: wall-clock time of the git calls
+		moved = renames(ctx, key, cmp.Or(l.limit, movedBudget)-l.spent)
 		l.spent += time.Since(start) // TIME-01: same
 		if l.moved == nil {
-			l.moved = map[string]map[string]string{}
+			l.moved = map[since]map[string]string{}
 		}
-		l.moved[top] = moved
+		l.moved[key] = moved
 	}
 	return moved[name]
 }
 
-// renames is the object names of the HEAD files that moved, by their new path from the top of the
-// repository of root; empty when git fails or takes longer than timeout.
-func renames(ctx context.Context, root string, timeout time.Duration) map[string]string {
+// renames is the object names of the files that moved since the commit, by their new path from the top of
+// the repository; empty when git fails or takes longer than timeout. Git compares only files it knows, so
+// where some are gone, the untracked ones are made known to a copy of the index.
+func renames(ctx context.Context, from since, timeout time.Duration) map[string]string {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, _, code, err := git(ctx, root, []string{"diff", "--raw", "-z", "--no-abbrev", "--no-relative", "-M", "--diff-filter=R", "HEAD"})
+	args := []string{"diff", "--raw", "-z", "--no-abbrev", "--no-relative", "-M", "--diff-filter=RD", from.commit}
+	out, _, code, err := git(ctx, from.top, args)
 	if err != nil || code != 0 {
 		return nil
 	}
-	moved := map[string]string{}
-	// each file is ":<mode> <mode> <old object> <new object> R<score>", the old and the new path
-	fields := strings.Split(string(out), "\x00")
-	for i := 0; i+2 < len(fields); i += 3 {
-		if info := strings.Fields(fields[i]); len(info) == 5 {
+	moved, gone := movedAndGone(out)
+	if len(gone) == 0 {
+		return moved
+	}
+	untracked, err := gitNames(ctx, from.top, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return moved
+	}
+	untracked = slices.DeleteFunc(untracked, func(name string) bool { // a name with a slash at its end is a repository
+		return strings.HasSuffix(name, "/") || !slices.ContainsFunc(gone, func(g string) bool { return path.Ext(g) == path.Ext(name) })
+	})
+	if len(untracked) == 0 {
+		return moved
+	}
+	if out, err = withUntracked(ctx, from.top, untracked, args); err != nil {
+		return moved
+	}
+	moved, _ = movedAndGone(out)
+	return moved
+}
+
+// maxIndexBytes caps the index that withUntracked copies (rule INPUT-03; at about 100 bytes a file room
+// for 600,000 files).
+const maxIndexBytes = 64 * 1024 * 1024
+
+// withUntracked is the output of a git that only reads, in the repository top, as if `git add -N` had made
+// the files known to it. The repository stays as it is.
+func withUntracked(ctx context.Context, top string, files, args []string) (out []byte, err error) {
+	dir, err := os.MkdirTemp("", "buenzli-index-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	index, objects, list := filepath.Join(dir, "index"), filepath.Join(dir, "objects"), filepath.Join(dir, "files")
+	where, stderr, code, err := git(ctx, top, []string{"rev-parse", "--git-path", "index"})
+	if err != nil || code != 0 {
+		return nil, gitFailed(stderr, err)
+	}
+	own := strings.TrimRight(string(where), "\r\n")
+	if !filepath.IsAbs(own) {
+		own = filepath.Join(top, own)
+	}
+	data, err := fileio.Read(own, maxIndexBytes)
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(os.WriteFile(index, data, 0o600), os.Mkdir(objects, 0o700), os.WriteFile(list, []byte(strings.Join(files, "\x00")), 0o600)); err != nil {
+		return nil, err
+	}
+	add := []string{"add", "-N", "--pathspec-from-file=" + list, "--pathspec-file-nul"}
+	if _, stderr, code, err = gitrun.RunIndex(ctx, top, index, objects, add); err != nil || code != 0 {
+		return nil, gitFailed(stderr, err)
+	}
+	if out, stderr, code, err = gitrun.RunIndex(ctx, top, index, "", args); err != nil || code != 0 {
+		return nil, gitFailed(stderr, err)
+	}
+	return out, nil
+}
+
+// movedAndGone reads the output of `git diff --raw -z -M --diff-filter=RD`: the object of each file that
+// moved, by its new path, and the paths of those that are gone.
+func movedAndGone(raw []byte) (moved map[string]string, gone []string) {
+	moved = map[string]string{}
+	// a file is ":<mode> <mode> <old object> <new object> R<score>", the old and the new path, or the same
+	// with D and one path
+	fields := strings.Split(string(raw), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		info := strings.Fields(fields[i])
+		switch {
+		case len(info) != 5:
+			return moved, gone
+		case info[4] == "D":
+			gone = append(gone, fields[i+1])
+		case i+2 < len(fields):
 			moved[fields[i+2]] = info[2]
+			i++
 		}
 	}
-	return moved
+	return moved, gone
 }
 
 // addedLines is the lines of the new file that the hunks of diff cover.

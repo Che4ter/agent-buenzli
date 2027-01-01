@@ -102,6 +102,9 @@ SUITES=(
   # that compares a path as given with a resolved one fails here. The staged copy (export: public tests) runs without it.
   # The system's Git config is that of Git for Windows in one point, core.autocrlf: files that Git writes get CRLF.
   "go: test|t=\$(mktemp -d) && mkdir \$t/real && ln -s real \$t/link && printf '[core]\n\tautocrlf = true\n' > \$t/gitconfig && export TMPDIR=\$t/link GIT_CONFIG_SYSTEM=\$t/gitconfig CGO_ENABLED=1 && go test -race -count=1 ./... && go test -race -count=1 -tags goldentest ./core/go/testhooks/ ./core/go/cmd/buenzli/; rc=\$?; rm -rf \$t; [ \$rc -eq 0 ]"
+  # The tests that put a fake Git on PATH, each start of it 700 ms late, as on a busy Windows runner: one that gives it
+  # a fixed time to start fails here and not in the public CI.
+  "go: slow Git|FAKEGIT_SLOW_START=700ms go test -count=1 \$(grep -rl --include='*_test.go' 'fakegit\.' core stacks | xargs -n1 dirname | sort -u | sed 's,^,./,')"
   # The Rust hooks, setup items and README blocks on the real cargo, Clippy and rustfmt: the toolchain of the rust row
   # of harnesses/toolchains.txt, first on PATH. A missing tool or another version fails, never skips (build tag rusttools).
   # scripts/pinned-cargo-deny downloads the pinned cargo-deny once (needs the network then).
@@ -172,6 +175,7 @@ SUITE_GROUPS=(
   "ci: actionlint|podman"
   "android: structure test|podman"
   # each of these writes only its own temp folder and caches that are safe for several processes
+  "go: slow Git|slow-git"
   "scripts: public-release|public-release"
   "scripts: build and verify binaries|binaries"
   "export: stage scan|export-scan"

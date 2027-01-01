@@ -16,7 +16,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/buenzli.toml",
@@ -43,7 +43,7 @@
         "exit": 0,
         "context": {
           "event": "SessionStart",
-          "contains": ["pins v0.4.0; this plugin supports 0.15 to 0.16"],
+          "contains": ["pins v0.4.0; this plugin supports 0.16 to 0.17"],
           "not_contains": ["core.docs"]
         }
       }

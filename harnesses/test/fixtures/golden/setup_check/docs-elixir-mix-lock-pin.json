@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/mix.exs",
@@ -25,7 +25,7 @@
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://github.com/Che4ter/agent-buenzli.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.15.0\"]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://github.com/Che4ter/agent-buenzli.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.16.0\"]},\n}\n"
     },
     {
       "write": "@PROJECT@/buenzli.toml",
@@ -86,7 +86,7 @@
         "exit": 0,
         "context": {
           "event": "SessionStart",
-          "contains": ["pinned to v0.4.0; this plugin supports 0.15 to 0.16"],
+          "contains": ["pinned to v0.4.0; this plugin supports 0.16 to 0.17"],
           "not_contains": ["core.docs"]
         }
       }

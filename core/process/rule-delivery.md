@@ -151,7 +151,7 @@ result). The two harnesses deliver them differently; the hooks are one Go binary
 | Channel | Claude Code | Codex |
 |---|---|---|
 | Digest, session | Claude Code loads `.claude/rules/` itself at session start (CLAUDE.md memory); a hook adds nothing, except the bundled digest of a stack when the project has none | `SessionStart` hook (`startup`, `clear`, `compact`) sends `digest.md` and `*-digest.md` as `additionalContext`, limit 16,000 (approximate tokens) |
-| Digest, subagent | `SubagentStart` hook sends the same digest (the built-in Explore and Plan agents start without CLAUDE.md) | `SubagentStart` hook, same text |
+| Digest, subagent | `SubagentStart` hook sends the same digest. Most agents load `.claude/rules/` themselves, but from the folder the session started in: one that works in a worktree needs the worktree's rules, and the built-in Explore and Plan agents start without any. So some get one digest twice, which costs less than a missing one | `SubagentStart` hook, same text |
 | Path rule | Claude Code loads a rule file with `paths:` frontmatter when an agent reads or edits a matching file, also in subagents | `PostToolUse` on `apply_patch`: `path_rules` matches the patched file against the `paths:` frontmatter of the project's own rule files (no generated header; subfolders included) and against `glob-table.json` (the generated files), takes a rule file without `paths:` as one for every file (a digest goes out at the session start), and sends the whole rule files, `core-structure.md` first when it matches, then the project's own, then the generated, each part sorted by name, each once per session and again after `clear` or `compact` (state in `PLUGIN_DATA`, cleared by `reported_reset`), up to 24,000 characters (the rest is named), limit 8,000 (approximate tokens) per handler |
 | Check feedback | `PostToolUse` on `Edit`, `Write`, `MultiEdit` and on `Bash` (a `PreToolUse` hook snapshots the dirty files before the shell call) | `PostToolUse` on `apply_patch` and on `Bash`/`exec_command` (the same snapshot on `PreToolUse`) |
 
@@ -282,7 +282,8 @@ release adds arrives without a change of the file.
 - **Overrides**, per output name: `skip = true` leaves the file out; `paths` replaces the globs and `add_paths` adds to
   them (not both in one table); `upstream` lists texts of other packages as `"<package>:<name>"`
   (`usage-rules/<name>.md` of that dependency); `house` names another overlay than `<house_dir>/<file>`, and that one
-  must exist. A name the playbook does not have makes a file of the project's own; it needs `upstream` and `paths`.
+  must exist. An overlay that no file takes is named in a warning (not a `README.md`, nor a file in a folder below
+  `.claude/rules/`), and its rules replace none. A name the playbook does not have makes a file of the project's own; it needs `upstream` and `paths`.
   What the project writes here is taken as it stands, also in an umbrella.
 - **`:oban_workers`** is the only shorthand in `paths` and `add_paths`: the files with `use Oban.Worker` or
   `use Oban.Pro.Worker` under `lib/` and in the apps of an umbrella. `paths` that expand to nothing are a config
@@ -413,7 +414,8 @@ nothing, and a file that is a link is not read ([ADR 0016](../../docs/decisions/
   ``- **TIME-01** *(replaced by OWN-04 in `.claude/rules/own.md`: follow that one)* …``. A digest line that
   cites the id, alone or in a range, gets such a note at its end. After a change of the own rule write the
   rules again; `--check` fails until then, so commit the own file with the generated ones. An id that no
-  generated file has, and an own file that cannot be read, are warnings.
+  generated file has, an own file that cannot be read, and one that Git ignores while the generated files are
+  committed, are warnings.
 - **The checks of a replaced rule stay on.** An own rule often changes a rule and rests on the same check.
   A project that wants a check off says so where the tool reads it (`.credo.exs`, `staticcheck.conf`, the
   lint table, the row of the structure test), with the reason. Only the setup item `go.staticcheck_conf`

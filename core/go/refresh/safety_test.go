@@ -82,6 +82,27 @@ func (p project) tempWorktree(t *testing.T) string {
 	return filepath.Join(p.temp, entries[0].Name(), "wt")
 }
 
+// Git's own commands on worktrees fail now and then while another one runs in the same repository:
+// `worktree remove` of the last one deletes .git/worktrees, which an `add` has just looked for.
+func TestWorktreeCommandThatFailsOnce(t *testing.T) {
+	for _, sub := range []string{"add", "remove"} { // the first `git add` is `git worktree add`
+		t.Run(sub, func(t *testing.T) {
+			p := newProject(t, ".")
+			before := refreshtest.Snapshot(t, p.top)
+			once := filepath.Join(t.TempDir(), "failed")
+			fakegit.Install(t, fakegit.Rule{Sub: sub, Once: once, Exit: 128})
+			got, err := p.run(t, t.Context(), p.options())
+			if err != nil || got.Branch != branch080 {
+				t.Errorf("Run = %+v, %v, want the branch", got, err)
+			}
+			if _, err := os.Stat(once); err != nil {
+				t.Errorf("the call did not fail once: %v", err)
+			}
+			p.unchanged(t, before, got)
+		})
+	}
+}
+
 // What a step left is damaged, so the next one fails.
 func TestErrorAfterEachStep(t *testing.T) {
 	breakConfig := func(t *testing.T, p project) {

@@ -14,7 +14,7 @@ import (
 func TestGitCallIsBoundedAndNamesTheStep(t *testing.T) {
 	fakegit.Install(t, fakegit.Rule{Sub: "ls-remote", Sleep: 30 * time.Second})
 	start := time.Now()
-	_, err := gitWithin(context.Background(), 300*time.Millisecond, t.TempDir(), "-c", "x.y=z", "ls-remote", "origin")
+	_, err := gitWithin(context.Background(), 300*time.Millisecond, t.TempDir(), gitEnv(), "-c", "x.y=z", "ls-remote", "origin")
 	var e *Error
 	if !errors.As(err, &e) || e.Error() != "git ls-remote timed out after 300ms" {
 		t.Fatalf("err = %v", err)

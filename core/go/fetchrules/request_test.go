@@ -2,6 +2,7 @@ package fetchrules
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -463,5 +464,78 @@ func TestNeeds(t *testing.T) {
 		if code, _, errs := runMainWith(t, Options{}, p.root, args...); code != 2 || !strings.Contains(errs, "--needs or --request, each with --root") {
 			t.Errorf("%v = %d %q, want 2", args, code, errs)
 		}
+	}
+}
+
+// TestRequestOverlayNobodyTakes: an overlay whose name is that of no Elixir file here is named, and a
+// rule in it replaces none, since its text is loaded nowhere. A README.md is no overlay.
+func TestRequestOverlayNobodyTakes(t *testing.T) {
+	for _, name := range []string{"core-time.md", "live_view.md", "oban.md", "sub/liveview.md"} {
+		t.Run(name, func(t *testing.T) {
+			playbook := maps.Clone(elixirPlaybook)
+			playbook["stacks/elixir/rules/testing.md"] += "\n- **TEST-01** one\n"
+			p := newElixirProjectOf(t, playbook, "")
+			p.write("rules/house/README.md", "# What this folder is\n")
+			if errs := p.written(); errs != "" {
+				t.Fatalf("stderr without an overlay = %q, want none", errs)
+			}
+			p.write("rules/house/"+name, "- **OWN-01** other *(replaces TEST-01)*\n")
+			if errs := p.written(); strings.Count(errs, "\n") != 1 || !strings.Contains(errs, "warning: no generated file takes rules/house/"+name) {
+				t.Errorf("stderr = %q, want one line that names the overlay", errs)
+			}
+			if got := p.read("testing.md"); strings.Contains(got, "OWN-01") {
+				t.Errorf("testing.md = %q, want no note of a rule that is loaded nowhere", got)
+			}
+		})
+	}
+}
+
+// TestRequestOverlayThatIsPointedTo: a file that an overlay in use names by its path is a text to look up,
+// left out on purpose: no warning, and a rule in it still replaces none. A name alone is no path.
+func TestRequestOverlayThatIsPointedTo(t *testing.T) {
+	playbook := maps.Clone(elixirPlaybook)
+	playbook["stacks/elixir/rules/testing.md"] += "\n- **TEST-01** one\n"
+	p := newElixirProjectOf(t, playbook, "")
+	p.write("rules/house/decisions.md", "- **OWN-01** other *(replaces TEST-01)*\n")
+	p.write("rules/house/liveview.md", "Why we do it so: `rules/house/decisions.md`.\n")
+	if errs := p.written(); errs != "" {
+		t.Errorf("stderr = %q, want none for a file that an overlay points to", errs)
+	}
+	if got := p.read("testing.md"); strings.Contains(got, "OWN-01") {
+		t.Errorf("testing.md = %q, want no note of a rule that is loaded nowhere", got)
+	}
+	p.write("rules/house/liveview.md", "Our decisions.md is long.\n")
+	if errs := p.written(); !strings.Contains(errs, "warning: no generated file takes rules/house/decisions.md") {
+		t.Errorf("stderr = %q, want the warning where only the name is in the text", errs)
+	}
+}
+
+// TestRequestRuleInAReadme: no text of a README.md in the overlay folder is loaded, so an example line
+// in it replaces no rule.
+func TestRequestRuleInAReadme(t *testing.T) {
+	playbook := maps.Clone(elixirPlaybook)
+	playbook["stacks/elixir/rules/testing.md"] += "\n- **TEST-01** one\n"
+	p := newElixirProjectOf(t, playbook, "")
+	p.write("rules/house/README.md", "- **OWN-01** other *(replaces TEST-01)*\n")
+	if errs := p.written(); errs != "" {
+		t.Errorf("stderr = %q, want none", errs)
+	}
+	if got := p.read("testing.md"); strings.Contains(got, "OWN-01") {
+		t.Errorf("testing.md = %q, want no note of a rule that is loaded nowhere", got)
+	}
+}
+
+// TestRequestOverlayByItsPlace: one that `house` names is taken, and a folder below .claude/rules is
+// loaded as it is.
+func TestRequestOverlayByItsPlace(t *testing.T) {
+	p := newElixirProject(t, "[overrides.\"liveview.md\"]\nhouse = \"views.md\"\n")
+	p.write("rules/house/views.md", "# Views\n")
+	if errs := p.written(); errs != "" {
+		t.Errorf("stderr with a named overlay = %q, want none", errs)
+	}
+	p = newElixirProject(t, "[elixir]\nhouse_dir = \".claude/rules/house\"\n")
+	p.write(".claude/rules/house/more.md", "# More\n")
+	if errs := p.written(); errs != "" {
+		t.Errorf("stderr with the folder below .claude/rules = %q, want none", errs)
 	}
 }

@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/.claude/rules/go-a.md",
@@ -33,11 +33,11 @@
     },
     {
       "write": "@PROJECT@/mix.exs",
-      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.15.0\"}]\nend\n"
+      "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.16.0\"}]\nend\n"
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
     },
     {
       "git": [
@@ -69,7 +69,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "- buenzli.toml pins v0.15.0; this plugin is v@VERSION@. Fix: Ask the user one question: move the rules to v@VERSION@? `buenzli refresh` cannot do it here: HEAD pins agent-buenzli twice in this folder (\"v0.15.0\" and \"v0.15.0\"). On a yes, by hand: move both pins to v@VERSION@ and write the rules by hand, as the upgrading section of its CHANGELOG says. Each of the two pins can have an item here: ask once for both. On a no run this item's decline command: a no holds for v0.16. Decline: @LAUNCHER_Q@ setup decline core.rules_refresh --root @PROJECT_Q@ --for v0.16"
+            "- buenzli.toml pins v0.16.0; this plugin is v@VERSION@. Fix: Ask the user one question: move the rules to v@VERSION@? `buenzli refresh` cannot do it here: HEAD pins agent-buenzli twice in this folder (\"v0.16.0\" and \"v0.16.0\"). On a yes, by hand: move both pins to v@VERSION@ and write the rules by hand, as the upgrading section of its CHANGELOG says. Each of the two pins can have an item here: ask once for both. On a no run this item's decline command: a no holds for v0.17. Decline: @LAUNCHER_Q@ setup decline core.rules_refresh --root @PROJECT_Q@ --for v0.17"
           ],
           "not_contains": [
             " refresh --root"

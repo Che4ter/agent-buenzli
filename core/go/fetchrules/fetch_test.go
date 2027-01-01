@@ -831,3 +831,94 @@ func TestReadersStartNoHook(t *testing.T) {
 		}
 	}
 }
+
+// Git's own reason is told when it refuses a checkout that is one: another user owns it.
+func TestLocalCheckoutNamesGitsReason(t *testing.T) {
+	gitEnvForTest(t)
+	pb, sha := playbook(t)
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	if _, err := localCheckout(t.Context(), pb, sha, []string{"core"}, "BUENZLI_CHECKOUT", ""); err == nil ||
+		!strings.Contains(err.Error(), "safe.directory") || strings.Contains(err.Error(), "is not a git checkout") {
+		t.Errorf("localCheckout of another user's folder = %v, want Git's message", err)
+	}
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "")
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	if _, err := localCheckout(t.Context(), dir, sha, nil, "BUENZLI_CHECKOUT", ""); err == nil || !strings.Contains(err.Error(), "is not a git checkout") {
+		t.Errorf("localCheckout of a plain folder = %v, want that it is no checkout", err)
+	}
+}
+
+// A new file under a read folder is uncommitted text, also for a user who hides such files.
+func TestLocalCheckoutSeesUntrackedFiles(t *testing.T) {
+	gitEnvForTest(t)
+	pb, sha := playbook(t)
+	putFile(t, filepath.Join(pb, "core", "rules", "core-draft.md"), "# draft\n")
+	mustGit(t, pb, "config", "status.showUntrackedFiles", "no")
+	if _, err := localCheckout(t.Context(), pb, sha, []string{"core"}, "BUENZLI_CHECKOUT", ""); err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+		t.Errorf("localCheckout with an untracked rule file = %v, want it refused", err)
+	}
+}
+
+// What a user sets for repositories of their own does not stop the work in ours.
+func TestFetchWithSettingsForOwnRepositories(t *testing.T) {
+	for _, tc := range []struct{ name, config string }{
+		{"no bare repository by its folder", "[safe]\n\tbareRepository = explicit\n"},
+		{"SHA-256 for new repositories", "[init]\n\tdefaultObjectFormat = sha256\n"},
+		{"line endings by attributes", "[core]\n\tattributesFile = %s\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, req := changelogRepo(t, "# Changelog\n")
+			cacheEnv(t)
+			t.Setenv("BUENZLI_CHECKOUT", "")
+			dir := t.TempDir()
+			attributes := filepath.Join(dir, "attributes")
+			putFile(t, attributes, "* text eol=crlf\n")
+			putFile(t, filepath.Join(dir, "gitconfig"), strings.Replace(tc.config, "%s", filepath.ToSlash(attributes), 1))
+			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig"))
+			if got, err := Changelog(t.Context(), req, io.Discard); err != nil || string(got) != "# Changelog\n" {
+				t.Errorf("Changelog = %q, %v, want it", got, err)
+			}
+			repo, sha := playbook(t)
+			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig"))
+			if _, err := fetch(t.Context(), repo, sha, []string{"core"}, nil); err != nil {
+				t.Errorf("fetch = %v, want the folder", err)
+			}
+		})
+	}
+}
+
+// The message on a ref that is not there is the one a wrong `ref` in CI gives.
+func TestMissingRefHidesTheLogin(t *testing.T) {
+	repo, _ := playbook(t)
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	putFile(t, config, "[url \""+filepath.ToSlash(repo)+"\"]\n\tinsteadOf = https://me:secret@example.invalid/r.git\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	_, err := resolveRef(t.Context(), "https://me:secret@example.invalid/r.git", "v9.9.9", io.Discard)
+	if err == nil || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "example.invalid/r.git") {
+		t.Errorf("error = %v, want the repository without its login", err)
+	}
+}
+
+// The user and the password of a URL are in no message: it goes into the log of a CI run.
+func TestShownRepo(t *testing.T) {
+	// put together here: the export takes an address with a login for a real one
+	const (
+		ssh  = "ssh:" + "//"
+		host = "example.invalid"
+		at   = "@" + host
+		aty  = "@" + "y.git"
+	)
+	for repo, want := range map[string]string{
+		"https://bob:secret" + at + "/x.git":   "https://" + host + "/x.git",
+		"https://token" + at + ":8443/x" + aty: "https://" + host + ":8443/x" + aty,
+		"https://" + host + "/x" + aty:         "https://" + host + "/x" + aty,
+		ssh + "git" + at + "/x.git":            ssh + host + "/x.git",
+		"git@example.invalid:x.git":            "git@example.invalid:x.git",
+		"/srv/play@book":                       "/srv/play@book",
+	} {
+		if got := ShownRepo(repo); got != want {
+			t.Errorf("ShownRepo(%q) = %q, want %q", repo, got, want)
+		}
+	}
+}

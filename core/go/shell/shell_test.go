@@ -402,7 +402,7 @@ func TestStateDirMode0700(t *testing.T) {
 	}
 	raw, _ := os.ReadFile(filepath.Join(folder, names[0]))
 	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &doc); err != nil || len(doc) != 1 || doc["lib/dirty.ex"] == nil {
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc) != 2 || doc["lib/dirty.ex"] == nil || doc[takenAt] == nil {
 		t.Errorf("snapshot %s (%v)", raw, err)
 	}
 	// nothing written outside the data dir's state folder
@@ -506,6 +506,53 @@ func TestSameFingerprint(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := sameFingerprint(tc.prev, fp); got != tc.want {
 				t.Errorf("sameFingerprint(%#v, %v) = %v, want %v", tc.prev, fp, got, tc.want)
+			}
+		})
+	}
+}
+
+// A file whose text the call left alone is not changed by it, though Git calls it changed now.
+func TestMovedHeadChangesNoFile(t *testing.T) {
+	root, data, _ := newProject(t)
+	writeFile(t, filepath.Join(root, "lib/one.ex"), "one\n")
+	gitIn(t, root, "add", "-A")
+	gitIn(t, root, "commit", "-qm", "one")
+	time.Sleep(20 * time.Millisecond) // past the coarse clock of the file system
+	Snapshot(t.Context(), event(root, model.PreShell, "s", "t"), env(data), []string{".ex"})
+	time.Sleep(20 * time.Millisecond)
+	gitIn(t, root, "reset", "-q", "--soft", "HEAD~1")
+	writeFile(t, filepath.Join(root, "lib/two.ex"), "two\n")
+	got := rel(root, Changed(t.Context(), event(root, model.PostShell, "s", "t"), env(data), []string{".ex"}))
+	if want := []string{"lib/two.ex"}; !slices.Equal(got, want) {
+		t.Errorf("Changed = %q, want %q", got, want)
+	}
+}
+
+// A file that the call brings into the project counts, also when its text is older than the call.
+func TestOlderFilesThatAppearAreChanged(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		call func(root string) error
+	}{
+		{"a folder moved out of an ignored one", func(root string) error {
+			return os.Rename(filepath.Join(root, "tmp/gen"), filepath.Join(root, "lib/gen"))
+		}},
+		{"a folder no longer ignored", func(root string) error {
+			return os.WriteFile(filepath.Join(root, ".gitignore"), nil, 0o644)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root, data, _ := newProject(t)
+			writeFile(t, filepath.Join(root, ".gitignore"), "tmp/\n")
+			writeFile(t, filepath.Join(root, "tmp/gen/a.ex"), "a\n")
+			time.Sleep(20 * time.Millisecond) // past the coarse clock of the file system
+			Snapshot(t.Context(), event(root, model.PreShell, "s", "t"), env(data), []string{".ex"})
+			if err := tt.call(root); err != nil {
+				t.Fatal(err)
+			}
+			got := Changed(t.Context(), event(root, model.PostShell, "s", "t"), env(data), []string{".ex"})
+			if len(got) != 1 || filepath.Base(got[0]) != "a.ex" {
+				t.Errorf("Changed = %q, want the one a.ex", got)
 			}
 		})
 	}

@@ -206,15 +206,23 @@ func (j job) layout() rulerequest.Layout {
 	return rulerequest.OneApp(folder)
 }
 
-// build returns the generated files and the glob-table rows in write order, and the notes for
-// stderr.
-func (j job) build() ([]outFile, []tableEntry, []string, error) {
+// built is the generated files and the glob-table rows in write order, the notes for stderr and the
+// files of the project that have a part in the files.
+type built struct {
+	files          []outFile
+	table          []tableEntry
+	notes, sources []string
+}
+
+// build makes the files of the config.
+func (j job) build() (built, error) {
 	planned, notes, err := j.plan()
 	if err != nil {
-		return nil, nil, nil, err
+		return built{}, err
 	}
-	files, table, unknown, err := j.render(planned)
-	return files, table, append(notes, unknown...), err
+	b, err := j.render(planned)
+	b.notes = append(notes, b.notes...)
+	return b, err
 }
 
 // plan returns the files of the config with their globs, in write order, and the notes for stderr.
@@ -487,28 +495,29 @@ func (j job) plannedFiles(outputs []output) (files []plannedFile, notes []string
 	return files, notes, checkCodeReached(j.cfg, use)
 }
 
-// render returns the files to write, the glob-table rows and the notes for stderr.
-func (j job) render(planned []plannedFile) ([]outFile, []tableEntry, []string, error) {
+// render makes the files of planned; its notes are those about the texts.
+func (j job) render(planned []plannedFile) (built, error) {
 	texts, err := j.newTexts()
 	if err != nil {
-		return nil, nil, nil, err
+		return built{}, err
 	}
+	unused, sources := texts.takeOverlays(planned)
 	var files []outFile
 	var table []tableEntry
 	for _, f := range planned {
 		text, err := texts.of(f)
 		if err != nil {
-			return nil, nil, nil, err
+			return built{}, err
 		}
 		if err := inside(filepath.Join(j.root, outDir), f.name); err != nil {
-			return nil, nil, nil, err
+			return built{}, err
 		}
 		files = append(files, outFile{rel: outDir + "/" + f.name, text: text})
 		if len(f.paths) > 0 {
 			table = append(table, tableEntry{f.name, f.paths})
 		}
 	}
-	return files, table, texts.unknown(), texts.checkEdits()
+	return built{files, table, append(unused, texts.unknown()...), sources}, texts.checkEdits()
 }
 
 // globsOf returns the globs of o and what to tell about them. An override's `paths` stand in place of

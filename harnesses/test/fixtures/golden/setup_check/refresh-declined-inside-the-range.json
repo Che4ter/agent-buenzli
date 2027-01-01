@@ -21,7 +21,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/.claude/rules/go-a.md",
@@ -37,7 +37,7 @@
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+      "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
     },
     {
       "git": [
@@ -63,7 +63,7 @@
         "--root",
         "@PROJECT@",
         "--for",
-        "v0.15",
+        "v0.16",
         "--data-dir",
         "@DATA@"
       ],
@@ -71,7 +71,7 @@
         "exit": 0,
         "stdout_text": {
           "contains": [
-            "declined core.rules_refresh for @PROJECT@, while the plugin is v0.15\n"
+            "declined core.rules_refresh for @PROJECT@, while the plugin is v0.16\n"
           ]
         }
       }
@@ -106,7 +106,7 @@
         "--root",
         "@PROJECT@",
         "--for",
-        "v0.16",
+        "v0.17",
         "--data-dir",
         "@DATA@"
       ],
@@ -114,7 +114,7 @@
         "exit": 0,
         "stdout_text": {
           "contains": [
-            "declined core.rules_refresh for @PROJECT@, while the plugin is v0.16\n"
+            "declined core.rules_refresh for @PROJECT@, while the plugin is v0.17\n"
           ]
         }
       }
@@ -144,7 +144,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.14.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
         },
         {
           "git": [
@@ -166,7 +166,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli.toml pins v0.14.0; this plugin supports 0.15 to 0.16. Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves",
+            "buenzli.toml pins v0.15.0; this plugin supports 0.16 to 0.17. Fix: Run @LAUNCHER_Q@ refresh --root @PROJECT_Q@: it moves",
             "setup decline core.rules_ref --root @PROJECT_Q@"
           ],
           "not_contains": [
@@ -236,7 +236,7 @@
       "steps": [
         {
           "write": "@PROJECT@/buenzli.toml",
-          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.15.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
+          "text": "repo = \"https://github.com/Che4ter/agent-buenzli.git\"\nref = \"v0.16.0\"\nstacks = [\"go\"]\n\n[docs]\nchoice = \"own\"\nformat = 1\n\n[spec]\nchoice = \"own\"\nformat = 1\n"
         },
         {
           "git": [

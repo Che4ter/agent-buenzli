@@ -47,6 +47,7 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Bindings
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.ErrorReason
   alias Credo.IssueMeta
@@ -57,7 +58,10 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
     lines = Credo.SourceFile.lines(source_file)
     flash = Params.get(params, :flash_calls, __MODULE__)
     gettext = Params.get(params, :gettext_calls, __MODULE__)
-    ast = source_file |> Credo.SourceFile.ast() |> Calls.unpipe()
+
+    {ast, _bindings} =
+      source_file |> Credo.SourceFile.ast() |> Calls.unpipe() |> Bindings.resolve()
+
     describe = Params.get(params, :describe, __MODULE__)
     modules = params |> Params.get(:safe_reason_calls, __MODULE__) |> ErrorReason.safe_modules!()
     safe = {modules, Aliases.aliases(ast)}
@@ -157,11 +161,11 @@ defmodule Buenzli.Credo.NoRawErrorInFlash do
   defp raw(ast, acc, _ctx), do: {ast, acc}
 
   # The first argument is a variable the clause proves an atom or a safe call's reason.
-  defp atom_arg?([{name, _, vctx} | _], {binders, {modules, aliases}})
+  defp atom_arg?([{name, _, vctx} = var | _], {binders, {modules, aliases}})
        when is_atom(name) and is_atom(vctx),
        do:
-         ErrorReason.atom_bound?(binders, name) or
-           ErrorReason.safe_bound?(binders, name, modules, aliases)
+         ErrorReason.atom_bound?(binders, var) or
+           ErrorReason.safe_bound?(binders, var, modules, aliases)
 
   defp atom_arg?(_args, _ctx), do: false
 end

@@ -25,7 +25,7 @@
     },
     {
       "write": "@PROJECT@/mix.lock",
-      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.15.0\", depth: 1]},\n}\n"
+      "text": "%{\n  \"buenzli_elixir\": {:git, \"https://example.invalid/x.git\", \"0123456789abcdef0123456789abcdef01234567\", [tag: \"v0.16.0\", depth: 1]},\n}\n"
     },
     {
       "git": [
@@ -57,7 +57,7 @@
         "context": {
           "event": "SessionStart",
           "contains": [
-            "buenzli_elixir is pinned to v0.15.0; this plugin is v@VERSION@. Fix: Tell the user: \"mix.exs pins v@VERSION@ already, mix.lock does not\". Ask whether to finish that; on a yes run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form); run `mix buenzli.rules_sync`; commit mix.exs, mix.lock, buenzli.toml and .claude/rules/. On a no run this item's decline command: a no holds for v0.16.",
+            "buenzli_elixir is pinned to v0.16.0; this plugin is v@VERSION@. Fix: Tell the user: \"mix.exs pins v@VERSION@ already, mix.lock does not\". Ask whether to finish that; on a yes run `mix deps.update buenzli_elixir`; run `mix buenzli.rules_sync --convert` (it brings a buenzli.toml written before 0.15 to the new form); run `mix buenzli.rules_sync`; commit mix.exs, mix.lock, buenzli.toml and .claude/rules/. On a no run this item's decline command: a no holds for v0.17.",
             "setup decline elixir.rules_refresh --root"
           ],
           "not_contains": [
@@ -79,7 +79,7 @@
       "steps": [
         {
           "write": "@PROJECT@/mix.exs",
-          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.15.1\"}]\nend\n"
+          "text": "defmodule MyApp.MixProject do\n  defp deps, do: [{:buenzli_elixir, git: \"x\", tag: \"v0.16.1\"}]\nend\n"
         },
         {
           "git": [

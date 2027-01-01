@@ -1,4 +1,4 @@
-> **Status (2026-12-31):** current — the decision log index (MADR, https://adr.github.io/madr/).
+> **Status (2027-01-01):** current — the decision log index (MADR, https://adr.github.io/madr/).
 
 # Decisions
 
@@ -22,5 +22,6 @@ One record per decision, `NNNN-<slug>.md`, from [adr-template.md](adr-template.m
 | ADR-0014 | [The setup check and `buenzli refresh` share one plan for a pin](0014-one-plan-for-a-refresh.md) | architecture | accepted | 2026-12-31 |
 | ADR-0015 | [The binary builds every rule file, and an Elixir project lists only what differs](0015-one-generator-for-the-rules.md) | architecture | accepted | 2026-12-31 |
 | ADR-0016 | [A replaced rule says so in the generated files, and its check stays on](0016-a-replaced-rule-says-so.md) | architecture | accepted | 2026-12-31 |
+| ADR-0017 | [YAML files of the user are parsed, with the library of the YAML organization](0017-yaml-is-parsed.md) | architecture | accepted | 2027-01-01 |
 
 **Category legend** (every category a record uses is listed here; extend as needed): `architecture`, `process`.

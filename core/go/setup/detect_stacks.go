@@ -187,6 +187,9 @@ func pinFirst(ctx context.Context, p Probe, root string, cfg configState, missin
 				if waiting != "" {
 					return add + " The branch " + waiting + " is there and changes the same files: if the user wants it, merge it before this edit."
 				}
+				if plan.State == refreshplan.Merged {
+					return add + " " + plan.Into + " has a newer pin already and changes the same files: if the user wants it here, take " + plan.Into + " in before this edit."
+				}
 				if _, speaks := p.Refresh(ctx, root, pin); speaks {
 					return add + " If an item on this pin is in this session too, ask for that one first; on a yes this edit comes after the merge of its branch."
 				}

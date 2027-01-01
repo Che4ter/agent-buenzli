@@ -151,11 +151,11 @@
             "optional": true,
             "requires": [],
             "message": "This project has specs but no pre-commit gate that refuses a spec committed together with code (SPEC-09). Optional.",
-            "fix": "Add the line {command} exactly as given to the pre-commit hook: create or edit {hook} (when creating it, start it with #!/bin/sh and make it executable; when it exists, keep its content and add the line before its last command), then show the user the result. {note} The || exit 1 is what stops the commit, so keep it.",
+            "fix": "Add the line {command} exactly as given to the pre-commit hook: {place}, then show the user the result. {note} The || exit 1 is what stops the commit, so keep it.",
             "options": {
               "vars": [
                 "command",
-                "hook",
+                "place",
                 "note"
               ]
             }

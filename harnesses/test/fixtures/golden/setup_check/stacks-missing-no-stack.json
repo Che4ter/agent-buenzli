@@ -17,11 +17,11 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/buenzli.toml",
-      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.15.0\"\n"
+      "text": "repo = \"https://example.invalid/r.git\"\nref = \"v0.16.0\"\n"
     }
   ],
   "calls": [

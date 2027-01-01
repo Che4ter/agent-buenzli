@@ -45,18 +45,19 @@ func (r rulesMover) Move(ctx context.Context, m Move, stderr io.Writer) (Moved, 
 	if err != nil {
 		return Moved{}, fmt.Errorf("write the rules of %s: %w", m.New, err)
 	}
-	if link := linkedFolder(m.Root, written); link != "" {
+	if link := linkedFolder(m.Root, written.Paths); link != "" {
 		return Moved{}, &Refused{
 			Reason: link + " is a link in HEAD, and Git commits no file through a link",
 			Steps:  append(refreshplan.RefSteps(m.New)[:2], fmt.Sprintf("commit %s and the folder that %s links to", projconfig.Name, link)),
 		}
 	}
-	out.Paths = append(written, projconfig.Name)
+	out.Paths = append(written.Paths, projconfig.Name)
 	cfg, err := projconfig.Load(m.Root)
 	if err != nil {
 		return Moved{}, fmt.Errorf("read the moved pin: %w", err)
 	}
-	out.Changelog, err = fetchrules.Changelog(ctx, fetchrules.SourceRequest{Root: m.UserRoot, Repo: cfg.Repo, Ref: m.New}, stderr)
+	// the commit, not the tag: nothing is asked again, and both come from the same one
+	out.Changelog, err = fetchrules.Changelog(ctx, fetchrules.SourceRequest{Root: m.UserRoot, Repo: cfg.Repo, Ref: written.Commit}, stderr)
 	if err != nil {
 		out.Notes = append(out.Notes, Note{Text: "The upgrading sections could not be read", Err: err})
 	}

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/Che4ter/agent-buenzli/core/go/errkind"
@@ -204,16 +205,25 @@ func loadConfig(read func(string) ([]byte, error), root string) (configState, er
 	return st, nil
 }
 
-// detectTeamSettings: a project that uses the plugin does not enable it for the team.
+// detectTeamSettings: a project that uses the plugin, one with a buenzli.toml at the Git root or at a
+// stack's root or with a stack's package, does not offer it to the team: the settings enable the plugin and name its marketplace.
 func detectTeamSettings(_ context.Context, p Probe) (Result, error) {
 	if p.Top == "" {
 		return Result{}, nil
 	}
-	if len(p.Stacks) == 0 {
-		cfg, err := readConfig(p, p.Top)
-		if !cfg.exists { // a config that exists but does not parse still counts
-			return Result{}, err
+	used := false
+	for _, root := range projectRoots(p) {
+		cfg, _ := readConfig(p, root) // a config that exists but does not parse still counts
+		used = used || cfg.exists
+	}
+	for stack, pinner := range p.pinners {
+		if root := p.StackRoots[stack]; root != "" && !used {
+			pin, _ := pinner.Pinned(root) // the package is a use of its own, also before the config is there
+			used = pin != ""
 		}
+	}
+	if !used {
+		return Result{}, nil
 	}
 	settingsPath := filepath.Join(p.Top, ".claude", "settings.json")
 	data, err := fileio.Read(settingsPath, MaxFileBytes)
@@ -225,11 +235,14 @@ func detectTeamSettings(_ context.Context, p Probe) (Result, error) {
 	}
 	var settings struct {
 		EnabledPlugins map[string]any `json:"enabledPlugins"`
+		Marketplaces   map[string]any `json:"extraKnownMarketplaces"`
 	}
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return Result{}, err
 	}
-	return Result{Missing: settings.EnabledPlugins[teamPluginID] != true, Root: p.Top}, nil
+	_, marketplace, _ := strings.Cut(teamPluginID, "@")
+	_, known := settings.Marketplaces[marketplace]
+	return Result{Missing: settings.EnabledPlugins[teamPluginID] != true || !known, Root: p.Top}, nil
 }
 
 // declined reports whether the finding of this item at root is declined (no store: never).

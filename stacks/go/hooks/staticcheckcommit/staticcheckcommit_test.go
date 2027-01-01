@@ -1308,3 +1308,29 @@ func TestNoPackageLoadedIsTold(t *testing.T) {
 		t.Errorf("log %v, want a record %v", logs(), want)
 	}
 }
+
+// TestTooOldReadsTheStandardLibrary: a staticcheck built with the Go before reads the source of the
+// standard library and stops at what is new there. The same message about a file of the module, or of a
+// folder src elsewhere, is a package that does not load.
+func TestTooOldReadsTheStandardLibrary(t *testing.T) {
+	unixOnly(t)
+	goroot := write(t, map[string]string{"VERSION": "go1.27.5\n", "src/internal/poll/fd.go": "package poll\n", "src/runtime/proc.go": "package runtime\n"})
+	mod := write(t, map[string]string{"go.mod": goMod, "a.go": "package m\n", "src/b/b.go": "package b\n"})
+	for _, tc := range []struct {
+		name, file string
+		old        bool
+	}{
+		{"standard library", filepath.Join(goroot, "src/internal/poll/fd.go"), true},
+		{"module", filepath.Join(mod, "a.go"), false},
+		{"folder src of the module", filepath.Join(mod, "src/b/b.go"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := `{"code":"compile","severity":"error","location":{"file":"","line":0,"column":0},"message":"` + tc.file + `:8:2: unknown field x in struct literal"}`
+			dir := bin(t, map[string]string{"staticcheck": "echo '" + entry + "'\nexit 1\n"})
+			_, err := runStaticcheck(t.Context(), mod, gotool.Env(), []string{filepath.Join(dir, "staticcheck")}, []string{"."})
+			if errors.Is(err, ErrToolTooOld) != tc.old || (!tc.old && err != nil) {
+				t.Errorf("runStaticcheck(entry in %s) = %v, want too old: %t", tc.file, err, tc.old)
+			}
+		})
+	}
+}

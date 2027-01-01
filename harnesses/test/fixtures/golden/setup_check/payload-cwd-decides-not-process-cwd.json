@@ -45,7 +45,7 @@
         },
         {
           "write": "@HOME@/other/.claude/settings.json",
-          "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+          "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
         }
       ],
       "expect": {

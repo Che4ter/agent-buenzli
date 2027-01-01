@@ -165,7 +165,7 @@ func TestEditsBlock(t *testing.T) {
 		return out
 	})
 	c.BlockHeader = "repair first:"
-	wantDecision(t, "blocking", edit(t, c, edited(root, "a.x"), model.HookEnv{}), model.Decision{Block: []string{"repair first:\n- a.x:2: bad 2\n- a.x:1: bad 1"}})
+	wantDecision(t, "blocking", edit(t, c, edited(root, "a.x"), model.HookEnv{}), model.Decision{Block: []string{"repair first:\n- a.x:2: bad 2\n" + header + "\n- a.x:1: bad 1"}})
 	env := model.HookEnv{Budget: model.Budget{Unit: model.Bytes, Max: 1000}, Room: 5}
 	wantDecision(t, "blocking without room", edit(t, c, edited(root, "a.x"), env), model.Decision{Block: []string{"repair first:\n- a.x:2: bad 2\n… and 1 more"}})
 }
@@ -178,7 +178,8 @@ func queued(t *testing.T, root, path string) (files []string) {
 		t.Fatal(err)
 	}
 	for line := range strings.Lines(string(data)) {
-		rel, err := filepath.Rel(root, strings.TrimSpace(line))
+		path, _ := owned(strings.TrimSpace(line))
+		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,7 +200,8 @@ func TestEditsQueue(t *testing.T) {
 	if err != nil || !got {
 		t.Fatalf("Acquire = %t, %v", got, err)
 	}
-	wantDecision(t, "busy", edit(t, c, edited(root, "p/a.x", "p/b.x"), model.HookEnv{}), model.Decision{})
+	wantDecision(t, "busy", edit(t, c, edited(root, "p/a.x", "p/b.x"), model.HookEnv{}),
+		context1("Not checked by lint ("+whyBusy+"): p/a.x, p/b.x"))
 	release()
 	if diff := cmp.Diff([]string{"p/a.x", "p/b.x"}, queued(t, root, queue)); diff != "" {
 		t.Errorf("queue (-want +got):\n%s", diff)
@@ -506,4 +508,110 @@ func TestEditsQueuesHeld(t *testing.T) {
 	if took := time.Since(t0); took > putBackWait+2*time.Second {
 		t.Errorf("Edits took %v, want one wait of %v for all units", took, putBackWait)
 	}
+}
+
+// What another agent left in the queue is told as that agent's, and blocks nobody else. What the same
+// agent left there is its own.
+func TestEditsQueueOfAnotherAgent(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		session, agent string
+		want           func(others string) model.Decision
+	}{
+		{"another session", "other", "", func(others string) model.Decision {
+			return model.Decision{Block: []string{"repair first:\n- p/mine.x:1: bad\n" + others + "\n- p/a.x:1: bad"}}
+		}},
+		{"another agent of the session", "s", "sub", func(others string) model.Decision {
+			return model.Decision{Block: []string{"repair first:\n- p/mine.x:1: bad\n" + others + "\n- p/a.x:1: bad"}}
+		}},
+		{"the same agent", "s", "", func(string) model.Decision {
+			return model.Decision{Block: []string{"repair first:\n- p/mine.x:1: bad\n- p/a.x:1: bad"}}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := repo(t, nil, map[string]string{"p/a.x": "bad\n", "p/mine.x": "bad\n", "p/fine.x": "x\n"})
+			dir := t.TempDir()
+			c := onEdits(dir, func(ctx context.Context, job Job, u Unit) Outcome {
+				out := eachLine(ctx, job, u)
+				for i := range out.Findings {
+					out.Findings[i].Block = true
+				}
+				return out
+			})
+			c.BlockHeader, c.LockWait = "repair first:", time.Millisecond
+			release, got, err := projlock.Acquire(t.Context(), filepath.Join(dir, "p.lock"))
+			if err != nil || !got {
+				t.Fatalf("Acquire = %t, %v", got, err)
+			}
+			ev := edited(root, "p/a.x")
+			ev.SessionID, ev.AgentID = tt.session, tt.agent
+			edit(t, c, ev, model.HookEnv{})
+			release()
+			wantDecision(t, "free", edit(t, c, edited(root, "p/mine.x"), model.HookEnv{}), tt.want(othersHeader("lint")))
+		})
+	}
+}
+
+// Only what another agent left is no reason to stop this one.
+func TestEditsOnlyFindingsOfAnotherAgent(t *testing.T) {
+	root := repo(t, nil, map[string]string{"p/a.x": "bad\n", "p/fine.x": "x\n"})
+	dir := t.TempDir()
+	c := onEdits(dir, func(ctx context.Context, job Job, u Unit) Outcome {
+		out := eachLine(ctx, job, u)
+		for i := range out.Findings {
+			out.Findings[i].Block = true
+		}
+		return out
+	})
+	if err := projlock.Enqueue(t.Context(), filepath.Join(dir, "p.queue"), owner(model.Event{SessionID: "other"})+filepath.Join(root, "p", "a.x")); err != nil {
+		t.Fatal(err)
+	}
+	wantDecision(t, "fine", edit(t, c, edited(root, "p/fine.x"), model.HookEnv{}), context1(othersHeader("lint"), "- p/a.x:1: bad"))
+}
+
+// What this call edited stays its own, however often another agent leaves the same file in the queue.
+func TestEditsOwnFileTwiceInTheQueue(t *testing.T) {
+	root := repo(t, nil, map[string]string{"p/a.x": "bad\n"})
+	queue := filepath.Join(t.TempDir(), "p.queue")
+	leave := func() {
+		if err := projlock.Enqueue(t.Context(), queue, owner(model.Event{SessionID: "other"})+filepath.Join(root, "p", "a.x")); err != nil {
+			t.Error(err)
+		}
+	}
+	rounds := 0
+	c := onEdits(filepath.Dir(queue), func(ctx context.Context, job Job, u Unit) Outcome {
+		if rounds++; rounds == 1 {
+			leave()
+		}
+		out := eachLine(ctx, job, u)
+		for i := range out.Findings {
+			out.Findings[i].Block = true
+		}
+		return out
+	})
+	c.BlockHeader = "repair first:"
+	leave()
+	wantDecision(t, "its own file", edit(t, c, edited(root, "p/a.x=bad"), model.HookEnv{}),
+		model.Decision{Block: []string{"repair first:\n- p/a.x:1: bad"}})
+	if rounds != 2 {
+		t.Errorf("the tool ran %d times, want twice", rounds)
+	}
+}
+
+// Each file that waits for a busy check is named once: silence about the second would read as clean.
+func TestEditsBusyNamesEachFileOnce(t *testing.T) {
+	root := repo(t, nil, map[string]string{"p/a.x": "bad\n", "p/b.x": "bad\n"})
+	dir := t.TempDir()
+	c := onEdits(dir, eachLine)
+	c.LockWait = time.Millisecond
+	release, got, err := projlock.Acquire(t.Context(), filepath.Join(dir, "p.lock"))
+	if err != nil || !got {
+		t.Fatalf("Acquire = %t, %v", got, err)
+	}
+	defer release()
+	env := model.HookEnv{DataDir: t.TempDir()}
+	busy := "Not checked by lint (" + whyBusy + "): "
+	wantDecision(t, "a", edit(t, c, edited(root, "p/a.x"), env), context1(busy+"p/a.x"))
+	wantDecision(t, "b", edit(t, c, edited(root, "p/b.x"), env), context1(busy+"p/b.x"))
+	wantDecision(t, "a again", edit(t, c, edited(root, "p/a.x"), env), model.Decision{})
 }

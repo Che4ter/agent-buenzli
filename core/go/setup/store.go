@@ -233,6 +233,12 @@ func Reset(dataDir string) (n int, err error) {
 	return n, nil
 }
 
+// names reports whether a record of id is one of item: of its own id or of the name a no to one of
+// its findings is kept under (DeclineAs).
+func names(item, id string) bool {
+	return id == item || item == "core.stacks" && id == stacksOff
+}
+
 // ResetItem forgets the declines of one item and returns how many it removed: with root "" every
 // record of the item (any root, and the machine-wide one), else only the record of that root. A
 // missing store, or an item without a record, is a no-op (nothing is written). An unreadable store
@@ -248,7 +254,7 @@ func ResetItem(dataDir, id, root string) (n int, err error) {
 	root = normRoot(root)
 	kept := []record{}
 	for _, r := range current.list {
-		if r.Item == id && (root == "" || r.Root == root) {
+		if names(id, r.Item) && (root == "" || r.Root == root) {
 			n++
 			continue
 		}
@@ -376,7 +382,7 @@ func ResetFallback(projectRoot, id, root string) (n int, err error) {
 	root = normRoot(root)
 	kept := []fallbackRecord{}
 	for _, r := range recs {
-		if id == "" || (r.ID == id && (root == "" || r.Root == root)) {
+		if id == "" || (names(id, r.ID) && (root == "" || r.Root == root)) {
 			n++
 			continue
 		}

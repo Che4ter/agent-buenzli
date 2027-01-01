@@ -17,7 +17,7 @@
     },
     {
       "write": "@PROJECT@/.claude/settings.json",
-      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}}"
+      "text": "{\"enabledPlugins\": {\"agent-buenzli@agent-buenzli\": true}, \"extraKnownMarketplaces\": {\"agent-buenzli\": {}}}"
     },
     {
       "write": "@PROJECT@/mix.exs",
@@ -37,7 +37,7 @@
     },
     {
       "write": "@PROJECT@/deps/buenzli_elixir/stacks/elixir/checks/mix.exs",
-      "text": "defmodule Buenzli.MixProject do\n  @version \"0.15.0\"\nend\n"
+      "text": "defmodule Buenzli.MixProject do\n  @version \"0.16.0\"\nend\n"
     }
   ],
   "calls": [

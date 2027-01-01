@@ -27,7 +27,8 @@ type Refresh struct {
 	To    string // the release tag the pin is to move to
 	Minor string // the minor version of To, the one a no holds for (Result.DeclineFor)
 	Fix   string // the item's fix; it may name {buenzli} and {root}
-	// Waiting is whether all there is to do is to take in a refresh branch that is there.
+	// Waiting is whether all there is to do is to take in a refresh that is there, on its branch or on
+	// the default branch.
 	Waiting bool
 }
 
@@ -92,11 +93,11 @@ func (p Probe) Refresh(ctx context.Context, root, pin string) (Refresh, bool) {
 	if !ok {
 		return Refresh{}, false
 	}
-	there := plan.State == refreshplan.Waiting || plan.State == refreshplan.LeftOver || plan.Earlier != ""
+	there := plan.State == refreshplan.Waiting || plan.State == refreshplan.Merged || plan.State == refreshplan.LeftOver || plan.Earlier != ""
 	if u.asks() && (there || plan.Err != nil) {
 		return Refresh{}, false
 	}
-	return Refresh{To: u.tag, Minor: u.to.MinorTag(), Fix: refreshFix(plan, u), Waiting: plan.State == refreshplan.Waiting}, true
+	return Refresh{To: u.tag, Minor: u.to.MinorTag(), Fix: refreshFix(plan, u), Waiting: plan.State == refreshplan.Waiting || plan.State == refreshplan.Merged}, true
 }
 
 // plan is the plan for the project at root, computed once per run; false for a root outside the Git
@@ -112,7 +113,8 @@ func (p Probe) plan(ctx context.Context, root string, u upgrade) (refreshplan.Pl
 		for stack, pinner := range p.pinners {
 			sources[stack] = pinner
 		}
-		plan := refreshplan.Make(ctx, refreshplan.Request{Top: p.Top, Rel: rel, To: u.tag, WorkTree: root, Local: true, Sources: sources})
+		request := refreshplan.Request{Top: p.Top, Rel: rel, To: u.tag, WorkTree: root, Local: true, Sources: sources}
+		plan := refreshplan.Make(ctx, request).InDefaultBranch(ctx, request)
 		if plan.Err != nil {
 			skipFile(p, root, plan.Err)
 		}
@@ -147,6 +149,8 @@ func refreshFix(plan refreshplan.Plan, u upgrade) string {
 			text = "the branch " + plan.Branch + " is merged into " + plan.Into + " already; this branch gets it by taking " + plan.Into + " in"
 		}
 		return tellUser(text) + " Do not run the refresh again."
+	case refreshplan.Merged:
+		return tellUser(plan.Into+" pins "+plan.To+" or newer already; this branch gets it by taking "+plan.Into+" in") + " Do not run the refresh again."
 	case refreshplan.LeftOver: // with auto too: that setting allows no deletion
 		// The look-up saw the remote's branch as last fetched, so it is fetched before the deletion.
 		return tellUser("this branch holds the commit of "+plan.Branch+" already, but the pin here is "+u.pin) +
@@ -166,7 +170,7 @@ func refreshFix(plan refreshplan.Plan, u upgrade) string {
 	case refreshplan.LockBehind:
 		return tellUser(plan.Refused.Reason) + " Ask whether to finish that; on a yes" + byHand(plan.Refused.Steps) + u.onNo
 	case refreshplan.ByHand:
-		text := move + " `buenzli refresh` cannot do it here: " + Literal(oneSpace(plan.Refused.Reason)) + ". On a yes, by hand:" + byHand(plan.Refused.Steps)
+		text := move + " `buenzli refresh` cannot do it here: " + Literal(oneLine(plan.Refused.Reason)) + ". On a yes, by hand:" + byHand(plan.Refused.Steps)
 		if plan.Twice {
 			text += " Each of the two pins can have an item here: ask once for both."
 		}
@@ -202,7 +206,5 @@ func uncommitted(c refreshplan.Change) string {
 
 // byHand is steps as the end of a sentence.
 func byHand(steps []string) string {
-	return " " + Literal(oneSpace(strings.Join(steps, "; "))) + "."
+	return " " + Literal(oneLine(strings.Join(steps, "; "))) + "."
 }
-
-func oneSpace(s string) string { return strings.Join(strings.Fields(s), " ") }

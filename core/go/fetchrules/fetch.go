@@ -115,9 +115,11 @@ func gitDidNotRun(err error, timeout time.Duration, args []string) error {
 
 // gitEnv is the environment of git(): GIT_ALLOW_PROTOCOL is set to the allowed transports unless
 // the caller set it (an empty value counts as set). Every git call of this
-// file works in another repository than the user's, so each takes gitrun.ForeignEnv.
+// file works in another repository than the user's, so each takes gitrun.ForeignEnv. What the user or
+// the system sets for new repositories and for a checkout is not meant for ours: the commits of a
+// playbook have SHA-1 ids, and its files are taken as they are stored.
 func gitEnv() []string {
-	env := gitrun.ForeignEnv(os.Environ())
+	env := append(gitrun.ForeignEnv(os.Environ()), "GIT_DEFAULT_HASH=sha1", "GIT_ATTR_NOSYSTEM=1")
 	if _, set := os.LookupEnv("GIT_ALLOW_PROTOCOL"); !set {
 		env = append(env, "GIT_ALLOW_PROTOCOL=file:git:ssh:http:https")
 	}
@@ -126,8 +128,18 @@ func gitEnv() []string {
 
 // git runs git: the trimmed stdout, or an Error naming the first two arguments.
 func git(ctx context.Context, cwd string, args ...string) (string, error) {
-	return gitWithin(ctx, gitTimeout, cwd, args...)
+	return gitWithin(ctx, gitTimeout, cwd, gitEnv(), args...)
 }
+
+// bareGit is git in the program's own bare repository at bare.
+func bareGit(ctx context.Context, bare string, args ...string) (string, error) {
+	return gitWithin(ctx, gitTimeout, bare, bareEnv(), args...)
+}
+
+// bareEnv is gitEnv for a call in the program's own bare repository, its working folder: GIT_DIR
+// names it, since a user can forbid Git to take a bare repository for being in one
+// (safe.bareRepository, git-config(1)).
+func bareEnv() []string { return append(gitEnv(), "GIT_DIR=.") }
 
 // readers are the subcommands of this file that start no hook in a repository that holds all its
 // objects, as the program's own do (TestReadersStartNoHook): asking for hooks before each of them
@@ -137,21 +149,22 @@ var readers = map[string]bool{"archive": true, "cat-file": true, "ls-remote": tr
 
 // gitWithin is git bounded by timeout instead of gitTimeout. No hook of the user runs: the
 // repository is the program's own, and a global hook is meant for the user's. Nor do the user's line
-// endings reach `git archive`, which writes files as a checkout does: the tree check needs them as stored.
-func gitWithin(ctx context.Context, timeout time.Duration, cwd string, args ...string) (string, error) {
+// endings or attributes reach `git archive`, which writes files as a checkout does: the tree check
+// needs them as stored.
+func gitWithin(ctx context.Context, timeout time.Duration, cwd string, env []string, args ...string) (string, error) {
 	if readers[args[0]] {
-		return gitWith(ctx, timeout, cwd, []string{"-c", "core.autocrlf=false", "-c", "core.eol=lf"}, gitEnv(), args...)
+		return gitWith(ctx, timeout, cwd, []string{"-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "core.attributesFile="}, env, args...)
 	}
-	hooksOff, env, err := hooksOffFor(ctx, timeout, cwd, args)
+	hooksOff, env, err := hooksOffFor(ctx, timeout, cwd, env, args)
 	if err != nil {
 		return "", err
 	}
 	return gitWith(ctx, timeout, cwd, hooksOff, env, args...)
 }
 
-// hooksOffFor is gitrun.HooksOff for the call args in cwd, or the first of several calls there.
-func hooksOffFor(ctx context.Context, timeout time.Duration, cwd string, args []string) (options, env []string, err error) {
-	options, env, err = gitrun.HooksOff(ctx, cwd, gitEnv(), timeout)
+// hooksOffFor is gitrun.HooksOff for the call args in cwd with env, or the first of several calls there.
+func hooksOffFor(ctx context.Context, timeout time.Duration, cwd string, env, args []string) (options, envOut []string, err error) {
+	options, env, err = gitrun.HooksOff(ctx, cwd, env, timeout)
 	if errors.Is(err, gitrun.ErrConfig) {
 		return nil, nil, errf("git %s failed: %v", strings.Join(args[:min(2, len(args))], " "), err)
 	}
@@ -189,6 +202,16 @@ func resolveRepo(root, repo string) string {
 	return filepath.Join(root, repo)
 }
 
+// ShownRepo is repo for a message: a URL without its user and password, which a log would keep.
+func ShownRepo(repo string) string {
+	scheme, rest, isURL := strings.Cut(repo, "://")
+	if !isURL {
+		return repo
+	}
+	host, path, _ := strings.Cut(rest, "/")
+	return scheme + "://" + host[strings.LastIndex(host, "@")+1:] + rest[len(host):len(rest)-len(path)] + path
+}
+
 // resolveRef resolves a tag, branch or full sha to a lowercase 40-hex commit sha.
 func resolveRef(ctx context.Context, repo, ref string, stderr io.Writer) (string, error) {
 	if hex40.MatchString(ref) {
@@ -204,7 +227,7 @@ func resolveRef(ctx context.Context, repo, ref string, stderr io.Writer) (string
 		line = strings.TrimRight(line, "\r\n")
 		sha, name, ok := strings.Cut(line, "\t")
 		if !ok || strings.Contains(name, "\t") {
-			return "", errf("git ls-remote of %s printed a line that names no ref: %q", repo, line)
+			return "", errf("git ls-remote of %s printed a line that names no ref: %q", ShownRepo(repo), line)
 		}
 		byRef[name] = sha
 	}
@@ -219,7 +242,7 @@ func resolveRef(ctx context.Context, repo, ref string, stderr io.Writer) (string
 	if abbrevRe.MatchString(ref) {
 		return "", errf("ref %q is an abbreviated sha: use the full 40-character sha or a tag", ref)
 	}
-	return "", errf("ref %q not found in %s", ref, repo)
+	return "", errf("ref %q not found in %s", ref, ShownRepo(repo))
 }
 
 var hex40 = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
@@ -370,7 +393,7 @@ func (fe fetcher) fetch(ctx context.Context, repo, sha string, paths []string, o
 	}
 	trees := map[string]string{}
 	for _, p := range missing {
-		if trees[p], err = git(ctx, bare, "rev-parse", sha+":"+p); err != nil {
+		if trees[p], err = bareGit(ctx, bare, "rev-parse", sha+":"+p); err != nil {
 			return "", err
 		}
 	}
@@ -408,23 +431,23 @@ func fetchCommit(ctx context.Context, bare, repo, sha string) error {
 	if _, err := git(ctx, filepath.Dir(bare), "init", "--bare", "-q", bare); err != nil {
 		return err
 	}
-	if _, err := git(ctx, bare, "fetch", "-q", "--depth", "1", "--", repo, sha); err != nil {
+	if _, err := bareGit(ctx, bare, "fetch", "-q", "--depth", "1", "--", repo, sha); err != nil {
 		var e *Error
 		if !errors.As(err, &e) {
 			return err
 		}
 		// A server that refuses a fetch by sha: fetch every branch and tag, then find it. The refs go
 		// under refs/buenzli, a name no branch or tag of a user has.
-		if _, err := git(ctx, bare, "fetch", "-q", "--", repo, "+refs/heads/*:refs/buenzli/heads/*", "+refs/tags/*:refs/buenzli/tags/*"); err != nil {
+		if _, err := bareGit(ctx, bare, "fetch", "-q", "--", repo, "+refs/heads/*:refs/buenzli/heads/*", "+refs/tags/*:refs/buenzli/tags/*"); err != nil {
 			return err
 		}
 	}
-	if _, err := git(ctx, bare, "cat-file", "-e", sha+"^{commit}"); err != nil {
+	if _, err := bareGit(ctx, bare, "cat-file", "-e", sha+"^{commit}"); err != nil {
 		var e *Error
 		if !errors.As(err, &e) {
 			return err
 		}
-		return errf("commit %s not found in %s", sha, repo)
+		return errf("commit %s not found in %s", sha, ShownRepo(repo))
 	}
 	return nil
 }
@@ -440,7 +463,7 @@ const raiseMixTag = "raise the tag of `buenzli_elixir` in mix.exs to a release t
 func presentFolders(ctx context.Context, bare, repo, sha string, missing []string, optional map[string]bool) ([]string, error) {
 	var present []string
 	for _, p := range missing {
-		listed, err := git(ctx, bare, "ls-tree", "-d", "--name-only", sha, p)
+		listed, err := bareGit(ctx, bare, "ls-tree", "-d", "--name-only", sha, p)
 		if err != nil {
 			return nil, err
 		}
@@ -452,7 +475,7 @@ func presentFolders(ctx context.Context, bare, repo, sha string, missing []strin
 			if strings.HasPrefix(p, "stacks/") {
 				cause = ": " + noSuchStack + "; raise `ref` in " + projconfig.Name + " to a release that has it"
 			}
-			return nil, errf("%s/ does not exist at %s of %s%s", p, sha, repo, cause)
+			return nil, errf("%s/ does not exist at %s of %s%s", p, sha, ShownRepo(repo), cause)
 		}
 		present = append(present, p)
 	}
@@ -461,7 +484,7 @@ func presentFolders(ctx context.Context, bare, repo, sha string, missing []strin
 
 // extractFolders writes the folders of sha to the tar file archive and extracts it into out.
 func extractFolders(ctx context.Context, bare, sha string, folders []string, archive, out string) error {
-	if _, err := git(ctx, bare, append([]string{"archive", "--format=tar", "-o", archive, sha}, folders...)...); err != nil {
+	if _, err := bareGit(ctx, bare, append([]string{"archive", "--format=tar", "-o", archive, sha}, folders...)...); err != nil {
 		return err
 	}
 	f, err := os.Open(archive)
@@ -675,11 +698,14 @@ func localCheckout(ctx context.Context, checkout, ref string, paths []string, la
 	g := func(args ...string) (stdout, stderr string, code int, err error) {
 		return runGit(ctx, "", env, gitrun.ReadOnly(append([]string{"-C", checkout}, args...)...)...)
 	}
-	headOut, _, code, err := g("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	headOut, errOut, code, err := g("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil {
 		return "", err
 	}
 	if code != 0 {
+		if reason := strings.TrimSpace(errOut); reason != "" && !strings.Contains(reason, "not a git repository") {
+			return "", errf("git cannot read %s, and the header needs its commit sha: %s", named, reason)
+		}
 		return "", errf("%s is not a git checkout; the header needs its commit sha", named)
 	}
 	head := strings.TrimSpace(headOut)
@@ -710,7 +736,7 @@ func localCheckout(ctx context.Context, checkout, ref string, paths []string, la
 	}
 	var dirty []string
 	if len(read) > 0 {
-		status, errOut, code, err := g(append([]string{"status", "--porcelain", "--ignored", "--"}, read...)...)
+		status, errOut, code, err := g(append([]string{"status", "--porcelain", "--ignored", "--untracked-files=normal", "--"}, read...)...)
 		if err != nil {
 			return "", err
 		}

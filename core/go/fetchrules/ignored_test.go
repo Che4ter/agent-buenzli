@@ -82,21 +82,59 @@ func TestFetchRulesWarnsIgnored(t *testing.T) {
 // TestUnignoreAdviceWorks applies the advice to each form of the ignoring line and asks real git.
 func TestUnignoreAdviceWorks(t *testing.T) {
 	rules := []string{".claude/rules/go-code.md", ".claude/rules/glob-table.json"}
-	for _, tc := range []struct{ name, ignore, fixed string }{
-		{"folder with slash", ".claude/\n", ".claude/*\n!.claude/rules/\n"},
-		{"folder without slash", ".claude\n", ".claude/*\n!.claude/rules/\n"},
-		{"contents", ".claude/*\n!.claude/settings.json\n", ".claude/*\n!.claude/settings.json\n!.claude/rules/\n"},
+	const whole, files = "!.claude/\n.claude/*\n!.claude/rules/\n", "!.claude/rules/\n!.claude/rules/*.md\n!.claude/rules/glob-table.json\n"
+	const nearer = "!rules/\n!rules/**\n"
+	for _, line := range strings.Fields(whole + files + nearer) {
+		if !strings.Contains(UnignoreAdvice, line) {
+			t.Errorf("UnignoreAdvice does not name %s", line)
+		}
+	}
+	for _, tc := range []struct{ name, ignore, added string }{
+		{"folder with slash", ".claude/\n", whole},
+		{"folder without slash", ".claude\n", whole},
+		{"contents", ".claude/*\n!.claude/settings.json\n", "!.claude/rules/\n"},
+		{"rules folder", "/.claude/rules/\n", "!.claude/rules/\n"},
+		{"contents of the rules folder", ".claude/rules/*\n", files},
+		{"patterns", "*.md\n*.json\n", files},
+		{"the user's own ignore file", "", whole},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := initRepo(t, tc.ignore)
+			if tc.ignore == "" {
+				user := filepath.Join(t.TempDir(), "ignore")
+				putFile(t, user, ".claude/\n")
+				mustGit(t, root, "config", "core.excludesFile", user)
+			}
 			if got := IgnoredPaths(t.Context(), root, rules); !cmp.Equal(got, rules) {
 				t.Fatalf("before the advice: ignored %q, want %q", got, rules)
 			}
-			if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(tc.fixed), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(tc.ignore+tc.added), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if got := IgnoredPaths(t.Context(), root, rules); len(got) != 0 {
-				t.Errorf("after the advice (%q): still ignored %q", tc.fixed, got)
+				t.Errorf("after the advice (%q): still ignored %q", tc.added, got)
+			}
+		})
+	}
+}
+
+// A .gitignore in .claude is nearer to the files, so the lines go there.
+func TestUnignoreAdviceOfANearerFile(t *testing.T) {
+	rules := []string{".claude/rules/go-code.md", ".claude/rules/glob-table.json"}
+	for _, ignore := range []string{"*\n", "rules/\n", "rules\n", "rules/*\n", "*.md\n*.json\n"} {
+		t.Run(ignore, func(t *testing.T) {
+			root := initRepo(t, "")
+			at := filepath.Join(root, ".claude", ".gitignore")
+			if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			putFile(t, at, ignore)
+			if got := IgnoredPaths(t.Context(), root, rules); !cmp.Equal(got, rules) {
+				t.Fatalf("before the advice: ignored %q, want %q", got, rules)
+			}
+			putFile(t, at, ignore+"!rules/\n!rules/**\n")
+			if got := IgnoredPaths(t.Context(), root, rules); len(got) != 0 {
+				t.Errorf("after the advice: still ignored %q", got)
 			}
 		})
 	}
@@ -176,5 +214,24 @@ func TestFetchRulesKnowsTheFilesOfASubmodule(t *testing.T) {
 	writeCfg(t, root, "repo = "+jsonStr(repo)+"\nref = \""+sha+"\"\nstacks = [\"go\"]\n[code]\ngo = [\"sub/*.go\"]\n")
 	if code, _, errs := runMain(t, root); code != 0 || errs != "" {
 		t.Errorf("%d, stderr %q, want none", code, errs)
+	}
+}
+
+// An own rule file that Git ignores changes files that are committed: a fresh clone writes others.
+func TestRunWarnsWhenAnOwnRuleFileIsIgnored(t *testing.T) {
+	root, read := replacing(t)
+	mustGit(t, root, "init", "-q")
+	own(t, root, "- **OWN-01** other *(replaces KT-01)*\n")
+	if code, _, errs := runMain(t, root); code != 0 || errs != "" {
+		t.Fatalf("an own file that is committed: %d %q, want no warning", code, errs)
+	}
+	putFile(t, filepath.Join(root, ".gitignore"), "own.md\n")
+	code, _, errs := runMain(t, root)
+	if code != 0 || strings.Count(errs, "\n") != 1 || !strings.Contains(errs, "warning: git ignores .claude/rules/own.md") || !strings.Contains(read("android-code.md"), "OWN-01") {
+		t.Errorf("an ignored own file: %d %q, want one warning that names it", code, errs)
+	}
+	putFile(t, filepath.Join(root, ".gitignore"), ".claude/\n")
+	if _, _, errs := runMain(t, root); strings.Contains(errs, "own.md") {
+		t.Errorf("stderr with all rules ignored = %q, want nothing of the own file", errs)
 	}
 }

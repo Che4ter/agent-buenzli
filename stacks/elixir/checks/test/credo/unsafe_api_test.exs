@@ -1147,6 +1147,18 @@ defmodule Buenzli.Credo.UnsafeApiTest do
       assert [] == detect(in_fun("    File.read!(Path.join(dir, x))"), [:path])
     end
 
+    test "path: what a `case` takes out of an answer is not followed, a match is" do
+      function = fn body ->
+        "defmodule A do\n  def show(conn, params) do\n    #{body}\n  end\nend\n"
+      end
+
+      by_case = "case call(params) do\n{:ok, path} -> File.read!(path)\nend"
+      by_match = "{:ok, path} = call(params)\nFile.read!(path)"
+
+      assert [] == detect(function.(by_case), [:path])
+      assert [%{line_no: 4}] = detect(function.(by_match), [:path])
+    end
+
     test "path: Path.safe_relative ends the trace" do
       source = """
       defmodule MyAppWeb.SampleLive do

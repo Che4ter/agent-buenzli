@@ -17,9 +17,13 @@ import (
 // ignoreTimeout bounds the one git call of IgnoredPaths: the setup check runs it at session start.
 const ignoreTimeout = 2 * time.Second
 
-// UnignoreAdvice is the fix for generated rules that git ignores. git cannot re-include a file
-// whose parent folder is excluded, so a `.claude/` or `.claude` line is first written as `.claude/*`.
-const UnignoreAdvice = "add !.claude/rules/ after the ignoring line of .gitignore (write a .claude/ or .claude line as .claude/* first)"
+// UnignoreAdvice is the fix for generated rules that git ignores. The last line that matches decides,
+// and the project's .gitignore comes after the user's own ignore file; git cannot re-include a file
+// whose parent folder is excluded, and a .gitignore nearer to the file goes before (gitignore(5)).
+const UnignoreAdvice = "add !.claude/rules/ at the end of the project's .gitignore" +
+	" (where .claude itself is ignored, the lines !.claude/ and .claude/* before it;" +
+	" where a pattern such as *.md or .claude/rules/* ignores the files, !.claude/rules/*.md and !.claude/rules/glob-table.json after it;" +
+	" where a .gitignore in .claude ignores them, !rules/ and !rules/** at the end of that file instead)"
 
 // IgnoredPaths returns those of paths (slash-separated, relative to root) that git ignores and
 // does not track, in the order given: such a file is not committed, so colleagues do not get it.

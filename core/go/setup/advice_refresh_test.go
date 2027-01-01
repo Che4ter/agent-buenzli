@@ -34,14 +34,14 @@ func fixOf(t *testing.T, d setup.Detector, p setup.Probe) string {
 	return res.Vars["fix"]
 }
 
-// newPlaybook is a playbook of the stack android with the tags v0.14.0 to v0.16.0, and an empty cache.
+// newPlaybook is a playbook of the stack android with the tags v0.15.0 to v0.17.0, and an empty cache.
 func newPlaybook(t *testing.T) string {
 	t.Helper()
 	playbook := filepath.Join(t.TempDir(), "playbook")
 	refreshtest.Git(t, filepath.Dir(playbook), "init", "-q", "-b", "main", playbook)
 	refreshtest.Git(t, playbook, "config", "user.name", "Playbook")
 	refreshtest.Git(t, playbook, "config", "user.email", "playbook@example.com")
-	for _, tag := range []string{"v0.14.0", "v0.15.0", "v0.16.0"} {
+	for _, tag := range []string{"v0.15.0", "v0.16.0", "v0.17.0"} {
 		write(t, filepath.Join(playbook, "stacks", "android", "rules", "a.md"), "# A "+tag+"\n")
 		write(t, filepath.Join(playbook, "CHANGELOG.md"), "# Changelog\n\n## "+tag+"\n")
 		refreshtest.Git(t, playbook, "add", "-A")
@@ -80,20 +80,20 @@ func TestRefreshAdviceMakesTheBranch(t *testing.T) {
 		detect           setup.Detector
 		after            string // in the fix once the branch is there; "" for no fix
 	}{
-		{"auto inside the range", "v0.15.0", "[refresh]\nauto = true\n", setup.DetectRulesRefresh, "waits for your merge"},
-		{"offered inside the range", "v0.15.0", "", setup.DetectRulesRefresh, ""},
-		{"offered below the range", "v0.14.0", "", setup.DetectRulesRef, "waits for your merge"},
+		{"auto inside the range", "v0.16.0", "[refresh]\nauto = true\n", setup.DetectRulesRefresh, "waits for your merge"},
+		{"offered inside the range", "v0.16.0", "", setup.DetectRulesRefresh, ""},
+		{"offered below the range", "v0.15.0", "", setup.DetectRulesRef, "waits for your merge"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := newProject(t, playbook, tt.pin, tt.extra)
-			p := setup.RootProbe(root, "0.16.0")
+			p := setup.RootProbe(root, "0.17.0")
 			args := printedArgs(t, fixOf(t, tt.detect, p), root)
 			var out, errOut strings.Builder
-			o := refresh.Options{Version: "0.16.0", TempDir: t.TempDir()}
+			o := refresh.Options{Version: "0.17.0", TempDir: t.TempDir()}
 			if code := o.Main(t.Context(), args, &out, &errOut); code != 0 {
 				t.Fatalf("Main(%q) = %d, stderr %q, want 0", args, code, errOut.String())
 			}
-			refreshtest.Git(t, root, "rev-parse", "--verify", "-q", "refs/heads/buenzli/refresh-v0.16.0")
+			refreshtest.Git(t, root, "rev-parse", "--verify", "-q", "refs/heads/buenzli/refresh-v0.17.0")
 			if fix := fixOf(t, tt.detect, p); !strings.Contains(fix, tt.after) || tt.after == "" && fix != "" {
 				t.Errorf("fix after the refresh = %q, want %q", fix, tt.after)
 			}
@@ -121,7 +121,7 @@ func printedArgs(t *testing.T, fix, root string) []string {
 // In each state of the plan the item and the command agree: an item that names the command at once
 // speaks of one that makes the branch, and one that does not, of one that refuses for that reason.
 func TestItemAndCommandAgree(t *testing.T) {
-	const branch = "buenzli/refresh-v0.16.0"
+	const branch = "buenzli/refresh-v0.17.0"
 	playbook := newPlaybook(t)
 	git := func(args ...string) func(*testing.T, string) {
 		return func(t *testing.T, root string) { t.Helper(); refreshtest.Git(t, root, args...) }
@@ -137,7 +137,7 @@ func TestItemAndCommandAgree(t *testing.T) {
 			write(t, path, strings.Replace(string(data), old, text, 1))
 		}
 	}
-	const line, odd = "ref = \"v0.14.0\"", "ref = \"\"\"v0.14.0\"\"\""
+	const line, odd = "ref = \"v0.15.0\"", "ref = \"\"\"v0.15.0\"\"\""
 	const named = "Run {buenzli} refresh --root {root}"
 	for _, tt := range []struct {
 		name    string
@@ -170,16 +170,16 @@ func TestItemAndCommandAgree(t *testing.T) {
 		}, "is not committed yet", 1, "HEAD holds no agent-buenzli pin", commitProject},
 		// The command moves what HEAD holds and its report names the file; the item leaves the choice to
 		// the user.
-		{name: "another pin in HEAD", prepare: edit("v0.14.0", "v0.14.1"), fix: "is an uncommitted change of buenzli.toml, HEAD holds v0.14.0"},
+		{name: "another pin in HEAD", prepare: edit("v0.15.0", "v0.15.1"), fix: "is an uncommitted change of buenzli.toml, HEAD holds v0.15.0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			root := newProject(t, playbook, "v0.14.0", "")
+			root := newProject(t, playbook, "v0.15.0", "")
 			tt.prepare(t, root)
-			p := setup.RootProbe(root, "0.16.0")
+			p := setup.RootProbe(root, "0.17.0")
 			if fix := fixOf(t, setup.DetectRulesRef, p); !strings.Contains(fix, tt.fix) || strings.Contains(fix, named) && tt.code != 0 {
 				t.Errorf("fix = %q, want %q, and the command at once only where it works", fix, tt.fix)
 			}
-			o := refresh.Options{Version: "0.16.0", TempDir: t.TempDir()}
+			o := refresh.Options{Version: "0.17.0", TempDir: t.TempDir()}
 			var out, errOut strings.Builder
 			if code := o.Main(t.Context(), []string{"--root", root}, &out, &errOut); code != tt.code || !strings.Contains(errOut.String(), tt.stderr) {
 				t.Errorf("Main = %d, stderr %q, want %d and %q", code, errOut.String(), tt.code, tt.stderr)

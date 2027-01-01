@@ -224,8 +224,14 @@ func (r reader) claude(projectRoot string) State {
 			switch e.Scope {
 			case "user", "managed":
 			case "project", "local":
+				// The entry names one folder. Another one of the same project, a linked worktree or a second
+				// clone, has the plugin where its own settings enable it.
 				if !samePath(e.ProjectPath, projectRoot) {
-					continue
+					here, _, readable := r.setting(id, projectSettings(projectRoot))
+					settingsOK = settingsOK && readable
+					if !here {
+						continue
+					}
 				}
 			default:
 				continue
@@ -253,32 +259,43 @@ func (r reader) claude(projectRoot string) State {
 // claudeEnabled reports whether the settings of this project and the user do not switch id off;
 // readable is false when a settings file could not be used (then enabled is false too).
 func (r reader) claudeEnabled(id, config, projectRoot string) (enabled, readable bool) {
-	files := []string{filepath.Join(config, "settings.json")}
-	if projectRoot != "" {
-		files = append([]string{filepath.Join(projectRoot, ".claude", "settings.local.json"),
-			filepath.Join(projectRoot, ".claude", "settings.json")}, files...)
+	files := append(projectSettings(projectRoot), filepath.Join(config, "settings.json"))
+	value, set, readable := r.setting(id, files)
+	return readable && (!set || value), readable
+}
+
+// projectSettings are the settings files of the project at projectRoot, the stronger one first.
+func projectSettings(projectRoot string) []string {
+	if projectRoot == "" {
+		return nil
 	}
+	return []string{filepath.Join(projectRoot, ".claude", "settings.local.json"), filepath.Join(projectRoot, ".claude", "settings.json")}
+}
+
+// setting is what the first of files that names id says about it; a value that is no boolean counts
+// as true. readable is false when a file before that one could not be used.
+func (r reader) setting(id string, files []string) (value, set, readable bool) {
 	for _, file := range files {
 		data, exists, ok := r.readFile(file)
 		if !exists {
 			continue
 		}
 		if !ok {
-			return false, false
+			return false, false, false
 		}
 		var doc struct {
 			Enabled map[string]any `json:"enabledPlugins"`
 		}
 		if err := json.Unmarshal(data, &doc); err != nil { // rule INPUT-01
 			r.skipped(file, err)
-			return false, false
+			return false, false, false
 		}
 		if v, ok := doc.Enabled[id]; ok {
 			b, isBool := v.(bool)
-			return !isBool || b, true
+			return !isBool || b, true, true
 		}
 	}
-	return true, true
+	return false, false, true
 }
 
 type codexConfig struct {

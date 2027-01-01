@@ -49,7 +49,8 @@ func NumstatPaths(out []byte) []string {
 // Run runs `git <args>` in dir with output captured, at most timeout (0 or less: ctx alone, see
 // RunEnv), for a git that only reads (ReadOnly). Pathspecs are literal (a file named "[ab].ex"
 // never names "a.ex") unless literal is false; the caller's variables do not change what they mean
-// (pathspecEnv). A timeout returns context.DeadlineExceeded and a ctx cancelled by the
+// (pathspecEnv), nor how many lines a hunk of a diff has (GIT_DIFF_OPTS, which goes before -U).
+// A timeout returns context.DeadlineExceeded and a ctx cancelled by the
 // caller context.Canceled (ctx.Err(), git killed in both cases: on Unix the git process, on Windows
 // the tree); a git that cannot start returns that error; a git that exits non-zero returns its code
 // with a nil error. Child stdout is captured, never inherited.
@@ -58,7 +59,26 @@ func Run(ctx context.Context, dir string, args []string, timeout time.Duration, 
 	if literal {
 		argv = append([]string{"--literal-pathspecs"}, argv...)
 	}
-	return RunEnv(ctx, dir, slices.DeleteFunc(ownEnv(os.Environ()), pathspecEnv), argv, timeout)
+	return RunEnv(ctx, dir, readEnv(), argv, timeout)
+}
+
+// readEnv is the environment of Run.
+func readEnv() []string {
+	return slices.DeleteFunc(ownEnv(os.Environ()), func(kv string) bool {
+		return pathspecEnv(kv) || strings.HasPrefix(kv, "GIT_DIFF_OPTS=")
+	})
+}
+
+// RunIndex is Run with literal pathspecs for a git that works on the index file index in place of the
+// repository's own. With a folder objects, git looks for objects only there and writes new ones there.
+func RunIndex(ctx context.Context, dir, index, objects string, args []string) (out, errOut []byte, code int, err error) {
+	env := append(readEnv(), "GIT_INDEX_FILE="+index)
+	if objects != "" {
+		env = append(env, "GIT_OBJECT_DIRECTORY="+objects)
+	}
+	// A split index would leave a part of the copy in the repository.
+	argv := append([]string{"--literal-pathspecs", "-c", "core.splitIndex=false"}, ReadOnly(args...)...)
+	return RunEnv(ctx, dir, env, argv, 0)
 }
 
 // pathspecEnv reports whether kv sets a variable that changes what a pathspec means (git(1),

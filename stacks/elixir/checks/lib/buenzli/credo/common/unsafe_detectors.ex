@@ -5,6 +5,7 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
   # digest atom, a credential-named operand). Each reports in the UNSAFE-02 category of
   # its name; UnsafeApi reads the markers and applies the baseline.
 
+  alias Buenzli.Credo.Common.Bindings
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Heex
 
@@ -31,7 +32,8 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
   def hits(_source_file, _ast, [], _aliases), do: []
 
   def hits(source_file, ast, detectors, aliases) do
-    ctx = %{attrs: atom_attributes(ast), fixed_vars: fixed_vars(ast)}
+    {ast, bindings} = Bindings.resolve(ast)
+    ctx = %{attrs: atom_attributes(ast), bindings: bindings}
 
     heex =
       case Enum.filter(detectors, &(&1 in @heex_detectors)) do
@@ -39,7 +41,7 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
         heex_detectors -> heex_hits(source_file, heex_detectors, aliases)
       end
 
-    path = if :path in detectors, do: path_hits(ast, aliases), else: []
+    path = if :path in detectors, do: path_hits(ast, bindings, aliases), else: []
 
     (walk(ast, List.delete(detectors, :path), aliases, ctx) ++ path ++ heex)
     |> reject_shadowed_raw(ast)
@@ -341,10 +343,12 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
   # module attribute, the priv or temp dir, a generated key) is no site, and neither is
   # the result of `Path.safe_relative/2`, or of `Path.safe_join/2` with a root that is
   # no outside data.
-  defp path_hits(ast, aliases) do
-    for {_key, clauses} <- Calls.functions(ast),
+  defp path_hits(ast, bindings, aliases) do
+    functions = Calls.functions(ast)
+    tainted = tainted(functions, bindings, aliases)
+
+    for {_key, clauses} <- functions,
         clause <- clauses,
-        tainted = tainted_vars(clause, aliases),
         {fun, line, path_args} <- file_calls(clause.body, aliases),
         Enum.any?(path_args, &tainted?(&1, {tainted, aliases})),
         is_integer(line),
@@ -366,28 +370,20 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
     Enum.reverse(acc)
   end
 
-  # The variables of the handler's data arguments, then every variable bound from a
-  # tainted value, until nothing changes.
-  defp tainted_vars(clause, aliases) do
-    seed =
-      clause
-      |> data_args()
-      |> Calls.pattern_vars()
-      |> MapSet.new()
+  # The bindings of the handlers' data arguments, and every one that takes a tainted value.
+  defp tainted(functions, bindings, aliases) do
+    given =
+      for {_key, clauses} <- functions,
+          clause <- clauses,
+          id <- clause |> data_args() |> Bindings.bound(),
+          into: MapSet.new(),
+          do: id
 
-    bindings = bindings(clause.body)
-    grow(seed, bindings, aliases)
-  end
-
-  defp grow(tainted, bindings, aliases) do
-    next =
-      Enum.reduce(bindings, tainted, fn {lhs, rhs}, acc ->
-        if tainted?(rhs, {acc, aliases}),
-          do: MapSet.union(acc, MapSet.new(Calls.pattern_vars(lhs))),
-          else: acc
-      end)
-
-    if MapSet.equal?(next, tainted), do: tainted, else: grow(next, bindings, aliases)
+    bindings
+    |> Bindings.held(fn %{value: value, by: by}, held ->
+      by in [:match, :arrow] and tainted?(value, {MapSet.union(given, held), aliases})
+    end)
+    |> MapSet.union(given)
   end
 
   defp data_args(%{name: :handle_event, args: [_event, params, _socket]}), do: [params]
@@ -399,16 +395,6 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
 
   defp data_args(_clause), do: []
 
-  defp bindings(body) do
-    {_ast, acc} =
-      Macro.prewalk(body, [], fn
-        {op, _, [lhs, rhs]} = node, acc when op in [:=, :<-] -> {node, [{lhs, rhs} | acc]}
-        node, acc -> {node, acc}
-      end)
-
-    acc
-  end
-
   @conn_data [:params, :path_params, :query_params, :body_params]
 
   defp tainted?({:@, _, _attr}, _ctx), do: false
@@ -417,9 +403,9 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
        when is_atom(ctx) and field in @conn_data,
        do: true
 
-  defp tainted?({name, _, var_ctx}, {tainted, _aliases})
+  defp tainted?({name, _, var_ctx} = var, {tainted, _aliases})
        when is_atom(name) and is_atom(var_ctx),
-       do: MapSet.member?(tainted, name) or params_name?(name)
+       do: Bindings.id(var) in tainted or params_name?(name)
 
   defp tainted?({left, _meta, right} = node, {_, aliases} = ctx) do
     case Calls.target(node, aliases) do
@@ -510,63 +496,12 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
 
   # ssrf and redirect: a literal URL, or one whose scheme and host are literal (a leading
   # module attribute counts as a fixed base) and end in `/` before the first data part, or
-  # a variable that its function clause binds only to such a URL.
-  defp fixed_url?({name, meta, var_ctx}, ctx) when is_atom(name) and is_atom(var_ctx) do
-    line = meta[:line]
-
-    is_integer(line) and
-      Enum.any?(ctx.fixed_vars, fn {from, to, var} -> var == name and line in from..to//1 end)
-  end
-
-  defp fixed_url?(value, _ctx), do: fixed_url?(value)
-
-  defp fixed_url?(value), do: const?(value) or fixed_host?(url_parts(value))
-
-  # `{from_line, to_line, var}` per function clause and variable that the clause binds only
-  # by `var = <fixed URL>` (not an argument, not in another pattern).
-  defp fixed_vars(ast) do
-    for {_key, clauses} <- Calls.functions(ast),
-        %{line: from, end_line: to} = clause <- clauses,
-        is_integer(from) and is_integer(to),
-        {name, rhss} <-
-          clause.body |> simple_bindings() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
-        Enum.all?(rhss, &fixed_url?/1),
-        name not in Calls.pattern_vars(clause.args),
-        name not in other_pattern_vars(clause.body),
-        do: {from, to, name}
-  end
-
-  defp simple_bindings(body) do
-    {_ast, acc} =
-      Macro.prewalk(body, [], fn
-        {:=, _, [{name, _, ctx}, rhs]} = node, acc when is_atom(name) and is_atom(ctx) ->
-          {node, [{name, rhs} | acc]}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    acc
-  end
-
-  # Variables bound by a pattern other than a plain `var = ...`.
-  defp other_pattern_vars(body) do
-    {_ast, acc} =
-      Macro.prewalk(body, [], fn
-        {:=, _, [{name, _, ctx}, _rhs]} = node, acc when is_atom(name) and is_atom(ctx) ->
-          {node, acc}
-
-        {op, _, [lhs, _rhs]} = node, acc when op in [:=, :<-] ->
-          {node, Calls.pattern_vars(lhs) ++ acc}
-
-        {:->, _, [lhs, _rhs]} = node, acc ->
-          {node, Calls.pattern_vars(lhs) ++ acc}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    acc
+  # a variable bound to such a URL.
+  defp fixed_url?(value, ctx) do
+    case ctx.bindings[Bindings.id(value)] do
+      %{whole?: true, value: value} when value != nil -> fixed_url?(value, ctx)
+      _other -> const?(value) or fixed_host?(url_parts(value))
+    end
   end
 
   defp url_parts({:<>, _, [left, right]}), do: url_parts(left) ++ url_parts(right)
@@ -617,7 +552,7 @@ defmodule Buenzli.Credo.Common.UnsafeDetectors do
         {offset, kind, code} <- Heex.heex_expressions(text),
         ast = Heex.expression_ast(kind, code, Heex.heex_line_at(first, text, offset)),
         ast != nil,
-        hit <- walk(heex_ast(ast), detectors, aliases, %{attrs: %{}, fixed_vars: []}),
+        hit <- walk(heex_ast(ast), detectors, aliases, %{attrs: %{}, bindings: %{}}),
         do: hit
   end
 

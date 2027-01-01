@@ -1,6 +1,69 @@
 # Bünzli for Codex
 
-Run `harnesses/codex/build <out-directory>` from the playbook checkout to assemble the one Codex package `agent-buenzli` into `<out-directory>/agent-buenzli/`, with its catalogue `<out-directory>/.agents/plugins/marketplace.json` (source `./agent-buenzli`). The package holds the core hooks (the digest for the session and its subagents, the project's own rule files (by their `paths:`) and the generated files its glob table matches, for a patched file, and the spec phase `core.spec_phase`, which checks a patched spec or plan and sends the bundled SPEC rules once per session where the project has no generated copy; no language) and, in the same `dispatch.json` after them, the hooks of each stack (Elixir: the setup check, Credo on the changed Elixir lines, the flow reminder `elixir.flow_reminder` for two changed LiveView modules without a spec, the bundled digest for a Mix project without its own, the skills; Go: `gofmt` and `go vet` on the changed lines after a patch or shell command, staticcheck before the agent's `git commit`, the Go setup items that Codex takes; Rust: `rustfmt` on the changed lines after a patch or shell command, Clippy before the agent's `git commit`, the Rust setup items); at run time the binary runs the core hooks and those of the stacks it detects in the project. The build is `harnesses/build_lib.py`, the builder the Claude trees use, run on `core/stack.toml` and each `stacks/<stack>/stack.toml` (`elixir`, `go`, `rust`): it generates `hooks/hooks.json` (one registration per event, `statusMessage` where `stack.toml` sets a `status`, `timeout` and, on handlers that produce context, `additionalContextLimit`), `hooks/dispatch.json`, `bin/buenzli` (the POSIX sh launcher, `harnesses/launcher/buenzli`; a package holds no Python and no binary, `scripts/build-local <out>` adds the host binary; it holds the Go source the binary is built from as `src/` (`go.mod`, `go.sum`, `.tool-versions`, `VERSION`, the three build scripts, the packages the binary links and the files their `//go:embed` lines name; the same files as the Claude tree, not vendored: the build fetches `github.com/BurntSushi/toml` through the Go module proxy, checked by `go.sum`). Prove a binary with `scripts/verify-binaries --sums SHA256SUMS <folder>`; run inside `src/` the script needs `--sums`, since a package holds no `SHA256SUMS` of its own.) and the bundled files. `command` is `f="${PLUGIN_ROOT}/bin/buenzli"; [ -x "$f" ] || exit 0; exec "$f" hook codex <event>` and `commandWindows` calls `bin\buenzli-windows-<arch>.exe` through PowerShell directly (a `.cmd` stub failed in a Windows CI run); `dispatch.json` carries `context_limits` (the registrations' `additionalContextLimit` per neutral event, tokens, 0 = no cap) for the binary's output budget. The PowerShell direct call of the `.exe` is confirmed by a Windows CI run; a real-Windows Codex session is still open; the hand-kept inputs are `manifests/agent-buenzli/plugin.json` and the Codex-only skill `manifests/agent-buenzli/skills/agent-buenzli-elixir/`. The manifest's `interface` (`brandColor`, `composerIcon`, `logo`) names images under `./assets/`; the builder copies them from the shared artwork in `docs/assets/buenzli/` into the package's `assets/` (`buenzli-64.png`, `buenzli-256.png`). The directory must be new, empty or an earlier build: a rebuild replaces the plugin folder, and any other content is refused (exit 2, nothing removed). The package carries the one release version in its `plugin.json`, checked by `scripts/check-plugin-version`. Add the folder as a local marketplace (`codex plugin marketplace add <out-directory>`, with `scripts/build-local <out>`: `<out>/codex`) and install `agent-buenzli` from it; a release installs from its published install source (see the root README). After installation and after every upgrade that changes a hook script (fact C14), Codex asks you to approve the package's hooks before they run: review them and approve (trust) them when it asks, otherwise no Bünzli hook runs (no digest, no path rules, no setup check, no Credo, Go or Rust check). Until you approve them, the interactive CLI prints a warning at startup that points to `/hooks` (per the Codex docs), and `codex exec` skips them without a message. The hooks need no runtime beside the binary (no Python, no `jq`).
+Run `harnesses/codex/build <out-directory>` from the playbook checkout to assemble the one Codex package `agent-buenzli`: the core hooks and, in the same `dispatch.json` after them, the hooks of each stack (Elixir: setup check, Credo, flow reminder, bundled digest, skills; Go: `gofmt` and `go vet`, staticcheck, setup items; Rust: `rustfmt`, Clippy, cargo-deny, setup items). At run time the binary runs the core hooks and those of the stacks it detects in the project.
+
+## What the package holds
+
+Core hooks; they name no language:
+
+- the digest for the session and its subagents;
+- for a patched file, the project's own rule files (by their `paths:`) and the generated files its glob table matches;
+- the spec phase `core.spec_phase`, which checks a patched spec or plan and sends the bundled SPEC rules once per session where the project has no generated copy.
+
+Hooks of each stack:
+
+- Elixir:
+  - the Elixir items of the core setup check (`core.setup_check`);
+  - Credo on the changed Elixir lines;
+  - the flow reminder `elixir.flow_reminder` for two changed LiveView modules without a spec;
+  - the bundled digest for a Mix project without its own;
+  - the skills.
+- Go:
+  - `gofmt` and `go vet` on the changed lines after a patch or shell command;
+  - staticcheck before the agent's `git commit`;
+  - the Go setup items that Codex takes.
+- Rust:
+  - `rustfmt` on the changed lines after a patch or shell command;
+  - Clippy and cargo-deny before the agent's `git commit`;
+  - the Rust setup items.
+
+## The build
+
+- **Output:** the package in `<out-directory>/agent-buenzli/`, with its catalogue `<out-directory>/.agents/plugins/marketplace.json` (source `./agent-buenzli`).
+- **Builder:** `harnesses/build_lib.py`, the builder the Claude trees use, run on `core/stack.toml` and each `stacks/<stack>/stack.toml` (`elixir`, `android`, `go`, `rust`).
+- **The directory** must be new, empty or an earlier build: a rebuild replaces the plugin folder, and any other content is refused (exit 2, nothing removed).
+- **Version:** the package carries the one release version in its `plugin.json`, checked by `scripts/check-plugin-version`.
+- **Hand-kept inputs:** `manifests/agent-buenzli/plugin.json` and the Codex-only skill `manifests/agent-buenzli/skills/agent-buenzli-elixir/`.
+- **Images:** the manifest's `interface` (`brandColor`, `composerIcon`, `logo`) names images under `./assets/`. The builder copies them from the shared artwork in `docs/assets/buenzli/` into the package's `assets/` (`buenzli-64.png`, `buenzli-256.png`).
+
+What it generates:
+
+- **`hooks/hooks.json`:** one registration per event, `statusMessage` where `stack.toml` sets a `status`, `timeout` and, on handlers that produce context, `additionalContextLimit`.
+- **`hooks/dispatch.json`:** `dispatch.json` carries `context_limits` (the registrations' `additionalContextLimit` per neutral event, tokens, 0 = no cap) for the binary's output budget.
+- **`bin/buenzli`:** the POSIX sh launcher, `harnesses/launcher/buenzli`. A package holds no Python and no binary, `scripts/build-local <out>` adds the host binary.
+- **`src/`:** the Go source the binary is built from, the same files as the Claude tree: `go.mod`, `go.sum`, `.tool-versions`, `VERSION`, the three build scripts, the packages the binary links and the files their `//go:embed` lines name.
+- **The bundled files.**
+
+Building the binary from `src/`:
+
+- It is not vendored: the build fetches the direct requirements of `go.mod` (`github.com/BurntSushi/toml`, `go.yaml.in/yaml/v4`) through the Go module proxy, checked by `go.sum`.
+- Prove a binary with `scripts/verify-binaries --sums SHA256SUMS <folder>`; run inside `src/` the script needs `--sums`, since a package holds no `SHA256SUMS` of its own.
+
+The hook commands:
+
+- `command` is `f="${PLUGIN_ROOT}/bin/buenzli"; [ -x "$f" ] || exit 0; exec "$f" hook codex <event>`.
+- `commandWindows` calls `bin\buenzli-windows-<arch>.exe` through PowerShell directly (a `.cmd` stub failed in a Windows CI run). The PowerShell direct call of the `.exe` is confirmed by a Windows CI run; a real-Windows Codex session is still open.
+- The hooks need no runtime beside the binary (no Python, no `jq`).
+
+## Install and approve
+
+Add the folder as a local marketplace (`codex plugin marketplace add <out-directory>`, with `scripts/build-local <out>`: `<out>/codex`) and install `agent-buenzli` from it; a release installs from its published install source (see the root README).
+
+After installation and after every upgrade that changes a hook script (fact C14), Codex asks you to approve the package's hooks before they run. Review them and approve (trust) them when it asks, otherwise no Bünzli hook runs (no digest, no path rules, no setup check, no Credo, Go or Rust check).
+
+Until you approve them, the interactive CLI prints a warning at startup that points to `/hooks` (per the Codex docs), and `codex exec` skips them without a message.
+
+## Worktree and project
 
 Start Codex in the target worktree to load its pinned digest for the main session and its subagents. Every hook event resolves the project the same way: the Git worktree of the directory the event runs in (the session or subagent working directory, a shell call's `workdir`, the `apply_patch` working directory) comes first, and `BUENZLI_PROJECT_ROOT` applies only when that directory is outside any Git repository:
 
@@ -8,17 +71,80 @@ Start Codex in the target worktree to load its pinned digest for the main sessio
 BUENZLI_PROJECT_ROOT=/path/to/worktree codex
 ```
 
-To work on another worktree than the one Codex runs in, start Codex there, or set `BUENZLI_DIGEST` to override the digest selection for the session. Relative `apply_patch` paths resolve against Codex's tool working directory; a patched file outside the resolved worktree is not checked, and `BUENZLI_CREDO_LOG` records the skip (`outside the project root`). Session and subagent starts log the event, effective project root and digest paths or a `no_digest` outcome via `BUENZLI_INSTRUCTIONS_LOG`.
+- To work on another worktree than the one Codex runs in, start Codex there, or set `BUENZLI_DIGEST` to override the digest selection for the session.
+- Relative `apply_patch` paths resolve against Codex's tool working directory. A patched file outside the resolved worktree is not checked, and `BUENZLI_CREDO_LOG` records the skip (`outside the project root`).
+- Session and subagent starts log the event, effective project root and digest paths or a `no_digest` outcome via `BUENZLI_INSTRUCTIONS_LOG`.
 
-Digest selection is the one written spec in [core/hooks/README.md](../../core/hooks/README.md) (`core/go/digest/`: `BUENZLI_DIGEST`; the nearest rules folder with a digest up to the Git root; the newest `.worktrees/*` rules folder with a digest), shared with Claude Code; the Elixir stack adds one last step: an Elixir worktree without a digest gets the bundled digest, including Mix apps nested below the Git root, and the session gets one digest and one preamble. The golden cases `digest/` (both harnesses, same layout) pin equal results. If no digest can be loaded in a Mix project, or while `BUENZLI_PROJECT_ROOT` or `BUENZLI_DIGEST` is set, the session and subagents receive a short message explaining how to select the intended worktree; elsewhere they stay silent. The digest context is sent inline up to `additionalContextLimit` in the generated `hooks.json` (16000, Codex counts it in approximate tokens; above it Codex writes the text to disk and sends a preview), which leaves room for project digests well above the bundled one; `test_codex_build.py` keeps the bundled digest with its preamble below half the limit, counted in bytes. Each hook command exits 0 when the launcher is missing, and the launcher exits 0 when its binary is missing, so a broken install never blocks a tool call.
+## Digest
 
-The shell hooks snapshot Git-visible Elixir changes before a tool call and check newly dirty or modified files afterward with the same changed-line Credo checker as `apply_patch`. The check covers one worktree per call. If tools overlap in the same worktree, a snapshot can include edits from another tool call. Files changed outside it, committed before the command returns, or written after the tool result can escape immediate checks. A blocking Credo issue fails an `apply_patch` call (exit 2, the feedback replaces the tool result). After a shell command the same issues arrive as additional context and the hook exits 0, because a PostToolUse block would replace the command's own output (test results, compiler errors). Set `BUENZLI_CREDO_LOG` to a local log path to distinguish successful checks from skips, timeouts and failures; the adapter's own lines carry `"hook"` `codex_entry` (the 0.4.0 log name, kept) (payload and entry errors), `shell` (snapshot skips) or `dispatch` (refused entries), Credo outcomes carry `buenzli_hooks` (likewise), and they name the reason for a skip (no Git worktree, no `PLUGIN_DATA`, no `tool_use_id`, no snapshot for the call, a failed or timed-out `git status`, an `apply_patch` payload without patch text or without file headers, a patched file outside the worktree) and unreadable checker output. A malformed payload or any other hook error exits 0 and is logged. The checker scopes each file to its changed lines since `HEAD` (staged and unstaged edits; an untracked file counts whole), not to the lines of one patch: an `apply_patch` hunk names context lines, not line numbers, the checker's text-match scoping falls back to the whole file when a formatter changed the text, and a shell command has no diff at all, so the diff against `HEAD` is the one scope both paths share. A blocking issue left unfixed anywhere in a file's uncommitted changes therefore blocks every later `apply_patch` on that file until it is fixed or marked. Run full Credo in the project's precommit command.
+Digest selection is the one written spec in [core/hooks/README.md](../../core/hooks/README.md) (`core/go/digest/`), shared with Claude Code: `BUENZLI_DIGEST`; the nearest rules folder with a digest up to the Git root; the newest `.worktrees/*` rules folder with a digest. The golden cases `digest/` (both harnesses, same layout) pin equal results.
 
-After an `apply_patch`, the core hooks also send the rule files that match the patched file (`core/go/pathrules/`); which files, in what order and up to what budget is the `core.path_rules` entry of [core/hooks/README.md](../../core/hooks/README.md). The docs say PostToolUse honours `additionalContext` for `apply_patch` (fact C1); whether the model receives that context was not observed on a real install yet, so the `agent-buenzli-elixir` skill keeps its "read matching rules" sentence as a backup. Tests: the golden cases (`harnesses/test/fixtures/golden/`, the entry against the fact rows below), `harnesses/codex/test/test_codex_build.py` (the build and the built packages) and `scripts/test/build-local-test.sh` (the built packages through the launcher); the payload mapper is `core/go/adapter/` (Codex payload -> neutral event -> dispatch -> response).
+- **Elixir** adds one last step: an Elixir worktree without a digest gets the bundled digest, including Mix apps nested below the Git root, and the session gets one digest and one preamble.
+- **No digest:** if none can be loaded in a Mix project, or while `BUENZLI_PROJECT_ROOT` or `BUENZLI_DIGEST` is set, the session and subagents receive a short message explaining how to select the intended worktree; elsewhere they stay silent.
+- **Size:** the digest context is sent inline up to `additionalContextLimit` in the generated `hooks.json` (16000, Codex counts it in approximate tokens; above it Codex writes the text to disk and sends a preview), which leaves room for project digests well above the bundled one.
+- **Pinned:** `test_codex_build.py` keeps the bundled digest with its preamble below half the limit, counted in bytes.
+- **Broken install:** each hook command exits 0 when the launcher is missing, and the launcher exits 0 when its binary is missing, so a broken install never blocks a tool call.
+
+## Shell commands and Credo
+
+The shell hooks snapshot Git-visible Elixir changes before a tool call and check newly dirty or modified files afterward with the same changed-line Credo checker as `apply_patch`.
+
+**What can escape.** The check covers one worktree per call.
+
+- If tools overlap in the same worktree, a snapshot can include edits from another tool call.
+- Files changed outside it, committed before the command returns, or written after the tool result can escape immediate checks.
+- Run full Credo in the project's precommit command.
+
+**Blocking issues.**
+
+- A blocking Credo issue fails an `apply_patch` call (exit 2, the feedback replaces the tool result).
+- After a shell command the same issues arrive as additional context and the hook exits 0, because a PostToolUse block would replace the command's own output (test results, compiler errors).
+
+**Scope of a file.** The checker scopes each file to its changed lines since `HEAD` (staged and unstaged edits; an untracked file counts whole), not to the lines of one patch. The diff against `HEAD` is the one scope both paths share:
+
+- an `apply_patch` hunk names context lines, not line numbers;
+- the checker's text-match scoping falls back to the whole file when a formatter changed the text;
+- a shell command has no diff at all.
+
+A blocking issue left unfixed anywhere in a file's uncommitted changes therefore blocks every later `apply_patch` on that file until it is fixed or marked.
+
+**Log.** Set `BUENZLI_CREDO_LOG` to a local log path to distinguish successful checks from skips, timeouts and failures.
+
+- The adapter's own lines carry `"hook"` `codex_entry` (the 0.4.0 log name, kept) (payload and entry errors), `shell` (snapshot skips) or `dispatch` (refused entries). Credo outcomes carry `buenzli_hooks` (likewise).
+- They name unreadable checker output and the reason for a skip:
+  - no Git worktree, no `PLUGIN_DATA`, no `tool_use_id`, no snapshot for the call;
+  - a failed or timed-out `git status`;
+  - an `apply_patch` payload without patch text or without file headers;
+  - a patched file outside the worktree.
+- A malformed payload or any other hook error exits 0 and is logged.
+
+## Rule files after a patch
+
+After an `apply_patch`, the core hooks also send the rule files that match the patched file (`core/go/pathrules/`). Which files, in what order and up to what budget is the `core.path_rules` entry of [core/hooks/README.md](../../core/hooks/README.md).
+
+The docs say PostToolUse honours `additionalContext` for `apply_patch` (fact C1). Whether the model receives that context was not observed on a real install yet, so the `agent-buenzli-elixir` skill keeps its "read matching rules" sentence as a backup.
+
+## Tests
+
+- The golden cases (`harnesses/test/fixtures/golden/`, the entry against the fact rows below).
+- `harnesses/codex/test/test_codex_build.py` (the build and the built packages).
+- `scripts/test/build-local-test.sh` (the built packages through the launcher).
+
+The payload mapper is `core/go/adapter/` (Codex payload -> neutral event -> dispatch -> response).
 
 ## Debugging: `buenzli explain`
 
-`buenzli explain <harness> <event>` reports what the hooks would do for a payload, without doing it (the agent can run it from its Bash tool: `bin/buenzli explain claude post_edit < payload.json`). Same payload mapping, stack detection, hook order and decisions as `buenzli hook`; plain text on stdout, exit 0 (exit 2 only for a usage error). The report lists the payload fields read (a field it cannot read is named, never dropped), the project root and how it was found, the stacks detected and the marker file that proves each, the hooks that would run in order with their decisions (digest chosen, rule files matched per path and glob, Credo files and changed lines, setup items found), and the output budget with what would be cut. It writes no log record and no state file and never starts `mix`; it only reads Git (`rev-parse`, `diff`, `ls-files`) and Mise (`ls`, `which`). `buenzli explain --help` prints the usage.
+`buenzli explain <harness> <event>` reports what the hooks would do for a payload, without doing it (the agent can run it from its Bash tool: `bin/buenzli explain claude post_edit < payload.json`). Same payload mapping, stack detection, hook order and decisions as `buenzli hook`; plain text on stdout, exit 0 (exit 2 only for a usage error).
+
+The report lists:
+
+- the payload fields read (a field it cannot read is named, never dropped);
+- the project root and how it was found;
+- the stacks detected and the marker file that proves each;
+- the hooks that would run in order with their decisions (digest chosen, rule files matched per path and glob, Credo files and changed lines, setup items found);
+- the output budget with what would be cut.
+
+It writes no log record and no state file and never starts `mix`; it only reads Git (`rev-parse`, `diff`, `ls-files`) and Mise (`ls`, `which`). `buenzli explain --help` prints the usage.
 
 ## Verified hook facts
 

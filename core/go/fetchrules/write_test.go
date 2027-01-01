@@ -494,31 +494,31 @@ func TestCoreOnlyWritesCoreSpecOnly(t *testing.T) {
 		}
 	}
 	cfg := &projconfig.Config{Core: true, Stacks: []string{}}
-	files, table, _, err := job{root: t.TempDir(), cfg: cfg, playbook: pb, sha: strings.Repeat("a", 40)}.build()
+	b, err := job{root: t.TempDir(), cfg: cfg, playbook: pb, sha: strings.Repeat("a", 40)}.build()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var names []string
-	for _, f := range files {
+	for _, f := range b.files {
 		names = append(names, filepath.Base(f.rel))
 	}
 	if diff := cmp.Diff([]string{"core-spec.md"}, names); diff != "" {
 		t.Fatalf("build(core only) file names mismatch (-want +got):\n%s", diff)
 	}
-	if len(table) != 1 || table[0].name != "core-spec.md" {
-		t.Fatalf("table %+v, want the one row core-spec.md", table)
+	if len(b.table) != 1 || b.table[0].name != "core-spec.md" {
+		t.Fatalf("table %+v, want the one row core-spec.md", b.table)
 	}
-	if diff := cmp.Diff([]string{"docs/**/specs/*.md", "docs/**/plans/*.md"}, table[0].paths); diff != "" {
+	if diff := cmp.Diff([]string{"docs/**/specs/*.md", "docs/**/plans/*.md"}, b.table[0].paths); diff != "" {
 		t.Fatalf("table[0].paths mismatch (-want +got):\n%s", diff)
 	}
 	// with a stack nothing changes: the stack row is used and both files are written
 	cfg = &projconfig.Config{Core: true, Stacks: []string{"go"}}
-	files, _, _, err = job{root: t.TempDir(), cfg: cfg, playbook: pb, sha: strings.Repeat("a", 40)}.build()
+	b, err = job{root: t.TempDir(), cfg: cfg, playbook: pb, sha: strings.Repeat("a", 40)}.build()
 	if err != nil {
 		t.Fatal(err)
 	}
 	names = nil
-	for _, f := range files {
+	for _, f := range b.files {
 		names = append(names, filepath.Base(f.rel))
 	}
 	slices.Sort(names)

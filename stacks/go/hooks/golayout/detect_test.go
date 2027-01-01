@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/Che4ter/agent-buenzli/core/go/model"
+	"github.com/Che4ter/agent-buenzli/core/go/refresh/refreshtest"
 	"github.com/Che4ter/agent-buenzli/core/go/setup"
 )
 
@@ -414,4 +415,21 @@ func TestDetectorSameRootOnce(t *testing.T) {
 	if err != nil || !res.Missing || res.Root != root {
 		t.Errorf("detectCodeGlobs = %+v, %v, want the finding at %s", res, err, root)
 	}
+}
+
+// Folders that are not this project's code are not named: what Git ignores, a repository or worktree
+// inside, and a module with a buenzli.toml of its own.
+func TestDetectorLeavesOutForeignFolders(t *testing.T) {
+	root := build(t, map[string]string{
+		"go.mod": "module x\n", "buenzli.toml": goConfig, ".claude/rules/glob-table.json": codeRow, ".gitignore": "/out/\n",
+		"out/gen/g.go": pkg("gen"), "wt/a/a.go": pkg("a"), "wt/.git": "gitdir: /nowhere\n",
+		"sub/go.mod": "module y\n", "sub/buenzli.toml": goConfig, "sub/b/b.go": pkg("b"),
+	})
+	refreshtest.Git(t, root, "init", "-q")
+	_, err := os.Stat(filepath.Join(root, "sub", "b", "b.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := codeGlobs(t.Context(), root, MaxEntries)
+	silent(t, res, err)
 }

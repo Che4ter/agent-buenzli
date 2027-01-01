@@ -516,3 +516,40 @@ func TestOnlyFilesOfTheProjectsOwnRun(t *testing.T) {
 		})
 	}
 }
+
+// TestProjectWithoutCredo: a project that does not use Credo hears nothing of it. One that names it
+// where Mix does not find it, as the top of an umbrella, is told why.
+func TestProjectWithoutCredo(t *testing.T) {
+	const noTask = `echo '** (Mix) The task "credo" could not be found' >&2
+exit 1`
+	t.Run("not used", func(t *testing.T) {
+		s := newSandbox(t)
+		s.mix(noTask)
+		s.write("mix.lock", "%{}\n")
+		s.want("an edit", s.handle(whole(s.target)), model.Decision{})
+	})
+	for _, name := range []string{"mix.exs", "mix.lock"} {
+		t.Run("named in "+name, func(t *testing.T) {
+			s := newSandbox(t)
+			s.mix(noTask)
+			s.write(name, "{:credo, \"~> 1.7\"}\n")
+			s.want("an edit", s.handle(whole(s.target)), told("Not checked by Credo (Mix finds no Credo in this project): lib/a.ex"))
+		})
+	}
+	t.Run("named above", func(t *testing.T) {
+		top := t.TempDir()
+		for name, text := range map[string]string{"mix.lock": "credo", "apps/one/mix.exs": ""} {
+			path := filepath.Join(top, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		app := filepath.Join(top, "apps", "one")
+		if !namesCredo(top, app) || namesCredo(app, app) {
+			t.Errorf("namesCredo = %t with the top, %t without; want true, false", namesCredo(top, app), namesCredo(app, app))
+		}
+	})
+}

@@ -469,3 +469,37 @@ func TestFallbackOfTheMainWorktreeCounts(t *testing.T) {
 		t.Errorf("in the main worktree: %+v, want its own core.a", d)
 	}
 }
+
+// A no to a machine item given for one project folder holds in that project.
+func TestMachineItemDeclinedForARoot(t *testing.T) {
+	data, root, other := t.TempDir(), t.TempDir(), t.TempDir()
+	if _, err := Decline(data, "core.m", root, ""); err != nil {
+		t.Fatal(err)
+	}
+	o := Options{Detectors: map[string]Detector{"t.missing": missing}}
+	e := env(items(it("core.m", "t.missing", map[string]any{"scope": "machine"})), data)
+	if d := handled(t)(o.handle(t.Context(), event(root), e)); len(d.Context) != 0 {
+		t.Errorf("the machine item shows in the project it is declined for: %q", d.Context)
+	}
+	if got := text(t, handled(t)(o.handle(t.Context(), event(other), e))); !strings.Contains(got, "core.m") {
+		t.Errorf("the machine item is not shown in another project: %s", got)
+	}
+}
+
+// What core.stacks finds can be declined under another name, so a reset of the item forgets that too.
+func TestResetItemForgetsItsOtherName(t *testing.T) {
+	data := t.TempDir()
+	if _, err := Decline(data, stacksOff, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ResetItem(data, "core.stacks", ""); n != 1 || err != nil {
+		t.Errorf("ResetItem(core.stacks) = %d, %v; want 1", n, err)
+	}
+	proj := t.TempDir()
+	if _, err := DeclineFallback(proj, stacksOff, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ResetFallback(proj, "core.stacks", ""); n != 1 || err != nil {
+		t.Errorf("ResetFallback(core.stacks) = %d, %v; want 1", n, err)
+	}
+}

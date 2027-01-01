@@ -335,3 +335,16 @@ func TestCodexConfigTooDeep(t *testing.T) {
 		t.Errorf("log = %q, want one line naming config.toml", l)
 	}
 }
+
+// The settings of this folder enable the plugin, and it is installed for another folder of the same
+// project, as in a linked worktree or a second clone: that is no "not installed".
+func TestReadClaudeProjectScopeEnabledHere(t *testing.T) {
+	cfg, _ := env(t)
+	root, project := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(cfg, "plugins", "installed_plugins.json"),
+		`{"plugins":{"superpowers@m":[{"scope":"project","projectPath":"/tmp/a"}],`+selfEntry(root)+`}}`)
+	write(t, filepath.Join(project, ".claude", "settings.json"), `{"enabledPlugins":{"superpowers@m":true}}`)
+	if s := Read(t.Context(), "claude", project, root, names); !s.Known || len(s.Found) != 1 {
+		t.Errorf("Read = %+v, want superpowers found", s)
+	}
+}

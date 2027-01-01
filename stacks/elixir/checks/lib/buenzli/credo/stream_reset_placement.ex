@@ -59,6 +59,7 @@ defmodule Buenzli.Credo.StreamResetPlacement do
 
   alias Buenzli.Credo.Common
   alias Buenzli.Credo.Common.Aliases
+  alias Buenzli.Credo.Common.Bindings
   alias Buenzli.Credo.Common.Calls
   alias Buenzli.Credo.Common.Writes
   alias Credo.IssueMeta
@@ -70,7 +71,7 @@ defmodule Buenzli.Credo.StreamResetPlacement do
     parts = Params.get(params, :allowed_name_parts, __MODULE__)
     reach = reach_config(params)
     lines = Credo.SourceFile.lines(source_file)
-    ast = Credo.SourceFile.ast(source_file)
+    {ast, bindings} = source_file |> Credo.SourceFile.ast() |> Bindings.resolve()
 
     funs = Calls.functions(ast)
     aliases = Aliases.aliases(ast)
@@ -89,8 +90,7 @@ defmodule Buenzli.Credo.StreamResetPlacement do
             message(
               name,
               stream,
-              {paths(key, reached, from_info, reach),
-               append_shape?(rows, clause.body, line, aliases)},
+              {paths(key, reached, from_info, reach), append_shape?(rows, {bindings, aliases})},
               lines,
               line,
               {allowed, parts, reach}
@@ -178,27 +178,27 @@ defmodule Buenzli.Credo.StreamResetPlacement do
   # The append shape: the rows are the old list plus one new item, `[item | rest]` or
   # `rest ++ [item]`, also inside `Enum.take/2` (pipes are resolved), with `rest` an assigns
   # read (`socket.assigns.key`, `assigns.key`, `socket.assigns[:key]`, `Map.get(assigns, :key)`)
-  # or a variable bound directly to one earlier in the clause. A re-fetch that only takes the
+  # or a variable bound to one. A re-fetch that only takes the
   # assigns as an argument (`Items.list(socket.assigns.scope)`) is not the shape.
-  defp append_shape?(rows, body, line, aliases) do
-    bound = {assigns_bindings(body, line, aliases), aliases}
-
+  defp append_shape?(rows, {_bindings, aliases} = ctx) do
     with {_, _, [inner, _n]} <- rows,
          {"Enum", :take} <- Calls.target(rows, aliases) do
-      append?(inner, bound)
+      append?(inner, ctx)
     else
-      _ -> append?(rows, bound)
+      _ -> append?(rows, ctx)
     end
   end
 
-  defp append?([{:|, _, [_item, rest]}], bound), do: from_assigns?(rest, bound)
-  defp append?({:++, _, [rest, [_item]]}, bound), do: from_assigns?(rest, bound)
-  defp append?(_other, _bound), do: false
+  defp append?([{:|, _, [_item, rest]}], ctx), do: from_assigns?(rest, ctx)
+  defp append?({:++, _, [rest, [_item]]}, ctx), do: from_assigns?(rest, ctx)
+  defp append?(_other, _ctx), do: false
 
-  defp from_assigns?({name, _, ctx}, {bound, _aliases}) when is_atom(name) and is_atom(ctx),
-    do: MapSet.member?(bound, name)
-
-  defp from_assigns?(expr, {_bound, aliases}), do: assigns_read?(expr, aliases)
+  defp from_assigns?(expr, {bindings, aliases} = ctx) do
+    case bindings[Bindings.id(expr)] do
+      %{whole?: true, value: value} -> from_assigns?(value, ctx)
+      _other -> assigns_read?(expr, aliases)
+    end
+  end
 
   defp assigns_read?({{:., _, [node, key]}, _, []}, _aliases) when is_atom(key),
     do: assigns_node?(node)
@@ -215,27 +215,6 @@ defmodule Buenzli.Credo.StreamResetPlacement do
   defp assigns_node?({{:., _, [_socket, :assigns]}, _, []}), do: true
   defp assigns_node?({:assigns, _, ctx}) when is_atom(ctx), do: true
   defp assigns_node?(_node), do: false
-
-  # Variables bound straight to an assigns read by a `name = ...` before the stream call's
-  # line; a later rebinding to anything else drops the name again.
-  defp assigns_bindings(body, line, aliases) do
-    {_, names} =
-      Macro.prewalk(body, MapSet.new(), fn
-        {:=, meta, [{name, _, ctx}, value]} = node, acc when is_atom(name) and is_atom(ctx) ->
-          {node, bind(acc, name, value, {(meta[:line] || 0) < line, aliases})}
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    names
-  end
-
-  defp bind(acc, _name, _value, {false, _aliases}), do: acc
-
-  defp bind(acc, name, value, {true, aliases}) do
-    if assigns_read?(value, aliases), do: MapSet.put(acc, name), else: MapSet.delete(acc, name)
-  end
 
   # With no exempt reasons configured, no marker silences a reached reset: name the params.
   defp way_out(_kind, []),

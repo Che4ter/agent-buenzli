@@ -114,6 +114,9 @@ on a fatal stop, and at the end when plans are parked: a checkpoint that publish
   - Every checkpoint, also the first of a relaunch, rebuilds the section "Parked
     plans" of the published questions from the status ledgers
     (`wf-status.mjs parked <runs folder>`), so a relaunch never drops it.
+- **A plan id is used once per run folder.** The status ledger is named by it, so a
+  later plan with the id of an earlier one would inherit its finished tasks. The
+  script sees that by the recorded branch, runs nothing for the plan and says so.
 - **Setup** is one cheap agent per plan: it merges the default branch into the
   integration branch when that moved (a conflict blocks), creates the worktree,
   builds, and reads the status ledger (section 3), so resume costs no extra
@@ -130,10 +133,13 @@ on a fatal stop, and at the end when plans are parked: a checkpoint that publish
   an important finding. Up to 3 review rounds with a revision between them; every
   revision is reviewed (from round 2 as a delta re-review). **If round 3 still
   has a critical or important finding, the plan stops before task 1** (BLOCKED:
-  plan review) and the checkpoint publishes the findings as owner questions; a
+  plan review). Its findings become numbered owner questions on the plan branch,
+  which the checkpoint publishes with the parked plan; a
   reviewer that dies twice stops the chain. The owner resolves it, before a relaunch with `retry_parked`, by
   editing the plan and recording a `plan_review` record with verdict `owner` and
-  a reason, or by answering the questions. A fresh launch skips the plan review
+  a reason, or by answering the questions: the planner and the reviewer of the
+  retry follow the answers. Once the review passes, or the recorded verdict is
+  `owner`, the script has the questions that are still open ticked. A fresh launch skips the plan review
   when the recorded verdict is `pass` or `owner` and either the plan blob is the
   same or every task of the returned plan is done.
   Round 1 failed in every measured plan; it is the cheapest place to catch wrong
@@ -368,10 +374,8 @@ on a fatal stop, and at the end when plans are parked: a checkpoint that publish
   and the reason, so the next launch does not rerun the plan review for it.
 - **Metrics.** Each checkpoint writes `<plan>-metrics.json` from the ledger
   (tasks, fix rounds, gates, review rounds, pauses); token and cost fields are
-  added from the transcripts afterwards (working-with-agents section 9). The
-  workflow script records the subagent tokens of each agent call per task, and
-  the plan's handover copies them as "Cost of the run". A plan run outside a
-  workflow records no cost and its handover has no such section.
+  added from the transcripts afterwards (working-with-agents section 9): the
+  workflow script records no tokens.
 
 ## 4. Usage limits and refused calls
 
@@ -380,7 +384,9 @@ on a fatal stop, and at the end when plans are parked: a checkpoint that publish
   window) on an error that names a limit, a `blocked` result whose summary uses
   the harness's limit wording (a usage limit with a reset time), or a `null`
   result. A `null` with no tokens spent is a refusal and gets the full retries;
-  any other `null` gets one. An exhausted token budget is never retried.
+  any other `null` gets one. An agent that ends without its structured result makes
+  the harness throw; that call is repeated once too, without a wait. An exhausted
+  token budget is never retried.
 - **A limit in the task's own domain is never retried** ("upload size limit
   exceeded" in a summary is a real block): the patterns match harness wording
   only, and the test pins that.
@@ -413,11 +419,16 @@ on a fatal stop, and at the end when plans are parked: a checkpoint that publish
 
   | Runner | Summary line | Timing line |
   |---|---|---|
-  | ExUnit | `^\d+ tests?, 0 failures` | `^Finished in ` |
-  | pytest | `^=+ \d+ passed` | ` in \d+(\.\d+)?s` |
+  | ExUnit | `^Result: [1-9]\d* passed\|^(\d+ \w+, )*\d+ \w+, 0 failures` | `^Finished in ` |
+  | pytest | `^(=+ )?\d+ passed` | ` in \d+(\.\d+)?s` |
   | go test | `^ok\s` | `\s\d+(\.\d+)?s$` |
   | Gradle | `^BUILD SUCCESSFUL` | `^BUILD SUCCESSFUL in ` |
   | cargo test | `^test result: ok\.` | `finished in \d` |
+
+  A `\|` in this table is a plain `|` in the pattern. ExUnit prints the `Result:` line since
+  Elixir 1.20, the other form before. For Go the gate command needs `-count=1`
+  (`go test -count=1 ./...`): without it a second gate is answered from the test
+  cache, shows `(cached)` in place of a time, and the script refuses it.
 
 ## 6. Owner questions, checkpoints, HOLD
 
@@ -432,11 +443,14 @@ on a fatal stop, and at the end when plans are parked: a checkpoint that publish
   plan stops at that task (running lanes finish) and is parked, and the checkpoint
   publishes the question.
 - An out-of-scope bug goes to the bug ledger with an owner plan.
-- **Checkpoints** (one mid-tier agent each) run before the first plan, after
+- **Checkpoints** (one mid-tier agent each) run before the first plan (this one
+  also creates the integration branch and its worktree when they are missing), after
   every merge, after a parked plan, and once when the run stops or ends with
   parked plans, which it lists with branch and reason. Each one works in a shared folder
   that is its own git repo: it commits the status ledger, pulls (never with
-  autostash; it pulls and pushes only when the folder has a remote), applies every
+  autostash; it pulls and pushes only when the folder has a remote; a step that fails
+  is returned with `done: false`, tried once more and then ends the chain, since a
+  `HOLD` or an answer may be unread; only the metrics may fail without that), applies every
   new answer file (tick each answered item: leave the question line unchanged, tick it and append ` -> <answer>`; record new decisions,
   turn rejections into bug entries with an owner), applies its orders (below), publishes the still open
   questions with the integration head (OWNER-ONLY first, and the stop reason when
